@@ -85,7 +85,7 @@ export function SkillConfigForm({
   saving: boolean;
   onSave: (enable: boolean, settings: Draft, credentials: Record<string, string | null>) => void;
 }) {
-  const t = useTranslations("knowledge.skillConfig");
+  const t = useTranslations("skills.config");
   const settings = skill.settings ?? [];
   const [enabled, setEnabled] = useState(skill.enabled);
   const [draft, setDraft] = useState<Draft>(() => Object.fromEntries(settings.map((setting) => [setting.name, setting.value])));

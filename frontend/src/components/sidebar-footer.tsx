@@ -2,17 +2,18 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useCallback, useRef, useState } from "react";
-import { BookOpen, Brain, Loader2, LogOut, RefreshCw, Settings2, type LucideIcon } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { BookOpen, Brain, Loader2, LogOut, Puzzle, RefreshCw, Settings2, type LucideIcon } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { AheadBehind, type GlobalGit, useGlobalGit } from "@/components/git-sync";
 import { VersionBadge, versionMismatch } from "@/components/version-badge";
 import { useDismiss } from "@/hooks/use-dismiss";
-import type { AuthUserInfo } from "@/lib/api";
+import { fetchSkillSources, type AuthUserInfo } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
-const NAV_ITEMS: { href: string; labelKey: "knowledge" | "memory" | "settings"; icon: LucideIcon }[] = [
+const NAV_ITEMS: { href: string; labelKey: "knowledge" | "skills" | "memory" | "settings"; icon: LucideIcon }[] = [
   { href: "/knowledge", labelKey: "knowledge", icon: BookOpen },
+  { href: "/skills", labelKey: "skills", icon: Puzzle },
   { href: "/memory", labelKey: "memory", icon: Brain },
   { href: "/settings", labelKey: "settings", icon: Settings2 },
 ];
@@ -39,6 +40,29 @@ function GitHubIcon({ className }: { className?: string }) {
 
 function isActiveRoute(pathname: string | null, href: string): boolean {
   return pathname === href || (pathname?.startsWith(`${href}/`) ?? false);
+}
+
+/**
+ * How many skills have an update available, read when the menu mounts and on every opening: a check or an update
+ * may have run since. Null until known. "Outdated" local skills do not count, since they have no Update button.
+ */
+function useAvailableSkillUpdates(server: string, openings: number): number | null {
+  const [count, setCount] = useState<number | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchSkillSources(server)
+      .then((sources) => {
+        if (!cancelled) setCount(sources.skills.filter((skill) => skill.update?.state === "available").length);
+      })
+      // A number in a menu is no place for an error: the skills page shows it when opened.
+      .catch(() => !cancelled && setCount(null));
+    return () => {
+      cancelled = true;
+    };
+  }, [server, openings]);
+
+  return count;
 }
 
 /** Shown only while the knowledge repo needs attention: out of sync with its remote, mid-sync, or after a failed sync. */
@@ -103,6 +127,8 @@ export function SidebarFooter({
   const globalGit = useGlobalGit(server, token);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const [open, setOpen] = useState(false);
+  const [openings, setOpenings] = useState(0);
+  const availableSkillUpdates = useAvailableSkillUpdates(server, openings);
   const closeMenu = useCallback(() => setOpen(false), []);
   const accountName = currentUser?.display_name?.trim() || currentUser?.username || t("account.unknown");
 
@@ -115,7 +141,10 @@ export function SidebarFooter({
       <div ref={menuRef} className="relative">
         <button
           type="button"
-          onClick={() => setOpen((current) => !current)}
+          onClick={() => {
+            if (!open) setOpenings((count) => count + 1);
+            setOpen(!open);
+          }}
           title={t("account.openMenu")}
           aria-haspopup="menu"
           aria-expanded={open}
@@ -153,6 +182,14 @@ export function SidebarFooter({
                 >
                   <Icon className={cn("h-4 w-4 shrink-0", active ? "text-primary" : "text-muted-foreground")} />
                   <span className="flex-1">{t(`navigation.${labelKey}`)}</span>
+                  {labelKey === "skills" && availableSkillUpdates ? (
+                    <span
+                      title={t("navigation.skillUpdates", { count: availableSkillUpdates })}
+                      className="rounded-full bg-primary/10 px-1.5 text-xs font-medium tabular-nums text-primary"
+                    >
+                      {availableSkillUpdates}
+                    </span>
+                  ) : null}
                 </Link>
               );
             })}

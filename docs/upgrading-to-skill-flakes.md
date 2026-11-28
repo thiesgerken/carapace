@@ -93,7 +93,7 @@ Copies from before skill flakes declare commands or `mcp` in their frontmatter a
 
 ### The skills flake
 
-`skills/flake.nix` is now the only list of skills ([skill-flakes.md](skill-flakes.md#the-skills-flake)). Bootstrap seeds it only into a new repo, so an existing one has no skills until it gets one: the catalog is empty, and the Knowledge view says so on the repo root and on `skills/`.
+`skills/flake.nix` is now the only list of skills ([skill-flakes.md](skill-flakes.md#the-skills-flake)). Bootstrap seeds it only into a new repo, so an existing one has no skills until it gets one: the catalog is empty, and the skill list in the web UI says so, as does the Knowledge browser on the repo root and on `skills/`.
 
 [`scripts/upgrade-skills-flake.sh`](../scripts/upgrade-skills-flake.sh) writes it from the skill directories in the repo:
 
@@ -193,7 +193,7 @@ The steps:
 1. Write `flake.nix`. Python skills with `pyproject.toml` and `uv.lock` use `uvEnv`. Node skills use `npmApp` with `package-lock.json`. Skills that only call tools need neither: their commands come straight from nixpkgs. Copy from [`nix/skills/examples`](../nix/skills/examples).
 2. Lock it and try a command from the workspace, without pushing: `nix flake lock path:./skills/<name>`, then `nix shell path:./skills/<name> -c <command>`.
 3. Delete what the flake replaces: `setup.sh`, the old frontmatter fields, and a `.venv` if one was committed.
-4. Commit `flake.nix`, `flake.lock` and the sources, then push. The builder builds the skill after the push, and its Knowledge view shows the build state.
+4. Commit `flake.nix`, `flake.lock` and the sources, then push. The builder builds the skill after the push, and its page in the web UI shows the build state.
 
 The agent can do this itself: the bundled `create-skill` skill covers the flake format. If a build fails, the skill has no commands on `PATH`, and `read_skill` returns the end of the build log.
 
@@ -212,5 +212,5 @@ Old turns keep their recorded `gate` spans in the [debug view](debug-view.md). N
 ## Checking the upgrade
 
 1. The server log shows no builder warning at start, and the egress self-test passes.
-2. In the Knowledge view, every skill that `skills/flake.nix` lists shows a successful build. A skill that `config.json` turns off is not built.
+2. On the skill pages, every skill that `skills/flake.nix` lists shows a successful build. A skill that `config.json` turns off is not built.
 3. Ask the agent to use a skill with commands, e.g. `wikipedia`. It calls `read_skill`, which waits for the build and the profile sync, then runs the command. Its wrapper first sends an up-front `cgate request` for the Wikipedia domains, which the sentinel decides, or you if the sentinel escalates.

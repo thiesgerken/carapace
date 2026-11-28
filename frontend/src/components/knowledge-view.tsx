@@ -1,8 +1,8 @@
 "use client";
 
 import {
+  ArrowRight,
   BookText,
-  CircleAlert,
   Check,
   ChevronRight,
   Copy,
@@ -21,23 +21,19 @@ import { ArtifactPreview } from "@/components/artifact-preview";
 import { useAppLocale } from "@/components/locale-provider";
 import { GlobalGitPanel, KNOWLEDGE_GIT_CHANGED_EVENT, useGlobalGit } from "@/components/git-sync";
 import { MarkdownContent } from "@/components/markdown-content";
-import { OverriddenBadge } from "@/components/overridden-badge";
-import { SkillBuildPanel } from "@/components/skill-build-panel";
-import { SkillSourcesPanel } from "@/components/skill-sources-panel";
 import {
   browseKnowledge,
   knowledgeArtifactUrl,
   knowledgeRawUrl,
   type KnowledgeBrowseResult,
+  type KnowledgeDirListing,
   type KnowledgeEntry,
   type KnowledgeFileInfo,
-  type KnowledgeSkill,
-  type KnowledgeSkillBuild,
 } from "@/lib/api";
 import { useBrand } from "@/hooks/use-brand";
 import { entryIcon } from "@/lib/file-icons";
 import { formatAbsoluteTime, formatRelativeTime } from "@/lib/format-time";
-import { knowledgeBrowseHref } from "@/lib/knowledge-links";
+import { knowledgeBrowseHref, skillHref } from "@/lib/knowledge-links";
 import { fencedCodeBlock, languageFromFilePath } from "@/lib/sandbox-read";
 import { cn, formatBytes } from "@/lib/utils";
 
@@ -214,25 +210,27 @@ function EntryRow({
   );
 }
 
-/** A local skill as a card above its SKILL.md: name, and the description and override its build reports. */
-function SkillCard({ skill, build }: { skill: KnowledgeSkill; build: KnowledgeSkillBuild | null }) {
-  const t = useTranslations("knowledge.skill");
-
+/** Points from the files to where skills are managed: from skills/ to the skill list, from a skill's directory to its page. */
+export function SkillHint({ listing }: { listing: Pick<KnowledgeDirListing, "path" | "skill"> }) {
+  const t = useTranslations("knowledge");
+  const hint = listing.skill
+    ? { text: t("skillDir", { name: listing.skill }), href: skillHref(listing.skill), link: t("skillLink") }
+    : listing.path === "skills"
+      ? { text: t("skillsDir"), href: "/skills", link: t("skillsLink") }
+      : null;
+  if (!hint) return null;
   return (
-    <section className="rounded-lg bg-surface p-4">
-      <div className="flex flex-wrap items-baseline gap-2">
-        <Puzzle className="h-4 w-4 shrink-0 self-center text-accent-foreground/70" />
-        <h2 className="min-w-0 break-all font-mono text-sm font-semibold">{skill.name}</h2>
-        {build?.overridden ? <OverriddenBadge label={t("overridden")} hint={t("overriddenHint")} /> : null}
-      </div>
-      {build?.description ? <p className="mt-1.5 text-sm text-muted-foreground">{build.description}</p> : null}
-      {skill.error ? (
-        <p className="mt-1.5 flex items-start gap-1.5 text-sm text-destructive">
-          <CircleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-          <span className="min-w-0 break-words">{skill.error}</span>
-        </p>
-      ) : null}
-    </section>
+    <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-surface px-3 py-2 text-sm">
+      <Puzzle className="h-4 w-4 shrink-0 text-accent-foreground/70" />
+      <span className="min-w-0 flex-1 text-muted-foreground">{hint.text}</span>
+      <Link
+        href={hint.href}
+        className="inline-flex shrink-0 items-center gap-1 rounded-sm font-medium text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        {hint.link}
+        <ArrowRight className="h-3.5 w-3.5" />
+      </Link>
+    </div>
   );
 }
 
@@ -431,26 +429,7 @@ export function KnowledgeView() {
                 ))}
               </div>
             )}
-            {result.path === "skills" && !result.skills_error ? (
-              <div className="mt-6">
-                <SkillSourcesPanel server={server} />
-              </div>
-            ) : null}
-            {result.skill ? (
-              <div className="mt-6">
-                <SkillCard skill={result.skill} build={result.build} />
-              </div>
-            ) : null}
-            {result.build && result.skill ? (
-              <div className="mt-4">
-                <SkillBuildPanel
-                  key={`${result.path}:${result.build.key}`}
-                  server={server}
-                  skill={result.skill.name}
-                  initial={result.build}
-                />
-              </div>
-            ) : null}
+            <SkillHint listing={result} />
             {result.doc ? (
               <section className="mt-6">
                 <h2 className="mb-2 flex items-center gap-1.5 text-xs font-medium text-muted-foreground">

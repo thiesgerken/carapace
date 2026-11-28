@@ -15,6 +15,7 @@ const checked: KnowledgeSkillSources = {
   checking: false,
   check_error: null,
   config_error: null,
+  skills_error: null,
   skills: [
     {
       name: "tracker",
@@ -83,7 +84,9 @@ test("the skill list shows origin, locked rev and the update verdict, and starts
     const archiveRow = Array.from(view.container.querySelectorAll("tr")).find((row) => row.textContent?.includes("archive.tar.gz"));
     assert.match(archiveRow?.textContent ?? "", /Nov 2, 2026/);
     assert.doesNotMatch(archiveRow?.textContent ?? "", /local/);
-    assert.equal(view.container.querySelector('a[href="/knowledge?path=skills%2Fnotes"]')?.textContent, "notes");
+    // Every row links to the skill's page, also a skill without a directory.
+    assert.equal(view.container.querySelector('a[href="/skills?name=notes"]')?.textContent, "notes");
+    assert.equal(view.container.querySelector('a[href="/skills?name=tracker"]')?.textContent, "tracker");
     // Only the skill skills/flake.nix overrides carries the marker.
     const rowOf = (name: string) => Array.from(view.container.querySelectorAll("tr")).find((row) => row.textContent?.includes(name));
     assert.match(rowOf("github:someone/tracker")?.textContent ?? "", /overridden/);
@@ -209,6 +212,33 @@ test("a skill missing a setting or a binding says so, and saving commits only wh
         },
       },
     ]);
+    await view.unmount();
+  } finally {
+    globalThis.fetch = originalFetch;
+    restore();
+  }
+});
+
+test("a repo without a usable skills flake says why, with the fix", async () => {
+  const restore = installDom();
+  const originalFetch = globalThis.fetch;
+  const broken: KnowledgeSkillSources = {
+    ...checked,
+    skills: [],
+    skills_error: "skills/flake.lock is missing. Run `nix flake lock ./skills` and commit it.",
+  };
+  globalThis.fetch = (async (input: RequestInfo | URL) =>
+    Response.json(new URL(String(input)).pathname.endsWith("/config") ? noConfig : broken)) as typeof fetch;
+
+  try {
+    const view = await renderReact(
+      <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
+        <SkillSourcesPanel server={SERVER} />
+      </NextIntlClientProvider>,
+    );
+    await flushReact();
+    assert.match(view.container.querySelector('[role="alert"]')?.textContent ?? "", /nix flake lock \.\/skills/);
+    assert.equal(view.container.querySelector("table"), null);
     await view.unmount();
   } finally {
     globalThis.fetch = originalFetch;

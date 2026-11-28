@@ -17,7 +17,9 @@
         "apiKeys": "API Keys",
         "knowledge": "Knowledge",
         "memory": "Memory",
-        "systemPrompts": "System prompts"
+        "systemPrompts": "System prompts",
+        "skills": "Skills",
+        "skillUpdates": "{count, plural, one {# skill update available} other {# skill updates available}}"
     },
     "artifacts": {
         "source": "Show source",
@@ -58,48 +60,46 @@
         "copiedHash": "Copied",
         "largeFileNotice": "Syntax highlighting is off for this file — it is too large.",
         "tooLarge": "This file is too large to preview — download it instead.",
-        "skill": {
-            "build": {
-                "title": "Build",
-                "key": "Build key of the skill at HEAD",
-                "retry": "Retry",
-                "log": "Build log",
-                "needsDomains": "reaches {domains}",
-                "state": {
-                    "building": "Building",
-                    "succeeded": "Built",
-                    "failed": "Failed",
-                    "unavailable": "Builder unavailable"
-                },
-                "hint": {
-                    "building": "The builder is working on the committed version of this skill.",
-                    "succeeded": "Its commands are available in new sessions.",
-                    "failed": "Its commands are not available. Fix the skill and push, or retry if the failure was transient.",
-                    "unavailable": "The skill builder cannot be reached; the build starts once it is back."
-                }
-            },
-            "overridden": "overridden",
-            "overriddenHint": "skills/flake.nix adjusts this skill with an override"
-        },
-        "skillConfig": {
-            "fullLog": "Full log",
-            "credentials": "Credentials",
-            "unbound": "not bound",
-            "unbind": "Unbind",
-            "enabled": "Enabled",
-            "notKnownYet": "Its settings show once the skill has been evaluated.",
-            "noSettings": "This skill has no settings.",
-            "required": "required",
-            "reset": "Back to the default",
-            "save": "Save",
-            "saving": "Saving…"
-        },
-        "skillSources": {
-            "credentialUnbound": "Credential not bound",
+        "skillsDir": "The skills this repo has, with their updates and settings, are on the skills page.",
+        "skillsLink": "Open skills",
+        "skillDir": "This directory belongs to the skill {name}: its build, settings and SKILL.md are on its page.",
+        "skillLink": "Open skill page"
+    },
+    "skills": {
+        "title": "Skills",
+        "loading": "Loading…",
+        "files": "Files",
+        "settings": "Settings",
+        "origin": "Origin",
+        "noSkillMd": "SKILL.md shows once the build has read it.",
+        "badges": {
             "off": "off",
+            "overridden": "overridden",
+            "overriddenHint": "skills/flake.nix adjusts this skill with an override",
             "needsConfig": "Needs configuration",
+            "credentialUnbound": "Credential not bound"
+        },
+        "build": {
+            "title": "Build",
+            "key": "Build key of the skill at HEAD",
+            "retry": "Retry",
+            "log": "Build log",
+            "needsDomains": "reaches {domains}",
+            "state": {
+                "building": "Building",
+                "succeeded": "Built",
+                "failed": "Failed",
+                "unavailable": "Builder unavailable"
+            },
+            "hint": {
+                "building": "The builder is working on the committed version of this skill.",
+                "succeeded": "Its commands are available in new sessions.",
+                "failed": "Its commands are not available. Fix the skill and push, or retry if the failure was transient.",
+                "unavailable": "The skill builder cannot be reached; the build starts once it is back."
+            }
+        },
+        "list": {
             "configure": "Settings",
-            "title": "Skills",
             "check": "Check for updates",
             "checking": "Checking…",
             "checkedAt": "Checked {date}",
@@ -119,9 +119,20 @@
                 "available": "Update available",
                 "outdated": "Lock outdated",
                 "failed": "Check failed"
-            },
-            "overridden": "overridden",
-            "overriddenHint": "skills/flake.nix adjusts this skill with an override"
+            }
+        },
+        "config": {
+            "fullLog": "Full log",
+            "credentials": "Credentials",
+            "unbound": "not bound",
+            "unbind": "Unbind",
+            "enabled": "Enabled",
+            "notKnownYet": "Its settings show once the skill has been evaluated.",
+            "noSettings": "This skill has no settings.",
+            "required": "required",
+            "reset": "Back to the default",
+            "save": "Save",
+            "saving": "Saving…"
         }
     },
     "memory": {

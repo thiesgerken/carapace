@@ -5578,26 +5578,131 @@ def _builds_reporting(state: str) -> MagicMock:
     return builds
 
 
-def test_a_skill_listing_shows_its_build(
+def _committed_skills(local: list[str], external: list[str], override_dirs: list[str]) -> Path:
+    """The user's knowledge repo listing *local* and *external* skills, with *override_dirs* under skills/."""
+    root = srv._knowledge_repo_registry.get_for_user("thies").knowledge_dir
+    for name in local:
+        _make_skill(name)
+    for name in override_dirs:
+        (root / "skills" / name).mkdir(parents=True)
+        (root / "skills" / name / "extra.md").write_text("Override notes.\n")
+    write_skills_flake(root / "skills", local, external=external)
+    git = ["git", "-C", str(root), "-c", "user.name=T", "-c", "user.email=t@example.com"]
+    subprocess.run([*git, "init", "-q"], check=True)
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-qm", "skills"], check=True)
+    return root
+
+
+def _builds_of(*builds: SkillBuild) -> MagicMock:
+    fake = MagicMock()
+    fake.ensure_built = AsyncMock(return_value=list(builds))
+    fake.readable = lambda _repo, name: next((build for build in builds if build.skill == name), None)
+    fake.updates.latest.return_value = None
+    return fake
+
+
+def _built(name: str, state: str = "succeeded", **fields: object) -> SkillBuild:
+    return SkillBuild(
+        skill=name,
+        key="9f2b6c1e4d8a3f7b" * 4,
+        state=state,  # type: ignore[arg-type]
+        store_paths=[],
+        commands={},
+        detail="",
+        **fields,  # type: ignore[arg-type]
+    )
+
+
+def test_a_local_skills_page_has_its_directory_build_and_skill_md(
     client: TestClient, auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _make_skill("weather")
-    _make_skill("weather", under_skills=False)
-    monkeypatch.setattr(srv, "_skill_builds", _builds_reporting("failed"), raising=False)
+    _committed_skills(["weather"], [], [])
+    weather = _built("weather", description="Forecasts.", skill_md="# Weather\n", skill_files=["SKILL.md"])
+    monkeypatch.setattr(srv, "_skill_builds", _builds_of(weather), raising=False)
 
-    build = client.get("/api/knowledge/browse/skills/weather", headers=auth_headers).json()["build"]
-    elsewhere = client.get("/api/knowledge/browse/notes/weather", headers=auth_headers).json()["build"]
+    response = client.get("/api/knowledge/skills/weather", headers=auth_headers)
 
-    assert build == {
-        "state": "failed",
-        "key": "9f2b6c1e4d8a3f7b" * 4,
-        "commands": {},
-        "log_tail": "error: flake.lock is missing nixpkgs",
-        "description": None,
-        "overridden": False,
+    assert response.status_code == 200
+    assert response.json() == {
+        "name": "weather",
+        "origin": "./weather",
+        "locked_rev": None,
+        "locked_at": None,
+        "update": None,
+        "path": "skills/weather",
+        "build": {
+            "state": "succeeded",
+            "key": "9f2b6c1e4d8a3f7b" * 4,
+            "commands": {},
+            "log_tail": "",
+            "description": "Forecasts.",
+            "overridden": False,
+        },
+        "skill_md": "# Weather\n",
+        "skill_files": ["SKILL.md"],
     }
-    # Only skills skills/flake.nix lists are built.
-    assert elsewhere is None
+
+
+def test_a_shared_skills_page_has_the_skill_md_of_its_build_and_no_directory(
+    client: TestClient, auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _committed_skills([], ["tracker"], [])
+    tracker = _built("tracker", skill_md="# Tracker\n", skill_files=["SKILL.md", "scripts/track"])
+    monkeypatch.setattr(srv, "_skill_builds", _builds_of(tracker), raising=False)
+
+    skill = client.get("/api/knowledge/skills/tracker", headers=auth_headers).json()
+
+    assert (skill["origin"], skill["locked_rev"], skill["path"]) == ("github:someone/tracker", "2" * 40, None)
+    assert (skill["skill_md"], skill["skill_files"]) == ("# Tracker\n", ["SKILL.md", "scripts/track"])
+
+
+def test_an_overridden_shared_skills_page_points_at_its_override_directory(
+    client: TestClient, auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _committed_skills([], ["tracker"], ["tracker"])
+    tracker = _built("tracker", overridden=True, skill_md="# Tracker\n")
+    monkeypatch.setattr(srv, "_skill_builds", _builds_of(tracker), raising=False)
+
+    skill = client.get("/api/knowledge/skills/tracker", headers=auth_headers).json()
+
+    assert (skill["path"], skill["build"]["overridden"]) == ("skills/tracker", True)
+
+
+def test_a_skill_that_is_building_has_no_skill_md_yet(
+    client: TestClient, auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _committed_skills(["weather"], [], [])
+    monkeypatch.setattr(srv, "_skill_builds", _builds_of(_built("weather", "building")), raising=False)
+
+    skill = client.get("/api/knowledge/skills/weather", headers=auth_headers).json()
+
+    assert (skill["build"]["state"], skill["skill_md"], skill["skill_files"]) == ("building", None, [])
+
+
+def test_a_skill_the_flake_does_not_list_has_no_page(
+    client: TestClient, auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _committed_skills(["weather"], [], ["private-search"])
+    builds = _builds_of(_built("weather"))
+    monkeypatch.setattr(srv, "_skill_builds", builds, raising=False)
+
+    response = client.get("/api/knowledge/skills/private-search", headers=auth_headers)
+
+    assert (response.status_code, response.json()["detail"]) == (404, "skills/flake.nix lists no skill private-search")
+    # Answering "not found" starts no build.
+    builds.ensure_built.assert_not_awaited()
+
+
+def test_a_skill_directory_listing_names_the_skill_and_carries_no_build(
+    client: TestClient, auth_headers: dict[str, str]
+) -> None:
+    _make_skill("weather")
+
+    listing = client.get("/api/knowledge/browse/skills/weather", headers=auth_headers).json()
+
+    assert (listing["kind"], listing["skill"]) == ("skill", "weather")
+    assert "build" not in listing
 
 
 def test_a_failed_skill_build_is_retried(
@@ -5665,10 +5770,24 @@ def test_the_skill_list_shows_origins_and_an_update_check_on_request(
     ]
     assert listed["skills"][0]["locked_rev"] == "2" * 40
     assert listed["config_error"].startswith("skills/config.json has entries for gone,")
+    assert listed["skills_error"] is None
     assert (listed["checked_at"], listed["checking"]) == (None, False)
     assert (response.status_code, started) == (200, [root.resolve()])
     assert checked["checked_at"] is not None
     assert "CARAPACE_BUILDER_URL" in checked["check_error"]
+
+
+def test_the_skill_list_says_why_a_repo_has_no_skills(
+    client: TestClient, auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _committed_skills(["weather"], [], [])
+    (root / "skills" / "flake.lock").unlink()
+    monkeypatch.setattr(srv, "_skill_builds", SkillBuilds(None, no_fetch_credentials), raising=False)
+
+    listed = client.get("/api/knowledge/skills", headers=auth_headers).json()
+
+    assert listed["skills_error"].startswith("skills/flake.lock is missing.")
+    assert "nix flake lock ./skills" in listed["skills_error"]
 
 
 def test_a_skill_update_is_committed_as_the_user_and_pushed(

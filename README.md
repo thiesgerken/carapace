@@ -31,7 +31,7 @@ carapace is a self-hosted AI agent with a web UI, CLI, and Matrix channel for op
 ## Highlights
 
 - 🛡️ Sentinel-gated boundary. Whatever a command wants from outside the sandbox is reviewed by a dedicated security agent that keeps session context, not a static allowlist spreadsheet.
-- ❄️ Nix-based skills you can share. Every skill is a flake input of the knowledge repo's `skills/flake.nix`, and one `skills/flake.lock` pins the whole set. A skill from another knowledge repo or any public flake is one input line away, pinned to a tag or rev or following a branch, and the Knowledge view shows when upstream moved and applies the update with one click. Settings and credential slots, bound per instance in `skills/config.json`, keep skills free of instance specifics. carapace's own builder builds the commands, and sandboxes only substitute the finished store paths from its cache: nothing is installed at run time and dependencies don't drift, so skills break less often. The images are built with Nix too. See [docs/skill-flakes.md](docs/skill-flakes.md) and [docs/sharing-skills.md](docs/sharing-skills.md).
+- ❄️ Nix-based skills you can share. Every skill is a flake input of the knowledge repo's `skills/flake.nix`, and one `skills/flake.lock` pins the whole set. A skill from another knowledge repo or any public flake is one input line away, pinned to a tag or rev or following a branch, and the skill pages show when upstream moved and apply the update with one click. Settings and credential slots, bound per instance in `skills/config.json`, keep skills free of instance specifics. carapace's own builder builds the commands, and sandboxes only substitute the finished store paths from its cache: nothing is installed at run time and dependencies don't drift, so skills break less often. The images are built with Nix too. See [docs/skill-flakes.md](docs/skill-flakes.md) and [docs/sharing-skills.md](docs/sharing-skills.md).
 - ☸️ Kubernetes-ready sandboxes. Docker and Kubernetes runtimes are both supported, with StatefulSet-backed sandbox sessions, per-session PVCs, idle-to-zero scaling, and an optional warm pool of prestarted base sandboxes for faster Kubernetes claims.
 - 🗃️ Git-native per-user knowledge repos. `SOUL.md`, `USER.md`, `SECURITY.md`, skills, and archived sessions live in files you can inspect, diff, sync, and push upstream.
 - 🚫 No-direct-internet sandboxes. Sandbox workloads do not get ambient internet access; outbound traffic is forced through the proxy path.
@@ -92,7 +92,7 @@ Who doesn't want a personal assistant? OpenClaw showed that this is achievable w
   <img src="docs/assets/screenshots/skill_updates.png" width="1000">
 </p>
 
-<p align="center"><em>Skills are Nix flakes listed in the knowledge repo. The Knowledge view shows where each one comes from and which version is locked, checks for updates and applies one with a click.</em></p>
+<p align="center"><em>Skills are Nix flakes listed in the knowledge repo. The skill list shows where each one comes from and which version is locked, checks for updates and applies one with a click.</em></p>
 
 <p align="center">
   <img src="docs/assets/screenshots/post_readonly.png" width="1000">

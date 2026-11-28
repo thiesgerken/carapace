@@ -281,7 +281,7 @@ nix shell path:./skills/my-skill -c my-search "query"     # build the commands a
 - `path:` matters: a plain `./skills/my-skill` inside the Git repo only sees committed files, so new or changed files would be missing.
 - The first build downloads nixpkgs and dependencies and takes a minute or more; later builds are fast.
 - A workspace build has a different store path than the builder's build of the committed skill, and the sentinel sees that when the command asks for domains or credentials.
-- After the push, the Knowledge view of the skill shows whether the builder built it, and for a failure the end of the build log.
+- After the push, the skill's page in the web UI shows whether the builder built it, and for a failure the end of the build log.
 
 ## Creating A New Skill
 
