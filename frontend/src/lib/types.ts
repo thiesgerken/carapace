@@ -213,6 +213,14 @@ export interface CapturedStream {
   omitted_chars: number;
 }
 
+/** A finished exec's output streams apart; the agent reads them joined in `result`. */
+export interface ExecStreams {
+  stdout: CapturedStream;
+  stderr: CapturedStream;
+  /** The sentences the agent's text adds below the streams: processes killed, where a long output was saved. */
+  notes: string[];
+}
+
 /** The verdict of the sentinel or the user on an action. */
 export type ApprovalVerdict = "allow" | "deny" | "escalate";
 /**
@@ -255,8 +263,7 @@ export interface HistoryMessage {
   files?: SentFile[];
   exit_code?: number;
   /** On a tool_result: a finished exec's streams; results saved before these fields have none. */
-  stdout?: CapturedStream;
-  stderr?: CapturedStream;
+  streams?: ExecStreams;
   duration_ms?: number;
   command?: string;
   data?: unknown;
@@ -405,9 +412,8 @@ export interface ToolResultInfo {
   tool_id?: string;
   tool_call_id?: string | null;
   files?: SentFile[];
-  /** A finished exec's streams apart; `result` stays the text the agent read. */
-  stdout?: CapturedStream;
-  stderr?: CapturedStream;
+  /** Only on an exec whose command finished; `result` stays the text the agent read. */
+  streams?: ExecStreams;
   duration_ms?: number;
 }
 
@@ -709,8 +715,7 @@ export type ChatMessage =
       result?: string;
       files?: SentFile[];
       exitCode?: number;
-      stdout?: CapturedStream;
-      stderr?: CapturedStream;
+      streams?: ExecStreams;
       durationMs?: number;
       loading?: boolean;
       toolId?: string;

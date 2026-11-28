@@ -57,6 +57,8 @@ class ExecResult(BaseModel):
     stderr: str | None
     # Set by the exec flow, which kills processes left over from earlier calls first.
     leftover_processes_killed: int = 0
+    # Sentences appended to ``output`` for the agent, kept apart for the client.
+    notes: list[str] = []
 
     @classmethod
     def from_streams(cls, exit_code: int, stdout: str, stderr: str) -> ExecResult:
@@ -68,6 +70,19 @@ class ExecResult(BaseModel):
     def unfinished(cls, exit_code: int, reason: str) -> ExecResult:
         """A command that never finished, so its streams are lost; *reason* is what the agent reads."""
         return cls(exit_code=exit_code, output=reason, stdout="", stderr=None)
+
+    def leftover_note(self) -> str | None:
+        """What the agent's exec tool says about processes of earlier commands it killed; None for none."""
+        if not self.leftover_processes_killed:
+            return None
+        return f"Killed {self.leftover_processes_killed} leftover process(es) from earlier commands."
+
+    def for_agent(self) -> ExecResult:
+        """``output`` as the agent's exec tool returns it: a non-zero exit code appended, never empty."""
+        output = self.output
+        if self.exit_code != 0 and f"[exit code: {self.exit_code}]" not in output:
+            output += f"\n[exit code: {self.exit_code}]"
+        return self.model_copy(update={"output": output or "(no output)"})
 
 
 SandboxRuntimeKind = Literal["docker", "kubernetes"]

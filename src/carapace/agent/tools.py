@@ -27,7 +27,7 @@ from ..llm import (
     model_supports_vision,
     with_prompt_cache,
 )
-from ..models.tooling import CapturedStream, SentFileInfo, ToolResult, normalize_tool_call_args
+from ..models.tooling import CapturedStream, ExecStreams, SentFileInfo, ToolResult, normalize_tool_call_args
 from ..prompt_prefix import join_prompt_sections, shared_prompt_prefix
 from ..sandbox.manager import READ_TOOL_MAX_LINE_WINDOW, SandboxLimitError, UploadError, UploadTooLargeError
 from ..security.context import ToolResultEntry
@@ -134,8 +134,7 @@ def _notify_result(
     result: str,
     exit_code: int = 0,
     files: tuple[SentFileInfo, ...] = (),
-    stdout: CapturedStream | None = None,
-    stderr: CapturedStream | None = None,
+    streams: ExecStreams | None = None,
 ) -> None:
     if ctx.deps.tool_result_callback:
         ctx.deps.tool_result_callback(
@@ -145,8 +144,7 @@ def _notify_result(
                 exit_code=exit_code,
                 model_tool_call_id=ctx.tool_call_id,
                 files=files,
-                stdout=stdout,
-                stderr=stderr,
+                streams=streams,
             )
         )
 
@@ -166,18 +164,15 @@ def capture_stream(text: str, max_chars: int) -> CapturedStream:
     return CapturedStream(text=text[:max_chars], omitted_chars=len(text) - max_chars)
 
 
-def truncate_exec_output_with_saved_path(text: str, max_chars: int, spill_path: str) -> str:
-    """Return an exec preview that includes where the full output was saved."""
+def truncate_exec_output_with_saved_path(text: str, max_chars: int, spill_path: str) -> tuple[str, str | None]:
+    """An exec preview that says where the full output was saved, and that note for the client; None if it fits."""
     if max_chars <= 0 or len(text) <= max_chars:
-        return text
+        return text, None
     preview_chars = max(max_chars // 2, 1)
-    suffix = (
-        f"\n\n[Output truncated, showing only {preview_chars} of {len(text)} characters."
-        + f"Full output saved to {spill_path}.]"
-    )
-    if max_chars <= 0:
-        return suffix[:max_chars]
-    return text[:preview_chars] + suffix
+    truncated = f"Output truncated, showing only {preview_chars} of {len(text)} characters."
+    saved = f"Full output saved to {spill_path}."
+    # The agent's text runs the two sentences together; it stays as it is, the client's note reads properly.
+    return f"{text[:preview_chars]}\n\n[{truncated}{saved}]", f"{truncated} {saved}"
 
 
 def find_tool_output(events: list[dict[str, Any]], tool_call_id: str) -> str | None:
@@ -188,11 +183,14 @@ def find_tool_output(events: list[dict[str, Any]], tool_call_id: str) -> str | N
     return matches[-1] if matches else None
 
 
-async def _prepare_exec_tool_result(ctx: RunContext[Deps], result: str) -> str:
-    """Save oversized exec output to a temp file before generic tool-result truncation runs."""
+async def _prepare_exec_tool_result(ctx: RunContext[Deps], result: str) -> tuple[str, str | None]:
+    """Save oversized exec output to a temp file before generic tool-result truncation runs.
+
+    Returns the agent's text and, when it was cut, the note saying where the full output is.
+    """
     max_chars = ctx.deps.config.agent.tool_output_max_chars
     if max_chars <= 0 or len(result) <= max_chars:
-        return result
+        return result, None
 
     session_id = ctx.deps.session_state.session_id
     spill_path = (_EXEC_OUTPUT_SPILL_ROOT / session_id / f"{secrets.token_hex(8)}.txt").as_posix()
@@ -212,16 +210,11 @@ def _emit_tool_result(
     result: str,
     exit_code: int = 0,
     files: tuple[SentFileInfo, ...] = (),
-    streams: tuple[str, str] | None = None,
+    streams: ExecStreams | None = None,
 ) -> str:
-    """Apply configured output limit, notify subscribers, and return the string passed to the model.
-
-    *streams* are a finished exec's stdout and stderr, which the client shows apart from *result*.
-    """
-    max_chars = ctx.deps.config.agent.tool_output_max_chars
-    limited = truncate_tool_output(result, max_chars)
-    stdout, stderr = (capture_stream(text, max_chars) for text in streams) if streams else (None, None)
-    _notify_result(ctx, tool_name, limited, exit_code, files, stdout, stderr)
+    """Apply configured output limit, notify subscribers, and return the string passed to the model."""
+    limited = truncate_tool_output(result, ctx.deps.config.agent.tool_output_max_chars)
+    _notify_result(ctx, tool_name, limited, exit_code, files, streams)
     return limited
 
 
@@ -762,7 +755,9 @@ def create_agent(deps: Deps) -> Agent[Deps, str | TaskDone | TaskFailed | Deferr
         _record(ctx, "exec", args)
 
         session_id = ctx.deps.session_state.session_id
-        streams: tuple[str, str] | None = None
+        # The finished command's stdout and stderr for the client, and the notes the agent's text adds to them.
+        finished: tuple[str, str] | None = None
+        notes: list[str] = []
         try:
             with span("exec", "exec", command=command) as call:
                 exec_result = await ctx.deps.sandbox.exec_command(session_id, command, tool_call_id=ctx.tool_call_id)
@@ -770,22 +765,34 @@ def create_agent(deps: Deps) -> Agent[Deps, str | TaskDone | TaskFailed | Deferr
             result = exec_result.output
             exit_code = exec_result.exit_code
             if exec_result.stderr is not None:
-                streams = (exec_result.stdout, exec_result.stderr)
-            if exec_result.leftover_processes_killed:
-                result += (
-                    f"\n\nKilled {exec_result.leftover_processes_killed} leftover process(es) from earlier commands."
-                )
+                finished = (exec_result.stdout, exec_result.stderr)
+            notes += exec_result.notes
+            if (leftover := exec_result.leftover_note()) is not None:
+                result += f"\n\n{leftover}"
+                notes.append(leftover)
         except Exception as exc:
             _log_sandbox_tool_exception("exec", session_id)
             result = f"Error: {exc}"
             exit_code = -1
 
-        result = await _prepare_exec_tool_result(ctx, result)
+        result, spill = await _prepare_exec_tool_result(ctx, result)
+        if spill is not None:
+            notes.append(spill)
 
         ctx.deps.security.append(
             ToolResultEntry(tool="exec", status="error" if exit_code != 0 else "success"),
         )
 
+        max_chars = ctx.deps.config.agent.tool_output_max_chars
+        streams = (
+            ExecStreams(
+                stdout=capture_stream(finished[0], max_chars),
+                stderr=capture_stream(finished[1], max_chars),
+                notes=notes,
+            )
+            if finished
+            else None
+        )
         return _emit_tool_result(ctx, "exec", result, exit_code, streams=streams)
 
     return agent

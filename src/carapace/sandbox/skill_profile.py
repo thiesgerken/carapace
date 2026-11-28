@@ -89,7 +89,7 @@ class SkillProfileSync:
             return result
         if result.exit_code != 127 and "command not found" not in result.output:
             return result
-        return result.model_copy(update={"output": f"{result.output}\n{_HINT}"})
+        return result.model_copy(update={"output": f"{result.output}\n{_HINT}", "notes": [*result.notes, _HINT]})
 
     async def _sync(self, sc: SessionContainer, marker: str | None) -> str | None:
         """Why the sync failed, or None when the profile holds the plan."""

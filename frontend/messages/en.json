@@ -1124,8 +1124,10 @@
             "command": "Command",
             "output": "Output",
             "seconds": "{seconds} s",
+            "underSeconds": "< {seconds} s",
             "exitCode": "exit {code}",
             "stderr": "stderr",
+            "noOutput": "(no output)",
             "omitted": "… {count, number} more characters not shown"
         }
     },

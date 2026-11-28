@@ -62,7 +62,7 @@ from carapace.memory.periods import month_key_for_week, week_key
 from carapace.memory.prompts import SESSION_EXTRACT
 from carapace.memory.store import MemoryStore
 from carapace.models.session import SessionAttributes, SessionBudget, SessionState
-from carapace.models.tooling import CapturedStream
+from carapace.models.tooling import CapturedStream, ExecStreams
 from carapace.models.user import MemoryBudget, UserConfig, UserDefaultModelsConfig, UserMemoryConfig
 from carapace.sandbox.runtime import ExecResult
 from carapace.sandbox.snapshot import SessionSandboxSnapshot
@@ -189,20 +189,38 @@ class Transcript:
             }
         )
 
-    def exec_result(self, tool_id: str, stdout: str, *, stderr: str = "", exit_code: int = 0, duration_ms: int) -> None:
-        """A finished exec: the agent's text as the sandbox manager builds it, and the streams apart for the card."""
-        output = ExecResult.from_streams(exit_code, stdout, stderr).output
-        if exit_code != 0:
-            output += f"\n[exit code: {exit_code}]"
+    def exec_result(
+        self,
+        tool_id: str,
+        stdout: str,
+        *,
+        stderr: str = "",
+        exit_code: int = 0,
+        duration_ms: int,
+        leftover_processes_killed: int = 0,
+    ) -> None:
+        """A finished exec: the agent's text as the exec tool builds it, and the streams apart for the card."""
+        ran = ExecResult.from_streams(exit_code, stdout, stderr).model_copy(
+            update={"leftover_processes_killed": leftover_processes_killed}
+        )
+        output = ran.for_agent().output
+        notes = []
+        if (leftover := ran.leftover_note()) is not None:
+            output += f"\n\n{leftover}"
+            notes.append(leftover)
+        streams = ExecStreams(
+            stdout=CapturedStream(text=stdout, omitted_chars=0),
+            stderr=CapturedStream(text=stderr, omitted_chars=0),
+            notes=notes,
+        )
         self.events.append(
             {
                 "role": "tool_result",
                 "tool": "exec",
-                "result": output or "(no output)",
+                "result": output,
                 "exit_code": exit_code,
                 "tool_id": tool_id,
-                "stdout": CapturedStream(text=stdout, omitted_chars=0).model_dump(),
-                "stderr": CapturedStream(text=stderr, omitted_chars=0).model_dump(),
+                "streams": streams.model_dump(),
                 "duration_ms": duration_ms,
                 "timestamp": self._stamp(3),
             }
@@ -216,6 +234,7 @@ class Transcript:
         duration_ms: int,
         stderr: str = "",
         exit_code: int = 0,
+        leftover_processes_killed: int = 0,
         title: str | None = None,
         **call: Any,
     ) -> str:
@@ -223,7 +242,14 @@ class Transcript:
         if title is not None:
             args["title"] = title
         tool_id = self.call("exec", args, **call)
-        self.exec_result(tool_id, stdout, stderr=stderr, exit_code=exit_code, duration_ms=duration_ms)
+        self.exec_result(
+            tool_id,
+            stdout,
+            stderr=stderr,
+            exit_code=exit_code,
+            duration_ms=duration_ms,
+            leftover_processes_killed=leftover_processes_killed,
+        )
         return tool_id
 
     def domain(self, domain: str, parent: str) -> None:
@@ -600,7 +626,14 @@ def _subscription(start: datetime) -> Transcript:
         "src/orders.py:14\nsrc/invoices.py:22\nsrc/reports.py:9\n",
         duration_ms=50,
     )
-    t.run("cd /workspace/api && uv run pytest -q", "48 passed in 3.1s\n", title="run api tests", duration_ms=4_260)
+    # The dev server an earlier command started dies with this one.
+    t.run(
+        "cd /workspace/api && uv run pytest -q",
+        "48 passed in 3.1s\n",
+        title="run api tests",
+        duration_ms=4_260,
+        leftover_processes_killed=1,
+    )
     t.assistant(
         "Done. The three `strptime` calls now go through `parse_date()` in `src/dates.py`, and all 48 tests pass."
     )

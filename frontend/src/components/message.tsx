@@ -806,8 +806,7 @@ export function Message({
           result={message.result}
           files={message.files}
           exitCode={message.exitCode}
-          stdout={message.stdout}
-          stderr={message.stderr}
+          streams={message.streams}
           durationMs={message.durationMs}
           loading={message.loading}
           compaction={message.compaction}

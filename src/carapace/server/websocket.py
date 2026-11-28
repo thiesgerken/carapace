@@ -167,8 +167,7 @@ class WebSocketSubscriber:
                 tool_id=result.tool_id,
                 tool_call_id=result.model_tool_call_id,
                 files=list(result.files) or None,
-                stdout=result.stdout,
-                stderr=result.stderr,
+                streams=result.streams,
                 duration_ms=result.duration_ms,
             )
         )

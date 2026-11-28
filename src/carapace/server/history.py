@@ -16,7 +16,7 @@ from pydantic_ai.messages import (
 
 from ..api_keys import Access, Scope
 from ..auth import UserIdentity
-from ..models.tooling import CapturedStream, SentFileInfo, normalize_tool_call_args
+from ..models.tooling import ExecStreams, SentFileInfo, normalize_tool_call_args
 from ..security.context import ApprovalSource, ApprovalVerdict
 from ..session.compaction import tool_return_is_compacted
 from ..session.open_approvals import ApprovalDecisionSource
@@ -97,8 +97,7 @@ class HistoryMessage(BaseModel):
     files: list[SentFileInfo] | None = None
     # On a tool_result: a finished exec's streams, and how long any recorded call took. Results from
     # before these fields have neither.
-    stdout: CapturedStream | None = None
-    stderr: CapturedStream | None = None
+    streams: ExecStreams | None = None
     duration_ms: int | None = None
     # Compaction annotation: {folded_into: node_id} on folded events, or
     # {orig_tokens, summary_tokens} on a compacted tool_result.

@@ -26,6 +26,15 @@ class CapturedStream(BaseModel):
     omitted_chars: int
 
 
+class ExecStreams(BaseModel):
+    """A finished exec's output streams apart, for the client; the agent reads them joined."""
+
+    stdout: CapturedStream
+    stderr: CapturedStream
+    # The sentences the agent's text adds below the streams: processes killed, where a long output was saved.
+    notes: list[str]
+
+
 @dataclass(frozen=True, slots=True)
 class ToolResult:
     """Structured result passed through ``tool_result_callback``."""
@@ -41,9 +50,8 @@ class ToolResult:
     # surface compaction annotations on the right tool row, and the client's link to the streamed call.
     model_tool_call_id: str | None = None
     files: tuple[SentFileInfo, ...] = field(default_factory=tuple)
-    # An exec whose command finished: its streams apart, for the client. ``output`` stays the agent's text.
-    stdout: CapturedStream | None = None
-    stderr: CapturedStream | None = None
+    # Only on an exec whose command finished. ``output`` stays the agent's text.
+    streams: ExecStreams | None = None
     # Wall-clock time from the call's record to its result. Only the session layer measures it, like ``tool_id``.
     duration_ms: int | None = None
 
