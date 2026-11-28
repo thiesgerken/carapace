@@ -91,7 +91,7 @@ The input URL decides what an update can move to:
 | --- | --- | --- |
 | `github:alice/knowledge?dir=skills/weather` | the default branch's head | to its new head, once `skills/weather` changes |
 | `github:alice/knowledge/dev?dir=skills/weather` | the `dev` branch's head | to its new head, once `skills/weather` changes |
-| `github:alice/knowledge/weather-v2?dir=skills/weather` | the tag `weather-v2` | only if the tag is moved |
+| `github:alice/knowledge/weather-v2?dir=skills/weather` | the tag `weather-v2` | only if the tag is moved and `skills/weather` changes with it |
 | `github:alice/knowledge/<40-hex rev>?dir=skills/weather` | that commit | never |
 
 `skills/flake.lock` holds the exact commit either way, so a build never changes on its own. Following a branch only means that an update has somewhere to go: `nix flake update weather --flake ./skills`, Carapace's update check with its "Update" button ([skills.md](skills.md#updates)), or Renovate (below). A pinned input does not move (a tag only if its publisher moves it), so it reports no update; to move it, change the tag or rev in the URL and lock again.

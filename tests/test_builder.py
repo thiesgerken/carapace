@@ -471,7 +471,7 @@ async def test_a_failed_skill_directory_comparison_fails_the_input(
 
     update = await nix.update_input(source, "weather", out, tmp_path / "store", None)
 
-    assert update == InputUpdate(log_tail="updatederror: cannot fetch rev")
+    assert update == InputUpdate(log_tail="updated\nerror: cannot fetch rev")
 
 
 @pytest.mark.parametrize(("name", "changed"), [("weather", False), ("notes", None)])

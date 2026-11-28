@@ -381,7 +381,7 @@ async def update_input(
         credential=credential,
     )
     if code != 0:
-        return InputUpdate(log_tail=_tail(log + eval_log))
+        return InputUpdate(log_tail=_tail(f"{log}\n{eval_log}"))
     dir_before, dir_after = json.loads(stdout)
     return InputUpdate(lock=lock, log_tail=_tail(log), skill_dir_changed=dir_before != dir_after)
 
