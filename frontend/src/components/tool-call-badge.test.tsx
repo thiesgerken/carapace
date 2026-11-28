@@ -165,6 +165,70 @@ test("an exec card shows its command as one block, heredoc bodies in their langu
   }
 });
 
+test("an exec card shows stdout, then stderr apart, with the duration and exit code in the output header", async () => {
+  const restore = installDom();
+  try {
+    const card = (props: Partial<Parameters<typeof ToolCallBadge>[0]>) => (
+      <NextIntlClientProvider locale="de" messages={messages} timeZone="UTC">
+        <ToolCallBadge tool="exec" args={{ command: "curl -fsS https://example.com" }} detail="" {...props} />
+      </NextIntlClientProvider>
+    );
+    const view = await renderReact(
+      card({
+        result: "partial\n[stderr] error: 500 Internal Server Error\n\n[exit code: 1]",
+        stdout: { text: "partial\n", omitted_chars: 1234 },
+        stderr: { text: "error: 500 Internal Server Error\n", omitted_chars: 0 },
+        exitCode: 1,
+        durationMs: 1400,
+      }),
+    );
+    await click(view.container.querySelector("button")!);
+    const output = () => view.container.querySelectorAll(".exec-terminal-block > .md-code-block-shell")[1];
+    const header = () => output().querySelector(".md-code-block-toolbar")!;
+
+    assert.equal(header().textContent, "Output1,4 s · exit 1", "the duration in the locale's format, then the exit code");
+    assert.equal(header().querySelector(".text-destructive")?.textContent, "exit 1", "a non-zero exit code stands out, the duration does not");
+    const pres = () => [...output().querySelectorAll(".exec-block pre")].map((pre) => pre.textContent);
+    assert.deepEqual(pres(), ["partial", "error: 500 Internal Server Error"], "no [stderr] marker, no exit code trailer");
+    const stderrSection = output().querySelector(".exec-stderr")!;
+    assert.match(stderrSection.className, /border-warning/);
+    assert.equal(stderrSection.firstElementChild?.textContent, "stderr");
+    assert.match(output().textContent ?? "", /… 1.234 more characters not shown/, "a cut stream says so");
+
+    let copied = "";
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text: string) => void (copied = text) } });
+    await click(header().querySelector(".md-code-block-copy")!);
+    assert.equal(copied, "partial\nerror: 500 Internal Server Error");
+
+    await view.rerender(card({ result: "(no output)", stdout: { text: "", omitted_chars: 0 }, stderr: { text: "warning: cached\n", omitted_chars: 0 }, exitCode: 0, durationMs: 60 }));
+    assert.equal(header().textContent, "Output0,1 s · exit 0");
+    assert.equal(header().querySelector(".text-destructive"), null, "exit 0 stays muted");
+    assert.deepEqual(pres(), ["warning: cached"], "empty stdout leaves no empty first line");
+    await view.unmount();
+  } finally {
+    restore();
+  }
+});
+
+test("an exec result saved before the streams shows the agent's text, with the exit code but no duration", async () => {
+  const restore = installDom();
+  try {
+    const view = await renderReact(
+      <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
+        <ToolCallBadge tool="exec" args={{ command: "false" }} detail="" result={"partial\n[stderr] nope\n[exit code: 1]\n"} exitCode={1} />
+      </NextIntlClientProvider>,
+    );
+    await click(view.container.querySelector("button")!);
+    const output = view.container.querySelectorAll(".exec-terminal-block > .md-code-block-shell")[1];
+    assert.equal(output.querySelector(".md-code-block-toolbar")!.textContent, "Outputexit 1");
+    assert.deepEqual([...output.querySelectorAll(".exec-block pre")].map((pre) => pre.textContent), ["partial\n[stderr] nope\n[exit code: 1]"]);
+    assert.equal(output.querySelector(".exec-stderr"), null);
+    await view.unmount();
+  } finally {
+    restore();
+  }
+});
+
 test("an exec card keeps the blank lines that end a heredoc body, so the line numbers match the command", async () => {
   const restore = installDom();
   try {

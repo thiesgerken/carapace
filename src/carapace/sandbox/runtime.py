@@ -52,8 +52,22 @@ class ExecResult(BaseModel):
     exit_code: int
     output: str
     stdout: str
+    # None when the command never finished (timeout, exec protocol error): its streams are lost and
+    # ``output`` says why.
+    stderr: str | None
     # Set by the exec flow, which kills processes left over from earlier calls first.
     leftover_processes_killed: int = 0
+
+    @classmethod
+    def from_streams(cls, exit_code: int, stdout: str, stderr: str) -> ExecResult:
+        """A finished command; ``output`` is what the agent reads: stdout, then stderr behind a marker."""
+        output = f"{stdout}\n[stderr] {stderr}" if stderr else stdout
+        return cls(exit_code=exit_code, output=output, stdout=stdout, stderr=stderr)
+
+    @classmethod
+    def unfinished(cls, exit_code: int, reason: str) -> ExecResult:
+        """A command that never finished, so its streams are lost; *reason* is what the agent reads."""
+        return cls(exit_code=exit_code, output=reason, stdout="", stderr=None)
 
 
 SandboxRuntimeKind = Literal["docker", "kubernetes"]

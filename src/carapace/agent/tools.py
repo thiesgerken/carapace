@@ -27,7 +27,7 @@ from ..llm import (
     model_supports_vision,
     with_prompt_cache,
 )
-from ..models.tooling import SentFileInfo, ToolResult, normalize_tool_call_args
+from ..models.tooling import CapturedStream, SentFileInfo, ToolResult, normalize_tool_call_args
 from ..prompt_prefix import join_prompt_sections, shared_prompt_prefix
 from ..sandbox.manager import READ_TOOL_MAX_LINE_WINDOW, SandboxLimitError, UploadError, UploadTooLargeError
 from ..security.context import ToolResultEntry
@@ -134,6 +134,8 @@ def _notify_result(
     result: str,
     exit_code: int = 0,
     files: tuple[SentFileInfo, ...] = (),
+    stdout: CapturedStream | None = None,
+    stderr: CapturedStream | None = None,
 ) -> None:
     if ctx.deps.tool_result_callback:
         ctx.deps.tool_result_callback(
@@ -143,6 +145,8 @@ def _notify_result(
                 exit_code=exit_code,
                 model_tool_call_id=ctx.tool_call_id,
                 files=files,
+                stdout=stdout,
+                stderr=stderr,
             )
         )
 
@@ -153,6 +157,13 @@ def truncate_tool_output(text: str, max_chars: int) -> str:
         return text
     suffix = f"\n\n[Output truncated: {len(text)} characters total, limit {max_chars}.]"
     return text[:max_chars] + suffix
+
+
+def capture_stream(text: str, max_chars: int) -> CapturedStream:
+    """*text* cut to ``max_chars`` (0 = no limit) like ``truncate_tool_output``, but saying what it cut as data."""
+    if max_chars <= 0 or len(text) <= max_chars:
+        return CapturedStream(text=text, omitted_chars=0)
+    return CapturedStream(text=text[:max_chars], omitted_chars=len(text) - max_chars)
 
 
 def truncate_exec_output_with_saved_path(text: str, max_chars: int, spill_path: str) -> str:
@@ -201,10 +212,16 @@ def _emit_tool_result(
     result: str,
     exit_code: int = 0,
     files: tuple[SentFileInfo, ...] = (),
+    streams: tuple[str, str] | None = None,
 ) -> str:
-    """Apply configured output limit, notify subscribers, and return the string passed to the model."""
-    limited = truncate_tool_output(result, ctx.deps.config.agent.tool_output_max_chars)
-    _notify_result(ctx, tool_name, limited, exit_code, files)
+    """Apply configured output limit, notify subscribers, and return the string passed to the model.
+
+    *streams* are a finished exec's stdout and stderr, which the client shows apart from *result*.
+    """
+    max_chars = ctx.deps.config.agent.tool_output_max_chars
+    limited = truncate_tool_output(result, max_chars)
+    stdout, stderr = (capture_stream(text, max_chars) for text in streams) if streams else (None, None)
+    _notify_result(ctx, tool_name, limited, exit_code, files, stdout, stderr)
     return limited
 
 
@@ -745,12 +762,15 @@ def create_agent(deps: Deps) -> Agent[Deps, str | TaskDone | TaskFailed | Deferr
         _record(ctx, "exec", args)
 
         session_id = ctx.deps.session_state.session_id
+        streams: tuple[str, str] | None = None
         try:
             with span("exec", "exec", command=command) as call:
                 exec_result = await ctx.deps.sandbox.exec_command(session_id, command, tool_call_id=ctx.tool_call_id)
                 call.attrs["exit_code"] = exec_result.exit_code
             result = exec_result.output
             exit_code = exec_result.exit_code
+            if exec_result.stderr is not None:
+                streams = (exec_result.stdout, exec_result.stderr)
             if exec_result.leftover_processes_killed:
                 result += (
                     f"\n\nKilled {exec_result.leftover_processes_killed} leftover process(es) from earlier commands."
@@ -766,6 +786,6 @@ def create_agent(deps: Deps) -> Agent[Deps, str | TaskDone | TaskFailed | Deferr
             ToolResultEntry(tool="exec", status="error" if exit_code != 0 else "success"),
         )
 
-        return _emit_tool_result(ctx, "exec", result, exit_code)
+        return _emit_tool_result(ctx, "exec", result, exit_code, streams=streams)
 
     return agent

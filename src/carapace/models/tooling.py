@@ -18,6 +18,14 @@ class SentFileInfo(BaseModel):
     size: int
 
 
+class CapturedStream(BaseModel):
+    """One output stream of an exec as the client shows it, cut to the tool output limit."""
+
+    text: str
+    # Characters cut from the end, so the client can say the text is incomplete.
+    omitted_chars: int
+
+
 @dataclass(frozen=True, slots=True)
 class ToolResult:
     """Structured result passed through ``tool_result_callback``."""
@@ -33,6 +41,11 @@ class ToolResult:
     # surface compaction annotations on the right tool row, and the client's link to the streamed call.
     model_tool_call_id: str | None = None
     files: tuple[SentFileInfo, ...] = field(default_factory=tuple)
+    # An exec whose command finished: its streams apart, for the client. ``output`` stays the agent's text.
+    stdout: CapturedStream | None = None
+    stderr: CapturedStream | None = None
+    # Wall-clock time from the call's record to its result. Only the session layer measures it, like ``tool_id``.
+    duration_ms: int | None = None
 
 
 # The last argument is the model's id for the call (``tool_call_id``), ``None`` for calls the model

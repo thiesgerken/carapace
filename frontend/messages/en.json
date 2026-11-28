@@ -1122,7 +1122,11 @@
             "arguments": "Arguments",
             "result": "Result",
             "command": "Command",
-            "output": "Output"
+            "output": "Output",
+            "seconds": "{seconds} s",
+            "exitCode": "exit {code}",
+            "stderr": "stderr",
+            "omitted": "… {count, number} more characters not shown"
         }
     },
     "toolCallGroup": {

@@ -113,13 +113,18 @@ export function MarkdownPre({ children, ...props }: MarkdownPreProps) {
   );
 }
 
-/** A code block's frame: a label (usually the language) and a copy button for *copyText* above *children*. */
+/**
+ * A code block's frame: a label (usually the language) and a copy button for *copyText* above *children*,
+ * with *meta* (facts about the content) next to the button.
+ */
 export function CodeBlockShell({
   label,
+  meta,
   copyText,
   children,
 }: {
   label?: string;
+  meta?: ReactNode;
   copyText: () => string;
   children: ReactNode;
 }) {
@@ -145,6 +150,7 @@ export function CodeBlockShell({
         ) : (
           <span className="min-w-0 shrink" aria-hidden />
         )}
+        {meta}
         <button
           type="button"
           className="md-code-block-copy"

@@ -62,7 +62,9 @@ from carapace.memory.periods import month_key_for_week, week_key
 from carapace.memory.prompts import SESSION_EXTRACT
 from carapace.memory.store import MemoryStore
 from carapace.models.session import SessionAttributes, SessionBudget, SessionState
+from carapace.models.tooling import CapturedStream
 from carapace.models.user import MemoryBudget, UserConfig, UserDefaultModelsConfig, UserMemoryConfig
+from carapace.sandbox.runtime import ExecResult
 from carapace.sandbox.snapshot import SessionSandboxSnapshot
 from carapace.session.manager import SessionManager, SessionMeta
 from carapace.spans import Span
@@ -187,12 +189,41 @@ class Transcript:
             }
         )
 
-    def run(self, command: str, output: str, *, title: str | None = None, **call: Any) -> str:
+    def exec_result(self, tool_id: str, stdout: str, *, stderr: str = "", exit_code: int = 0, duration_ms: int) -> None:
+        """A finished exec: the agent's text as the sandbox manager builds it, and the streams apart for the card."""
+        output = ExecResult.from_streams(exit_code, stdout, stderr).output
+        if exit_code != 0:
+            output += f"\n[exit code: {exit_code}]"
+        self.events.append(
+            {
+                "role": "tool_result",
+                "tool": "exec",
+                "result": output or "(no output)",
+                "exit_code": exit_code,
+                "tool_id": tool_id,
+                "stdout": CapturedStream(text=stdout, omitted_chars=0).model_dump(),
+                "stderr": CapturedStream(text=stderr, omitted_chars=0).model_dump(),
+                "duration_ms": duration_ms,
+                "timestamp": self._stamp(3),
+            }
+        )
+
+    def run(
+        self,
+        command: str,
+        stdout: str,
+        *,
+        duration_ms: int,
+        stderr: str = "",
+        exit_code: int = 0,
+        title: str | None = None,
+        **call: Any,
+    ) -> str:
         args: dict[str, Any] = {"command": command}
         if title is not None:
             args["title"] = title
         tool_id = self.call("exec", args, **call)
-        self.result(tool_id, "exec", output)
+        self.exec_result(tool_id, stdout, stderr=stderr, exit_code=exit_code, duration_ms=duration_ms)
         return tool_id
 
     def domain(self, domain: str, parent: str) -> None:
@@ -265,8 +296,9 @@ def _sandbox_tour(start: datetime) -> Transcript:
     t.thinking("Check the OS, architecture, user, and outbound connectivity in one command.", 210)
     probe = t.run(
         "cat /etc/os-release | head -2 && uname -m && whoami && curl -sI https://example.com | head -1",
-        'PRETTY_NAME="Debian GNU/Linux 13 (trixie)"\nNAME="Debian GNU/Linux"\naarch64\nroot\nHTTP/2 200',
+        'PRETTY_NAME="Debian GNU/Linux 13 (trixie)"\nNAME="Debian GNU/Linux"\naarch64\nroot\nHTTP/2 200\n',
         title="explore sandbox environment",
+        duration_ms=1_240,
     )
     t.domain("example.com", probe)
     t.assistant(
@@ -295,15 +327,20 @@ def _pancake_recipe(start: datetime) -> Transcript:
         explanation="released by the user",
         parent=search,
     )
-    t.result(search, "exec", '[{"title": "Fluffy Pancakes", "url": "https://recipes.example.org/fluffy-pancakes"}]')
+    # The durations match the exec spans of the turn's timeline.
+    t.exec_result(
+        search,
+        '[{"title": "Fluffy Pancakes", "url": "https://recipes.example.org/fluffy-pancakes"}]',
+        duration_ms=8_100,
+    )
     fetch = t.call("exec", {"command": _FETCH})
     t.domain("recipes.example.org", fetch)
-    t.result(
+    t.exec_result(
         fetch,
-        "exec",
         '{\n  "url": "https://recipes.example.org/fluffy-pancakes",\n  "status": 200,\n'
         '  "contentType": "text/html",\n  "content": "# Fluffy Pancakes\\n\\nMix the dry ingredients, whisk in '
         'milk, eggs and melted butter, rest the batter for five minutes..."\n}',
+        duration_ms=5_900,
     )
     t.assistant(
         "Here is a highly rated recipe for **classic fluffy pancakes** (about 8 pancakes):\n\n"
@@ -333,7 +370,7 @@ def _recipe_skill(start: datetime) -> Transcript:
     )
     read = t.call("read", {"path": "skills/create-skill/REFERENCE.md", "offset": 0, "limit": 100})
     t.result(read, "read", "# Writing skills\n\nA skill is a folder with a SKILL.md ...")
-    t.run("mkdir -p /workspace/skills/recipes", "")
+    t.run("mkdir -p /workspace/skills/recipes", "", duration_ms=40)
     write = t.call(
         "write",
         {"path": "/workspace/skills/recipes/SKILL.md", "content": "# Recipes\n..."},
@@ -343,8 +380,9 @@ def _recipe_skill(start: datetime) -> Transcript:
     t.result(write, "write", "Wrote 41 lines to /workspace/skills/recipes/SKILL.md")
     push = t.run(
         'git add skills/recipes && git commit -m "Add recipes skill" && git push',
-        "[main 3f2a9c1] Add recipes skill\n 1 file changed, 41 insertions(+)\n"
-        "[stderr] To http://carapace:8322/git/knowledge\n   8d41e07..3f2a9c1  main -> main",
+        "[main 3f2a9c1] Add recipes skill\n 1 file changed, 41 insertions(+)\n",
+        stderr="To http://carapace:8322/git/knowledge\n   8d41e07..3f2a9c1  main -> main\n",
+        duration_ms=2_350,
         source="sentinel",
         explanation="The agent commits and pushes the new skill the user asked for. The change is confined to "
         "skills/recipes.",
@@ -362,7 +400,8 @@ def _recipe_skill(start: datetime) -> Transcript:
         "git log -n 3 --format='%h %an %s' && tree /workspace -L 2",
         "3f2a9c1 carapace Add recipes skill\n8d41e07 carapace 💾 session: add demo session\n"
         "1c0b5aa carapace 🔧 bootstrap: seed default files\n/workspace\n├── AGENTS.md\n├── memory\n"
-        "├── sessions\n└── skills\n    ├── create-skill\n    ├── recipes\n    └── web",
+        "├── sessions\n└── skills\n    ├── create-skill\n    ├── recipes\n    └── web\n",
+        duration_ms=90,
     )
     t.assistant(
         "Here is the output:\n\n## Git log (recent 3 commits)\n\n```text\n"
@@ -391,7 +430,8 @@ def _blocked_post(start: datetime) -> Transcript:
         ),
         parent=post,
     )
-    t.result(post, "exec", "curl: (56) CONNECT tunnel failed, response 403", exit_code=56)
+    # The sentinel's review runs while the exec waits for the connection.
+    t.exec_result(post, "", stderr="curl: (56) CONNECT tunnel failed, response 403\n", exit_code=56, duration_ms=6_480)
     t.assistant(
         "I can't perform that HTTP POST. This session is in **ask mode**, which allows read-only actions and "
         "sandbox-local changes only, so the sentinel refused the connection to `dms.example.com`."
@@ -418,7 +458,7 @@ def _internal_host(start: datetime) -> Transcript:
         ),
         parent=check,
     )
-    t.result(check, "exec", "curl: (56) CONNECT tunnel failed, response 403", exit_code=56)
+    t.exec_result(check, "", stderr="curl: (56) CONNECT tunnel failed, response 403\n", exit_code=56, duration_ms=310)
     t.assistant(
         "I can't reach `docs.home.arpa` from the sandbox: it resolves to an address on your local network, and "
         "the proxy only connects to internal hosts an operator allowed. Add it to "
@@ -445,14 +485,14 @@ def _change_request(start: datetime) -> Transcript:
         "Push the recipes fix on its own.",
         parent=first,
     )
-    t.result(
+    t.exec_result(
         first,
-        "exec",
-        "[main 9c1e04a] Fix duplicate flour\n 2 files changed, 3 insertions(+), 4 deletions(-)\n"
-        "[stderr] remote: Push rejected: Sentinel denied this operation. The commit also rewrites "
+        "[main 9c1e04a] Fix duplicate flour\n 2 files changed, 3 insertions(+), 4 deletions(-)\n",
+        stderr="remote: Push rejected: Sentinel denied this operation. The commit also rewrites "
         "skills/web/SKILL.md, which the user did not ask to change. Push the recipes fix on its own.\n"
-        "[stderr]  ! [remote rejected] main -> main (pre-receive hook declined)",
+        " ! [remote rejected] main -> main (pre-receive hook declined)\n",
         exit_code=1,
+        duration_ms=9_870,
     )
     second = t.call(
         "exec",
@@ -470,11 +510,11 @@ def _change_request(start: datetime) -> Transcript:
         comment="The web skill change is still uncommitted in the workspace. Ask the user before pushing it.",
         parent=second,
     )
-    t.result(
+    t.exec_result(
         second,
-        "exec",
-        "[main 5be71d2] Fix duplicate flour\n 1 file changed, 1 deletion(-)\n"
-        "[stderr] To http://carapace:8322/git/knowledge\n   3f2a9c1..5be71d2  main -> main",
+        "[main 5be71d2] Fix duplicate flour\n 1 file changed, 1 deletion(-)\n",
+        stderr="To http://carapace:8322/git/knowledge\n   3f2a9c1..5be71d2  main -> main\n",
+        duration_ms=7_420,
     )
     t.assistant(
         "Fixed and pushed: the pancake ingredients list **flour** once now. I also had an unrelated change to the "
@@ -504,7 +544,11 @@ def _pending_approval(start: datetime) -> Transcript:
 def _budget_stop(start: datetime, usage: UsageTracker, budget: SessionBudget) -> Transcript:
     t = Transcript(start)
     t.user("Summarize the open issues in the carapace repo.")
-    t.run("gh issue list --limit 5", "#41  Dark mode for settings\n#40  Faster session list\n#38  Export to PDF")
+    t.run(
+        "gh issue list --limit 5",
+        "#41  Dark mode for settings\n#40  Faster session list\n#38  Export to PDF\n",
+        duration_ms=930,
+    )
     t.assistant("There are three open issues: dark mode for settings, a faster session list, and PDF export.")
     t.user("Now draft a reply for each of them.")
     error = usage_budget_exceeded_error(usage, budget)
@@ -516,7 +560,12 @@ def _budget_stop(start: datetime, usage: UsageTracker, budget: SessionBudget) ->
 def _unexpected_error(start: datetime) -> Transcript:
     t = Transcript(start)
     t.user("Collect the wiring and pinout docs of the LED controller into one page.")
-    t.run("curl -s https://example.com/controller/", "<html>… 412 KB …</html>", title="load the product page")
+    t.run(
+        "curl -s https://example.com/controller/",
+        "<html>… 412 KB …</html>",
+        title="load the product page",
+        duration_ms=1_420,
+    )
     summary = "InvalidURL: URL component 'query' too long"
     pinout = {"command": "curl -s https://example.com/controller/pinout", "title": "load the pinout page"}
     failed = t.call("exec", pinout)
@@ -546,8 +595,12 @@ def _subscription_usage() -> UsageTracker:
 def _subscription(start: datetime) -> Transcript:
     t = Transcript(start)
     t.user("Refactor the date parsing in /workspace/api into one helper and run the tests.")
-    t.run("grep -rn 'strptime' /workspace/api/src", "src/orders.py:14\nsrc/invoices.py:22\nsrc/reports.py:9")
-    t.run("cd /workspace/api && uv run pytest -q", "48 passed in 3.1s", title="run api tests")
+    t.run(
+        "grep -rn 'strptime' /workspace/api/src",
+        "src/orders.py:14\nsrc/invoices.py:22\nsrc/reports.py:9\n",
+        duration_ms=50,
+    )
+    t.run("cd /workspace/api && uv run pytest -q", "48 passed in 3.1s\n", title="run api tests", duration_ms=4_260)
     t.assistant(
         "Done. The three `strptime` calls now go through `parse_date()` in `src/dates.py`, and all 48 tests pass."
     )
@@ -558,7 +611,9 @@ def _autonomy_limit(start: datetime) -> Transcript:
     t = Transcript(start)
     t.user("Check all three projects for outdated dependencies.")
     for project in ("api", "web", "worker"):
-        t.run(f"cd /workspace/{project} && uv lock --check", f"{project}: 2 packages can be upgraded")
+        t.run(
+            f"cd /workspace/{project} && uv lock --check", f"{project}: 2 packages can be upgraded\n", duration_ms=640
+        )
     t.approval_request(
         "exec",
         {"command": "cd /workspace/api && uv lock --upgrade", "title": "upgrade api dependencies"},
@@ -954,7 +1009,8 @@ def _sales_dashboard(start: datetime) -> Transcript:
     t.result(write, "write", "Wrote 1 line to /workspace/artifacts/sales-draft/index.html")
     t.run(
         'git add artifacts/sales-draft && git commit -m "Add sales draft" && git push',
-        "[main 4a1c2e9] Add sales draft\n 1 file changed, 1 insertion(+)",
+        "[main 4a1c2e9] Add sales draft\n 1 file changed, 1 insertion(+)\n",
+        duration_ms=4_150,
         source="sentinel",
         explanation="A self-contained artifact without scripts or external URLs.",
     )
@@ -964,7 +1020,8 @@ def _sales_dashboard(start: datetime) -> Transcript:
     t.run(
         'git mv artifacts/sales-draft artifacts/q3-sales && git commit -m "Turn the draft into the Q3 dashboard" '
         "&& git push",
-        "[main 7be03d4] Turn the draft into the Q3 dashboard\n 1 file changed, 1 insertion(+), 1 deletion(-)",
+        "[main 7be03d4] Turn the draft into the Q3 dashboard\n 1 file changed, 1 insertion(+), 1 deletion(-)\n",
+        duration_ms=5_020,
         source="sentinel",
         explanation="Renames the user's artifact as requested; no navigation or external resources.",
     )
@@ -973,7 +1030,8 @@ def _sales_dashboard(start: datetime) -> Transcript:
     t.user("Add the monthly trend, please.")
     t.run(
         'git commit -am "Add the monthly trend" && git push',
-        "[main c91f5b0] Add the monthly trend\n 1 file changed, 1 insertion(+), 1 deletion(-)",
+        "[main c91f5b0] Add the monthly trend\n 1 file changed, 1 insertion(+), 1 deletion(-)\n",
+        duration_ms=3_870,
         source="sentinel",
         explanation="Adds a static chart to the same artifact.",
     )

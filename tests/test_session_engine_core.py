@@ -23,6 +23,7 @@ import carapace.usage as usage_mod
 from carapace.models.session import SessionFork
 from carapace.sandbox.exec_scope import RunningExec
 from carapace.sandbox.state import SessionSandboxSnapshot
+from carapace.session.types import RunningToolCall
 from carapace.usage import InputShapeRatios, LlmRequestLog, LlmRequestRecord, LlmRequestState, ModelUsage
 from tests.session_helpers import _FakeSubscriber, _make_engine, _patch_sentinel, _without_timestamps
 
@@ -132,7 +133,7 @@ def test_domain_verdict_after_its_exec_ended_finishes_the_pending_card(tmp_path:
 
     sid = engine.session_mgr.create_session(user="thies").session_id
     active = engine.get_or_activate(sid)
-    active.tool_ids["call-exec"] = "tool-exec"
+    active.running_tool_calls["call-exec"] = RunningToolCall(tool_id="tool-exec", started=0.0)
     notify = engine._make_domain_info_cb(active)
     running = RunningExec(session_id=sid, command="curl", domains=set(), credentials=set(), tool_call_id="call-exec")
 

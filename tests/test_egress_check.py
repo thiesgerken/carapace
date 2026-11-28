@@ -45,7 +45,9 @@ def _run_probe(bin_dir: Path, proxy_host: str, proxy_port: int) -> ExecResult:
         },
         check=False,
     )
-    return ExecResult(exit_code=done.returncode, output=done.stdout + done.stderr, stdout=done.stdout)
+    return ExecResult(
+        exit_code=done.returncode, output=done.stdout + done.stderr, stdout=done.stdout, stderr=done.stderr
+    )
 
 
 def _write_tools(bin_dir: Path, scripts: dict[str, str]) -> None:
@@ -200,7 +202,7 @@ async def test_the_check_runs_in_a_throwaway_sandbox_without_proxy(tmp_path: Pat
     runtime = make_runtime_mock()
     _ready(runtime)
     runtime.list_egress_probes = AsyncMock(return_value={"egress-check-stale": "stale-probe"})
-    runtime.exec = AsyncMock(return_value=ExecResult(exit_code=0, output="", stdout=""))
+    runtime.exec = AsyncMock(return_value=ExecResult(stderr="", exit_code=0, output="", stdout=""))
 
     await _manager(tmp_path, db_factory, runtime).verify_no_direct_egress(_resolv_conf(tmp_path))
 
@@ -223,7 +225,7 @@ async def test_a_restart_does_not_wait_for_the_previous_probe_to_be_deleted(tmp_
     """Kubernetes deletes a StatefulSet asynchronously: its name is taken until the deletion finished."""
     runtime = make_runtime_mock()
     _ready(runtime)
-    runtime.exec = AsyncMock(return_value=ExecResult(exit_code=0, output="", stdout=""))
+    runtime.exec = AsyncMock(return_value=ExecResult(stderr="", exit_code=0, output="", stdout=""))
     being_deleted: set[str] = set()
 
     async def create(config: Any) -> str:
@@ -250,7 +252,7 @@ async def test_a_leak_raises_and_the_probe_is_removed(tmp_path: Path, db_factory
     runtime = make_runtime_mock()
     _ready(runtime)
     leak = "direct TCP connection to 1.1.1.1:443 succeeded\n"
-    runtime.exec = AsyncMock(return_value=ExecResult(exit_code=0, output=leak, stdout=leak))
+    runtime.exec = AsyncMock(return_value=ExecResult(stderr="", exit_code=0, output=leak, stdout=leak))
 
     with pytest.raises(EgressCheckError) as exc_info:
         await _manager(tmp_path, db_factory, runtime).verify_no_direct_egress(_resolv_conf(tmp_path))

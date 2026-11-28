@@ -402,7 +402,7 @@ class TestSandboxManagerProxyEnv:
 async def test_git_identity_fills_in_the_sandbox_hostname(tmp_path: Path, db_factory):
     runtime = make_runtime_mock()
     runtime.sandbox_hostname = MagicMock(return_value="3f2a1b4c5d6e")
-    runtime.exec = AsyncMock(return_value=ExecResult(stdout="", exit_code=0, output=""))
+    runtime.exec = AsyncMock(return_value=ExecResult(stderr="", stdout="", exit_code=0, output=""))
     mgr = _sandbox_manager(runtime=runtime, data_dir=tmp_path, knowledge_dir=tmp_path, session_factory=db_factory)
 
     await mgr._session_lifecycle.setup_git_identity("container-1", "sess-1")
@@ -420,9 +420,9 @@ async def test_exec_container_gone_recovery_restores_git_identity(tmp_path: Path
     runtime.exec = AsyncMock(
         side_effect=[
             ContainerGoneError(),  # leftover process kill
-            ExecResult(stdout="", exit_code=0, output=""),  # setup_git_identity
+            ExecResult(stderr="", stdout="", exit_code=0, output=""),  # setup_git_identity
             NO_LEFTOVER_PROCESSES,  # leftover process kill in the restarted sandbox
-            ExecResult(stdout="ok", exit_code=0, output="ok"),
+            ExecResult(stderr="", stdout="ok", exit_code=0, output="ok"),
         ]
     )
     mgr = _sandbox_manager(runtime=runtime, data_dir=tmp_path, knowledge_dir=tmp_path, session_factory=db_factory)
@@ -508,7 +508,7 @@ async def test_credential_approval_lasts_until_the_exec_ends():
         assert running is not None and running.command == "ccred get vault/token"
         running.credentials.add(("vault/token", "password"))
         captured.append(running)
-        return ExecResult(exit_code=0, output="", stdout="")
+        return ExecResult(stderr="", exit_code=0, output="", stdout="")
 
     await coordinator.exec(
         "sess-1",
