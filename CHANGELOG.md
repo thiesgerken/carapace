@@ -1,6 +1,12 @@
 # CHANGELOG
 
 
+## v0.204.3 (2026-11-28)
+
+### 🐛 Fix a bug
+
+- fix: roll the bitwarden pod when its nginx config changes
+
 ## v0.204.2 (2026-11-28)
 
 ### 💄 Add or update the UI and style files
