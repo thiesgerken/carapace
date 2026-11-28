@@ -48,10 +48,10 @@ import type {
   LlmActivity,
   SessionAttributesPatch,
   ServerMessage,
-  SentFile,
   SessionInfo,
   SessionSandboxSnapshot,
   SpanUpdate,
+  ToolResultInfo,
   TurnUsage,
 } from "@/lib/types";
 import { isRecord } from "@/lib/decoding";
@@ -511,24 +511,33 @@ function updateToolCallMessageById(
   return { messages: found ? updated : messages, found };
 }
 
+type ToolOutcome = Pick<ToolCallMessage, "result" | "files" | "exitCode" | "streams" | "durationMs">;
+
+/** What a tool_result, live or saved, puts on its card. */
+function toolOutcome(
+  entry: Pick<ToolResultInfo, "files" | "exit_code" | "streams" | "duration_ms"> & { result?: string },
+): ToolOutcome {
+  return {
+    result: entry.result ?? "",
+    files: entry.files,
+    exitCode: entry.exit_code,
+    streams: entry.streams,
+    durationMs: entry.duration_ms,
+  };
+}
+
 function updateToolResultById(
   messages: ChatMessage[],
   toolId: string,
-  result: {
-    result: string;
-    exitCode?: number;
-    files?: SentFile[];
-    compaction?: CompactionAnnotation;
-  },
+  outcome: ToolOutcome,
+  compaction?: CompactionAnnotation,
 ): { messages: ChatMessage[]; found: boolean } {
   return updateToolCallMessageById(messages, toolId, (entry) => ({
     ...entry,
-    result: result.result,
-    files: result.files,
-    exitCode: result.exitCode,
+    ...outcome,
     loading: false,
     compaction:
-      result.compaction
+      compaction
       ?? (entry as { compaction?: CompactionAnnotation }).compaction,
   }));
 }
@@ -793,12 +802,7 @@ export function projectHistoryToMessages(history: HistoryMessage[]): ChatMessage
     if (entry.role === "tool_result") {
       const toolResultId = normalizeOptionalString(entry.tool_id);
       if (toolResultId) {
-        const updated = updateToolResultById(messages, toolResultId, {
-          result: entry.result ?? "",
-          files: entry.files,
-          exitCode: entry.exit_code,
-          compaction: entry.compaction,
-        });
+        const updated = updateToolResultById(messages, toolResultId, toolOutcome(entry), entry.compaction);
         if (updated.found) {
           messages.length = 0;
           messages.push(...updated.messages);
@@ -813,9 +817,7 @@ export function projectHistoryToMessages(history: HistoryMessage[]): ChatMessage
         const toolCall = messages[toolIndex];
         messages[toolIndex] = {
           ...toolCall,
-          result: entry.result,
-          files: entry.files,
-          exitCode: entry.exit_code,
+          ...toolOutcome(entry),
           loading: false,
           compaction: entry.compaction ?? toolCall.compaction,
         };
@@ -1617,14 +1619,11 @@ export function ChatView({
         case "tool_result":
           setWaiting(true);
           setMessages((prev) => {
-            const completed = completeStreamedCall(prev, msg.tool_call_id, { result: msg.result, files: msg.files, exitCode: msg.exit_code, toolId: msg.tool_id });
+            const outcome = toolOutcome(msg);
+            const completed = completeStreamedCall(prev, msg.tool_call_id, { ...outcome, toolId: msg.tool_id });
             if (completed) return completed;
             if (msg.tool_id) {
-              const updatedById = updateToolResultById(prev, msg.tool_id, {
-                result: msg.result,
-                files: msg.files,
-                exitCode: msg.exit_code,
-              });
+              const updatedById = updateToolResultById(prev, msg.tool_id, outcome);
               if (updatedById.found) return updatedById.messages;
             }
 
@@ -1634,9 +1633,7 @@ export function ChatView({
               if (m.kind === "tool_call" && m.loading && m.tool === msg.tool) {
                 updated[i] = {
                   ...m,
-                  result: msg.result,
-                  files: msg.files,
-                  exitCode: msg.exit_code,
+                  ...outcome,
                   loading: false,
                 };
                 break;

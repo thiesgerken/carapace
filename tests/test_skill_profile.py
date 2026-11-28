@@ -90,9 +90,9 @@ class SandboxStub:
 
     async def exec(self, _container_id: str, command: Any, *_args: object, **kwargs: Any) -> ExecResult:
         if command == KILL_LEFTOVER_PROCESSES_COMMAND:
-            return ExecResult(stdout=f"0\n{self.marker}", exit_code=0, output="")
+            return ExecResult(stderr="", stdout=f"0\n{self.marker}", exit_code=0, output="")
         if command == ["/bin/sh", "-c", KILLER_MARKER]:
-            return ExecResult(stdout=self.marker, exit_code=0, output=self.marker)
+            return ExecResult(stderr="", stdout=self.marker, exit_code=0, output=self.marker)
         if command[:2] == ["/bin/bash", "-c"] and "nix-env" in command[2]:
             self.syncs += 1
             self.sync_env = kwargs.get("env")
@@ -101,14 +101,14 @@ class SandboxStub:
             if self.hold is not None:
                 await self.hold.wait()
             if self.fail_with:
-                return ExecResult(stdout="", exit_code=1, output=self.fail_with)
+                return ExecResult(stderr="", stdout="", exit_code=1, output=self.fail_with)
             if self.interrupt_next:
                 # The next exec's killer ended it; profile and marker stay as they were.
                 self.interrupt_next = False
-                return ExecResult(stdout="", exit_code=137, output="Killed")
+                return ExecResult(stderr="", stdout="", exit_code=137, output="Killed")
             self.profile, self.marker = plan.store_paths, plan.digest
-            return ExecResult(stdout="", exit_code=0, output="")
-        return ExecResult(stdout="", exit_code=0, output="")
+            return ExecResult(stderr="", stdout="", exit_code=0, output="")
+        return ExecResult(stderr="", stdout="", exit_code=0, output="")
 
 
 def _coordinator(stub: SandboxStub) -> tuple[SandboxExecCoordinator, SkillProfileSync]:
@@ -181,13 +181,13 @@ async def test_an_up_to_date_profile_is_left_alone_and_a_new_build_is_synced() -
 async def test_command_not_found_during_a_sync_gets_a_hint() -> None:
     stub = SandboxStub(ProfilePlan(store_paths=(_path("a-skill"),), excluded={}))
     _, sync = _coordinator(stub)
-    missing = ExecResult(stdout="", exit_code=127, output="bash: weather: command not found")
+    missing = ExecResult(stderr="", stdout="", exit_code=127, output="bash: weather: command not found")
 
     assert sync.with_hint("s1", missing) == missing
     sync._installing.add("s1")
 
     assert "Skill commands are still being installed" in sync.with_hint("s1", missing).output
-    ok = ExecResult(stdout="hi", exit_code=0, output="hi")
+    ok = ExecResult(stderr="", stdout="hi", exit_code=0, output="hi")
     assert sync.with_hint("s1", ok) == ok
 
 

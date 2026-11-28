@@ -327,11 +327,11 @@ class TestSandboxManagerLifecycle:
         runtime.logs = AsyncMock(return_value="carapace sandbox ready")
         runtime.exec = AsyncMock(
             side_effect=[
-                ExecResult(stdout="", exit_code=0, output=""),
-                ExecResult(stdout="", exit_code=1, output=""),
-                ExecResult(stdout="", exit_code=0, output=""),
-                ExecResult(stdout="", exit_code=0, output=""),
-                ExecResult(stdout="", exit_code=0, output=""),
+                ExecResult(stderr="", stdout="", exit_code=0, output=""),
+                ExecResult(stderr="", stdout="", exit_code=1, output=""),
+                ExecResult(stderr="", stdout="", exit_code=0, output=""),
+                ExecResult(stderr="", stdout="", exit_code=0, output=""),
+                ExecResult(stderr="", stdout="", exit_code=0, output=""),
             ]
         )
         mgr = _sandbox_manager(
@@ -373,13 +373,13 @@ class TestSandboxManagerLifecycle:
         runtime.logs = AsyncMock(return_value="carapace sandbox ready")
         runtime.exec = AsyncMock(
             side_effect=[
-                ExecResult(stdout="", exit_code=0, output=""),
-                ExecResult(stdout="", exit_code=1, output=""),
-                ExecResult(stdout="clone failed", exit_code=1, output="clone failed"),
-                ExecResult(stdout="", exit_code=1, output=""),
-                ExecResult(stdout="", exit_code=0, output=""),
-                ExecResult(stdout="", exit_code=0, output=""),
-                ExecResult(stdout="", exit_code=0, output=""),
+                ExecResult(stderr="", stdout="", exit_code=0, output=""),
+                ExecResult(stderr="", stdout="", exit_code=1, output=""),
+                ExecResult(stderr="", stdout="clone failed", exit_code=1, output="clone failed"),
+                ExecResult(stderr="", stdout="", exit_code=1, output=""),
+                ExecResult(stderr="", stdout="", exit_code=0, output=""),
+                ExecResult(stderr="", stdout="", exit_code=0, output=""),
+                ExecResult(stderr="", stdout="", exit_code=0, output=""),
             ]
         )
         mgr = _sandbox_manager(

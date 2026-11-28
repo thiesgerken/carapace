@@ -79,7 +79,7 @@ test("the card being written shows its request's time and approximate tokens in 
         />
       </NextIntlClientProvider>,
     );
-    assert.match(view.container.querySelector("button")?.textContent ?? "", /30 s · 1\.3k tokens/);
+    assert.match(view.container.querySelector("button")?.textContent ?? "", /30s · 1\.3k tokens/);
     await view.unmount();
   } finally {
     restore();
@@ -159,6 +159,89 @@ test("an exec card shows its command as one block, heredoc bodies in their langu
     assert.equal(copied, command, "the command's copy button copies it runnable, without the prompt");
     await click(copyButtons[1]);
     assert.equal(copied, "42\n[exit code: 0]");
+    await view.unmount();
+  } finally {
+    restore();
+  }
+});
+
+test("an exec card shows stdout, then stderr apart, with the duration and exit code in the output header", async () => {
+  const restore = installDom();
+  try {
+    const card = (props: Partial<Parameters<typeof ToolCallBadge>[0]>) => (
+      <NextIntlClientProvider locale="de" messages={messages} timeZone="UTC">
+        <ToolCallBadge tool="exec" args={{ command: "curl -fsS https://example.com" }} detail="" {...props} />
+      </NextIntlClientProvider>
+    );
+    const view = await renderReact(
+      card({
+        result: "partial\n[stderr] error: 500 Internal Server Error\n\n[exit code: 1]",
+        streams: {
+          stdout: { text: "partial\n", omitted_chars: 1234 },
+          stderr: { text: "error: 500 Internal Server Error\n", omitted_chars: 0 },
+          notes: ["Killed 1 leftover process(es) from earlier commands."],
+        },
+        exitCode: 1,
+        durationMs: 1400,
+      }),
+    );
+    await click(view.container.querySelector("button")!);
+    const output = () => view.container.querySelectorAll(".exec-terminal-block > .md-code-block-shell")[1];
+    const header = () => output().querySelector(".md-code-block-toolbar")!;
+
+    assert.equal(header().textContent, "Output1,4s · exit 1", "the duration in the locale's format, then the exit code");
+    assert.equal(header().querySelector(".text-destructive")?.textContent, "exit 1", "a non-zero exit code stands out, the duration does not");
+    const pres = () => [...output().querySelectorAll(".exec-block pre")].map((pre) => pre.textContent);
+    assert.deepEqual(pres(), ["partial", "error: 500 Internal Server Error"], "no [stderr] marker, no exit code trailer");
+    const stderrSection = output().querySelector(".exec-stderr")!;
+    assert.match(stderrSection.className, /border-warning/);
+    assert.equal(stderrSection.firstElementChild?.textContent, "stderr");
+    assert.match(output().textContent ?? "", /… 1.234 more characters not shown/, "a cut stream says so");
+    assert.equal(output().querySelector(".exec-notes")?.textContent, "Killed 1 leftover process(es) from earlier commands.", "the agent's notes, below the streams");
+
+    let copied = "";
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text: string) => void (copied = text) } });
+    await click(header().querySelector(".md-code-block-copy")!);
+    assert.equal(copied, "partial\nerror: 500 Internal Server Error");
+
+    const stream = (text: string) => ({ text, omitted_chars: 0 });
+    await view.rerender(card({ result: "\n[stderr] warning: cached\n", streams: { stdout: stream(""), stderr: stream("warning: cached\n"), notes: [] }, exitCode: 0, durationMs: 100 }));
+    assert.equal(header().textContent, "Output0,1s · exit 0");
+    assert.equal(header().querySelector(".text-destructive"), null, "exit 0 stays muted");
+    assert.deepEqual(pres(), ["warning: cached"], "empty stdout leaves no empty first line");
+
+    await view.rerender(card({ result: "(no output)", streams: { stdout: stream(""), stderr: stream(""), notes: [] }, exitCode: 0, durationMs: 40 }));
+    assert.equal(header().textContent, "Output<0,1s · exit 0", "a few milliseconds don't read as 0,0s");
+    assert.deepEqual(pres(), []);
+    assert.equal(output().textContent?.endsWith("(no output)"), true, "a command without output says so");
+    assert.equal(output().querySelector(".exec-notes"), null, "no notes, no notes section");
+    await view.unmount();
+  } finally {
+    restore();
+  }
+});
+
+test("an exec without streams shows the agent's text, which already names the exit code", async () => {
+  const restore = installDom();
+  try {
+    const card = (props: Partial<Parameters<typeof ToolCallBadge>[0]>) => (
+      <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
+        <ToolCallBadge tool="exec" args={{ command: "false" }} detail="" exitCode={1} {...props} />
+      </NextIntlClientProvider>
+    );
+    // A result saved before the streams.
+    const view = await renderReact(card({ result: "partial\n[stderr] nope\n[exit code: 1]\n" }));
+    await click(view.container.querySelector("button")!);
+    const output = () => view.container.querySelectorAll(".exec-terminal-block > .md-code-block-shell")[1];
+    const pres = () => [...output().querySelectorAll(".exec-block pre")].map((pre) => pre.textContent);
+    assert.equal(output().querySelector(".md-code-block-toolbar")!.textContent, "Output", "no second exit code in the header");
+    assert.deepEqual(pres(), ["partial\n[stderr] nope\n[exit code: 1]"]);
+    assert.equal(output().querySelector(".exec-stderr"), null);
+
+    // A command that never finished has a duration, but no streams.
+    await view.rerender(card({ result: "Error: command timed out (30s)\n[exit code: -1]", exitCode: -1, durationMs: 30_012 }));
+    assert.equal(output().querySelector(".md-code-block-toolbar")!.textContent, "Output30.0s");
+    assert.deepEqual(pres(), ["Error: command timed out (30s)\n[exit code: -1]"]);
     await view.unmount();
   } finally {
     restore();
@@ -264,7 +347,7 @@ test("an open running card shows the step it waits for and how long it has run",
       </NextIntlClientProvider>,
     );
     await click(view.container.querySelector("button")!);
-    assert.equal(view.container.querySelector(".tool-row-details")?.textContent, "Waiting for the skill build…· 1 min 35 s");
+    assert.equal(view.container.querySelector(".tool-row-details")?.textContent, "Waiting for the skill build…· 1 min 35s");
     await view.unmount();
   } finally {
     restore();

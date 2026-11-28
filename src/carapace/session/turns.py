@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import secrets
 import sys
+import time
 import traceback
 from collections.abc import Awaitable, Callable
 from contextlib import AbstractContextManager
@@ -54,7 +55,7 @@ from .attachments import augment_prompt
 from .manager import SessionManager
 from .open_approvals import closing_events_for_open_approvals
 from .transcript import awaits_tool_result, completed_event_turns
-from .types import ActiveSession, SessionSubscriber, TurnExecutionResult
+from .types import ActiveSession, RunningToolCall, SessionSubscriber, TurnExecutionResult
 
 _TURN_CANCELLED_TOOL_MESSAGE = "Tool call was canceled because the turn ended before it completed."
 
@@ -301,7 +302,7 @@ class SessionTurnMixin(SessionTurnHost):
             # A denied call never returns: its entry would outlive it and catch the result of a later
             # unrecorded call under a reused id such as `call_0`.
             if tool_call_id is not None and approval_verdict != "deny":
-                active.tool_ids[tool_call_id] = tool_id
+                active.running_tool_calls[tool_call_id] = RunningToolCall(tool_id=tool_id, started=time.monotonic())
             logger.info(
                 f"Tool call session={session_id} tool={tool} "
                 + f"approval={approval_source or '-'}:{approval_verdict or '-'} "
@@ -327,8 +328,9 @@ class SessionTurnMixin(SessionTurnHost):
 
         def _tool_result_cb(tr: ToolResult) -> None:
             # Calls the model makes without a recorded tool call (list_skills) have no tool id.
-            tool_id = active.tool_ids.pop(tr.model_tool_call_id, None) if tr.model_tool_call_id else None
-            tr = replace(tr, tool_id=tool_id)
+            call = active.running_tool_calls.pop(tr.model_tool_call_id, None) if tr.model_tool_call_id else None
+            if call is not None:
+                tr = replace(tr, tool_id=call.tool_id, duration_ms=round((time.monotonic() - call.started) * 1000))
             self._session_mgr.append_events(
                 session_id,
                 [
@@ -340,6 +342,8 @@ class SessionTurnMixin(SessionTurnHost):
                         "tool_id": tr.tool_id,
                         "model_tool_call_id": tr.model_tool_call_id,
                         "files": [f.model_dump() for f in tr.files] if tr.files else None,
+                        "streams": tr.streams.model_dump() if tr.streams else None,
+                        "duration_ms": tr.duration_ms,
                     }
                 ],
             )
@@ -373,7 +377,7 @@ class SessionTurnMixin(SessionTurnHost):
 
         try:
             async with active.lock:
-                active.tool_ids.clear()
+                active.running_tool_calls.clear()
                 with span("turn.prepare", "prepare"):
                     deps, message_history = await self._prepare_turn_execution(
                         active,
@@ -513,7 +517,7 @@ class SessionTurnMixin(SessionTurnHost):
             await self._broadcast(active, "on_error", terminal_message, turn_id=turn_id, traceback=error_traceback)
             return "error"
         finally:
-            active.tool_ids.clear()
+            active.running_tool_calls.clear()
             active.agent_task = None
 
     def _save_turn_progress(self, session_id: str, active: ActiveSession) -> None:

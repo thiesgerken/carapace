@@ -81,7 +81,7 @@ Each message is one JSON object with a `type` field.
 | `tool_call_delta`                | Next piece of that call's args                      | `tool_call_id`, `args_delta` (raw JSON text, append in order)                                    |
 | `tool_call_end`                  | Model stopped writing the call                      | `tool_call_id`, `aborted`                                                                        |
 | `tool_call`                      | Tool started / security notification                | `tool`, `args`, `detail`; optional `approval_source`, `approval_verdict`, `approval_explanation`, `approval_comment` |
-| `tool_result`                    | Tool finished                                       | `tool`, `result`, `exit_code`; optional `files` (sent files)                                     |
+| `tool_result`                    | Tool finished                                       | `tool`, `result`, `exit_code`; optional `files` (sent files), `duration_ms`, `streams`           |
 | `approval_request`               | A **tool** call is held at the autonomy limit       | `tool_call_id`, `tool`, `args`, `explanation`                                                    |
 | `domain_access_approval_request` | Sentinel escalated **proxy domain** access          | `request_id`, `domain`, `command`                                                                |
 | `git_push_approval_request`      | Sentinel escalated **git push**                     | `request_id`, `ref`, `explanation`, `changed_files`                                              |
@@ -169,6 +169,8 @@ The same envelope is used for normal agent tools and for security-side notificat
 Exact args depend on the producer; see `WebSocketSubscriber` in [`src/carapace/server/websocket.py`](../src/carapace/server/websocket.py).
 
 `tool_call` and `tool_result` may also include stable `tool_id` values, and nested tool calls include `parent_tool_id` so the frontend can render tool trees. Calls the agent model made also carry the model's `tool_call_id` (the one the streaming messages below use); it is `null` for calls the model did not make, such as `proxy_domain`.
+
+`result` is the text the agent read. A finished `exec` also sends `streams`: `stdout` and `stderr` apart (`{text, omitted_chars}`, each cut to `agent.tool_output_max_chars`; `omitted_chars` counts what was cut) and `notes`, the sentences `result` adds below them (processes of earlier commands killed, where a long output was saved, skill commands still installing). A client can show them without parsing the `[stderr]` and `[exit code: N]` markers out of `result`. An exec that never finished (a timeout) has no `streams`, nor do results saved before the field existed. `duration_ms` is the wall-clock time from the call's `tool_call` to its result, waits for access decisions included; `list_skills` has none, since it sends no `tool_call`. History returns the same fields on `tool_result` events.
 
 ### Streaming tool calls
 

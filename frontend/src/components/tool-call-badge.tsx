@@ -1,6 +1,6 @@
 "use client";
 
-import { useTranslations } from "next-intl";
+import { useFormatter, useTranslations } from "next-intl";
 import { useCallback, useState } from "react";
 import {
   Archive,
@@ -13,6 +13,7 @@ import {
   Globe,
   History,
   Hourglass,
+  Info,
   KeyRound,
   MessageSquareText,
   Puzzle,
@@ -42,7 +43,7 @@ import {
   verbatimCodeBlock,
 } from "@/lib/sandbox-read";
 import { splitHeredocs, splitLastLines, type CommandFragment } from "@/lib/shell-heredoc";
-import type { ApprovalSource, ApprovalVerdict, CompactionAnnotation, LlmActivity, RunningSpan, SentFile } from "@/lib/types";
+import type { ApprovalSource, ApprovalVerdict, CapturedStream, CompactionAnnotation, ExecStreams, LlmActivity, RunningSpan, SentFile } from "@/lib/types";
 import { stepTopic, toolCallStatus, type RunningStep } from "@/lib/tool-call-status";
 import { cn } from "@/lib/utils";
 import { getArtifact, knowledgeArtifactUrl, knowledgeRawUrl } from "@/lib/api";
@@ -64,6 +65,9 @@ interface ToolCallBadgeProps {
   result?: string;
   files?: SentFile[];
   exitCode?: number;
+  /** A finished exec's streams; results saved before them and unfinished commands show `result`. */
+  streams?: ExecStreams;
+  durationMs?: number;
   loading?: boolean;
   compaction?: CompactionAnnotation;
   childCalls?: ToolCallBadgeProps[];
@@ -559,6 +563,87 @@ const SENTINEL_VERDICT_ICONS: Record<ApprovalVerdict, { Icon: LucideIcon; colorC
   escalate: { Icon: ShieldAlert, colorClass: "text-warning" },
 };
 
+function withoutTrailingNewlines(text: string): string {
+  return text.replace(/\n+$/, "");
+}
+
+/** Below this the duration rounds to 0.0 s, which would read as "never ran". */
+const SHORTEST_SHOWN_DURATION_MS = 100;
+
+/**
+ * An exec's output block: stdout, then stderr apart, then the notes the agent's text adds below them,
+ * and how long it took and how it exited in the header. The order of the two streams' lines is lost,
+ * so they are never interleaved. Without streams (a result saved before them, or a command that never
+ * finished) it shows the agent's text, which already names a non-zero exit code.
+ */
+function ExecOutput({
+  result,
+  streams,
+  exitCode,
+  durationMs,
+}: Pick<ToolCallBadgeProps, "result" | "streams" | "exitCode" | "durationMs">) {
+  const t = useTranslations("toolCallBadge");
+  const format = useFormatter();
+  const seconds = (ms: number) => format.number(ms / 1000, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  const stdoutText = withoutTrailingNewlines(streams ? streams.stdout.text : result ?? "");
+  const stderrText = withoutTrailingNewlines(streams?.stderr.text ?? "");
+  const duration =
+    durationMs == null
+      ? null
+      : durationMs < SHORTEST_SHOWN_DURATION_MS
+        ? t("details.underSeconds", { seconds: seconds(SHORTEST_SHOWN_DURATION_MS) })
+        : t("details.seconds", { seconds: seconds(durationMs) });
+  const shownExitCode = streams ? exitCode : undefined;
+  const hasOutput = stdoutText !== "" || stderrText !== "";
+  if (!hasOutput && !streams && duration == null) return null;
+  const omitted = (stream: CapturedStream | undefined) =>
+    stream && stream.omitted_chars > 0 ? (
+      <div className="px-3 pb-2 text-[11px] italic text-muted-foreground">{t("details.omitted", { count: stream.omitted_chars })}</div>
+    ) : null;
+  return (
+    <CodeBlockShell
+      label={t("details.output")}
+      meta={
+        <span className="font-mono text-[0.65rem] tabular-nums text-muted-foreground">
+          {duration}
+          {duration && shownExitCode != null && " · "}
+          {shownExitCode != null && (
+            <span className={cn(shownExitCode !== 0 && "text-destructive")}>{t("details.exitCode", { code: shownExitCode })}</span>
+          )}
+        </span>
+      }
+      copyText={() => [stdoutText, stderrText].filter(Boolean).join("\n")}
+    >
+      {hasOutput ? (
+        <div className="code-fragments exec-block">
+          {stdoutText && <MarkdownContent content={fencedCodeBlock("text", stdoutText)} />}
+          {omitted(streams?.stdout)}
+          {stderrText && (
+            // Its lines count from 1: numbering on from stdout would claim an order the streams lost.
+            <div className="exec-stderr border-l-2 border-warning pb-3 [counter-reset:line]">
+              <div className="px-3 pt-2 font-mono text-[0.65rem] text-muted-foreground">{t("details.stderr")}</div>
+              <MarkdownContent content={fencedCodeBlock("text", stderrText)} />
+              {omitted(streams?.stderr)}
+            </div>
+          )}
+        </div>
+      ) : (
+        streams && <div className="px-3 py-2 font-mono text-[11px] italic text-muted-foreground">{t("details.noOutput")}</div>
+      )}
+      {streams && streams.notes.length > 0 && (
+        <div className="exec-notes space-y-0.5 border-t border-border/60 px-3 py-2 text-[11px] text-muted-foreground">
+          {streams.notes.map((note) => (
+            <div key={note} className="flex items-start gap-1.5">
+              <Info className="mt-0.5 h-3 w-3 shrink-0 text-info" aria-hidden />
+              <span className="min-w-0 break-words">{note}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </CodeBlockShell>
+  );
+}
+
 /** What the card says while *step* runs; `read_skill` waits for a build and a profile sync. */
 function stepLabel(step: RunningStep, t: TranslateFn): string {
   const topic = stepTopic(step);
@@ -583,6 +668,8 @@ export function ToolCallBadge({
   result,
   files,
   exitCode,
+  streams,
+  durationMs,
   loading,
   compaction,
   childCalls,
@@ -655,7 +742,6 @@ export function ToolCallBadge({
   const execCommandMarkdown = isExecTool
     ? fragmentsMarkdown(promptedFragments(execCommand || t("fallbacks.missingCommand"), "❯ "))
     : "";
-  const execOutput = isExecTool ? result?.replace(/\n+$/, "") ?? "" : "";
   const skillResult = isReadSkillTool && result != null ? formatSkillResult(result) : "";
   const writePath = isWriteTool ? stringArg(args, "path") : "";
   const writeContent = isWriteTool ? stringArg(args, "content") : "";
@@ -962,12 +1048,8 @@ export function ToolCallBadge({
                     <MarkdownContent content={execCommandMarkdown} />
                   </div>
                 </CodeBlockShell>
-                {execOutput && (
-                  <CodeBlockShell label={t("details.output")} copyText={() => execOutput}>
-                    <div className="code-fragments exec-block">
-                      <MarkdownContent content={fencedCodeBlock("text", execOutput)} />
-                    </div>
-                  </CodeBlockShell>
+                {isCompleted && (
+                  <ExecOutput result={result} streams={streams} exitCode={exitCode} durationMs={durationMs} />
                 )}
               </div>
             </>

@@ -856,11 +856,7 @@ class KubernetesRuntime(ContainerRuntime):
                     stdout_bytes, stderr_bytes, exit_code = await self._exec_with_stdin(api, pod, exec_command, stdin)
                 stdout = stdout_bytes.decode() if stdout_bytes else ""
                 stderr = stderr_bytes.decode() if stderr_bytes else ""
-
-                output = stdout
-                if stderr:
-                    output += f"\n[stderr] {stderr}"
-                return ExecResult(exit_code=exit_code, output=output, stdout=stdout)
+                return ExecResult.from_streams(exit_code, stdout, stderr)
 
             if timeout:
                 result = await asyncio.wait_for(_do_exec(), timeout=timeout)
@@ -870,22 +866,19 @@ class KubernetesRuntime(ContainerRuntime):
         except kr8s.NotFoundError as exc:
             raise ContainerGoneError(f"Pod {container_id} no longer exists") from exc
         except kr8s.ExecError:
-            return ExecResult(stdout="", exit_code=1, output="Error: exec protocol error")
+            return ExecResult.unfinished(1, "Error: exec protocol error")
         except httpx.InvalidURL:
             # The exec API carries the command in the URL query, which httpx caps at
             # 65536 chars per component; nothing was sent, so the agent can retry smaller.
             logger.warning(f"Command too long for pod exec in {container_id} ({len(shell_cmd)} chars)")
-            return ExecResult(
-                stdout="",
-                exit_code=126,
-                output=(
-                    f"Error: command too long ({len(shell_cmd)} chars) for the sandbox exec API. "
-                    "Pass large content through a file instead of inlining it in the command."
-                ),
+            return ExecResult.unfinished(
+                126,
+                f"Error: command too long ({len(shell_cmd)} chars) for the sandbox exec API. "
+                "Pass large content through a file instead of inlining it in the command.",
             )
         except TimeoutError:
             logger.warning(f"Command timed out in pod {container_id} after {timeout}s: {command_preview}")
-            return ExecResult(stdout="", exit_code=-1, output=f"Error: command timed out ({timeout}s)")
+            return ExecResult.unfinished(-1, f"Error: command timed out ({timeout}s)")
 
         if result.exit_code != 0:
             logger.debug(f"Command exited {result.exit_code} in pod {container_id}: {command_preview}")

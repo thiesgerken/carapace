@@ -144,7 +144,7 @@ def _deps(tmp_path: Path, sandbox: SandboxManager) -> Deps:
 @pytest.mark.asyncio
 async def test_exec_tool_records_its_command_and_exit_code(tmp_path: Path) -> None:
     sandbox = MagicMock(spec=SandboxManager)
-    sandbox.exec_command = AsyncMock(return_value=ExecResult(stdout="", exit_code=3, output="nope"))
+    sandbox.exec_command = AsyncMock(return_value=ExecResult(stderr="", stdout="", exit_code=3, output="nope"))
     deps = _deps(tmp_path, sandbox)
     tool = create_agent(deps)._function_toolset.tools["exec"]
     ctx = RunContext(deps=deps, model=MagicMock(spec=Model), usage=RunUsage(), tool_call_approved=True)

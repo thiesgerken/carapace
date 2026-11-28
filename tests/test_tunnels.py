@@ -164,7 +164,7 @@ def _coordinator() -> tuple[SandboxExecCoordinator, SandboxExecState, list[str]]
     async def exec_(_container_id: str, command: Any, *_args: object, **_kwargs: object) -> ExecResult:
         if isinstance(command, list) and command[:2] == ["/bin/bash", "-c"] and tunnels.TUNNEL_DIR in command[2]:
             scripts.append(command[2])
-            return ExecResult(stdout="", exit_code=0, output="")
+            return ExecResult(stderr="", stdout="", exit_code=0, output="")
         return NO_LEFTOVER_PROCESSES
 
     runtime = make_runtime_mock()
@@ -189,7 +189,7 @@ async def _exec_that(coordinator: SandboxExecCoordinator, during: Any) -> None:
 
     async def exec_in_container(*_args: object, **_kwargs: object) -> ExecResult:
         await during()
-        return ExecResult(stdout="", exit_code=0, output="")
+        return ExecResult(stderr="", stdout="", exit_code=0, output="")
 
     await coordinator.exec(
         "s1",
@@ -260,7 +260,9 @@ async def test_a_tunnel_that_does_not_come_up_is_reported_and_still_cleaned_up()
     async def failing_open(container_id: str, command: Any, *args: object, **kwargs: object) -> ExecResult:
         result = await runtime_exec(container_id, command, *args, **kwargs)
         if isinstance(command, list) and "nohup" in command[2]:
-            return ExecResult(stdout="", exit_code=1, output="imap.a.example:993 did not start:\nAddress in use\n")
+            return ExecResult(
+                stderr="", stdout="", exit_code=1, output="imap.a.example:993 did not start:\nAddress in use\n"
+            )
         return result
 
     coordinator._runtime.exec.side_effect = failing_open
@@ -285,7 +287,9 @@ async def test_a_retry_after_a_failed_open_starts_the_tunnel_again() -> None:
     async def first_open_fails(container_id: str, command: Any, *args: object, **kwargs: object) -> ExecResult:
         result = await runtime_exec(container_id, command, *args, **kwargs)
         if isinstance(command, list) and "nohup" in command[2] and not attempts:
-            return ExecResult(stdout="", exit_code=1, output="imap.a.example:993 did not start:\nAddress in use\n")
+            return ExecResult(
+                stderr="", stdout="", exit_code=1, output="imap.a.example:993 did not start:\nAddress in use\n"
+            )
         return result
 
     coordinator._runtime.exec.side_effect = first_open_fails

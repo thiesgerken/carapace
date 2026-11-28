@@ -20,12 +20,12 @@ def _fake_manager(size: int, payload: bytes) -> SimpleNamespace:
 
     async def exec_command(_sid, command, **_kw):
         if "stat -c %s" in command:
-            return ExecResult(stdout=f"{size}\n", exit_code=0, output=f"{size}\n")
+            return ExecResult(stderr="", stdout=f"{size}\n", exit_code=0, output=f"{size}\n")
         if read := re.search(r"tail -c \+(\d+) .* head -c (\d+)", command):
             start = int(read[1]) - 1
             encoded = base64.b64encode(payload[start : start + int(read[2])]).decode()
-            return ExecResult(stdout=encoded, exit_code=0, output=encoded)
-        return ExecResult(stdout="", exit_code=0, output="")
+            return ExecResult(stderr="", stdout=encoded, exit_code=0, output=encoded)
+        return ExecResult(stderr="", stdout="", exit_code=0, output="")
 
     fake = SimpleNamespace()
     fake.exec_command = AsyncMock(side_effect=exec_command)
@@ -63,7 +63,7 @@ async def test_download_short_read_raises(tmp_path: Path) -> None:
 @pytest.mark.asyncio
 async def test_download_missing_file_raises(tmp_path: Path) -> None:
     async def exec_command(_sid, command, **_kw):
-        return ExecResult(stdout="MISSING", exit_code=0, output="MISSING")
+        return ExecResult(stderr="", stdout="MISSING", exit_code=0, output="MISSING")
 
     fake = SimpleNamespace(exec_command=AsyncMock(side_effect=exec_command), _DOWNLOAD_CHUNK_BYTES=1024)
     with pytest.raises(UploadError):

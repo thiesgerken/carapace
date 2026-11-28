@@ -84,7 +84,7 @@ def _deps(tmp_path: Path, builds: list[SkillBuild]) -> Deps:
     skill_builds.installable = AsyncMock(return_value=builds)
     sandbox = MagicMock(spec=SandboxManager)
     sandbox.sync_skill_profile = AsyncMock(return_value=None)
-    sandbox.exec_command = AsyncMock(return_value=ExecResult(stdout=_TOOLS, exit_code=0, output=_TOOLS))
+    sandbox.exec_command = AsyncMock(return_value=ExecResult(stderr="", stdout=_TOOLS, exit_code=0, output=_TOOLS))
     return Deps(
         config=Config(),
         data_dir=tmp_path,
@@ -139,7 +139,7 @@ async def test_an_mcp_server_lists_its_tools_through_its_own_command(tmp_path: P
         # The profile is synced first: the server's command has to be on PATH.
         _sync(deps).assert_awaited_once()
         calls.append(command)
-        return ExecResult(stdout=_TOOLS, exit_code=0, output=_TOOLS)
+        return ExecResult(stderr="", stdout=_TOOLS, exit_code=0, output=_TOOLS)
 
     cast(Any, deps.sandbox).exec_command = AsyncMock(side_effect=exec_command)
 
@@ -157,7 +157,7 @@ async def test_a_denied_listing_is_reported_and_the_rest_still_returns(tmp_path:
     deps = _deps(tmp_path, [_build("tracker", "succeeded", tracker=_TRACKER)])
     denial = "error: Sentinel denied this operation. Not for this task.\n[exit code: 1]"
     cast(Any, deps.sandbox).exec_command = AsyncMock(
-        return_value=ExecResult(stdout="", exit_code=1, output=denial, leftover_processes_killed=2)
+        return_value=ExecResult(stderr="", stdout="", exit_code=1, output=denial, leftover_processes_killed=2)
     )
 
     result = await _read_skill(deps, "tracker")

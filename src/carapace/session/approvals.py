@@ -313,7 +313,8 @@ class SessionApprovalMixin:
         running = self._sandbox_mgr.running_exec(active.state.session_id)
         if running is None or running.tool_call_id is None:
             return None
-        return active.tool_ids.get(running.tool_call_id)
+        call = active.running_tool_calls.get(running.tool_call_id)
+        return call.tool_id if call is not None else None
 
     def _make_domain_info_cb(
         self,

@@ -410,11 +410,9 @@ class SandboxManager:
         result = await self._exec(
             session_id, command, timeout=timeout, tool_call_id=tool_call_id, workdir=self._KNOWLEDGE_WORKDIR
         )
-        output = result.output
-        if result.exit_code != 0 and f"[exit code: {result.exit_code}]" not in output:
+        if result.exit_code != 0:
             logger.debug(f"Command failed in session {session_id} (exit {result.exit_code}): {command}")
-            output += f"\n[exit code: {result.exit_code}]"
-        return result.model_copy(update={"output": output or "(no output)"})
+        return result.for_agent()
 
     async def sync_skill_profile(self, session_id: str) -> str | None:
         """Bring the session's skill profile to its plan and wait for it: why it failed, or None."""

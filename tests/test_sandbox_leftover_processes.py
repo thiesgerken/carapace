@@ -39,12 +39,12 @@ class _ProcessTable:
     async def exec(self, _container_id: str, command: str | list[str], *_args: object, **_kwargs: object) -> ExecResult:
         if command == KILL_LEFTOVER_PROCESSES_COMMAND:
             killed, self.running = len(self.running), []
-            return ExecResult(stdout=f"{killed}\n", exit_code=0, output=f"{killed}\n")
+            return ExecResult(stderr="", stdout=f"{killed}\n", exit_code=0, output=f"{killed}\n")
         assert isinstance(command, str)
         self.running_when_started[command] = list(self.running)
         if command.endswith("&"):
             self.running.append(command)
-        return ExecResult(stdout="", exit_code=0, output="")
+        return ExecResult(stderr="", stdout="", exit_code=0, output="")
 
 
 def _deps(tmp_path: Path, db_factory, processes: _ProcessTable) -> Deps:

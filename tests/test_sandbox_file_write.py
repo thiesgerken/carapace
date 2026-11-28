@@ -56,7 +56,7 @@ async def test_file_write_passes_content_on_stdin() -> None:
 
     async def exec_in_session(_session_id: str, cmd: str, **kwargs: object) -> ExecResult:
         calls.append((cmd, kwargs["stdin"]))
-        return ExecResult(stdout="", exit_code=0, output="")
+        return ExecResult(stderr="", stdout="", exit_code=0, output="")
 
     result = await SandboxFileOps(exec_in_session=exec_in_session).file_write("s", "/tmp/f", "a\nb")
     assert result.output == "Wrote 2 line(s) to /tmp/f."
@@ -66,7 +66,7 @@ async def test_file_write_passes_content_on_stdin() -> None:
 @pytest.mark.asyncio
 async def test_file_write_reports_failure() -> None:
     async def exec_in_session(_session_id: str, _cmd: str, **_kwargs: object) -> ExecResult:
-        return ExecResult(stdout="", exit_code=1, output="")
+        return ExecResult(stderr="", stdout="", exit_code=1, output="")
 
     result = await SandboxFileOps(exec_in_session=exec_in_session).file_write("s", "/tmp/f", "x")
     assert result.exit_code == 1
@@ -87,7 +87,9 @@ async def test_str_replace_sends_payload_on_stdin(tmp_path: Path) -> None:
         # Swap the sandbox's python3 for this interpreter and run the script for real.
         local_cmd = cmd.replace("python3 -c", f"{shlex.quote(sys.executable)} -c", 1)
         done = subprocess.run([cast(str, BASH), "-c", local_cmd], input=stdin, capture_output=True, check=False)
-        return ExecResult(stdout=done.stdout.decode(), exit_code=done.returncode, output=done.stdout.decode())
+        return ExecResult(
+            stderr="", stdout=done.stdout.decode(), exit_code=done.returncode, output=done.stdout.decode()
+        )
 
     ops = SandboxFileOps(exec_in_session=exec_in_session)
     result = await ops.file_str_replace("s", str(target), old, "new")

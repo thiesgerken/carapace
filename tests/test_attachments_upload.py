@@ -42,11 +42,11 @@ def _fake_manager(exec_outputs: dict[str, ExecResult] | None = None) -> SimpleNa
             for needle, result in exec_outputs.items():
                 if needle in command:
                     return result
-        return ExecResult(stdout="", exit_code=0, output="")
+        return ExecResult(stderr="", stdout="", exit_code=0, output="")
 
     fake = SimpleNamespace()
     fake.exec_command = AsyncMock(side_effect=exec_command)
-    fake._exec = AsyncMock(return_value=ExecResult(stdout="", exit_code=0, output=""))
+    fake._exec = AsyncMock(return_value=ExecResult(stderr="", stdout="", exit_code=0, output=""))
     fake._UPLOAD_READ_BYTES = 4
     return fake
 
@@ -74,7 +74,7 @@ async def test_upload_is_one_exec_with_the_file_on_stdin() -> None:
 
 @pytest.mark.asyncio
 async def test_upload_collision_inserts_hash() -> None:
-    fake = _fake_manager({"test -e": ExecResult(stdout="EXISTS", exit_code=0, output="EXISTS")})
+    fake = _fake_manager({"test -e": ExecResult(stderr="", stdout="EXISTS", exit_code=0, output="EXISTS")})
     path = await SandboxManager.upload_tmp_file(fake, "s1", "abc.png", _reader(b"x"), max_bytes=1000)
     assert path.startswith("/tmp/abc-") and path.endswith(".png")
     assert path != "/tmp/abc.png"
@@ -92,6 +92,6 @@ async def test_upload_too_large_raises_before_touching_the_sandbox() -> None:
 @pytest.mark.asyncio
 async def test_upload_failure_raises() -> None:
     fake = _fake_manager()
-    fake._exec.return_value = ExecResult(stdout="", exit_code=1, output="disk full")
+    fake._exec.return_value = ExecResult(stderr="", stdout="", exit_code=1, output="disk full")
     with pytest.raises(UploadError, match="disk full"):
         await SandboxManager.upload_tmp_file(fake, "s1", "a.bin", _reader(b"data"), max_bytes=1000)

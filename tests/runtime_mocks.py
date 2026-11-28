@@ -10,13 +10,13 @@ import pytest
 from carapace.sandbox.exec_flow import KILL_LEFTOVER_PROCESSES_COMMAND
 from carapace.sandbox.runtime import ContainerRuntime, ExecResult, SandboxInspection
 
-NO_LEFTOVER_PROCESSES = ExecResult(stdout="0\n", exit_code=0, output="0\n")
+NO_LEFTOVER_PROCESSES = ExecResult(stderr="", stdout="0\n", exit_code=0, output="0\n")
 
 
 async def _exec_ok(_container_id: str, command: str | list[str], *_args: object, **_kwargs: object) -> ExecResult:
     if command == KILL_LEFTOVER_PROCESSES_COMMAND:
         return NO_LEFTOVER_PROCESSES
-    return ExecResult(stdout="ok", exit_code=0, output="ok")
+    return ExecResult(stderr="", stdout="ok", exit_code=0, output="ok")
 
 
 def make_runtime_mock() -> MagicMock:

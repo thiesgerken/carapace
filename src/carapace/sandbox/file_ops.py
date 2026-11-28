@@ -116,8 +116,8 @@ class SandboxFileOps:
         )
         if result.exit_code != 0:
             output = result.output or f"Error: cannot write {path} (exit {result.exit_code})."
-            return ExecResult(stdout=result.stdout, exit_code=result.exit_code, output=output)
-        return ExecResult(stdout="", exit_code=0, output=f"Wrote {_line_count(content)} line(s) to {path}.")
+            return ExecResult(stdout=result.stdout, stderr=result.stderr, exit_code=result.exit_code, output=output)
+        return ExecResult(stdout="", stderr="", exit_code=0, output=f"Wrote {_line_count(content)} line(s) to {path}.")
 
     async def file_str_replace(
         self,
@@ -134,4 +134,4 @@ class SandboxFileOps:
         cmd = f"python3 -c {shlex.quote(_STR_REPLACE_SCRIPT)} {shlex.quote(path)}"
         result = await self._exec_in_session(session_id, cmd, timeout=10, tool_call_id=None, stdin=payload.encode())
         output = result.output or f"Error: cannot replace in {path}"
-        return ExecResult(stdout=result.stdout, exit_code=result.exit_code, output=output)
+        return ExecResult(stdout=result.stdout, stderr=result.stderr, exit_code=result.exit_code, output=output)

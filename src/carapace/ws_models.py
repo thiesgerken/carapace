@@ -6,7 +6,7 @@ from typing import Any, Literal
 from pydantic import BaseModel
 
 from .models.session import SessionBudget
-from .models.tooling import SentFileInfo
+from .models.tooling import ExecStreams, SentFileInfo
 from .security.context import ApprovalSource, ApprovalVerdict
 from .spans import SpanNotice
 from .usage import BudgetGauge, LlmContextStatus, LlmRequestPhase, LlmSource
@@ -172,6 +172,10 @@ class ToolResultInfo(BaseModel):
     tool_id: str | None = None
     tool_call_id: str | None = None
     files: list[SentFileInfo] | None = None
+    # Only on an exec whose command finished; ``result`` stays the text the agent read.
+    streams: ExecStreams | None = None
+    # None for a call that was never recorded (list_skills).
+    duration_ms: int | None = None
 
 
 class ToolCallStart(BaseModel):

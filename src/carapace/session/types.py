@@ -121,6 +121,13 @@ class SessionSubscriber(Protocol):
     ) -> None: ...
 
 
+@dataclass(frozen=True, slots=True)
+class RunningToolCall:
+    tool_id: str
+    # ``time.monotonic()`` when the call was recorded, for the result's duration.
+    started: float
+
+
 @dataclass
 class ActiveSession:
     """In-memory state for a currently active session."""
@@ -157,10 +164,10 @@ class ActiveSession:
     pending_approval_requests: list[dict[str, Any]] = field(default_factory=list)
     pending_escalations: list[dict[str, Any]] = field(default_factory=list)
     pending_notifications: dict[str, set[str]] = field(default_factory=dict)
-    # Carapace tool id of each agent tool call of the running turn that has not returned yet, by the
-    # model's tool_call_id. Parallel calls run at once, so a result or an exec's boundary decision
-    # finds its own call's card only through this.
-    tool_ids: dict[str, str] = field(default_factory=dict)
+    # Each agent tool call of the running turn that has not returned yet, by the model's tool_call_id.
+    # Parallel calls run at once, so a result or an exec's boundary decision finds its own call's card
+    # only through this.
+    running_tool_calls: dict[str, RunningToolCall] = field(default_factory=dict)
     _pending_sends: set[asyncio.Task[Any]] = field(default_factory=set)
 
 

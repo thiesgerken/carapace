@@ -1133,7 +1133,13 @@
             "arguments": "Arguments",
             "result": "Result",
             "command": "Command",
-            "output": "Output"
+            "output": "Output",
+            "seconds": "{seconds}s",
+            "underSeconds": "<{seconds}s",
+            "exitCode": "exit {code}",
+            "stderr": "stderr",
+            "noOutput": "(no output)",
+            "omitted": "… {count, number} more characters not shown"
         }
     },
     "toolCallGroup": {
@@ -1282,8 +1288,8 @@
                 "waitsItsTurn": "Waits its turn…",
                 "runsCommand": "Runs the command…"
             },
-            "seconds": "{seconds} s",
-            "minutes": "{minutes} min {seconds} s",
+            "seconds": "{seconds}s",
+            "minutes": "{minutes} min {seconds}s",
             "tokens": "{count} tokens"
         },
         "unknown": "Unknown",

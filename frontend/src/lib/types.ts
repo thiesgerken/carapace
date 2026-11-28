@@ -206,6 +206,21 @@ export interface SentFile {
   size: number;
 }
 
+/** One output stream of a finished exec, cut to the tool output limit. */
+export interface CapturedStream {
+  text: string;
+  /** Characters cut from the end. */
+  omitted_chars: number;
+}
+
+/** A finished exec's output streams apart; the agent reads them joined in `result`. */
+export interface ExecStreams {
+  stdout: CapturedStream;
+  stderr: CapturedStream;
+  /** The sentences the agent's text adds below the streams: processes killed, where a long output was saved. */
+  notes: string[];
+}
+
 /** The verdict of the sentinel or the user on an action. */
 export type ApprovalVerdict = "allow" | "deny" | "escalate";
 /**
@@ -247,6 +262,9 @@ export interface HistoryMessage {
   result?: string;
   files?: SentFile[];
   exit_code?: number;
+  /** On a tool_result: a finished exec's streams; results saved before these fields have none. */
+  streams?: ExecStreams;
+  duration_ms?: number;
   command?: string;
   data?: unknown;
   request_id?: string;
@@ -394,6 +412,9 @@ export interface ToolResultInfo {
   tool_id?: string;
   tool_call_id?: string | null;
   files?: SentFile[];
+  /** Only on an exec whose command finished; `result` stays the text the agent read. */
+  streams?: ExecStreams;
+  duration_ms?: number;
 }
 
 /** The model started a tool call; its args follow as `tool_call_delta`s. */
@@ -694,6 +715,8 @@ export type ChatMessage =
       result?: string;
       files?: SentFile[];
       exitCode?: number;
+      streams?: ExecStreams;
+      durationMs?: number;
       loading?: boolean;
       toolId?: string;
       parentToolId?: string;

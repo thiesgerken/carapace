@@ -443,11 +443,7 @@ class DockerRuntime(ContainerRuntime):
 
             stdout = stdout_bytes.decode("utf-8", errors="replace") if stdout_bytes else ""
             stderr = stderr_bytes.decode("utf-8", errors="replace") if stderr_bytes else ""
-            output = stdout
-            if stderr:
-                output += f"\n[stderr] {stderr}"
-
-            return ExecResult(exit_code=exit_code, output=output, stdout=stdout)
+            return ExecResult.from_streams(exit_code, stdout, stderr)
 
         cmd_preview = command if isinstance(command, str) else " ".join(command)
         logger.debug(f"Exec in {container_id[:12]}: {cmd_preview} (timeout={timeout}s)")
@@ -459,7 +455,7 @@ class DockerRuntime(ContainerRuntime):
             raise
         except TimeoutError:
             logger.warning(f"Command timed out in {container_id[:12]} after {timeout}s: {cmd_preview}")
-            return ExecResult(stdout="", exit_code=-1, output=f"Error: command timed out ({timeout}s)")
+            return ExecResult.unfinished(-1, f"Error: command timed out ({timeout}s)")
 
         if result.exit_code != 0:
             logger.debug(f"Command exited {result.exit_code} in {container_id[:12]}: {cmd_preview}")

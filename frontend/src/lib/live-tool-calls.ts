@@ -62,7 +62,7 @@ export function appendStreamedArgs(messages: ChatMessage[], toolCallId: string, 
 export function completeStreamedCall(
   messages: ChatMessage[],
   toolCallId: string | null | undefined,
-  outcome: Pick<ToolCallMessage, "result" | "files" | "exitCode" | "toolId">,
+  outcome: Pick<ToolCallMessage, "result" | "files" | "exitCode" | "streams" | "durationMs" | "toolId">,
 ): ChatMessage[] | null {
   const index = toolCallId ? openStreamedCallIndex(messages, toolCallId) : -1;
   if (index === -1) return null;
