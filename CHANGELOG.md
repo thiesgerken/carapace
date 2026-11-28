@@ -1,6 +1,24 @@
 # CHANGELOG
 
 
+## v0.207.0 (2026-11-28)
+
+### ✨ Introduce new features
+
+- feat: show exec stdout, stderr, duration and exit code apart in the tool card
+
+### 🐛 Fix a bug
+
+- fix: the card's spill note names only the saved file
+
+### 💄 Add or update the UI and style files
+
+- ui: compact durations in the exec header and the waiting indicator
+
+### ♻️ Refactor code
+
+- refactor: one streams field with the exec's notes, and steadier card facts
+
 ## v0.206.1 (2026-11-28)
 
 ### 💄 Add or update the UI and style files
