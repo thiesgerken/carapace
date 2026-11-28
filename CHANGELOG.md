@@ -1,6 +1,17 @@
 # CHANGELOG
 
 
+## v0.205.0 (2026-11-28)
+
+### ✨ Introduce new features
+
+- feat: report a skill update only when the skill's directory changed
+
+### 🐛 Fix a bug
+
+- fix: let nix eval pass the locked attrs to the skill directory expression
+- fix: address review on the skill directory comparison
+
 ## v0.204.3 (2026-11-28)
 
 ### 🐛 Fix a bug
