@@ -67,7 +67,7 @@ test("a session row is a title and one meta line, with its actions behind a ⋯ 
       trigger.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     });
     await click(trigger);
-    const archive = Array.from(row.querySelectorAll('[role="menuitem"]')).find((item) => item.textContent === "Archive session")!;
+    const archive = Array.from(row.querySelectorAll('[role="menuitem"]')).find((item) => item.textContent === "Archive")!;
     await click(archive);
     assert.deepEqual(calls, ["archived demo-1 true"]);
 
