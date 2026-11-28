@@ -79,7 +79,7 @@ test("the card being written shows its request's time and approximate tokens in 
         />
       </NextIntlClientProvider>,
     );
-    assert.match(view.container.querySelector("button")?.textContent ?? "", /30 s · 1\.3k tokens/);
+    assert.match(view.container.querySelector("button")?.textContent ?? "", /30s · 1\.3k tokens/);
     await view.unmount();
   } finally {
     restore();
@@ -189,7 +189,7 @@ test("an exec card shows stdout, then stderr apart, with the duration and exit c
     const output = () => view.container.querySelectorAll(".exec-terminal-block > .md-code-block-shell")[1];
     const header = () => output().querySelector(".md-code-block-toolbar")!;
 
-    assert.equal(header().textContent, "Output1,4 s · exit 1", "the duration in the locale's format, then the exit code");
+    assert.equal(header().textContent, "Output1,4s · exit 1", "the duration in the locale's format, then the exit code");
     assert.equal(header().querySelector(".text-destructive")?.textContent, "exit 1", "a non-zero exit code stands out, the duration does not");
     const pres = () => [...output().querySelectorAll(".exec-block pre")].map((pre) => pre.textContent);
     assert.deepEqual(pres(), ["partial", "error: 500 Internal Server Error"], "no [stderr] marker, no exit code trailer");
@@ -206,12 +206,12 @@ test("an exec card shows stdout, then stderr apart, with the duration and exit c
 
     const stream = (text: string) => ({ text, omitted_chars: 0 });
     await view.rerender(card({ result: "\n[stderr] warning: cached\n", streams: { stdout: stream(""), stderr: stream("warning: cached\n"), notes: [] }, exitCode: 0, durationMs: 100 }));
-    assert.equal(header().textContent, "Output0,1 s · exit 0");
+    assert.equal(header().textContent, "Output0,1s · exit 0");
     assert.equal(header().querySelector(".text-destructive"), null, "exit 0 stays muted");
     assert.deepEqual(pres(), ["warning: cached"], "empty stdout leaves no empty first line");
 
     await view.rerender(card({ result: "(no output)", streams: { stdout: stream(""), stderr: stream(""), notes: [] }, exitCode: 0, durationMs: 40 }));
-    assert.equal(header().textContent, "Output< 0,1 s · exit 0", "a few milliseconds don't read as 0,0 s");
+    assert.equal(header().textContent, "Output<0,1s · exit 0", "a few milliseconds don't read as 0,0s");
     assert.deepEqual(pres(), []);
     assert.equal(output().textContent?.endsWith("(no output)"), true, "a command without output says so");
     assert.equal(output().querySelector(".exec-notes"), null, "no notes, no notes section");
@@ -240,7 +240,7 @@ test("an exec without streams shows the agent's text, which already names the ex
 
     // A command that never finished has a duration, but no streams.
     await view.rerender(card({ result: "Error: command timed out (30s)\n[exit code: -1]", exitCode: -1, durationMs: 30_012 }));
-    assert.equal(output().querySelector(".md-code-block-toolbar")!.textContent, "Output30.0 s");
+    assert.equal(output().querySelector(".md-code-block-toolbar")!.textContent, "Output30.0s");
     assert.deepEqual(pres(), ["Error: command timed out (30s)\n[exit code: -1]"]);
     await view.unmount();
   } finally {
@@ -347,7 +347,7 @@ test("an open running card shows the step it waits for and how long it has run",
       </NextIntlClientProvider>,
     );
     await click(view.container.querySelector("button")!);
-    assert.equal(view.container.querySelector(".tool-row-details")?.textContent, "Waiting for the skill build…· 1 min 35 s");
+    assert.equal(view.container.querySelector(".tool-row-details")?.textContent, "Waiting for the skill build…· 1 min 35s");
     await view.unmount();
   } finally {
     restore();

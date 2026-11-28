@@ -67,17 +67,17 @@ test("WaitingIndicator acts out the phase and counts time and approximate tokens
   try {
     // Before the first token only the clock runs.
     const prompt = await shown({ ...GENERATING, phase: "processing_prompt", started_at: ago(3_200), streamed_chars: 0 });
-    assert.ok(prompt.text.endsWith("3 s"), prompt.text);
+    assert.ok(prompt.text.endsWith("3s"), prompt.text);
     assert.equal(prompt.pose, phraseIn(prompt.text, "processing_prompt").pose);
 
     const thinking = await shown(THINKING);
-    assert.ok(thinking.text.endsWith("1 min 18 s · 1.8k tokens"), thinking.text);
+    assert.ok(thinking.text.endsWith("1 min 18s · 1.8k tokens"), thinking.text);
     assert.equal(thinking.pose, phraseIn(thinking.text, "thinking").pose);
-    assert.ok((await shown(THINKING, "de")).text.endsWith("1 min 18 s · 1,8k Tokens"));
+    assert.ok((await shown(THINKING, "de")).text.endsWith("1 min 18s · 1,8k Tokens"));
 
     // While the answer streams, the tortoise works without a phrase; a tool call being written is the same.
     const generating = await shown(GENERATING);
-    assert.equal(generating.text, "1 min 18 s · 1.8k tokens");
+    assert.equal(generating.text, "1 min 18s · 1.8k tokens");
     assert.ok(GENERATING_POSES.includes(generating.pose as (typeof GENERATING_POSES)[number]), String(generating.pose));
     assert.deepEqual(await shown({ ...GENERATING, phase: "tool_call", tool_name: "exec" }), generating);
 
@@ -153,14 +153,14 @@ test("between requests WaitingIndicator acts out the step a tool call waits on a
   const restore = setUp(t);
   try {
     const build = await shown(null, "en", BUILD);
-    assert.ok(build.text.endsWith("1 min 35 s"), build.text);
+    assert.ok(build.text.endsWith("1 min 35s"), build.text);
     assert.equal(build.pose, phraseIn(build.text, "skillBuild").pose);
 
     // A span the chat has no words for by name gets its kind's phrases.
     const lookup = await shown(null, "en", { ...BUILD, name: "ensure_built" });
     assert.equal(lookup.pose, phraseIn(lookup.text, "skill").pose);
     const lock = await shown(null, "de", { ...BUILD, kind: "wait", name: "exec lock" });
-    assert.ok(lock.text.endsWith("1 min 35 s"), lock.text);
+    assert.ok(lock.text.endsWith("1 min 35s"), lock.text);
     assert.equal(lock.pose, "hourglass");
 
     // A domain check and the sentinel request reviewing it are one bucket, and the step's counter stays.
@@ -168,12 +168,12 @@ test("between requests WaitingIndicator acts out the step a tool call waits on a
     const check = await shown(null, "en", domain);
     const review = await shown({ ...GENERATING, source: "sentinel" }, "en", domain);
     assert.equal(review.text, check.text);
-    assert.ok(check.text.endsWith("1 min 35 s"), check.text);
+    assert.ok(check.text.endsWith("1 min 35s"), check.text);
 
     // A running request is what the line is about, even while a step runs.
     const thinking = await shown(THINKING, "en", BUILD);
     assert.equal(thinking.pose, phraseIn(thinking.text, "thinking").pose);
-    assert.ok(thinking.text.endsWith("1 min 18 s · 1.8k tokens"), thinking.text);
+    assert.ok(thinking.text.endsWith("1 min 18s · 1.8k tokens"), thinking.text);
   } finally {
     restore();
   }
@@ -205,7 +205,7 @@ test("WaitingIndicator names a wait for the user without a counter, and a long c
 
     const exec: ExecStep = { spanId: "e", kind: "exec", name: "exec", startedAt: NOW - 42_000 };
     const command = await shown(null, "de", exec);
-    assert.equal(command.text, "Führt den Befehl aus…42 s");
+    assert.equal(command.text, "Führt den Befehl aus…42s");
   } finally {
     restore();
   }

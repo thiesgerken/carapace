@@ -1123,8 +1123,8 @@
             "result": "Ergebnis",
             "command": "Befehl",
             "output": "Ausgabe",
-            "seconds": "{seconds} s",
-            "underSeconds": "< {seconds} s",
+            "seconds": "{seconds}s",
+            "underSeconds": "<{seconds}s",
             "exitCode": "exit {code}",
             "stderr": "stderr",
             "noOutput": "(keine Ausgabe)",
@@ -1277,8 +1277,8 @@
                 "waitsItsTurn": "Wartet, bis es dran ist…",
                 "runsCommand": "Führt den Befehl aus…"
             },
-            "seconds": "{seconds} s",
-            "minutes": "{minutes} min {seconds} s",
+            "seconds": "{seconds}s",
+            "minutes": "{minutes} min {seconds}s",
             "tokens": "{count} Tokens"
         },
         "unknown": "Unbekannt",
