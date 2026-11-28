@@ -17,7 +17,9 @@
         "apiKeys": "API-Schlüssel",
         "knowledge": "Wissen",
         "memory": "Gedächtnis",
-        "systemPrompts": "Systemprompts"
+        "systemPrompts": "Systemprompts",
+        "skills": "Skills",
+        "skillUpdates": "{count, plural, one {# Skill-Update verfügbar} other {# Skill-Updates verfügbar}}"
     },
     "artifacts": {
         "source": "Quelltext anzeigen",
@@ -58,48 +60,46 @@
         "copiedHash": "Kopiert",
         "largeFileNotice": "Syntax-Hervorhebung ist für diese Datei deaktiviert — sie ist zu groß.",
         "tooLarge": "Diese Datei ist zu groß für eine Vorschau — bitte herunterladen.",
-        "skill": {
-            "build": {
-                "title": "Build",
-                "key": "Build-Schlüssel des Skills im HEAD",
-                "retry": "Erneut versuchen",
-                "log": "Build-Log",
-                "needsDomains": "erreicht {domains}",
-                "state": {
-                    "building": "Wird gebaut",
-                    "succeeded": "Gebaut",
-                    "failed": "Fehlgeschlagen",
-                    "unavailable": "Builder nicht erreichbar"
-                },
-                "hint": {
-                    "building": "Der Builder baut die committete Version dieses Skills.",
-                    "succeeded": "Seine Befehle sind in neuen Sessions verfügbar.",
-                    "failed": "Seine Befehle sind nicht verfügbar. Skill korrigieren und pushen, oder erneut versuchen, wenn der Fehler vorübergehend war.",
-                    "unavailable": "Der Skill-Builder ist nicht erreichbar; der Build startet, sobald er wieder da ist."
-                }
-            },
-            "overridden": "angepasst",
-            "overriddenHint": "skills/flake.nix passt diesen Skill mit einem Override an"
-        },
-        "skillConfig": {
-            "fullLog": "Vollständiges Log",
-            "credentials": "Zugangsdaten",
-            "unbound": "nicht verknüpft",
-            "unbind": "Verknüpfung lösen",
-            "enabled": "Aktiv",
-            "notKnownYet": "Die Einstellungen erscheinen, sobald der Skill ausgewertet ist.",
-            "noSettings": "Dieser Skill hat keine Einstellungen.",
-            "required": "erforderlich",
-            "reset": "Zurück zum Standard",
-            "save": "Speichern",
-            "saving": "Speichere…"
-        },
-        "skillSources": {
-            "credentialUnbound": "Zugangsdaten fehlen",
+        "skillsDir": "Die Skills dieses Repos mit ihren Updates und Einstellungen stehen auf der Skills-Seite.",
+        "skillsLink": "Skills öffnen",
+        "skillDir": "Dieses Verzeichnis gehört zum Skill {name}: Build, Einstellungen und SKILL.md stehen auf seiner Seite.",
+        "skillLink": "Skill-Seite öffnen"
+    },
+    "skills": {
+        "title": "Skills",
+        "loading": "Lade…",
+        "files": "Dateien",
+        "settings": "Einstellungen",
+        "origin": "Herkunft",
+        "noSkillMd": "SKILL.md erscheint, sobald der Build sie gelesen hat.",
+        "badges": {
             "off": "aus",
+            "overridden": "angepasst",
+            "overriddenHint": "skills/flake.nix passt diesen Skill mit einem Override an",
             "needsConfig": "Braucht Einstellungen",
+            "credentialUnbound": "Zugangsdaten fehlen"
+        },
+        "build": {
+            "title": "Build",
+            "key": "Build-Schlüssel des Skills im HEAD",
+            "retry": "Erneut versuchen",
+            "log": "Build-Log",
+            "needsDomains": "erreicht {domains}",
+            "state": {
+                "building": "Wird gebaut",
+                "succeeded": "Gebaut",
+                "failed": "Fehlgeschlagen",
+                "unavailable": "Builder nicht erreichbar"
+            },
+            "hint": {
+                "building": "Der Builder baut die committete Version dieses Skills.",
+                "succeeded": "Seine Befehle sind in neuen Sessions verfügbar.",
+                "failed": "Seine Befehle sind nicht verfügbar. Skill korrigieren und pushen, oder erneut versuchen, wenn der Fehler vorübergehend war.",
+                "unavailable": "Der Skill-Builder ist nicht erreichbar; der Build startet, sobald er wieder da ist."
+            }
+        },
+        "list": {
             "configure": "Einstellungen",
-            "title": "Skills",
             "check": "Nach Updates suchen",
             "checking": "Wird geprüft…",
             "checkedAt": "Geprüft {date}",
@@ -119,9 +119,20 @@
                 "available": "Update verfügbar",
                 "outdated": "Lock veraltet",
                 "failed": "Prüfung fehlgeschlagen"
-            },
-            "overridden": "angepasst",
-            "overriddenHint": "skills/flake.nix passt diesen Skill mit einem Override an"
+            }
+        },
+        "config": {
+            "fullLog": "Vollständiges Log",
+            "credentials": "Zugangsdaten",
+            "unbound": "nicht verknüpft",
+            "unbind": "Verknüpfung lösen",
+            "enabled": "Aktiv",
+            "notKnownYet": "Die Einstellungen erscheinen, sobald der Skill ausgewertet ist.",
+            "noSettings": "Dieser Skill hat keine Einstellungen.",
+            "required": "erforderlich",
+            "reset": "Zurück zum Standard",
+            "save": "Speichern",
+            "saving": "Speichere…"
         }
     },
     "memory": {

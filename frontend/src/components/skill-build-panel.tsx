@@ -1,12 +1,10 @@
 "use client";
 
 import { CircleAlert, CircleCheck, CircleDashed, Hammer, Loader2, RotateCw, Terminal } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
 
-import { browseKnowledge, retrySkillBuild, type KnowledgeSkillBuild, type SkillBuildState } from "@/lib/api";
-
-const POLL_MS = 3000;
+import type { KnowledgeSkillBuild, SkillBuildState } from "@/lib/api";
 
 const STATE_STYLE: Record<SkillBuildState, { icon: ReactNode; cls: string }> = {
   building: { icon: <Loader2 className="h-3.5 w-3.5 animate-spin" />, cls: "text-muted-foreground" },
@@ -15,35 +13,17 @@ const STATE_STYLE: Record<SkillBuildState, { icon: ReactNode; cls: string }> = {
   unavailable: { icon: <CircleDashed className="h-3.5 w-3.5" />, cls: "text-warning" },
 };
 
-/**
- * The build of a flake skill at HEAD: state, commands, and for a failure the log and a retry.
- * Owns its state after mounting; key it by path and tree so a new head starts it fresh.
- */
-export function SkillBuildPanel({ server, skill, initial }: { server: string; skill: string; initial: KnowledgeSkillBuild }) {
-  const t = useTranslations("knowledge.skill.build");
-  const [build, setBuild] = useState(initial);
+/** The build of a flake skill at HEAD: state, commands, and for a failure the log and a retry. */
+export function SkillBuildPanel({ build, onRetry }: { build: KnowledgeSkillBuild; onRetry: () => Promise<void> }) {
+  const t = useTranslations("skills.build");
   const [retrying, setRetrying] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  // A build takes seconds to minutes; follow it until it settles.
-  useEffect(() => {
-    if (build.state !== "building") return;
-    const timer = window.setTimeout(async () => {
-      try {
-        const listing = await browseKnowledge(server, `skills/${skill}`);
-        if (listing.type === "dir" && listing.build) setBuild(listing.build);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
-      }
-    }, POLL_MS);
-    return () => window.clearTimeout(timer);
-  }, [build, server, skill]);
 
   async function retry() {
     setRetrying(true);
     setError(null);
     try {
-      setBuild(await retrySkillBuild(server, skill));
+      await onRetry();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {

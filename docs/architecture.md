@@ -373,7 +373,7 @@ This map describes the Python modules under `src/carapace/`. It is meant as a na
 | `builder/client.py`       | The server's side of the builder API.                                                  |
 | `builder/skill_builds.py` | Server side: which skills are built, building or failed (per build key), and their commands. |
 | `builder/profile.py`      | What a sandbox's skill profile should hold: built skills minus colliding command names. |
-| `builder/skill_config.py` | `skills/config.json` as the Knowledge view edits it, one skill's entry at a time.      |
+| `builder/skill_config.py` | `skills/config.json` as the skill pages edit it, one skill's entry at a time.      |
 | `builder/skill_dir.py`    | A built skill's directory in the store: its `SKILL.md`, file list and single files.    |
 | `builder/skill_updates.py` | Whether a skill has something newer than `skills/flake.lock` pins.                   |
 | `builder/skills_head.py`  | `skills/` of a knowledge repo at HEAD, read from Git objects for builds and update checks. |

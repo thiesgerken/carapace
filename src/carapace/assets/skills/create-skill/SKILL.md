@@ -53,7 +53,7 @@ Good filenames are `REFERENCE.md`, `CONFIG.md`, or `references/*.md`.
 7. List the skill in `skills/flake.nix`: an input `<name>` with `url = "path:./<name>"` that follows `nixpkgs` and `carapace` like the others. `git add skills/<name>`, then `nix flake lock ./skills`. After changing the skill's own inputs or its `flake.lock` later, run `nix flake update <name> --flake ./skills`. Commit `skills/flake.lock` with the skill. A directory that is not listed is not a skill.
 8. Build and run every command from the workspace before pushing: `nix shell path:./skills/<name> -c <command> …`. A command that has settings or needs gets them from the committed version of the skill, so a new one of those runs only after its first push and build; until then, run what its `exec` names directly, with the settings in the environment.
 9. If implementation or reference material is not needed for normal use, add a sidecar markdown file and link it from `SKILL.md`.
-10. Commit and push. `read_skill` sees only pushed skills. After the push, `read_skill(<name>)` waits for the build and puts the commands on `PATH`, in this session too. Tell the user the builder builds the skill after the push and the Knowledge view shows its build state.
+10. Commit and push. `read_skill` sees only pushed skills. After the push, `read_skill(<name>)` waits for the build and puts the commands on `PATH`, in this session too. Tell the user the builder builds the skill after the push and the skill's page in the web UI shows its build state.
 
 ## Setup Guidance
 

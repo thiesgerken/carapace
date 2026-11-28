@@ -17,7 +17,7 @@ from pydantic import BaseModel
 from ..api_keys import Access, Scope
 from ..artifacts import artifact_index, artifact_title, is_artifact_slug
 from ..auth import UserIdentity
-from ..builder.skill_builds import BuildState, RetryRefusedError, SkillBuilds, SkillCommand
+from ..builder.skill_builds import BuildState, RetryRefusedError, SkillBuild, SkillBuilds, SkillCommand
 from ..builder.skill_config import (
     ConfigRefusedError,
     ConfigValue,
@@ -27,7 +27,7 @@ from ..builder.skill_config import (
     with_skill_entry,
 )
 from ..builder.skill_updates import UpdateRefusedError, UpdateState
-from ..builder.skills_head import skills_flake_at_head
+from ..builder.skills_head import SkillsFlakeAtHead, object_id, skills_flake_at_head
 from ..credentials import CredentialBackendError
 from ..git.store import ConcurrentChangeError, GitStore
 from ..knowledge import contained_target
@@ -35,7 +35,7 @@ from ..models.credentials import CredentialMetadata
 from ..models.git import FileCommit
 from ..session.manager import SessionManager
 from ..session.sent_files import INLINE_MIME_TYPES, guess_mime
-from ..skills import SkillsFlakeError, read_skills_flake
+from ..skills import ListedSkill, SkillsFlakeError, read_skills_flake
 from .artifact_rendering import artifact_headers
 from .auth import AuthContext, current_auth_context, require, require_browser_session
 from .state import server_module
@@ -48,8 +48,6 @@ router = APIRouter()
 # listing response, and huge blobs would bloat it for no benefit.
 MAX_INLINE_TEXT_BYTES = 1024 * 1024
 
-# Markers for the directory conventions the browser renders specially.
-SKILL_DOC = "SKILL.md"
 README_NAMES = frozenset({"readme.md", "readme"})
 
 
@@ -119,14 +117,6 @@ def session_archive_entry(directory: Path, root: Path) -> tuple[str | None, str]
     )
 
 
-class KnowledgeSkill(BaseModel):
-    """A local skill's directory, rendered as a card above its SKILL.md; its description comes with the build."""
-
-    name: str
-    # Why there is no SKILL.md to show: a broken skill stays browsable so it can be fixed.
-    error: str | None = None
-
-
 class KnowledgeSkillBuild(BaseModel):
     """How the skill is built at HEAD; uncommitted edits are not built."""
 
@@ -163,6 +153,24 @@ class KnowledgeSkillSource(BaseModel):
     overridden: bool
 
 
+class KnowledgeSkillDetail(BaseModel):
+    """Everything about one skill skills/flake.nix lists at HEAD, for its page."""
+
+    name: str
+    origin: str
+    locked_rev: str | None
+    locked_at: datetime | None
+    update: KnowledgeSkillUpdate | None
+    # The skill's directory in the repo: a local skill's own, or skills/<name>/ with an override's files.
+    path: str | None
+    overridden: bool
+    build: KnowledgeSkillBuild
+    # What the build read from the skill directory; None and empty while building or after a build that
+    # failed before reading it.
+    skill_md: str | None
+    skill_files: list[str]
+
+
 class KnowledgeSkillSources(BaseModel):
     skills: list[KnowledgeSkillSource]
     checked_at: datetime | None
@@ -171,6 +179,8 @@ class KnowledgeSkillSources(BaseModel):
     check_error: str | None
     # A mistake in skills/config.json that no single skill reports (entries of skills that are not listed).
     config_error: str | None
+    # Why the repo has no skills (skills/flake.nix or its lock unusable), with the fix.
+    skills_error: str | None
 
 
 class ArtifactSession(BaseModel):
@@ -189,13 +199,13 @@ class KnowledgeDirListing(BaseModel):
     type: Literal["dir"] = "dir"
     path: str
     entries: list[KnowledgeEntry]
-    # Recognized directory conventions get their defining document inlined, rendered
-    # below the listing (a skill dir's SKILL.md, with `skill` as its card).
+    # Recognized directory conventions: an artifact renders as itself, a listed skill's directory links to
+    # the skill's page under its attribute name in skills/flake.nix.
     kind: Literal["skill", "artifact"] | None = None
+    skill: str | None = None
+    # The directory's README, rendered below the listing.
     doc_name: str | None = None
     doc: str | None = None
-    skill: KnowledgeSkill | None = None
-    build: KnowledgeSkillBuild | None = None
     artifact: KnowledgeArtifact | None = None
     # On the root and skills/: why the repo has no skills (skills/flake.nix or its lock unusable), with the fix.
     skills_error: str | None = None
@@ -293,26 +303,8 @@ def find_readme(target: Path, entries: list[KnowledgeEntry], root: Path) -> Path
     return None
 
 
-def inline_doc(
-    target: Path, entries: list[KnowledgeEntry], listing: KnowledgeDirListing, root: Path, skill: str | None
-) -> None:
-    """Attach the directory's defining document, so the browser needs no second request.
-
-    A listed skill's SKILL.md comes with its card; any other directory falls back to its README.
-    """
-    if skill is not None:
-        listing.kind = "skill"
-        # Named by its attribute in skills/flake.nix, whatever mkSkill says.
-        listing.skill = KnowledgeSkill(name=skill)
-        skill_doc = contained_target(target / SKILL_DOC, root)
-        raw = read_text_content(skill_doc, skill_doc.stat().st_size) if skill_doc and skill_doc.is_file() else None
-        if raw is None:
-            listing.skill.error = f"{SKILL_DOC} is missing or not text"
-            return
-        listing.doc_name = SKILL_DOC
-        listing.doc = raw
-        return
-
+def inline_readme(target: Path, entries: list[KnowledgeEntry], listing: KnowledgeDirListing, root: Path) -> None:
+    """Attach the directory's README, so the browser needs no second request."""
     readme = find_readme(target, entries, root)
     if readme is None or not readme.is_file():
         return
@@ -337,7 +329,9 @@ def list_dir(root: Path, target: Path) -> KnowledgeDirListing:
         kind="artifact" if artifact else None,
     )
     if artifact is None:
-        inline_doc(target, entries, listing, root, skill_dirs.get(target))
+        inline_readme(target, entries, listing, root)
+        listing.skill = skill_dirs.get(target)
+        listing.kind = "skill" if listing.skill is not None else None
     if rel in (Path(), Path("skills")):
         listing.skills_error = skills_error
     return listing
@@ -376,11 +370,12 @@ async def attach_artifact_sessions(
         artifact.updated_in = artifact_session(updated, session_mgr, owner)
 
 
-async def skill_build(builds: SkillBuilds, repo_dir: Path, name: str) -> KnowledgeSkillBuild | None:
-    """The build of skill *name* at HEAD; looking starts the build of a tree that has no result yet."""
-    build = next((build for build in await builds.ensure_built(repo_dir) if build.skill == name), None)
-    if build is None:
-        return None
+async def head_build(builds: SkillBuilds, repo_dir: Path, name: str) -> SkillBuild | None:
+    """The build of skill *name* at HEAD; looking starts the build of a key that has no result yet."""
+    return next((build for build in await builds.ensure_built(repo_dir) if build.skill == name), None)
+
+
+def build_view(build: SkillBuild) -> KnowledgeSkillBuild:
     return KnowledgeSkillBuild(
         state=build.state,
         key=build.key,
@@ -401,16 +396,28 @@ async def retry_skill_build(
         await server._skill_builds.retry(root, name)
     except RetryRefusedError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    build = await skill_build(server._skill_builds, root, name)
+    build = await head_build(server._skill_builds, root, name)
     assert build is not None, "retry() accepted a skill that ensure_built() does not list"
-    return build
+    return build_view(build)
+
+
+def last_update(builds: SkillBuilds, repo_dir: Path, name: str) -> KnowledgeSkillUpdate | None:
+    """The last update check's verdict on skill *name*; None until a check covered it."""
+    check = builds.updates.latest(repo_dir)
+    result = check.skills.get(name) if check is not None else None
+    return KnowledgeSkillUpdate(**asdict(result)) if result is not None else None
+
+
+def known_overridden(builds: SkillBuilds, repo_dir: Path, name: str) -> bool:
+    """Whether skills/flake.nix overrides skill *name*, as known now: asking starts no build."""
+    build = builds.readable(repo_dir, name)
+    return build is not None and build.overridden
 
 
 async def skill_sources(builds: SkillBuilds, repo_dir: Path) -> KnowledgeSkillSources:
     head = await skills_flake_at_head(repo_dir)
     updates = builds.updates
     check = updates.latest(repo_dir)
-    results = check.skills if check is not None else {}
     skills = [
         KnowledgeSkillSource(
             name=skill.name,
@@ -418,9 +425,8 @@ async def skill_sources(builds: SkillBuilds, repo_dir: Path) -> KnowledgeSkillSo
             origin=skill.origin,
             locked_rev=skill.locked_rev,
             locked_at=skill.locked_at,
-            update=KnowledgeSkillUpdate(**asdict(results[skill.name])) if skill.name in results else None,
-            # As known now: listing the sources starts no build.
-            overridden=(build := builds.readable(repo_dir, skill.name)) is not None and build.overridden,
+            update=last_update(builds, repo_dir, skill.name),
+            overridden=known_overridden(builds, repo_dir, skill.name),
         )
         for skill in (head.skills if head is not None else [])
     ]
@@ -430,6 +436,7 @@ async def skill_sources(builds: SkillBuilds, repo_dir: Path) -> KnowledgeSkillSo
         checking=updates.running(repo_dir),
         check_error=(check.error or None) if check is not None else None,
         config_error=head.config_error if head is not None else None,
+        skills_error=listed_skill_dirs(repo_dir)[1],
     )
 
 
@@ -589,6 +596,50 @@ async def get_skills_config(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
+async def skill_directory(repo_dir: Path, head: SkillsFlakeAtHead, skill: ListedSkill) -> str | None:
+    """The skill's directory in the repo: a local skill's own, else skills/<name>/ if an override keeps files there."""
+    if skill.directory is not None:
+        return f"skills/{skill.directory}"
+    return f"skills/{skill.name}" if await object_id(repo_dir, f"{head.tree}:{skill.name}") else None
+
+
+async def skill_detail(builds: SkillBuilds, repo_dir: Path, name: str) -> KnowledgeSkillDetail | None:
+    """Skill *name* as skills/flake.nix lists it at HEAD; None for a name it does not list."""
+    head = await skills_flake_at_head(repo_dir)
+    if head is None:
+        return None
+    listed = next((skill for skill in head.skills if skill.name == name), None)
+    build = await head_build(builds, repo_dir, name)
+    if listed is None or build is None:
+        return None
+    return KnowledgeSkillDetail(
+        name=name,
+        origin=listed.origin,
+        locked_rev=listed.locked_rev,
+        locked_at=listed.locked_at,
+        update=last_update(builds, repo_dir, name),
+        path=await skill_directory(repo_dir, head, listed),
+        overridden=known_overridden(builds, repo_dir, name),
+        build=build_view(build),
+        skill_md=build.skill_md,
+        skill_files=build.skill_files,
+    )
+
+
+# After /knowledge/skills/config, which would otherwise read as the page of a skill named "config".
+@router.get("/knowledge/skills/{name}")
+async def get_skill(
+    name: str,
+    user: Annotated[UserIdentity, Depends(require(Scope.knowledge, Access.read))],
+) -> KnowledgeSkillDetail:
+    """One skill by name; looking starts the build of a key that has no result yet."""
+    root = server._knowledge_repo_registry.get_for_user(user.username).knowledge_dir.resolve()
+    detail = await skill_detail(server._skill_builds, root, name)
+    if detail is None:
+        raise HTTPException(status_code=404, detail=f"skills/flake.nix lists no skill {name}")
+    return detail
+
+
 @router.put("/knowledge/skills/{name}/config")
 async def put_skill_config(
     name: str,
@@ -685,8 +736,6 @@ async def browse_knowledge(
             shared = server._artifact_share_store.shared_slugs(user.username)
             for entry in listing.entries:
                 entry.shared = entry.kind == "artifact" and entry.name in shared
-        if listing.skill is not None:
-            listing.build = await skill_build(server._skill_builds, root, listing.skill.name)
         return listing
     if not target.is_file():
         raise HTTPException(status_code=404, detail="Not found")

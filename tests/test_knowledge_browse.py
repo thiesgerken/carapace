@@ -172,42 +172,20 @@ def test_build_entry_tags_session_dirs(tmp_path: Path) -> None:
     assert _entry(root / "SOUL.md", root).kind is None
 
 
-def test_list_dir_inlines_skill_doc(tmp_path: Path) -> None:
+def test_a_listed_skill_directory_names_its_skill_and_lists_skill_md_as_a_file(tmp_path: Path) -> None:
     root = _make_repo(tmp_path)
-    skill = root / "skills" / "weather"
 
-    listing = list_dir(root, skill.resolve())
+    listing = list_dir(root, (root / "skills" / "weather").resolve())
 
-    assert (listing.kind, listing.doc_name) == ("skill", "SKILL.md")
-    assert listing.doc == (skill / "SKILL.md").read_text()
-    assert listing.skill is not None and listing.skill.name == "weather"
+    assert (listing.kind, listing.skill) == ("skill", "weather")
+    assert (listing.doc_name, listing.doc) == (None, None)
+    assert [(entry.name, entry.type) for entry in listing.entries] == [("SKILL.md", "file")]
 
 
 def test_list_dir_without_skill_doc_has_no_kind(tmp_path: Path) -> None:
     root = _make_repo(tmp_path)
     listing = list_dir(root, (root / "skills").resolve())
     assert (listing.kind, listing.doc_name, listing.doc) == (None, None, None)
-
-
-def _skill(root: Path, name: str, text: str) -> Path:
-    """A skill directory, listed in skills/flake.nix with every other one."""
-    directory = root / "skills" / name
-    directory.mkdir(parents=True, exist_ok=True)
-    (directory / "SKILL.md").write_text(text)
-    skills = root / "skills"
-    write_skills_flake(skills, sorted(path.name for path in skills.iterdir() if path.is_dir()))
-    return directory
-
-
-def test_list_dir_shows_skill_md_as_written(tmp_path: Path) -> None:
-    root = _make_repo(tmp_path)
-    _skill(root, "weather", "# Weather\n\nBody prose.\n")
-
-    listing = list_dir(root, (root / "skills" / "weather").resolve())
-
-    assert listing.kind == "skill"
-    assert listing.doc == "# Weather\n\nBody prose.\n"
-    assert listing.skill is not None and (listing.skill.name, listing.skill.error) == ("weather", None)
 
 
 def test_an_unlisted_skill_directory_is_a_plain_directory(tmp_path: Path) -> None:
@@ -228,7 +206,7 @@ def test_a_listed_skill_is_named_by_its_attribute(tmp_path: Path) -> None:
 
     listing = list_dir(root, (root / "skills" / "weather").resolve())
 
-    assert listing.skill is not None and listing.skill.name == "forecast"
+    assert listing.skill == "forecast"
 
 
 def test_a_listed_skill_without_skill_md_still_shows_as_a_skill(tmp_path: Path) -> None:
@@ -237,8 +215,7 @@ def test_a_listed_skill_without_skill_md_still_shows_as_a_skill(tmp_path: Path) 
 
     listing = list_dir(root, (root / "skills" / "weather").resolve())
 
-    assert listing.kind == "skill"
-    assert listing.skill is not None and listing.skill.error == "SKILL.md is missing or not text"
+    assert (listing.kind, listing.skill) == ("skill", "weather")
 
 
 @pytest.mark.parametrize("missing", ["flake.nix", "flake.lock"])
@@ -280,15 +257,14 @@ def test_list_dir_readme_match_is_case_insensitive(tmp_path: Path) -> None:
     assert (listing.doc_name, listing.doc) == ("readme.md", "lower\n")
 
 
-def test_list_dir_skill_doc_wins_over_readme(tmp_path: Path) -> None:
+def test_a_skill_directory_shows_its_readme_like_any_directory(tmp_path: Path) -> None:
     root = _make_repo(tmp_path)
     skill = root / "skills" / "weather"
     (skill / "README.md").write_text("readme body\n")
 
     listing = list_dir(root, skill.resolve())
 
-    assert (listing.kind, listing.doc_name) == ("skill", "SKILL.md")
-    assert "readme body" not in (listing.doc or "")
+    assert (listing.kind, listing.doc_name, listing.doc) == ("skill", "README.md", "readme body\n")
 
 
 def test_list_dir_readme_frontmatter_is_not_stripped(tmp_path: Path) -> None:
@@ -326,20 +302,6 @@ def test_build_entry_reports_file_mtime(tmp_path: Path) -> None:
     assert entry.modified == datetime.fromtimestamp(1_780_000_000, tz=UTC)
     # Directories carry no mtime: the client shows a title or nothing for them.
     assert _entry(root / "skills", root).modified is None
-
-
-def test_list_dir_does_not_read_through_escaping_skill_doc(tmp_path: Path) -> None:
-    root = _make_repo(tmp_path)
-    (tmp_path / "secret.txt").write_text("HOST SECRET")
-    escaping = root / "skills" / "escaping"
-    escaping.mkdir()
-    (escaping / "SKILL.md").symlink_to(tmp_path / "secret.txt")
-    write_skills_flake(root / "skills", ["weather", "escaping"])
-
-    listing = list_dir(root, escaping.resolve())
-
-    assert (listing.doc, listing.kind) == (None, "skill")
-    assert listing.skill is not None and listing.skill.error == "SKILL.md is missing or not text"
 
 
 def test_list_dir_does_not_read_through_escaping_readme(tmp_path: Path) -> None:

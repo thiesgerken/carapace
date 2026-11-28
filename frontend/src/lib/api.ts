@@ -1838,13 +1838,6 @@ export interface KnowledgeEntry {
   shared: boolean;
 }
 
-/** A local skill's directory; its description comes with the build. */
-export interface KnowledgeSkill {
-  name: string;
-  /** Why there is no SKILL.md to show. */
-  error: string | null;
-}
-
 export type SkillBuildState = "building" | "succeeded" | "failed" | "unavailable";
 
 export interface SkillCommandNeeds {
@@ -1885,12 +1878,11 @@ export interface KnowledgeDirListing {
   type: "dir";
   /** Recognized directory convention, e.g. a skill dir. */
   kind: "skill" | "artifact" | null;
-  /** Defining document inlined by the server (SKILL.md, or a README). */
+  /** For a skill's directory: the skill's name in skills/flake.nix, which names its page. */
+  skill: string | null;
+  /** The directory's README, inlined by the server. */
   doc_name: string | null;
   doc: string | null;
-  skill: KnowledgeSkill | null;
-  /** Only for a skill skills/flake.nix lists. */
-  build: KnowledgeSkillBuild | null;
   artifact: KnowledgeArtifact | null;
   /** On the root and skills/: why the repo has no skills, with the fix. */
   skills_error: string | null;
@@ -1966,6 +1958,31 @@ export interface KnowledgeSkillSources {
   /** Why the last check could not run at all. */
   check_error: string | null;
   config_error: string | null;
+  /** Why the repo has no skills (skills/flake.nix or its lock unusable), with the fix. */
+  skills_error: string | null;
+}
+
+/** Everything about one skill skills/flake.nix lists at HEAD, for its page. */
+export interface KnowledgeSkillDetail {
+  name: string;
+  origin: string;
+  locked_rev: string | null;
+  locked_at: string | null;
+  update: KnowledgeSkillUpdate | null;
+  /** The skill's directory in the repo: a local skill's own, or skills/<name>/ with an override's files. */
+  path: string | null;
+  overridden: boolean;
+  build: KnowledgeSkillBuild;
+  /** What the build read; null and empty while building or after a build that failed before reading it. */
+  skill_md: string | null;
+  skill_files: string[];
+}
+
+/** One skill by name; looking starts its build if it has none yet. Unlisted names fail with the server's 404. */
+export async function fetchSkill(server: string, name: string): Promise<KnowledgeSkillDetail> {
+  const res = await fetch(`${server}/api/knowledge/skills/${encodeURIComponent(name)}`);
+  if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to load the skill"));
+  return (await res.json()) as KnowledgeSkillDetail;
 }
 
 export async function fetchSkillSources(server: string): Promise<KnowledgeSkillSources> {

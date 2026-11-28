@@ -26,6 +26,21 @@ function renderFooter(pathname = "/") {
   );
 }
 
+function skillsWith(...states: ("available" | "outdated" | "current")[]) {
+  return {
+    skills: states.map((state, index) => ({
+      name: `skill-${index}`,
+      update: { state, available_rev: null, available_at: null, detail: "" },
+    })),
+  };
+}
+
+/** Answers the menu's skill list read with no skills, everything else with *rest*. */
+function withSkills(rest: (input: RequestInfo | URL) => Promise<Response>): typeof fetch {
+  return (async (input: RequestInfo | URL) =>
+    String(input).endsWith("/api/knowledge/skills") ? Response.json(skillsWith()) : rest(input)) as typeof fetch;
+}
+
 /** Lets the git status fetches and the re-reads they trigger settle. */
 const settle = () => runInAct(() => new Promise((resolve) => setTimeout(resolve, 10)));
 
@@ -33,7 +48,7 @@ test("the account menu holds the navigation, marks the current route and closes 
   const restore = installDom();
   const originalFetch = globalThis.fetch;
   // No knowledge remote: the sync row stays hidden.
-  globalThis.fetch = (async () => new Response(JSON.stringify({ configured: false }))) as typeof fetch;
+  globalThis.fetch = withSkills(async () => new Response(JSON.stringify({ configured: false })));
   try {
     const navigated: string[] = [];
     const view = await renderReact(
@@ -57,8 +72,8 @@ test("the account menu holds the navigation, marks the current route and closes 
     assert.deepEqual(items(), []);
 
     await click(view.container.querySelector('button[aria-haspopup="menu"]')!);
-    assert.deepEqual(items().map((item) => item.textContent), ["Knowledge", "Memory", "Settings", "thiesgerken/carapacev1.0.0", "Log out"]);
-    assert.deepEqual(items().map((item) => item.getAttribute("aria-current")), [null, "page", null, null, null]);
+    assert.deepEqual(items().map((item) => item.textContent), ["Knowledge", "Skills", "Memory", "Settings", "thiesgerken/carapacev1.0.0", "Log out"]);
+    assert.deepEqual(items().map((item) => item.getAttribute("aria-current")), [null, null, "page", null, null, null]);
 
     await click(items()[0]);
     assert.deepEqual(navigated, ["nav"]);
@@ -73,8 +88,8 @@ test("the account menu holds the navigation, marks the current route and closes 
 test("the knowledge sync row stays hidden while the repo is in sync with its remote", async () => {
   const restore = installDom();
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = (async () =>
-    new Response(JSON.stringify({ remote_configured: true, ahead: 0, behind: 0, head: null, head_subject: null }))) as typeof fetch;
+  globalThis.fetch = withSkills(async () =>
+    new Response(JSON.stringify({ remote_configured: true, ahead: 0, behind: 0, head: null, head_subject: null })));
   try {
     const view = await renderFooter();
     await settle();
@@ -92,7 +107,7 @@ test("the knowledge sync row shows behind/ahead and syncs by pulling, then pushi
   const originalFetch = globalThis.fetch;
   const calls: string[] = [];
   let counts = { ahead: 1, behind: 2 };
-  globalThis.fetch = (async (input: RequestInfo | URL) => {
+  globalThis.fetch = withSkills(async (input: RequestInfo | URL) => {
     const path = String(input);
     if (path.endsWith("/api/git/status")) {
       return new Response(JSON.stringify({ remote_configured: true, ...counts, head: null, head_subject: null }));
@@ -100,7 +115,7 @@ test("the knowledge sync row shows behind/ahead and syncs by pulling, then pushi
     calls.push(path);
     if (path.endsWith("/api/git/push")) counts = { ahead: 0, behind: 0 };
     return new Response(JSON.stringify({ ok: true, message: "", denied: false }));
-  }) as typeof fetch;
+  });
   try {
     const view = await renderFooter();
     await settle();
@@ -123,14 +138,14 @@ test("the knowledge sync row skips the push when the pull fails and shows the er
   const restore = installDom();
   const originalFetch = globalThis.fetch;
   const calls: string[] = [];
-  globalThis.fetch = (async (input: RequestInfo | URL) => {
+  globalThis.fetch = withSkills(async (input: RequestInfo | URL) => {
     const path = String(input);
     if (path.endsWith("/api/git/status")) {
       return new Response(JSON.stringify({ remote_configured: true, ahead: 1, behind: 1, head: null, head_subject: null }));
     }
     calls.push(path);
     return new Response(JSON.stringify({ ok: false, message: "Merge conflict in knowledge repo", denied: false }));
-  }) as typeof fetch;
+  });
   try {
     const view = await renderFooter();
     await settle();
@@ -157,7 +172,7 @@ test("a sync holds the button busy across pull and push, and re-reads status onl
     await runInAct(() => pending.get(path)!(body));
     pending.delete(path);
   };
-  globalThis.fetch = (async (input: RequestInfo | URL) => {
+  globalThis.fetch = withSkills(async (input: RequestInfo | URL) => {
     const path = String(input);
     calls.push(path);
     if (calls.length === 1) {
@@ -166,7 +181,7 @@ test("a sync holds the button busy across pull and push, and re-reads status onl
     return new Promise<Response>((resolve) => {
       pending.set(path, (body) => resolve(new Response(JSON.stringify(body))));
     });
-  }) as typeof fetch;
+  });
   try {
     const view = await renderFooter();
     await settle();
@@ -186,6 +201,47 @@ test("a sync holds the button busy across pull and push, and re-reads status onl
     assert.equal(row?.textContent, "KnowledgePush failed");
     assert.equal(row?.getAttribute("title"), "rejected: non-fast-forward");
     assert.equal(button().disabled, false);
+    await view.unmount();
+  } finally {
+    globalThis.fetch = originalFetch;
+    restore();
+  }
+});
+
+test("the Skills entry counts the skills with an update available, and is the one marked on the skills pages", async () => {
+  const restore = installDom();
+  const originalFetch = globalThis.fetch;
+  let skillReads = 0;
+  let skills = skillsWith("available", "outdated", "available", "current");
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    if (String(input).endsWith("/api/knowledge/skills")) {
+      skillReads += 1;
+      return Response.json(skills);
+    }
+    return Response.json({ configured: false });
+  }) as typeof fetch;
+  try {
+    const view = await renderFooter("/skills");
+    await settle();
+    const trigger = view.container.querySelector('button[aria-haspopup="menu"]')!;
+    const item = (label: string) =>
+      Array.from(view.container.querySelectorAll('[role="menuitem"]')).find((element) => element.textContent?.startsWith(label));
+
+    await click(trigger);
+    await settle();
+    // Outdated local skills have no Update button, so they do not count.
+    assert.equal(item("Skills")?.textContent, "Skills2");
+    assert.equal(item("Skills")?.querySelector("[title]")?.getAttribute("title"), "2 skill updates available");
+    assert.equal(item("Skills")?.getAttribute("aria-current"), "page");
+    assert.equal(item("Knowledge")?.getAttribute("aria-current"), null);
+
+    // Every opening reads the list again: an update may have been applied since.
+    skills = skillsWith("current");
+    await click(trigger);
+    await click(trigger);
+    await settle();
+    assert.equal(skillReads, 3);
+    assert.equal(item("Skills")?.textContent, "Skills");
     await view.unmount();
   } finally {
     globalThis.fetch = originalFetch;

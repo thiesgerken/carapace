@@ -1,0 +1,66 @@
+"use client";
+
+import { ArrowUpCircle, CircleAlert, CircleCheck, CircleDashed, Loader2 } from "lucide-react";
+import { type ReactNode } from "react";
+import { useLocale, useTranslations } from "next-intl";
+
+import type { KnowledgeSkillUpdate } from "@/lib/api";
+
+function formatDate(iso: string | null, locale: string): string {
+  return iso ? new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(Date.parse(iso)) : "";
+}
+
+/** What a lock pins. A tarball or file input has no rev, only the time it was locked. */
+export function Rev({ rev, at }: { rev: string | null; at: string | null }) {
+  const locale = useLocale();
+  return (
+    <span className="whitespace-nowrap">
+      {rev ? <code className="mr-1.5 font-mono" title={rev}>{rev.slice(0, 7)}</code> : null}
+      {at ? <span>{formatDate(at, locale)}</span> : null}
+    </span>
+  );
+}
+
+/** The last update check's verdict on a skill, with the Update button when one is available. */
+export function UpdateVerdict({
+  update,
+  applying,
+  onApply,
+}: {
+  update: KnowledgeSkillUpdate | null;
+  applying: boolean;
+  onApply: () => void;
+}) {
+  const t = useTranslations("skills.list.update");
+  const states: Record<string, { icon: ReactNode; cls: string; label: string }> = {
+    unchecked: { icon: <CircleDashed className="h-3.5 w-3.5" />, cls: "text-muted-foreground", label: t("unchecked") },
+    current: { icon: <CircleCheck className="h-3.5 w-3.5" />, cls: "text-success", label: t("current") },
+    available: { icon: <ArrowUpCircle className="h-3.5 w-3.5" />, cls: "text-primary", label: t("available") },
+    outdated: { icon: <CircleAlert className="h-3.5 w-3.5" />, cls: "text-warning", label: t("outdated") },
+    failed: { icon: <CircleAlert className="h-3.5 w-3.5" />, cls: "text-destructive", label: t("failed") },
+  };
+  const style = states[update?.state ?? "unchecked"];
+  return (
+    <div className="min-w-0">
+      <span className={`inline-flex items-center gap-1 font-medium ${style.cls}`} title={update?.detail || undefined}>
+        {style.icon}
+        {style.label}
+      </span>
+      {update?.state === "available" ? (
+        <div className="text-muted-foreground">
+          <Rev rev={update.available_rev} at={update.available_at} />
+          <button
+            type="button"
+            onClick={onApply}
+            disabled={applying}
+            className="mt-1 flex items-center gap-1.5 rounded-md bg-primary px-2 py-0.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {applying ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ArrowUpCircle className="h-3.5 w-3.5" />}
+            {applying ? t("applying") : t("apply")}
+          </button>
+        </div>
+      ) : null}
+      {update?.state === "outdated" ? <p className="mt-0.5 break-words text-muted-foreground">{update.detail}</p> : null}
+    </div>
+  );
+}
