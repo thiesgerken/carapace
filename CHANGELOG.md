@@ -1,6 +1,16 @@
 # CHANGELOG
 
 
+## v0.206.1 (2026-11-28)
+
+### 💄 Add or update the UI and style files
+
+- ui: drop the redundant "Session" from the session menus' items
+
+### 📝 Add or update documentation
+
+- docs: retake the skill updates screenshot on the new skills page
+
 ## v0.206.0 (2026-11-28)
 
 ### ✨ Introduce new features
