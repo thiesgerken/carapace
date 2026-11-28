@@ -1,6 +1,16 @@
 # CHANGELOG
 
 
+## v0.206.0 (2026-11-28)
+
+### ✨ Introduce new features
+
+- feat: give skills their own pages, addressed by name
+
+### 🐛 Fix a bug
+
+- fix: link override directories, one overridden flag, hint below the files
+
 ## v0.205.0 (2026-11-28)
 
 ### ✨ Introduce new features
