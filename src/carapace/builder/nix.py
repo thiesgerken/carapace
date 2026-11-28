@@ -40,6 +40,7 @@ derivation {
 # store paths. Copied under one fixed name, a directory's store path is a hash of its contents alone, so equal
 # paths mean the update leaves the directory as it is, whatever else moved in the repository.
 # `dir` (`?dir=` of the flake reference) is a flake attribute, not a fetcher's: fetchTree refuses it.
+# `nix eval` calls a function with its `--argstr`s only on the way along an attribute path, hence `skillDirs`.
 _SKILL_DIRS = """
 { before, after }:
 let
@@ -53,7 +54,9 @@ let
       path = if locked ? dir then "${tree}/${locked.dir}" else tree.outPath;
     };
 in
-[ (skillDir before) (skillDir after) ]
+{
+  skillDirs = [ (skillDir before) (skillDir after) ];
+}
 """
 
 
@@ -372,6 +375,7 @@ async def update_input(
         "--json",
         "--expr",
         _SKILL_DIRS,
+        "skillDirs",
         "--argstr",
         "before",
         json.dumps(before),

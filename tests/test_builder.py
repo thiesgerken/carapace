@@ -458,6 +458,8 @@ async def test_an_update_check_compares_the_skill_directories_in_its_own_store(
         (("nix", "flake"), ("--store", str(store)), throwaway),
         (("nix", "eval"), ("--store", str(store)), throwaway),
     ]
+    # `nix eval` passes the `--argstr`s to the function only along an attribute path.
+    assert "skillDirs" in fake.runs[-1][0]
     assert fake.argstr("before")["rev"] == "2" * 40
     assert fake.argstr("after")["rev"] == "f" * 40
 
