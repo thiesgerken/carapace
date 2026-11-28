@@ -1308,15 +1308,15 @@
             "makePrivate": "Diese Session als privat markieren? Bereits vorhandene Commits im Wissens-Repository bleiben in der Git-Historie bestehen."
         },
         "actions": {
-            "pin": "Session anheften",
+            "pin": "Anheften",
             "unpin": "Anheftung lösen",
-            "favorite": "Session favorisieren",
+            "favorite": "Favorisieren",
             "unfavorite": "Favorit entfernen",
-            "archive": "Session archivieren",
-            "unarchive": "Session aus dem Archiv holen",
+            "archive": "Archivieren",
+            "unarchive": "Aus dem Archiv holen",
             "includeInRepo": "Ins Repository aufnehmen",
             "keepPrivate": "Privat halten",
-            "delete": "Session löschen"
+            "delete": "Löschen"
         },
         "badges": {
             "archived": "Archiviert",
@@ -1821,7 +1821,7 @@
     "sessionView": {
         "menu": "Session-Aktionen",
         "debug": "Debug-Ansicht",
-        "copyId": "Session-ID kopieren"
+        "copyId": "ID kopieren"
     },
     "debugView": {
         "backToChat": "Zurück zum Chat",

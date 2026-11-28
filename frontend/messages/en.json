@@ -1308,15 +1308,15 @@
             "makePrivate": "Mark this session private? Existing knowledge commits will remain in git history."
         },
         "actions": {
-            "pin": "Pin session",
-            "unpin": "Unpin session",
-            "favorite": "Favorite session",
+            "pin": "Pin",
+            "unpin": "Unpin",
+            "favorite": "Favorite",
             "unfavorite": "Remove favorite",
-            "archive": "Archive session",
-            "unarchive": "Unarchive session",
+            "archive": "Archive",
+            "unarchive": "Unarchive",
             "includeInRepo": "Include in repo",
             "keepPrivate": "Keep private",
-            "delete": "Delete session"
+            "delete": "Delete"
         },
         "badges": {
             "archived": "Archived",
@@ -1821,7 +1821,7 @@
     "sessionView": {
         "menu": "Session actions",
         "debug": "Debug view",
-        "copyId": "Copy session ID"
+        "copyId": "Copy ID"
     },
     "debugView": {
         "backToChat": "Back to chat",

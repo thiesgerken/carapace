@@ -38,7 +38,7 @@ test("the session menu lists labelled actions with delete last and closes after 
     assert.deepEqual(items(view.container), []);
 
     await click(view.container.querySelector('button[aria-haspopup="menu"]')!);
-    assert.deepEqual(items(view.container), ["Pin session", "Remove favorite", "Archive session", "Debug view", "Copy session ID", "Delete session"]);
+    assert.deepEqual(items(view.container), ["Pin", "Remove favorite", "Archive", "Debug view", "Copy ID", "Delete"]);
     assert.equal(view.container.querySelector('a[role="menuitem"]')?.getAttribute("href"), "/?session=s%201&view=debug");
 
     await click(Array.from(view.container.querySelectorAll('[role="menuitem"]')).at(-1)!);
@@ -55,7 +55,7 @@ test("the session menu hides archive when the session cannot be archived and clo
   try {
     const view = await renderMenu({ canArchive: false, pinned: true });
     await click(view.container.querySelector('button[aria-haspopup="menu"]')!);
-    assert.deepEqual(items(view.container), ["Unpin session", "Remove favorite", "Debug view", "Copy session ID", "Delete session"]);
+    assert.deepEqual(items(view.container), ["Unpin", "Remove favorite", "Debug view", "Copy ID", "Delete"]);
 
     await dispatchDocumentEvent(new window.KeyboardEvent("keydown", { key: "Escape" }));
     assert.deepEqual(items(view.container), []);
@@ -88,7 +88,7 @@ test("the session menu copies the session id", async () => {
   try {
     const view = await renderMenu();
     await click(view.container.querySelector('button[aria-haspopup="menu"]')!);
-    const copy = Array.from(view.container.querySelectorAll('[role="menuitem"]')).find((item) => item.textContent === "Copy session ID");
+    const copy = Array.from(view.container.querySelectorAll('[role="menuitem"]')).find((item) => item.textContent === "Copy ID");
     await click(copy!);
     assert.deepEqual(copied, ["s 1"]);
     assert.deepEqual(items(view.container), []);
@@ -124,15 +124,15 @@ test("a sidebar row's menu offers the attribute actions and delete, and its clic
     const menuItem = (label: string) => Array.from(view.container.querySelectorAll('[role="menuitem"]')).find((item) => item.textContent === label)!;
 
     await click(trigger);
-    assert.deepEqual(items(view.container), ["Unpin session", "Favorite session", "Archive session", "Delete session"]);
+    assert.deepEqual(items(view.container), ["Unpin", "Favorite", "Archive", "Delete"]);
     assert.ok(view.container.querySelector("[data-open]"), "the open menu keeps its button revealed");
 
-    await click(menuItem("Archive session"));
+    await click(menuItem("Archive"));
     assert.deepEqual(items(view.container), []);
 
     await click(trigger);
     await runInAct(() => {
-      menuItem("Delete session").dispatchEvent(new window.MouseEvent("click", { bubbles: true, shiftKey: true }));
+      menuItem("Delete").dispatchEvent(new window.MouseEvent("click", { bubbles: true, shiftKey: true }));
     });
     assert.deepEqual(calls, ["archive", "delete+shift"]);
     await view.unmount();
