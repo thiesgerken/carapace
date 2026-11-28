@@ -1,3 +1,36 @@
+{{- /* The nginx config of one bitwarden instance: its ConfigMap and the pod's checksum annotation both render it. */}}
+{{- define "carapace.bitwardenNginxConf" -}}
+{{- $servePort := .servePort }}
+{{- $basicAuthEnabled := .basicAuthEnabled }}
+{{- $basicAuth := .basicAuth -}}
+server {
+  listen 8080;
+  server_name _;
+
+  location = /healthz {
+    auth_basic off;
+    access_log off;
+    return 204;
+  }
+
+  location / {
+{{- if $basicAuthEnabled }}
+    auth_basic {{ $basicAuth.realm | default "carapace-bitwarden" | quote }};
+    auth_basic_user_file /etc/nginx/auth/{{ $basicAuth.secretKey | default "htpasswd" }};
+{{- else }}
+    auth_basic off;
+{{- end }}
+
+    proxy_http_version 1.1;
+    # bw serve rejects (403) any Host other than localhost/127.0.0.1/[::1] with its port, and
+    # any request that carries an Origin header, against DNS rebinding and browser requests.
+    proxy_set_header Host 127.0.0.1:{{ $servePort }};
+    proxy_set_header Origin "";
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_pass http://127.0.0.1:{{ $servePort }};
+  }
+}
+{{- end }}
 {{- range .Values.bitwarden.instances }}
 {{- $name := include "carapace.bitwardenStandaloneName" (dict "root" $ "instance" .) }}
 {{- $servePort := 8088 }}
@@ -7,6 +40,7 @@
 {{- if hasKey $basicAuth "enabled" }}
 {{- $basicAuthEnabled = $basicAuth.enabled }}
 {{- end }}
+{{- $nginxConf := include "carapace.bitwardenNginxConf" (dict "servePort" $servePort "basicAuthEnabled" $basicAuthEnabled "basicAuth" $basicAuth) }}
 {{- $networkPolicy := .networkPolicy | default dict }}
 {{- $networkPolicyEnabled := true }}
 {{- if hasKey $networkPolicy "enabled" }}
@@ -22,33 +56,7 @@ metadata:
     app.kubernetes.io/component: bitwarden
 data:
   default.conf: |
-    server {
-      listen 8080;
-      server_name _;
-
-      location = /healthz {
-        auth_basic off;
-        access_log off;
-        return 204;
-      }
-
-      location / {
-{{- if $basicAuthEnabled }}
-        auth_basic {{ $basicAuth.realm | default "carapace-bitwarden" | quote }};
-        auth_basic_user_file /etc/nginx/auth/{{ $basicAuth.secretKey | default "htpasswd" }};
-{{- else }}
-        auth_basic off;
-{{- end }}
-
-        proxy_http_version 1.1;
-        # bw serve rejects (403) any Host other than localhost/127.0.0.1/[::1] with its port, and
-        # any request that carries an Origin header, against DNS rebinding and browser requests.
-        proxy_set_header Host 127.0.0.1:{{ $servePort }};
-        proxy_set_header Origin "";
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_pass http://127.0.0.1:{{ $servePort }};
-      }
-    }
+    {{- $nginxConf | nindent 4 }}
 ---
 apiVersion: v1
 kind: Service
@@ -89,6 +97,8 @@ spec:
       app.kubernetes.io/bitwarden-instance: {{ .name }}
   template:
     metadata:
+      annotations:
+        checksum/nginx: {{ $nginxConf | sha256sum }}
       labels:
         app.kubernetes.io/name: carapace
         app.kubernetes.io/instance: {{ $.Release.Name }}
