@@ -1,6 +1,12 @@
 # CHANGELOG
 
 
+## v0.204.1 (2026-11-28)
+
+### 🐛 Fix a bug
+
+- fix: send bw serve a Host it accepts and no Origin
+
 ## v0.204.0 (2026-11-28)
 
 ### ✨ Introduce new features
