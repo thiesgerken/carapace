@@ -89,6 +89,7 @@ const TOOL_ICONS: Record<string, LucideIcon> = {
   write: FilePen,
   str_replace: Replace,
   read_skill: Puzzle,
+  list_skills: Puzzle,
   credential_access: KeyRound,
   proxy_domain: Globe,
   git_push: GitBranch,
@@ -108,6 +109,8 @@ const OMIT_ARG_LABEL: Record<string, ReadonlySet<string>> = {
   exec: new Set(["command"]),
   read: new Set(["path"]),
   read_skill: new Set(["skill_name"]),
+  read_tool_output: new Set(["tool_call_id"]),
+  show_artifact: new Set(["slug"]),
 };
 
 const MAX_SUMMARY_VALUE_CHARS = 4096;
@@ -381,6 +384,9 @@ function resolveToolLabel(
     if (isWriteTool) return t("labels.wrote");
     if (isStrReplaceTool) return t("labels.replaced");
     if (isReadSkillTool) return t("labels.readSkill");
+    if (tool === "list_skills") return t("labels.listedSkills");
+    if (tool === "read_tool_output") return t("labels.readToolOutput");
+    if (tool === "show_artifact") return t("labels.shownArtifact");
     if (isExecTool) return t("labels.executed");
     if (isCredentialAccessTool) {
       if (isCredentialList) return t("labels.listedCredentials");
@@ -400,6 +406,9 @@ function resolveToolLabel(
   if (isReadTool) return t("labels.readAction");
   if (isWriteTool) return t("labels.write");
   if (isReadSkillTool) return t("labels.readSkillAction");
+  if (tool === "list_skills") return t("labels.listSkills");
+  if (tool === "read_tool_output") return t("labels.readToolOutputAction");
+  if (tool === "show_artifact") return t("labels.showArtifact");
   if (isExecTool) return t("labels.execute");
   if (isCredentialAccessTool) {
     return isCredentialList

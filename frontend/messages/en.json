@@ -1083,6 +1083,7 @@
             "read": "read",
             "wrote": "wrote",
             "replaced": "replaced",
+            "listedSkills": "listed skills",
             "readSkill": "read skill",
             "executed": "executed",
             "listedCredentials": "listed credentials",
@@ -1093,6 +1094,7 @@
             "gitPush": "git push",
             "readAction": "read",
             "write": "write",
+            "listSkills": "list skills",
             "readSkillAction": "read skill",
             "execute": "execute",
             "listCredentials": "list credentials",
@@ -1103,6 +1105,10 @@
             "artifact": "Artifact · {title}",
             "artifactUpdated": "Artifact updated · {title}",
             "noLongerExists": "no longer exists",
+            "readToolOutput": "read tool output",
+            "readToolOutputAction": "read tool output",
+            "shownArtifact": "showed artifact",
+            "showArtifact": "show artifact",
             "sendFile": "send file"
         },
         "summaries": {

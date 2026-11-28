@@ -1083,6 +1083,7 @@
             "read": "Las",
             "wrote": "Geschrieben",
             "replaced": "Ersetzt",
+            "listedSkills": "Skills aufgelistet",
             "readSkill": "Skill gelesen",
             "executed": "Ausgeführt",
             "listedCredentials": "Zugangsdaten aufgelistet",
@@ -1093,6 +1094,7 @@
             "gitPush": "Git Push",
             "readAction": "Lese",
             "write": "Schreibe",
+            "listSkills": "Liste Skills auf",
             "readSkillAction": "Skill lesen",
             "execute": "Führe aus",
             "listCredentials": "Liste Zugangsdaten auf",
@@ -1103,6 +1105,10 @@
             "artifact": "Artefakt · {title}",
             "artifactUpdated": "Artefakt aktualisiert · {title}",
             "noLongerExists": "existiert nicht mehr",
+            "readToolOutput": "Tool-Ausgabe gelesen",
+            "readToolOutputAction": "Lese Tool-Ausgabe",
+            "shownArtifact": "Artefakt gezeigt",
+            "showArtifact": "Zeige Artefakt",
             "sendFile": "Datei senden"
         },
         "summaries": {
