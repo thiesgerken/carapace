@@ -1,6 +1,18 @@
 # CHANGELOG
 
 
+## v0.204.3 (2026-11-28)
+
+### 🐛 Fix a bug
+
+- fix: roll the bitwarden pod when its nginx config changes
+
+## v0.204.2 (2026-11-28)
+
+### 💄 Add or update the UI and style files
+
+- ui: label the tool cards of list_skills, read_tool_output and show_artifact
+
 ## v0.204.1 (2026-11-28)
 
 ### 🐛 Fix a bug
