@@ -209,6 +209,25 @@ def test_a_listed_skill_is_named_by_its_attribute(tmp_path: Path) -> None:
     assert listing.skill == "forecast"
 
 
+def test_the_override_directory_of_a_shared_skill_names_that_skill(tmp_path: Path) -> None:
+    root = _make_repo(tmp_path)
+    (root / "skills" / "tracker").mkdir()
+    write_skills_flake(root / "skills", ["weather"], external=["tracker"])
+
+    listing = list_dir(root, (root / "skills" / "tracker").resolve())
+
+    assert (listing.kind, listing.skill) == ("skill", "tracker")
+
+
+def test_a_local_skills_directory_wins_over_a_shared_skill_of_the_same_name(tmp_path: Path) -> None:
+    root = _make_repo(tmp_path)
+    write_skills_flake(root / "skills", {"forecast": "weather"}, external=["weather"])
+
+    listing = list_dir(root, (root / "skills" / "weather").resolve())
+
+    assert listing.skill == "forecast"
+
+
 def test_a_listed_skill_without_skill_md_still_shows_as_a_skill(tmp_path: Path) -> None:
     root = _make_repo(tmp_path)
     (root / "skills" / "weather" / "SKILL.md").unlink()

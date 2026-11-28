@@ -27,7 +27,6 @@ const weather: KnowledgeSkillDetail = {
   locked_at: null,
   update: null,
   path: "skills/weather",
-  overridden: false,
   build: built,
   skill_md: "# Weather\n\nRun `forecast <city>`.\n",
   skill_files: ["SKILL.md"],
@@ -40,7 +39,6 @@ const tracker: KnowledgeSkillDetail = {
   locked_at: "2026-11-01T00:00:00Z",
   update: { state: "available", available_rev: "b".repeat(40), available_at: "2026-11-20T00:00:00Z", detail: "" },
   path: null,
-  overridden: false,
   build: { ...built, commands: {}, description: "Track parcels." },
   skill_md: "# Tracker\n\nShared instructions.\n",
   skill_files: ["SKILL.md"],
@@ -183,6 +181,16 @@ test("a name the flake does not list says so", async () => {
   try {
     const view = await renderSkill("gone");
     assert.equal(view.container.querySelector('[role="alert"]')?.textContent, "skills/flake.nix lists no skill gone");
+
+    // The next name starts without the last one's error.
+    globalThis.fetch = (async () => new Promise<Response>(() => {})) as typeof fetch;
+    await view.rerender(
+      <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
+        <SkillView server={SERVER} name="weather" />
+      </NextIntlClientProvider>,
+    );
+    assert.equal(view.container.querySelector('[role="alert"]'), null);
+    assert.match(view.container.textContent ?? "", /Loading/);
     await view.unmount();
   } finally {
     globalThis.fetch = originalFetch;

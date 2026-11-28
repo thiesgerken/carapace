@@ -1971,7 +1971,6 @@ export interface KnowledgeSkillDetail {
   update: KnowledgeSkillUpdate | null;
   /** The skill's directory in the repo: a local skill's own, or skills/<name>/ with an override's files. */
   path: string | null;
-  overridden: boolean;
   build: KnowledgeSkillBuild;
   /** What the build read; null and empty while building or after a build that failed before reading it. */
   skill_md: string | null;

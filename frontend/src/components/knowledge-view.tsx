@@ -220,7 +220,7 @@ export function SkillHint({ listing }: { listing: Pick<KnowledgeDirListing, "pat
       : null;
   if (!hint) return null;
   return (
-    <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-surface px-3 py-2 text-sm">
+    <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-surface px-3 py-2 text-sm">
       <Puzzle className="h-4 w-4 shrink-0 text-accent-foreground/70" />
       <span className="min-w-0 flex-1 text-muted-foreground">{hint.text}</span>
       <Link
@@ -410,7 +410,6 @@ export function KnowledgeView() {
                 {result.skills_error}
               </p>
             ) : null}
-            <SkillHint listing={result} />
             {result.entries.length === 0 ? (
               <p className="py-8 text-sm text-muted-foreground">{t("empty")}</p>
             ) : (
@@ -430,6 +429,7 @@ export function KnowledgeView() {
                 ))}
               </div>
             )}
+            <SkillHint listing={result} />
             {result.doc ? (
               <section className="mt-6">
                 <h2 className="mb-2 flex items-center gap-1.5 text-xs font-medium text-muted-foreground">

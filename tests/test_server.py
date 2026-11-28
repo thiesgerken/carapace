@@ -5631,7 +5631,6 @@ def test_a_local_skills_page_has_its_directory_build_and_skill_md(
         "locked_at": None,
         "update": None,
         "path": "skills/weather",
-        "overridden": False,
         "build": {
             "state": "succeeded",
             "key": "9f2b6c1e4d8a3f7b" * 4,
@@ -5667,7 +5666,7 @@ def test_an_overridden_shared_skills_page_points_at_its_override_directory(
 
     skill = client.get("/api/knowledge/skills/tracker", headers=auth_headers).json()
 
-    assert (skill["path"], skill["overridden"], skill["build"]["overridden"]) == ("skills/tracker", True, True)
+    assert (skill["path"], skill["build"]["overridden"]) == ("skills/tracker", True)
 
 
 def test_a_skill_that_is_building_has_no_skill_md_yet(
@@ -5685,11 +5684,14 @@ def test_a_skill_the_flake_does_not_list_has_no_page(
     client: TestClient, auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _committed_skills(["weather"], [], ["private-search"])
-    monkeypatch.setattr(srv, "_skill_builds", _builds_of(_built("weather")), raising=False)
+    builds = _builds_of(_built("weather"))
+    monkeypatch.setattr(srv, "_skill_builds", builds, raising=False)
 
     response = client.get("/api/knowledge/skills/private-search", headers=auth_headers)
 
     assert (response.status_code, response.json()["detail"]) == (404, "skills/flake.nix lists no skill private-search")
+    # Answering "not found" starts no build.
+    builds.ensure_built.assert_not_awaited()
 
 
 def test_a_skill_directory_listing_names_the_skill_and_carries_no_build(

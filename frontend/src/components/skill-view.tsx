@@ -26,13 +26,14 @@ export function SkillView({ server, name }: { server: string; name: string }) {
   const t = useTranslations("skills");
   const tList = useTranslations("skills.list");
   const [loaded, setLoaded] = useState<KnowledgeSkillDetail | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [failure, setFailure] = useState<{ name: string; message: string } | null>(null);
   const [applying, setApplying] = useState(false);
   // Bumped to read the skill again: after an update or a settings save, and while it builds.
   const [reloadToken, setReloadToken] = useState(0);
   const { config, error: configError, saving, save } = useSkillsConfig(server);
-  // What another name loaded must not show while this one loads.
+  // What another name loaded, or why it failed, must not show while this one loads.
   const skill = loaded?.name === name ? loaded : null;
+  const error = failure?.name === name ? failure.message : null;
   const skillConfig = config?.skills.find((entry) => entry.name === name);
 
   useEffect(() => {
@@ -41,9 +42,9 @@ export function SkillView({ server, name }: { server: string; name: string }) {
       .then((next) => {
         if (cancelled) return;
         setLoaded(next);
-        setError(null);
+        setFailure(null);
       })
-      .catch((err) => !cancelled && setError(message(err)));
+      .catch((err) => !cancelled && setFailure({ name, message: message(err) }));
     return () => {
       cancelled = true;
     };
@@ -62,13 +63,13 @@ export function SkillView({ server, name }: { server: string; name: string }) {
   }
 
   async function apply() {
-    setError(null);
+    setFailure(null);
     setApplying(true);
     try {
       await applySkillUpdate(server, name);
       setReloadToken((token) => token + 1);
     } catch (err) {
-      setError(message(err));
+      setFailure({ name, message: message(err) });
     } finally {
       setApplying(false);
     }
@@ -97,7 +98,7 @@ export function SkillView({ server, name }: { server: string; name: string }) {
               <div className="flex flex-wrap items-center gap-2">
                 <Puzzle className="h-4 w-4 shrink-0 text-accent-foreground/70" />
                 <h1 className="min-w-0 break-all font-mono text-lg font-semibold">{skill.name}</h1>
-                <SkillBadges overridden={skill.overridden} config={skillConfig} />
+                <SkillBadges overridden={skill.build.overridden} config={skillConfig} />
                 {skill.path ? (
                   <Link
                     href={knowledgeBrowseHref(skill.path)}

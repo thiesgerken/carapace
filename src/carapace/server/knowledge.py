@@ -163,7 +163,6 @@ class KnowledgeSkillDetail(BaseModel):
     update: KnowledgeSkillUpdate | None
     # The skill's directory in the repo: a local skill's own, or skills/<name>/ with an override's files.
     path: str | None
-    overridden: bool
     build: KnowledgeSkillBuild
     # What the build read from the skill directory; None and empty while building or after a build that
     # failed before reading it.
@@ -258,14 +257,20 @@ def artifact_info(target: Path, root: Path) -> KnowledgeArtifact | None:
 
 
 def listed_skill_dirs(root: Path) -> tuple[dict[Path, str], str | None]:
-    """Directory -> name of each local skill skills/flake.nix lists, or why the repo has no skills."""
+    """Directory -> name of each skill skills/flake.nix lists, or why the repo has no skills.
+
+    A local skill's directory is its own; a skill from elsewhere may keep an override's files in skills/<name>/,
+    unless a local skill's directory already has that name.
+    """
     try:
         listed = read_skills_flake(root / "skills")
     except SkillsFlakeError as exc:
         return {}, str(exc)
     # Resolved, as the entries they are matched against are.
     skills = root / "skills"
-    return {(skills / skill.directory).resolve(): skill.name for skill in listed if skill.directory is not None}, None
+    overrides = {(skills / skill.name).resolve(): skill.name for skill in listed if skill.directory is None}
+    local = {(skills / skill.directory).resolve(): skill.name for skill in listed if skill.directory is not None}
+    return overrides | local, None
 
 
 def build_entry(child: Path, root: Path, skill_dirs: dict[Path, str]) -> KnowledgeEntry:
@@ -408,12 +413,6 @@ def last_update(builds: SkillBuilds, repo_dir: Path, name: str) -> KnowledgeSkil
     return KnowledgeSkillUpdate(**asdict(result)) if result is not None else None
 
 
-def known_overridden(builds: SkillBuilds, repo_dir: Path, name: str) -> bool:
-    """Whether skills/flake.nix overrides skill *name*, as known now: asking starts no build."""
-    build = builds.readable(repo_dir, name)
-    return build is not None and build.overridden
-
-
 async def skill_sources(builds: SkillBuilds, repo_dir: Path) -> KnowledgeSkillSources:
     head = await skills_flake_at_head(repo_dir)
     updates = builds.updates
@@ -426,7 +425,8 @@ async def skill_sources(builds: SkillBuilds, repo_dir: Path) -> KnowledgeSkillSo
             locked_rev=skill.locked_rev,
             locked_at=skill.locked_at,
             update=last_update(builds, repo_dir, skill.name),
-            overridden=known_overridden(builds, repo_dir, skill.name),
+            # As known now: listing the sources starts no build.
+            overridden=(build := builds.readable(repo_dir, skill.name)) is not None and build.overridden,
         )
         for skill in (head.skills if head is not None else [])
     ]
@@ -436,6 +436,8 @@ async def skill_sources(builds: SkillBuilds, repo_dir: Path) -> KnowledgeSkillSo
         checking=updates.running(repo_dir),
         check_error=(check.error or None) if check is not None else None,
         config_error=head.config_error if head is not None else None,
+        # From the working tree, as the Knowledge browser reads it: skills_flake_at_head says only that HEAD has no
+        # usable flake, not why.
         skills_error=listed_skill_dirs(repo_dir)[1],
     )
 
@@ -609,8 +611,10 @@ async def skill_detail(builds: SkillBuilds, repo_dir: Path, name: str) -> Knowle
     if head is None:
         return None
     listed = next((skill for skill in head.skills if skill.name == name), None)
+    if listed is None:
+        return None
     build = await head_build(builds, repo_dir, name)
-    if listed is None or build is None:
+    if build is None:
         return None
     return KnowledgeSkillDetail(
         name=name,
@@ -619,7 +623,6 @@ async def skill_detail(builds: SkillBuilds, repo_dir: Path, name: str) -> Knowle
         locked_at=listed.locked_at,
         update=last_update(builds, repo_dir, name),
         path=await skill_directory(repo_dir, head, listed),
-        overridden=known_overridden(builds, repo_dir, name),
         build=build_view(build),
         skill_md=build.skill_md,
         skill_files=build.skill_files,
