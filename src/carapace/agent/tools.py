@@ -165,14 +165,19 @@ def capture_stream(text: str, max_chars: int) -> CapturedStream:
 
 
 def truncate_exec_output_with_saved_path(text: str, max_chars: int, spill_path: str) -> tuple[str, str | None]:
-    """An exec preview that says where the full output was saved, and that note for the client; None if it fits."""
+    """An exec preview that says where the full output was saved, and the client's note naming the file.
+
+    The note is None when *text* fits. It leaves out how much the agent's preview shows: the client cuts its
+    streams itself.
+    """
     if max_chars <= 0 or len(text) <= max_chars:
         return text, None
     preview_chars = max(max_chars // 2, 1)
-    truncated = f"Output truncated, showing only {preview_chars} of {len(text)} characters."
     saved = f"Full output saved to {spill_path}."
-    # The agent's text runs the two sentences together; it stays as it is, the client's note reads properly.
-    return f"{text[:preview_chars]}\n\n[{truncated}{saved}]", f"{truncated} {saved}"
+    return (
+        f"{text[:preview_chars]}\n\n[Output truncated, showing only {preview_chars} of {len(text)} characters.{saved}]",
+        saved,
+    )
 
 
 def find_tool_output(events: list[dict[str, Any]], tool_call_id: str) -> str | None:

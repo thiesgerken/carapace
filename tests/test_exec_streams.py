@@ -106,8 +106,7 @@ async def test_a_stream_past_the_output_limit_says_how_much_it_cut(tmp_path: Pat
     )
     # The agent's text was cut too, and saved for it to read in full.
     [spill] = result.streams.notes
-    assert spill.startswith("Output truncated, showing only 5 of ")
-    assert "Full output saved to /tmp/carapace-tool-output/s1/" in spill
+    assert spill.startswith("Full output saved to /tmp/carapace-tool-output/s1/")
 
 
 @pytest.mark.asyncio

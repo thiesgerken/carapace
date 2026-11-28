@@ -37,4 +37,4 @@ def test_truncate_exec_output_with_saved_path_includes_saved_path():
     assert spill_path in out
     assert suffix.startswith(", showing only 160 of 800 characters.Full output saved to /tmp/out.txt.]")
     assert "800 characters total" not in out
-    assert note == "Output truncated, showing only 160 of 800 characters. Full output saved to /tmp/out.txt."
+    assert note == "Full output saved to /tmp/out.txt."

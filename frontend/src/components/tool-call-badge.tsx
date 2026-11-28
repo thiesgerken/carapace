@@ -572,9 +572,9 @@ const SHORTEST_SHOWN_DURATION_MS = 100;
 
 /**
  * An exec's output block: stdout, then stderr apart, then the notes the agent's text adds below them,
- * and how long it took and how it exited in the header. The order of the two streams' lines is lost, so they are never interleaved. Without streams
- * (a result saved before them, or a command that never finished) it shows the agent's text, which
- * already names a non-zero exit code.
+ * and how long it took and how it exited in the header. The order of the two streams' lines is lost,
+ * so they are never interleaved. Without streams (a result saved before them, or a command that never
+ * finished) it shows the agent's text, which already names a non-zero exit code.
  */
 function ExecOutput({
   result,
