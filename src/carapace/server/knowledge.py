@@ -725,8 +725,9 @@ async def search_credentials(
     except CredentialBackendError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     preferred = _SLOT_PREFERRED_TYPE[slot]
-    # A stable sort: within each group the backends' own order stays.
-    return sorted(entries, key=lambda entry: entry.type != preferred)[:MAX_CREDENTIAL_HITS]
+    # Untyped entries (a secrets file's) rank with the preferred ones: they may be either, and would otherwise drop
+    # out under the cap. A stable sort, so within each group the backends' own order stays.
+    return sorted(entries, key=lambda entry: entry.type not in (preferred, None))[:MAX_CREDENTIAL_HITS]
 
 
 @router.get("/knowledge/credentials/{vault_path:path}")

@@ -6068,8 +6068,8 @@ def test_a_credential_search_shorter_than_two_characters_lists_nothing(
 @pytest.mark.parametrize(
     ("slot", "expected"),
     [
-        ("secret", ["login-a", "login-b", "note-a", "card", "note-b", "untyped"]),
-        ("oauth", ["note-a", "note-b", "login-a", "card", "login-b", "untyped"]),
+        ("secret", ["login-a", "login-b", "untyped", "note-a", "card", "note-b"]),
+        ("oauth", ["note-a", "note-b", "untyped", "login-a", "card", "login-b"]),
     ],
 )
 def test_a_credential_search_ranks_the_type_the_slot_binds_first(
@@ -6093,13 +6093,15 @@ def test_a_credential_search_ranks_the_type_the_slot_binds_first(
 def test_a_credential_search_returns_at_most_twenty_entries_after_ranking(
     client: TestClient, auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    entries = [_entry(f"login-{i}", "login") for i in range(25)] + [_entry("oauth", "secure_note")]
+    entries = [_entry(f"note-{i}", "secure_note") for i in range(25)] + [_entry("login", "login")]
+    entries += [_entry("file-secret", None)]
     _registry_for_user(monkeypatch, search_entries=AsyncMock(return_value=entries))
 
-    response = client.get("/api/knowledge/credentials?q=go&slot=oauth", headers=auth_headers)
+    response = client.get("/api/knowledge/credentials?q=go&slot=secret", headers=auth_headers)
 
     names = [entry["name"] for entry in response.json()]
-    assert len(names) == 20 and names[0] == "oauth"
+    # An untyped entry (the secrets file's) ranks with the logins, so the cap does not drop it either.
+    assert len(names) == 20 and names[:2] == ["login", "file-secret"]
 
 
 def test_a_credential_lookup_resolves_a_vault_path_to_its_entry(
