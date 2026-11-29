@@ -8,7 +8,7 @@ from typing import assert_never
 import yaml
 from loguru import logger
 
-from ..models.credentials import CredentialMetadata, CredentialValueKind, FileCredentialBackendConfig
+from ..models.credentials import CredentialEntry, CredentialMetadata, CredentialValueKind, FileCredentialBackendConfig
 from .protocol import UnsupportedCredentialValueKindError, is_exposed, require_exposed
 
 
@@ -153,18 +153,32 @@ class FileVaultBackend:
         secret = self._secrets[identifier]
         return CredentialMetadata(vault_path=self._vault_path(identifier), name=secret.name)
 
+    def _matching(self, query: str) -> list[str]:
+        q = query.lower()
+        return [
+            key
+            for key in sorted(self._secrets)
+            if is_exposed(key, self._cfg) and (q in key.lower() or q in self._secrets[key].name.lower())
+        ]
+
     async def search(self, query: str = "") -> list[CredentialMetadata]:
-        results: list[CredentialMetadata] = []
-        for key in sorted(self._secrets):
-            if not is_exposed(key, self._cfg):
-                continue
-            secret = self._secrets[key]
-            if query:
-                q = query.lower()
-                if q not in key.lower() and q not in secret.name.lower():
-                    continue
-            results.append(CredentialMetadata(vault_path=self._vault_path(key), name=secret.name))
-        return results
+        return [
+            CredentialMetadata(vault_path=self._vault_path(key), name=self._secrets[key].name)
+            for key in self._matching(query)
+        ]
+
+    async def fetch_entry(self, identifier: str) -> CredentialEntry:
+        self._require(identifier)
+        return CredentialEntry(
+            vault_path=self._vault_path(identifier), name=self._secrets[identifier].name, backend=self._name
+        )
+
+    async def search_entries(self, query: str) -> list[CredentialEntry]:
+        """Entries whose key or name contains *query*: a secrets file has no usernames, hosts or folders."""
+        return [
+            CredentialEntry(vault_path=self._vault_path(key), name=self._secrets[key].name, backend=self._name)
+            for key in self._matching(query)
+        ]
 
     async def close(self) -> None:
         return

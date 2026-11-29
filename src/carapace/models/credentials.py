@@ -17,6 +17,23 @@ class CredentialMetadata(BaseModel):
     description: str = ""
 
 
+CredentialEntryType = Literal["login", "secure_note", "card", "identity", "ssh_key"]
+
+
+class CredentialEntry(CredentialMetadata):
+    """A vault entry as the browser's credential picker shows it; ``None`` where the backend has no such field.
+
+    Only the browser endpoints return it. The sandbox's listing and session state keep to ``CredentialMetadata``,
+    so usernames, hosts and folders stay out of what the agent and the sentinel see.
+    """
+
+    backend: str
+    type: CredentialEntryType | None = None
+    username: str | None = None
+    host: str | None = None
+    folder: str | None = None
+
+
 CredentialValueKind = Literal["password", "login", "json"]
 # Not a vault representation: Carapace refreshes an OAuth state blob and hands out only its access token.
 type OAuthAccessTokenKind = Literal["oauth_access_token"]

@@ -9,6 +9,7 @@ from loguru import logger
 
 from ..models.credentials import (
     BitwardenCredentialBackendConfig,
+    CredentialEntry,
     CredentialMetadata,
     CredentialRegistryProtocol,
     CredentialsConfig,
@@ -93,6 +94,16 @@ class CredentialRegistry:
         results: list[CredentialMetadata] = []
         for backend in self._backends.values():
             results.extend(await backend.search(query))
+        return results
+
+    async def fetch_entry(self, vault_path: str) -> CredentialEntry:
+        backend, identifier = self._resolve(vault_path)
+        return await backend.fetch_entry(identifier)
+
+    async def search_entries(self, query: str) -> list[CredentialEntry]:
+        results: list[CredentialEntry] = []
+        for backend in self._backends.values():
+            results.extend(await backend.search_entries(query))
         return results
 
     async def close(self) -> None:

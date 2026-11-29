@@ -19,11 +19,13 @@ from carapace.credentials.registry import FILE_CREDENTIAL_BACKEND_ENV, file_cred
 from carapace.models.credentials import (
     BasicAuthConfig,
     BitwardenCredentialBackendConfig,
+    CredentialEntry,
     CredentialMetadata,
     CredentialsConfig,
     CredentialValueKind,
     FileCredentialBackendConfig,
 )
+from tests.fake_bitwarden import FakeBitwardenClient, FakeResponse
 
 # ---------------------------------------------------------------------------
 # Model tests
@@ -466,40 +468,11 @@ async def test_build_registry_relative_path_under_data_dir(tmp_path: Path) -> No
 # ---------------------------------------------------------------------------
 
 
-class _FakeResponse:
-    def __init__(self, *, status_code: int, payload: dict) -> None:
-        self.status_code = status_code
-        self._payload = payload
-        self._request = httpx.Request("GET", "http://bitwarden.local")
-
-    def raise_for_status(self) -> None:
-        if self.status_code >= 400:
-            raise httpx.HTTPStatusError("request failed", request=self._request, response=self)
-
-    def json(self) -> dict:
-        return self._payload
-
-
-class _FakeBitwardenClient:
-    def __init__(self, responses: dict[str, _FakeResponse]) -> None:
-        self._responses = responses
-        self.calls: list[tuple[str, dict[str, str] | None]] = []
-        self.closed = False
-
-    async def get(self, path: str, params: dict[str, str] | None = None) -> _FakeResponse:
-        self.calls.append((path, params))
-        key = path if params is None else f"{path}?search={params.get('search', '')}"
-        return self._responses[key]
-
-    async def aclose(self) -> None:
-        self.closed = True
-
-
 class _FailingBitwardenClient:
     def __init__(self, exc: httpx.RequestError) -> None:
         self._exc = exc
 
-    async def get(self, path: str, params: dict[str, str] | None = None) -> _FakeResponse:
+    async def get(self, path: str, params: dict[str, str] | None = None) -> FakeResponse:
         raise self._exc
 
     async def aclose(self) -> None:
@@ -509,8 +482,8 @@ class _FailingBitwardenClient:
 @pytest.mark.asyncio
 async def test_bitwarden_fetch_success() -> None:
     backend = BitwardenBackend(name="bw", base_url="http://bitwarden.local", cfg=BitwardenCredentialBackendConfig())
-    backend._client = _FakeBitwardenClient(  # type: ignore[assignment]
-        {"/object/password/id-1": _FakeResponse(status_code=200, payload={"data": {"data": "s3cr3t"}})}
+    backend._client = FakeBitwardenClient(  # type: ignore[assignment]
+        {"/object/password/id-1": FakeResponse(status_code=200, payload={"data": {"data": "s3cr3t"}})}
     )
 
     result = await backend.fetch("id-1")
@@ -537,7 +510,7 @@ async def test_bitwarden_fetch_alternate_kind(
     expected: str,
 ) -> None:
     backend = BitwardenBackend(name="bw", base_url="http://bitwarden.local", cfg=BitwardenCredentialBackendConfig())
-    backend._client = _FakeBitwardenClient({path: _FakeResponse(status_code=200, payload=payload)})  # type: ignore[assignment]
+    backend._client = FakeBitwardenClient({path: FakeResponse(status_code=200, payload=payload)})  # type: ignore[assignment]
 
     assert await backend.fetch("id-1", kind) == expected
 
@@ -545,8 +518,8 @@ async def test_bitwarden_fetch_alternate_kind(
 @pytest.mark.asyncio
 async def test_bitwarden_fetch_unsupported_kind_raises_clear_error() -> None:
     backend = BitwardenBackend(name="bw", base_url="http://bitwarden.local", cfg=BitwardenCredentialBackendConfig())
-    backend._client = _FakeBitwardenClient(  # type: ignore[assignment]
-        {"/object/username/id-1": _FakeResponse(status_code=400, payload={})}
+    backend._client = FakeBitwardenClient(  # type: ignore[assignment]
+        {"/object/username/id-1": FakeResponse(status_code=400, payload={})}
     )
 
     with pytest.raises(UnsupportedCredentialValueKindError, match="does not support 'login' retrieval"):
@@ -556,8 +529,8 @@ async def test_bitwarden_fetch_unsupported_kind_raises_clear_error() -> None:
 @pytest.mark.asyncio
 async def test_bitwarden_fetch_http_error_raises_backend_error() -> None:
     backend = BitwardenBackend(name="bw", base_url="http://bitwarden.local", cfg=BitwardenCredentialBackendConfig())
-    backend._client = _FakeBitwardenClient(  # type: ignore[assignment]
-        {"/object/username/id-1": _FakeResponse(status_code=500, payload={})}
+    backend._client = FakeBitwardenClient(  # type: ignore[assignment]
+        {"/object/username/id-1": FakeResponse(status_code=500, payload={})}
     )
 
     with pytest.raises(CredentialBackendError, match=r"failed to fetch 'login' \(HTTP 500\)"):
@@ -567,8 +540,8 @@ async def test_bitwarden_fetch_http_error_raises_backend_error() -> None:
 @pytest.mark.asyncio
 async def test_bitwarden_fetch_missing_raises_keyerror() -> None:
     backend = BitwardenBackend(name="bw", base_url="http://bitwarden.local", cfg=BitwardenCredentialBackendConfig())
-    backend._client = _FakeBitwardenClient(  # type: ignore[assignment]
-        {"/object/password/missing": _FakeResponse(status_code=404, payload={"data": {}})}
+    backend._client = FakeBitwardenClient(  # type: ignore[assignment]
+        {"/object/password/missing": FakeResponse(status_code=404, payload={"data": {}})}
     )
 
     with pytest.raises(KeyError):
@@ -579,8 +552,8 @@ async def test_bitwarden_fetch_missing_raises_keyerror() -> None:
 async def test_bitwarden_fetch_respects_expose_allowlist() -> None:
     cfg = BitwardenCredentialBackendConfig(expose=["allowed-id"])
     backend = BitwardenBackend(name="bw", base_url="http://bitwarden.local", cfg=cfg)
-    backend._client = _FakeBitwardenClient(  # type: ignore[assignment]
-        {"/object/password/blocked-id": _FakeResponse(status_code=200, payload={"data": {"data": "ignored"}})}
+    backend._client = FakeBitwardenClient(  # type: ignore[assignment]
+        {"/object/password/blocked-id": FakeResponse(status_code=200, payload={"data": {"data": "ignored"}})}
     )
 
     with pytest.raises(KeyError):
@@ -605,8 +578,8 @@ async def test_bitwarden_fetch_connection_error_has_clear_message() -> None:
 @pytest.mark.asyncio
 async def test_bitwarden_fetch_metadata_success() -> None:
     backend = BitwardenBackend(name="bw", base_url="http://bitwarden.local", cfg=BitwardenCredentialBackendConfig())
-    backend._client = _FakeBitwardenClient(  # type: ignore[assignment]
-        {"/object/item/id-2": _FakeResponse(status_code=200, payload={"data": {"name": "GitHub Token"}})}
+    backend._client = FakeBitwardenClient(  # type: ignore[assignment]
+        {"/object/item/id-2": FakeResponse(status_code=200, payload={"data": {"name": "GitHub Token"}})}
     )
 
     meta = await backend.fetch_metadata("id-2")
@@ -618,9 +591,9 @@ async def test_bitwarden_fetch_metadata_success() -> None:
 async def test_bitwarden_list_filters_hidden_and_passes_query() -> None:
     cfg = BitwardenCredentialBackendConfig(hide=["hidden-id"])
     backend = BitwardenBackend(name="bw", base_url="http://bitwarden.local", cfg=cfg)
-    fake_client = _FakeBitwardenClient(
+    fake_client = FakeBitwardenClient(
         {
-            "/list/object/items?search=git": _FakeResponse(
+            "/list/object/items?search=git": FakeResponse(
                 status_code=200,
                 payload={
                     "data": {
@@ -647,3 +620,137 @@ async def test_build_registry_bitwarden_backend(tmp_path: Path) -> None:
     )
     reg = await build_credential_registry(config, tmp_path)
     assert "bw" in reg.backend_names
+
+
+# ---------------------------------------------------------------------------
+# Entries for the browser's credential picker
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_file_entries_carry_only_name_path_and_backend(file_backend: FileVaultBackend) -> None:
+    assert await file_backend.search_entries("GIT") == [
+        CredentialEntry(vault_path="dev/github-token", name="github-token", backend="dev")
+    ]
+    entry = await file_backend.fetch_entry("gmail")
+    assert (entry.type, entry.username, entry.host, entry.folder) == (None, None, None, None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "cfg",
+    [FileCredentialBackendConfig(hide=["gmail"]), FileCredentialBackendConfig(expose=["github-token"])],
+)
+async def test_file_entries_honour_the_exposure_rules(tmp_path: Path, cfg: FileCredentialBackendConfig) -> None:
+    backend = FileVaultBackend(name="dev", path=_write_env(tmp_path, "gmail=a\ngithub-token=b\n"), cfg=cfg)
+
+    assert [entry.vault_path for entry in await backend.search_entries("g")] == ["dev/github-token"]
+    with pytest.raises(KeyError):
+        await backend.fetch_entry("gmail")
+
+
+_FOLDERS = FakeResponse(
+    status_code=200,
+    payload={"data": {"data": [{"id": None, "name": "No Folder"}, {"id": "f-1", "name": "Work"}]}},
+)
+_GOOGLE_LOGIN = {
+    "id": "login-id",
+    "name": "Google",
+    "type": 1,
+    "folderId": "f-1",
+    "login": {
+        "username": "alice@example.com",
+        "uris": [{"uri": "accounts.google.com/signin"}, {"uri": "other.example"}],
+    },
+}
+_GOOGLE_NOTE = {"id": "note-id", "name": "Google OAuth", "type": 2, "folderId": None, "login": None}
+
+
+@pytest.mark.asyncio
+async def test_bitwarden_entries_show_username_host_folder_and_type() -> None:
+    cfg = BitwardenCredentialBackendConfig(hide=["hidden-id"])
+    backend = BitwardenBackend(name="bw", base_url="http://bitwarden.local", cfg=cfg)
+    hidden = {"id": "hidden-id", "name": "Google Hidden", "type": 1, "folderId": "f-1"}
+    backend._client = FakeBitwardenClient(  # type: ignore[assignment]
+        {
+            "/list/object/items?search=google": FakeResponse(
+                status_code=200, payload={"data": {"data": [_GOOGLE_LOGIN, hidden, _GOOGLE_NOTE]}}
+            ),
+            "/list/object/folders": _FOLDERS,
+        }
+    )
+
+    assert await backend.search_entries("google") == [
+        CredentialEntry(
+            vault_path="bw/login-id",
+            name="Google",
+            backend="bw",
+            type="login",
+            username="alice@example.com",
+            host="accounts.google.com",
+            folder="Work",
+        ),
+        CredentialEntry(vault_path="bw/note-id", name="Google OAuth", backend="bw", type="secure_note"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_bitwarden_entries_without_folders_skip_the_folder_list() -> None:
+    backend = BitwardenBackend(name="bw", base_url="http://bitwarden.local", cfg=BitwardenCredentialBackendConfig())
+    fake_client = FakeBitwardenClient(
+        {"/list/object/items?search=google": FakeResponse(status_code=200, payload={"data": {"data": [_GOOGLE_NOTE]}})}
+    )
+    backend._client = fake_client  # type: ignore[assignment]
+
+    await backend.search_entries("google")
+
+    assert fake_client.calls == [("/list/object/items", {"search": "google"})]
+
+
+@pytest.mark.asyncio
+async def test_bitwarden_entry_lookup_resolves_its_folder() -> None:
+    backend = BitwardenBackend(name="bw", base_url="http://bitwarden.local", cfg=BitwardenCredentialBackendConfig())
+    backend._client = FakeBitwardenClient(  # type: ignore[assignment]
+        {
+            "/object/item/login-id": FakeResponse(status_code=200, payload={"data": _GOOGLE_LOGIN}),
+            "/list/object/folders": _FOLDERS,
+        }
+    )
+
+    entry = await backend.fetch_entry("login-id")
+
+    assert (entry.name, entry.username, entry.folder) == ("Google", "alice@example.com", "Work")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "cfg",
+    [BitwardenCredentialBackendConfig(hide=["login-id"]), BitwardenCredentialBackendConfig(expose=["note-id"])],
+)
+async def test_bitwarden_entries_honour_the_exposure_rules(cfg: BitwardenCredentialBackendConfig) -> None:
+    backend = BitwardenBackend(name="bw", base_url="http://bitwarden.local", cfg=cfg)
+    fake_client = FakeBitwardenClient(
+        {
+            "/list/object/items?search=google": FakeResponse(
+                status_code=200, payload={"data": {"data": [_GOOGLE_LOGIN, _GOOGLE_NOTE]}}
+            ),
+            "/object/item/login-id": FakeResponse(status_code=200, payload={"data": _GOOGLE_LOGIN}),
+        }
+    )
+    backend._client = fake_client  # type: ignore[assignment]
+
+    assert [entry.vault_path for entry in await backend.search_entries("google")] == ["bw/note-id"]
+    with pytest.raises(KeyError):
+        await backend.fetch_entry("login-id")
+    assert ("/object/item/login-id", None) not in fake_client.calls
+
+
+@pytest.mark.asyncio
+async def test_registry_resolves_an_entry_by_vault_path(file_backend: FileVaultBackend) -> None:
+    reg = CredentialRegistry()
+    reg.register("dev", file_backend)
+
+    assert (await reg.fetch_entry("dev/gmail")).name == "gmail"
+    assert [entry.vault_path for entry in await reg.search_entries("ssh")] == ["dev/ssh-key"]
+    with pytest.raises(KeyError):
+        await reg.fetch_entry("other/gmail")

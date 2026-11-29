@@ -4,6 +4,7 @@ from typing import Protocol
 
 from ..models.credentials import (
     BitwardenCredentialBackendConfig,
+    CredentialEntry,
     CredentialMetadata,
     CredentialValueKind,
     FileCredentialBackendConfig,
@@ -55,6 +56,17 @@ class VaultBackend(Protocol):
 
         An empty *query* returns everything the backend exposes.
         """
+        ...
+
+    async def fetch_entry(self, identifier: str) -> CredentialEntry:
+        """Return *identifier* with what the browser's credential picker shows about it.
+
+        Raises ``KeyError`` if the identifier does not exist.
+        """
+        ...
+
+    async def search_entries(self, query: str) -> list[CredentialEntry]:
+        """Return the entries matching *query*, as far as the backend's own search goes, for the picker."""
         ...
 
     async def close(self) -> None:

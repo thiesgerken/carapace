@@ -1,12 +1,28 @@
 from __future__ import annotations
 
 import json
+from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 from loguru import logger
 
-from ..models.credentials import BitwardenCredentialBackendConfig, CredentialMetadata, CredentialValueKind
+from ..models.credentials import (
+    BitwardenCredentialBackendConfig,
+    CredentialEntry,
+    CredentialEntryType,
+    CredentialMetadata,
+    CredentialValueKind,
+)
 from .protocol import CredentialBackendError, UnsupportedCredentialValueKindError, is_exposed, require_exposed
+
+# Bitwarden's item `type` numbers.
+_ITEM_TYPES: dict[int, CredentialEntryType] = {1: "login", 2: "secure_note", 3: "card", 4: "identity", 5: "ssh_key"}
+
+
+def _uri_host(uri: str) -> str | None:
+    # Bitwarden keeps a URI as it was typed, often without a scheme ("example.com").
+    return urlsplit(uri if "://" in uri else f"//{uri}").hostname
 
 
 class BitwardenBackend:
@@ -107,14 +123,47 @@ class BitwardenBackend:
         put_resp = await self._put(f"/object/item/{identifier}", json_body=item, operation="update item")
         put_resp.raise_for_status()
 
-    async def fetch_metadata(self, identifier: str) -> CredentialMetadata:
-        """Fetch item metadata by UUID."""
+    async def _fetch_item(self, identifier: str) -> dict[str, Any]:
         require_exposed(identifier, self._cfg, self._name)
         resp = await self._get(f"/object/item/{identifier}", operation="fetch item metadata")
         if resp.status_code == 404:
             raise KeyError(f"Credential '{identifier}' not found in backend '{self._name}'")
         resp.raise_for_status()
-        item = resp.json().get("data", {})
+        return resp.json().get("data", {})
+
+    async def _exposed_items(self, query: str) -> list[dict[str, Any]]:
+        params: dict[str, str] | None = {"search": query} if query else None
+        resp = await self._get("/list/object/items", operation="list items", params=params)
+        resp.raise_for_status()
+        items = resp.json().get("data", {}).get("data", [])
+        return [item for item in items if is_exposed(item.get("id", ""), self._cfg)]
+
+    async def _folder_names(self) -> dict[str, str]:
+        resp = await self._get("/list/object/folders", operation="list folders")
+        resp.raise_for_status()
+        # The list includes "No Folder" with a null id.
+        return {
+            folder["id"]: folder["name"] for folder in resp.json().get("data", {}).get("data", []) if folder.get("id")
+        }
+
+    def _entry(self, item: dict[str, Any], folders: dict[str, str]) -> CredentialEntry:
+        item_id = item.get("id", "")
+        login = item.get("login") or {}
+        uris = [uri["uri"] for uri in login.get("uris") or [] if uri.get("uri")]
+        folder_id = item.get("folderId")
+        return CredentialEntry(
+            vault_path=self._vault_path(item_id),
+            name=item.get("name", item_id),
+            backend=self._name,
+            type=_ITEM_TYPES.get(item.get("type", 0)),
+            username=login.get("username") or None,
+            host=_uri_host(uris[0]) if uris else None,
+            folder=folders.get(folder_id) if folder_id else None,
+        )
+
+    async def fetch_metadata(self, identifier: str) -> CredentialMetadata:
+        """Fetch item metadata by UUID."""
+        item = await self._fetch_item(identifier)
         return CredentialMetadata(
             vault_path=self._vault_path(identifier),
             name=item.get("name", identifier),
@@ -122,22 +171,22 @@ class BitwardenBackend:
 
     async def search(self, query: str = "") -> list[CredentialMetadata]:
         """List items, optionally filtered by search query."""
-        params: dict[str, str] | None = {"search": query} if query else None
-        resp = await self._get("/list/object/items", operation="list items", params=params)
-        resp.raise_for_status()
-        items = resp.json().get("data", {}).get("data", [])
         results: list[CredentialMetadata] = []
-        for item in items:
+        for item in await self._exposed_items(query):
             item_id = item.get("id", "")
-            if not is_exposed(item_id, self._cfg):
-                continue
-            results.append(
-                CredentialMetadata(
-                    vault_path=self._vault_path(item_id),
-                    name=item.get("name", item_id),
-                )
-            )
+            results.append(CredentialMetadata(vault_path=self._vault_path(item_id), name=item.get("name", item_id)))
         return results
+
+    async def fetch_entry(self, identifier: str) -> CredentialEntry:
+        item = await self._fetch_item(identifier)
+        folders = await self._folder_names() if item.get("folderId") else {}
+        return self._entry(item, folders)
+
+    async def search_entries(self, query: str) -> list[CredentialEntry]:
+        """Items matching *query* by `bw serve`'s own search, which covers name, username and URIs, not folders."""
+        items = await self._exposed_items(query)
+        folders = await self._folder_names() if any(item.get("folderId") for item in items) else {}
+        return [self._entry(item, folders) for item in items]
 
     async def close(self) -> None:
         await self._client.aclose()
