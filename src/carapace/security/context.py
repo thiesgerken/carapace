@@ -79,10 +79,14 @@ class AgentResponseEntry(BaseModel):
 
 
 class ApprovalEntry(BaseModel):
+    """The user's answer to an escalation: *tool* is its kind (``domain_access``, ``git_push``, ...)."""
+
     type: Literal["approval"] = "approval"
     tool: str
     args: dict[str, Any]
     decision: Literal["approved", "denied"] = "approved"
+    # The comment the user gave with the decision.
+    message: str | None = None
 
 
 class UserVouchedEntry(BaseModel):
@@ -736,10 +740,35 @@ class SessionSecurity:
         )
 
     async def escalate_to_user(self, subject: str, context: dict[str, Any]) -> UserEscalationDecision:
+        """Ask the user, and log the answer: the sentinel judges later requests knowing what the user allowed."""
         if self._user_escalation_callback is None:
+            # Nobody was asked, so there is no user decision to log; the caller records the denial.
             logger.warning(f"No user escalation callback for session {self.session_id}, denying {subject}")
             return UserEscalationDecision(allowed=False)
-        return await self._user_escalation_callback(self.session_id, subject, context)
+        decision = await self._user_escalation_callback(self.session_id, subject, context)
+        self.append(
+            ApprovalEntry(
+                tool=context["kind"],
+                args=_escalation_subject(subject, context),
+                decision="approved" if decision.allowed else "denied",
+                message=normalize_optional_message(decision.message),
+            )
+        )
+        return decision
+
+
+def _escalation_subject(subject: str, context: dict[str, Any]) -> dict[str, Any]:
+    """What an escalation asked for, compact: the sentinel saw the full request when it escalated it."""
+    match context["kind"]:
+        case "domain_access":
+            return {"domain": subject}
+        case "git_push":
+            return {"ref": context["ref"]}
+        case "credential_access":
+            # Up-front requests come as credential access too, with their domains.
+            return {key: context[key] for key in ("vault_paths", "domains") if context[key]}
+        case kind:
+            raise ValueError(f"Unknown escalation kind {kind!r} for {subject}")
 
 
 def copy_sentinel_state(session_factory: SessionFactory, source_id: str, target_id: str) -> None:

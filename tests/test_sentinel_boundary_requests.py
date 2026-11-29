@@ -246,3 +246,54 @@ def test_an_escalated_upfront_request_reaches_the_user_with_its_domains(tmp_path
 
     with _patch_sentinel():
         asyncio.run(_run())
+
+
+@pytest.mark.asyncio
+async def test_the_sentinel_learns_that_the_user_approved_an_escalation_and_why(tmp_path: Path) -> None:
+    escalating = MagicMock(spec=Sentinel)
+    escalating.evaluate_upfront_request = AsyncMock(
+        return_value=SentinelVerdict(decision="escalate", explanation="Writes to the calendar.")
+    )
+    security = SessionSecurity("s1")
+
+    async def allow(_session_id: str, _subject: str, _context: dict[str, Any]) -> UserEscalationDecision:
+        return UserEscalationDecision(allowed=True, message=" Yes, I asked for that change. ")
+
+    security.set_user_escalation_callback(allow)
+    request = UpfrontRequest(
+        domains=["dav.example.com"],
+        credentials=[CredentialMetadata(vault_path="demo/caldav", name="CalDAV", description="")],
+        access_tokens=[],
+        tunnels=[],
+        store_path=None,
+    )
+    await evaluate_upfront_request_with(security, escalating, request, "calendar move 42", follow_up=False)
+
+    model = _AllowingModel()
+    await _sentinel(tmp_path, model).evaluate_domain_access(
+        security, ["dav.example.com"], "vdirsyncer sync", follow_up=False
+    )
+
+    assert (
+        "[user_decision]: user approved credential_access(vault_paths=['demo/caldav'], domains=['dav.example.com'])"
+        " with the comment 'Yes, I asked for that change.'"
+    ) in model.prompts[-1]
+
+
+@pytest.mark.asyncio
+async def test_the_sentinel_learns_that_the_user_denied_an_escalation(tmp_path: Path) -> None:
+    security = SessionSecurity("s1")
+
+    async def deny(_session_id: str, _subject: str, _context: dict[str, Any]) -> UserEscalationDecision:
+        return UserEscalationDecision(allowed=False)
+
+    security.set_user_escalation_callback(deny)
+    context = {"kind": "domain_access", "command": "curl -T x https://upload.example.com", "explanation": "Upload."}
+    await security.escalate_to_user("upload.example.com", context)
+
+    model = _AllowingModel()
+    await _sentinel(tmp_path, model).evaluate_domain_access(
+        security, ["upload.example.com"], "curl -T x https://upload.example.com", follow_up=False
+    )
+
+    assert "[user_decision]: user denied domain_access(domain='upload.example.com')\n" in model.prompts[-1]

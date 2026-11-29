@@ -143,11 +143,13 @@ The action log is a per-session, append-only chronological record of all signifi
 | `AgentResponseEntry`    | Text the agent showed the user (answer or between tools)   |
 | `ToolCallEntry`         | Tool was called, with full arguments, decision, explanation |
 | `ToolResultEntry`       | Tool returned a result (metadata only, not content)         |
-| `ApprovalEntry`         | User approved or denied an escalated action                 |
+| `ApprovalEntry`         | User approved or denied an escalation (kind, what it asked for, the user's comment) |
 | `GitPushEntry`          | Git push evaluated by sentinel (ref, decision, explanation) |
 | `CredentialAccessEntry` | Credential access attempt (vault paths, decision)           |
 | `UserVouchedEntry`      | User confirmed the agent is trustworthy                     |
 | `RewindEntry`           | Session was rewound (target user message, removed turns)    |
+
+Every escalation the user answers (domain, credential, up-front request, git push) gets an `ApprovalEntry` the moment the answer arrives, ahead of the request's own entry. The sentinel sees it as `[user_decision]` with its next evaluation, so a follow-up of something the user just allowed isn't judged as if the user had never been asked. An escalation without a way to ask the user is denied without one.
 
 The action log serves as the sentinel's primary source of truth. Raw tool results are never included -- only their metadata (size, success/failure) -- to prevent prompt injection via tool output.
 
