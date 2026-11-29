@@ -142,6 +142,7 @@ export function Sidebar({
   const [searchOpen, setSearchOpen] = useState(false);
   const searchVisible = searchOpen || searchQuery !== "";
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const searchToggleRef = useRef<HTMLButtonElement | null>(null);
   const [searchMode, setSearchMode] = useState<SessionSearchMode>("title");
   const [searchRevision, setSearchRevision] = useState(0);
   const search = useSessionSearch(server, token, searchQuery, searchMode, searchRevision);
@@ -151,9 +152,11 @@ export function Sidebar({
     if (searchOpen) searchInputRef.current?.focus();
   }, [searchOpen]);
 
+  /** Closes and clears the search; focus goes back to the magnifier, as the input it was in disappears. */
   function closeSearch(): void {
     setSearchOpen(false);
     setSearchQuery("");
+    searchToggleRef.current?.focus();
   }
   const searching = searchHits !== null;
   const activeSessions = sessions.filter((session) => !session.attributes.archived);
@@ -517,6 +520,7 @@ export function Sidebar({
           <span className="truncate">{currentUser?.agentName?.trim() || t("app.name")}</span>
         </Link>
         <button
+          ref={searchToggleRef}
           type="button"
           onClick={() => (searchVisible ? closeSearch() : setSearchOpen(true))}
           aria-expanded={searchVisible}

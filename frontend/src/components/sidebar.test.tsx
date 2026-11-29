@@ -123,6 +123,8 @@ test("the header's magnifier opens the search row focused; Escape or its X close
       input()!.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     });
     assert.equal(input(), null);
+    // The focused input is gone, so focus returns to the magnifier instead of falling to the page.
+    assert.equal(document.activeElement, toggle);
 
     // Reopened, the query starts empty; the X closes the row too.
     await click(toggle);
@@ -130,6 +132,7 @@ test("the header's magnifier opens the search row focused; Escape or its X close
     await setInputValue(input()!, "garden");
     await click(view.container.querySelector('button[aria-label="Close search"]')!);
     assert.equal(input(), null);
+    assert.equal(document.activeElement, toggle);
     await click(toggle);
     assert.equal(input()!.value, "");
     await view.unmount();
