@@ -10,6 +10,7 @@ import { ChatMemorySection } from "@/components/chat-memory-section";
 import { ChatUsageSection, useSessionUsage } from "@/components/chat-usage-section";
 import { useMemorySessionDetail } from "@/components/memory-extraction-detail";
 import { SandboxGitControls } from "@/components/git-sync";
+import { SandboxStatsSection, useSandboxStats } from "@/components/sandbox-stats-section";
 import { ModelPicker, withSelectedModelOption } from "@/components/model-picker";
 import { SessionBudgetSection, type SessionBudgetField } from "@/components/session-budget-section";
 import { InspectorTabs } from "@/components/inspector-tabs";
@@ -47,6 +48,7 @@ import type {
   HistoryMessage,
   LlmActivity,
   SessionAttributesPatch,
+  SandboxStatsWindow,
   ServerMessage,
   SessionInfo,
   SessionSandboxSnapshot,
@@ -1201,6 +1203,9 @@ export function ChatView({
   // its column is hidden there; one extra fetch is cheaper than tracking the breakpoint.
   const usageVisible = inspectorTab === "usage" && (inspectorOpen || mobileInspectorOpen);
   const usageState = useSessionUsage(server, token, sessionId, usageVisible, usageRefreshKey);
+  const [sandboxStatsRange, setSandboxStatsRange] = useState<SandboxStatsWindow>("10m");
+  const environmentVisible = inspectorTab === "environment" && (inspectorOpen || mobileInspectorOpen);
+  const sandboxStats = useSandboxStats(server, token, sessionId, sandboxStatsRange, environmentVisible);
   // The open usage card refetches mid-turn while turn usage only arrives at turn ends: show its
   // newer gauges, so the Budget and Usage cards never disagree. Only while open, since a closed
   // card's last fetch goes stale.
@@ -2787,6 +2792,12 @@ export function ChatView({
               </div>
             ) : null}
           </div>
+          <SandboxStatsSection
+            state={sandboxStats}
+            range={sandboxStatsRange}
+            onRangeChange={setSandboxStatsRange}
+            running={sandbox?.status === "running"}
+          />
           <div className="mt-4">
             <SandboxGitControls
               server={server}

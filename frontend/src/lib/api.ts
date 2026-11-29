@@ -31,6 +31,8 @@ import type {
   NotificationSubscriptionRecord,
   PromptPreview,
   PromptRole,
+  SandboxStats,
+  SandboxStatsWindow,
   SandboxUsage,
   SessionArchiveCommitResponse,
   SessionAttributesPatch,
@@ -593,6 +595,19 @@ export async function fetchSandbox(
     headers: headers(token),
   });
   if (!res.ok) throw new Error(`Failed to fetch sandbox: ${res.status}`);
+  return res.json();
+}
+
+export async function fetchSandboxStats(
+  server: string,
+  token: string,
+  sessionId: string,
+  window: SandboxStatsWindow,
+): Promise<SandboxStats> {
+  const res = await fetch(`${server}/api/sessions/${sessionId}/sandbox/stats?window=${window}`, {
+    headers: headers(token),
+  });
+  if (!res.ok) throw new Error(`Failed to fetch sandbox stats: ${res.status}`);
   return res.json();
 }
 

@@ -1422,6 +1422,16 @@
             },
             "fields": {
                 "id": "Sandbox-ID"
+            },
+            "stats": {
+                "title": "Ressourcen",
+                "range": "Zeitraum",
+                "cpu": "CPU",
+                "memory": "RAM",
+                "cpuValue": "{value} von {cores, plural, one {# Kern} other {# Kernen}}",
+                "memoryValue": "{value} von {limit}",
+                "graph": "{series} der letzten {range}",
+                "noSamples": "Keine Messwerte in diesem Zeitraum"
             }
         },
         "knowledge": {

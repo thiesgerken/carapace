@@ -65,6 +65,22 @@ export interface SandboxUsage {
   max: number;
 }
 
+export type SandboxStatsWindow = "10m" | "1h" | "24h";
+
+export interface SandboxStatsSample {
+  t: string;
+  /** Share of the sandbox's CPU allowance (`cpu_cores`) in use; 100 means all of it. */
+  cpu_percent: number;
+  memory_bytes: number;
+}
+
+/** A session's sandbox CPU and RAM history over one window; the limits are null without any samples. */
+export interface SandboxStats {
+  cpu_cores: number | null;
+  memory_limit_bytes: number | null;
+  samples: SandboxStatsSample[];
+}
+
 export interface SessionAttributes {
   private: boolean;
   archived: boolean;
