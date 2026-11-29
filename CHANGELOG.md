@@ -1,6 +1,13 @@
 # CHANGELOG
 
 
+## v0.207.1 (2026-11-29)
+
+### 🐛 Fix a bug
+
+- fix: keep the leftover note below the cut and the exit code in failed tool listings
+- fix: keep a failed exec's exit code below the output limit
+
 ## v0.207.0 (2026-11-28)
 
 ### ✨ Introduce new features
