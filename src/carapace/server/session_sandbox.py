@@ -11,6 +11,7 @@ from ..auth import UserIdentity
 from ..models.session import SessionState
 from ..sandbox.manager import UploadError, UploadTooLargeError
 from ..sandbox.state import SessionSandboxSnapshot
+from ..sandbox.stats import SandboxStats, StatsWindow
 from ..session import sent_files
 from .artifact_rendering import artifact_headers
 from .auth import require
@@ -58,6 +59,17 @@ async def get_session_sandbox(
     _load_owned_session(session_id, user)
     snapshot = server._engine.session_mgr.load_sandbox_snapshot(session_id)
     return snapshot or SessionSandboxSnapshot()
+
+
+@router.get("/sessions/{session_id}/sandbox/stats", response_model=SandboxStats)
+async def get_session_sandbox_stats(
+    session_id: str,
+    window: Annotated[StatsWindow, Query()],
+    user: Annotated[UserIdentity, Depends(require(Scope.sessions, Access.read))],
+) -> SandboxStats:
+    """CPU and RAM history of the session's sandbox; empty until it has been sampled while running."""
+    _load_owned_session(session_id, user)
+    return server._engine.sandbox_mgr.stats(session_id, window)
 
 
 @router.post("/sessions/{session_id}/sandbox/up", response_model=SessionSandboxSnapshot)

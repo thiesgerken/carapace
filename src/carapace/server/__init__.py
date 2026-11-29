@@ -76,6 +76,7 @@ from ..sandbox.exec_scope import CredentialGrant, RunningExec
 from ..sandbox.manager import SandboxLimitError, SandboxManager
 from ..sandbox.proxy import ProxyServer, domain_allowed
 from ..sandbox.runtime import ContainerRuntime
+from ..sandbox.stats import SAMPLE_INTERVAL
 from ..sandbox.tunnels import ExecEndedError, Tunnel, parse_tunnel
 from ..security import (
     CREDENTIAL_LISTING_PATH,
@@ -376,6 +377,17 @@ async def _idle_cleanup_loop(sandbox_mgr: SandboxManager) -> None:
             await sandbox_mgr.cleanup_idle()
         except Exception as exc:
             logger.warning(f"Sandbox idle cleanup error: {exc}")
+
+
+async def _sandbox_stats_loop(sandbox_mgr: SandboxManager) -> None:
+    """Sample the CPU and RAM of every running sandbox for the inspector's history graphs."""
+    while True:
+        await asyncio.sleep(SAMPLE_INTERVAL.total_seconds())
+        try:
+            await sandbox_mgr.sample_stats()
+        except Exception:
+            # A runtime API hiccup must not end the history for good; the next round tries again.
+            logger.exception("Sandbox stats sampling failed")
 
 
 def _log_loop_crash(task: asyncio.Task[None]) -> None:
@@ -771,6 +783,7 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
     price_updater.start()
 
     cleanup_task = asyncio.create_task(_idle_cleanup_loop(_sandbox_mgr))
+    stats_task = asyncio.create_task(_sandbox_stats_loop(_sandbox_mgr))
     warm_pool_task = None
     # Run on Kubernetes regardless of size: a target of 0 tears down any
     # leftover pool StatefulSets after the feature is disabled or shrunk.
@@ -820,6 +833,7 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
     yield
     logger.info("Server shutting down…")
     cleanup_task.cancel()
+    stats_task.cancel()
     if warm_pool_task is not None:
         warm_pool_task.cancel()
     archive_task.cancel()

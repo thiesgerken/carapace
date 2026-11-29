@@ -1,0 +1,374 @@
+"""Sandbox CPU and RAM history: cgroup parsing, CPU deltas, downsampling, eviction and the sampler."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from unittest.mock import MagicMock
+
+import pytest
+
+from carapace.sandbox.runtime import ContainerGoneError, ExecResult
+from carapace.sandbox.session_lifecycle import SessionContainer
+from carapace.sandbox.state import SessionSandboxSnapshot, save_sandbox_snapshot
+from carapace.sandbox.stats import (
+    DISK_EVERY_ROUNDS,
+    FINE_SAMPLES,
+    STATS_COMMAND,
+    CgroupReading,
+    SandboxStatsError,
+    SandboxStatsHistory,
+)
+from tests.runtime_mocks import make_runtime_mock
+from tests.test_sandbox_manager import _sandbox_manager, _seed_session_row
+
+T0 = datetime(2026, 11, 29, 12, 0, 0, tzinfo=UTC)
+
+
+def _cgroup_output(
+    *,
+    usage_usec: int = 1_000_000,
+    memory: int = 50_000_000,
+    inactive_file: int = 10_000_000,
+    memory_max: str = "1073741824",
+    cpu_max: str = "200000 100000",
+    nproc: int = 8,
+) -> str:
+    return "\n".join(
+        [
+            f"cpu.stat:usage_usec {usage_usec}",
+            "cpu.stat:user_usec 600000",
+            "cpu.stat:system_usec 400000",
+            "cpu.stat:nr_periods 0",
+            f"memory.current:{memory}",
+            "memory.stat:anon 30000000",
+            f"memory.stat:inactive_file {inactive_file}",
+            "memory.stat:active_file 5000000",
+            f"memory.max:{memory_max}",
+            f"cpu.max:{cpu_max}",
+            f"nproc:{nproc}",
+        ]
+    )
+
+
+def _reading(usage_usec: int, *, memory: int = 100, cpu_cores: float = 2.0) -> CgroupReading:
+    return CgroupReading(usage_usec=usage_usec, memory_bytes=memory, memory_limit_bytes=1000, cpu_cores=cpu_cores)
+
+
+class TestCgroupReading:
+    def test_parses_limits_and_the_working_set(self):
+        reading = CgroupReading.parse(_cgroup_output())
+
+        # RAM leaves out the page cache the kernel can drop right away (inactive_file).
+        assert reading == CgroupReading(
+            usage_usec=1_000_000, memory_bytes=40_000_000, memory_limit_bytes=1073741824, cpu_cores=2.0
+        )
+
+    def test_working_set_never_goes_negative(self):
+        assert CgroupReading.parse(_cgroup_output(memory=100, inactive_file=200)).memory_bytes == 0
+
+    def test_without_limits_uses_the_visible_cpus_and_no_memory_limit(self):
+        reading = CgroupReading.parse(_cgroup_output(memory_max="max", cpu_max="max 100000", nproc=10))
+
+        assert reading.cpu_cores == 10
+        assert reading.memory_limit_bytes is None
+
+    def test_fractional_quota(self):
+        assert CgroupReading.parse(_cgroup_output(cpu_max="50000 100000")).cpu_cores == 0.5
+
+    @pytest.mark.parametrize(
+        "output",
+        [
+            "",
+            _cgroup_output().replace("cpu.stat:usage_usec", "cpu.stat:usage"),
+            _cgroup_output().replace("memory.stat:inactive_file", "memory.stat:inactive"),
+            _cgroup_output(memory_max="lots"),
+            _cgroup_output(cpu_max="max 100000", nproc=0),
+            _cgroup_output(cpu_max="100000 0"),
+            _cgroup_output() + "\nmemory.current:12",
+            "garbage without a file name",
+        ],
+    )
+    def test_rejects_unexpected_output(self, output: str):
+        with pytest.raises(SandboxStatsError):
+            CgroupReading.parse(output)
+
+
+class TestHistory:
+    def test_first_read_only_sets_the_counter(self):
+        history = SandboxStatsHistory()
+
+        history.record("s1", "c1", _reading(1_000_000), None, T0)
+
+        assert history.window("s1", "10m", T0).samples == []
+
+    def test_cpu_percent_is_the_counter_delta_over_wall_time_and_cores(self):
+        history = SandboxStatsHistory()
+        history.record("s1", "c1", _reading(1_000_000), None, T0)
+
+        # 5 CPU-seconds in 10 s on 2 cores: a quarter of the allowance.
+        history.record("s1", "c1", _reading(6_000_000, memory=300), None, T0 + timedelta(seconds=10))
+
+        stats = history.window("s1", "10m", T0 + timedelta(seconds=10))
+        assert stats.cpu_cores == 2.0
+        assert stats.memory_limit_bytes == 1000
+        assert [(s.cpu_percent, s.memory_bytes) for s in stats.samples] == [(25.0, 300)]
+
+    def test_a_new_container_or_a_reset_counter_starts_over(self):
+        history = SandboxStatsHistory()
+        history.record("s1", "c1", _reading(9_000_000), None, T0)
+        history.record("s1", "c2", _reading(1_000_000), None, T0 + timedelta(seconds=10))
+        history.record("s1", "c2", _reading(500_000), None, T0 + timedelta(seconds=20))
+        assert history.window("s1", "10m", T0 + timedelta(seconds=20)).samples == []
+
+        history.record("s1", "c2", _reading(2_500_000), None, T0 + timedelta(seconds=30))
+        assert [s.cpu_percent for s in history.window("s1", "10m", T0 + timedelta(seconds=30)).samples] == [10.0]
+
+    def test_windows_cut_the_fine_tier_and_the_day_uses_minute_buckets(self):
+        history = SandboxStatsHistory()
+        usage = 0
+        history.record("s1", "c1", _reading(usage), None, T0 - timedelta(seconds=5))
+        # Two minutes of 10 s samples: the first minute at 10 % with a RAM spike, the second at 50 %.
+        for i in range(1, 13):
+            usage += 2_000_000 if i <= 6 else 10_000_000
+            memory = 900 if i == 3 else 100
+            history.record("s1", "c1", _reading(usage, memory=memory), None, T0 + timedelta(seconds=10 * i - 5))
+        now = T0 + timedelta(seconds=115)
+
+        assert len(history.window("s1", "10m", now).samples) == 12
+        assert len(history.window("s1", "1h", now).samples) == 12
+        day = history.window("s1", "24h", now).samples
+        assert [(s.t, s.cpu_percent, s.memory_bytes) for s in day] == [
+            (T0, 10.0, 900),
+            # The open minute is included so the day view reaches the present.
+            (T0 + timedelta(minutes=1), 50.0, 100),
+        ]
+
+    def test_ten_minute_window_drops_older_samples(self):
+        history = SandboxStatsHistory()
+        history.record("s1", "c1", _reading(0), None, T0)
+        history.record("s1", "c1", _reading(1_000_000), None, T0 + timedelta(seconds=10))
+        history.record("s1", "c1", _reading(2_000_000), None, T0 + timedelta(minutes=15))
+
+        now = T0 + timedelta(minutes=15)
+        assert len(history.window("s1", "10m", now).samples) == 1
+        assert len(history.window("s1", "1h", now).samples) == 2
+
+    def test_fine_tier_is_bounded(self):
+        history = SandboxStatsHistory()
+        for i in range(FINE_SAMPLES + 20):
+            history.record("s1", "c1", _reading(i * 1_000_000), None, T0 + timedelta(seconds=10 * i))
+
+        now = T0 + timedelta(seconds=10 * (FINE_SAMPLES + 19))
+        assert len(history.window("s1", "1h", now).samples) == FINE_SAMPLES
+
+    def test_history_survives_a_scale_down_until_retention_ends(self):
+        history = SandboxStatsHistory()
+        history.record("s1", "c1", _reading(0), None, T0)
+        history.record("s1", "c1", _reading(1_000_000), None, T0 + timedelta(seconds=10))
+
+        history.prune(set(), T0 + timedelta(hours=23))
+        assert len(history.window("s1", "24h", T0 + timedelta(hours=23)).samples) == 1
+        # The dropped counter means the resumed sandbox's first read is not a delta against the old one.
+        history.record("s1", "c1", _reading(5_000_000), None, T0 + timedelta(hours=23))
+        assert len(history.window("s1", "1h", T0 + timedelta(hours=23)).samples) == 0
+
+        history.prune(set(), T0 + timedelta(hours=24, seconds=11))
+        assert history.window("s1", "24h", T0 + timedelta(hours=24, seconds=11)).samples == []
+
+    def test_forget_drops_the_session(self):
+        history = SandboxStatsHistory()
+        history.record("s1", "c1", _reading(0), None, T0)
+        history.record("s1", "c1", _reading(1_000_000), None, T0 + timedelta(seconds=10))
+
+        history.forget("s1")
+
+        assert history.window("s1", "1h", T0 + timedelta(seconds=10)).samples == []
+
+    def test_latest_is_the_newest_fine_sample_in_every_window(self):
+        history = SandboxStatsHistory()
+        history.record("s1", "c1", _reading(0), None, T0)
+        history.record("s1", "c1", _reading(2_000_000, memory=800), None, T0 + timedelta(seconds=10))
+        history.record("s1", "c1", _reading(4_000_000, memory=200), None, T0 + timedelta(seconds=20))
+        now = T0 + timedelta(seconds=20)
+
+        latest = {window: history.window("s1", window, now).latest for window in ("10m", "1h", "24h")}
+
+        assert {(s.cpu_percent, s.memory_bytes) for s in latest.values() if s} == {(10.0, 200)}
+        # The day view's last point is the minute's aggregate (RAM peak), not the current value.
+        assert history.window("s1", "24h", now).samples[-1].memory_bytes == 800
+
+    def test_day_buckets_keep_the_disk_peak(self):
+        history = SandboxStatsHistory()
+        history.record("s1", "c1", _reading(0), None, T0)
+        history.record("s1", "c1", _reading(0), None, T0 + timedelta(seconds=10))
+        history.record("s1", "c1", _reading(0), 500, T0 + timedelta(seconds=20))
+        history.record("s1", "c1", _reading(0), 300, T0 + timedelta(seconds=30))
+
+        day = history.window("s1", "24h", T0 + timedelta(seconds=30)).samples
+        assert [s.disk_bytes for s in day] == [500]
+
+    def test_history_start_is_the_oldest_retained_sample(self):
+        history = SandboxStatsHistory()
+        history.record("s1", "c1", _reading(0), None, T0 + timedelta(seconds=5))
+        history.record("s1", "c1", _reading(0), None, T0 + timedelta(seconds=15))
+        assert history.window("s1", "10m", T0 + timedelta(seconds=15)).history_start == T0 + timedelta(seconds=15)
+
+        # Once the first minute is closed, the day bucket (by its start) is the oldest sample.
+        history.record("s1", "c1", _reading(0), None, T0 + timedelta(minutes=1, seconds=5))
+        now = T0 + timedelta(minutes=1, seconds=5)
+        assert history.window("s1", "10m", now).history_start == T0
+
+    def test_unknown_session_is_empty(self):
+        stats = SandboxStatsHistory().window("nope", "24h", T0)
+
+        assert (stats.cpu_cores, stats.memory_limit_bytes, stats.latest, stats.history_start, stats.samples) == (
+            None,
+            None,
+            None,
+            None,
+            [],
+        )
+
+
+def _container(session_id: str, container_id: str, last_used: float = 1000.0) -> SessionContainer:
+    return SessionContainer(container_id=container_id, session_id=session_id, created_at=0.0, last_used=last_used)
+
+
+class TestSampler:
+    @pytest.mark.anyio
+    async def test_sampling_does_not_count_as_sandbox_activity(self, tmp_path: Path, db_factory):
+        runtime = make_runtime_mock()
+        runtime.exec.side_effect = None
+        runtime.exec.return_value = ExecResult.from_streams(0, _cgroup_output(), "")
+        mgr = _sandbox_manager(runtime=runtime, data_dir=tmp_path, knowledge_dir=tmp_path, session_factory=db_factory)
+        sc = _container("s1", "c1", last_used=1000.0)
+        mgr._sessions["s1"] = sc
+
+        await mgr.sample_stats()
+        await mgr.sample_stats()
+
+        assert sc.last_used == 1000.0
+        runtime.exec.assert_awaited_with("c1", STATS_COMMAND, timeout=5)
+        assert mgr.running_exec("s1") is None
+        assert len(mgr.stats("s1", "10m").samples) == 1
+
+    @pytest.mark.anyio
+    async def test_one_failing_sandbox_does_not_stop_the_others(self, tmp_path: Path, db_factory):
+        runtime = make_runtime_mock()
+
+        async def exec_stats(container_id: str, *_args: object, **_kwargs: object) -> ExecResult:
+            match container_id:
+                case "gone":
+                    raise ContainerGoneError(container_id)
+                case "odd":
+                    return ExecResult.from_streams(0, "memory.current:not a number", "")
+                case "failing":
+                    return ExecResult.from_streams(2, "", "grep: cpu.stat: No such file or directory")
+            return ExecResult.from_streams(0, _cgroup_output(), "")
+
+        runtime.exec.side_effect = exec_stats
+        mgr = _sandbox_manager(runtime=runtime, data_dir=tmp_path, knowledge_dir=tmp_path, session_factory=db_factory)
+        for session_id in ("gone", "odd", "failing", "ok"):
+            mgr._sessions[session_id] = _container(session_id, session_id)
+
+        await mgr.sample_stats()
+        await mgr.sample_stats()
+
+        assert [len(mgr.stats(sid, "10m").samples) for sid in ("gone", "odd", "failing", "ok")] == [0, 0, 0, 1]
+
+    @pytest.mark.anyio
+    async def test_disk_is_measured_once_a_minute_and_carried_forward(self, tmp_path: Path, db_factory):
+        runtime = make_runtime_mock()
+        runtime.exec.side_effect = None
+        runtime.exec.return_value = ExecResult.from_streams(0, _cgroup_output(), "")
+        runtime.measure_workspace_usage.side_effect = [100, 200]
+        mgr = _sandbox_manager(runtime=runtime, data_dir=tmp_path, knowledge_dir=tmp_path, session_factory=db_factory)
+        mgr._sessions["s1"] = _container("s1", "c1")
+
+        for _ in range(DISK_EVERY_ROUNDS + 1):
+            await mgr.sample_stats()
+
+        assert runtime.measure_workspace_usage.await_count == 2
+        runtime.measure_workspace_usage.assert_awaited_with("s1", "c1")
+        assert [s.disk_bytes for s in mgr.stats("s1", "10m").samples] == [100] * (DISK_EVERY_ROUNDS - 1) + [200]
+
+    @pytest.mark.anyio
+    async def test_a_new_sandbox_is_measured_in_its_first_round(self, tmp_path: Path, db_factory):
+        runtime = make_runtime_mock()
+        runtime.exec.side_effect = None
+        runtime.exec.return_value = ExecResult.from_streams(0, _cgroup_output(), "")
+        runtime.measure_workspace_usage.return_value = 100
+        mgr = _sandbox_manager(runtime=runtime, data_dir=tmp_path, knowledge_dir=tmp_path, session_factory=db_factory)
+        mgr._sessions["s1"] = _container("s1", "c1")
+        await mgr.sample_stats()
+
+        mgr._sessions["s2"] = _container("s2", "c2")
+        await mgr.sample_stats()
+
+        runtime.measure_workspace_usage.assert_awaited_with("s2", "c2")
+        assert runtime.measure_workspace_usage.await_count == 2
+
+    @pytest.mark.anyio
+    async def test_a_failed_disk_measurement_keeps_cpu_and_ram(self, tmp_path: Path, db_factory):
+        runtime = make_runtime_mock()
+        runtime.exec.side_effect = None
+        runtime.exec.return_value = ExecResult.from_streams(0, _cgroup_output(), "")
+        runtime.measure_workspace_usage.side_effect = PermissionError("workspace/secret")
+        mgr = _sandbox_manager(runtime=runtime, data_dir=tmp_path, knowledge_dir=tmp_path, session_factory=db_factory)
+        mgr._sessions["s1"] = _container("s1", "c1")
+
+        await mgr.sample_stats()
+        await mgr.sample_stats()
+
+        [sample] = mgr.stats("s1", "10m").samples
+        assert (sample.memory_bytes, sample.disk_bytes) == (40_000_000, None)
+        # Not retried every round: the next try comes with the minute's measurement.
+        assert runtime.measure_workspace_usage.await_count == 1
+
+    @pytest.mark.anyio
+    async def test_disk_limit_is_the_provisioned_volume(self, tmp_path: Path, db_factory):
+        runtime = make_runtime_mock()
+        runtime.exec.side_effect = None
+        runtime.exec.return_value = ExecResult.from_streams(0, _cgroup_output(), "")
+        _seed_session_row(db_factory, tmp_path, "s1")
+        save_sandbox_snapshot(db_factory, "s1", SessionSandboxSnapshot(provisioned_bytes=1024**3))
+        mgr = _sandbox_manager(runtime=runtime, data_dir=tmp_path, knowledge_dir=tmp_path, session_factory=db_factory)
+        mgr._sessions["s1"] = _container("s1", "c1")
+        assert mgr.stats("s1", "10m").disk_limit_bytes is None
+
+        await mgr.sample_stats()
+        await mgr.sample_stats()
+
+        assert mgr.stats("s1", "10m").disk_limit_bytes == 1024**3
+
+    @pytest.mark.anyio
+    async def test_an_unexpected_error_still_prunes(self, tmp_path: Path, db_factory):
+        runtime = make_runtime_mock()
+        runtime.exec.side_effect = None
+        runtime.exec.return_value = ExecResult.from_streams(0, _cgroup_output(), "")
+        mgr = _sandbox_manager(runtime=runtime, data_dir=tmp_path, knowledge_dir=tmp_path, session_factory=db_factory)
+        mgr._sessions["s1"] = _container("s1", "c1")
+        await mgr.sample_stats()
+        prune = MagicMock(wraps=mgr._stats.history.prune)
+        mgr._stats.history.prune = prune
+        runtime.exec.side_effect = RuntimeError("runtime API down")
+
+        with pytest.raises(RuntimeError):
+            await mgr.sample_stats()
+
+        prune.assert_called_once()
+
+    @pytest.mark.anyio
+    async def test_destroying_the_session_drops_its_history(self, tmp_path: Path, db_factory):
+        runtime = make_runtime_mock()
+        runtime.exec.side_effect = None
+        runtime.exec.return_value = ExecResult.from_streams(0, _cgroup_output(), "")
+        mgr = _sandbox_manager(runtime=runtime, data_dir=tmp_path, knowledge_dir=tmp_path, session_factory=db_factory)
+        mgr._sessions["s1"] = _container("s1", "c1")
+        await mgr.sample_stats()
+        await mgr.sample_stats()
+
+        await mgr.destroy_session("s1")
+
+        assert mgr.stats("s1", "24h").samples == []

@@ -65,6 +65,30 @@ export interface SandboxUsage {
   max: number;
 }
 
+export type SandboxStatsWindow = "10m" | "1h" | "24h";
+
+export interface SandboxStatsSample {
+  t: string;
+  /** Share of the sandbox's CPU allowance (`cpu_cores`) in use; 100 means all of it. */
+  cpu_percent: number;
+  memory_bytes: number;
+  /** The newest workspace measurement (taken once a minute), carried forward; null until one succeeded. */
+  disk_bytes: number | null;
+}
+
+/** A session's sandbox CPU and RAM history over one window; limits and `latest` are null without any samples. */
+export interface SandboxStats {
+  cpu_cores: number | null;
+  memory_limit_bytes: number | null;
+  /** The provisioned workspace volume on Kubernetes; null on Docker. */
+  disk_limit_bytes: number | null;
+  /** When the oldest retained sample was taken. */
+  history_start: string | null;
+  /** The newest 10 s sample whatever the window; the day view's last point is a minute aggregate. */
+  latest: SandboxStatsSample | null;
+  samples: SandboxStatsSample[];
+}
+
 export interface SessionAttributes {
   private: boolean;
   archived: boolean;

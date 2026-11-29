@@ -36,6 +36,7 @@ from .state import (
     save_sandbox_snapshot,
     session_owner,
 )
+from .stats import SandboxStats, SandboxStatsSampler, StatsWindow
 from .tunnels import Tunnel
 
 _READ_ERROR_TAIL_CHARS = 2000
@@ -149,6 +150,7 @@ class SandboxManager:
             ),
         )
         self._sandbox_file_ops = SandboxFileOps(exec_in_session=self._exec)
+        self._stats = SandboxStatsSampler(runtime)
         logger.info(
             f"SandboxManager initialized (image={base_image}, "
             + f"network={network_name}, proxy_port={proxy_port}, idle_timeout={idle_timeout_minutes}m)"
@@ -655,6 +657,7 @@ class SandboxManager:
     async def destroy_session(self, session_id: str) -> None:
         await self._session_lifecycle.destroy_session(session_id)
         clear_sandbox_snapshot(self._session_factory, session_id)
+        self._stats.forget(session_id)
 
     async def reset_session(self, session_id: str) -> None:
         await self._session_lifecycle.reset_session(session_id)
@@ -666,6 +669,17 @@ class SandboxManager:
                 updated_at=datetime.now(tz=UTC),
             ),
         )
+
+    async def sample_stats(self) -> None:
+        """Add a CPU and RAM sample of every running sandbox to the stats history."""
+        await self._stats.sample(list(self._sessions.values()))
+
+    def stats(self, session_id: str, window: StatsWindow) -> SandboxStats:
+        stats = self._stats.history.window(session_id, window, datetime.now(tz=UTC))
+        if stats.cpu_cores is None:
+            return stats
+        snapshot = load_sandbox_snapshot(self._session_factory, session_id)
+        return stats.model_copy(update={"disk_limit_bytes": snapshot.provisioned_bytes if snapshot else None})
 
     async def cleanup_idle(self) -> None:
         await self._session_lifecycle.cleanup_idle(self.cleanup_session)

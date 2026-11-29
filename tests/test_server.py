@@ -68,6 +68,7 @@ from carapace.sandbox.exec_flow import EXEC_ENDED_REJECTION, ORPHANED_REQUEST_RE
 from carapace.sandbox.exec_scope import CredentialGrant, RunningExec
 from carapace.sandbox.manager import SandboxLimitError, SandboxManager
 from carapace.sandbox.state import SessionSandboxSnapshot
+from carapace.sandbox.stats import SandboxStats, StatsSample
 from carapace.sandbox.tunnels import ExecEndedError, Tunnel
 from carapace.security.context import CredentialAccessEntry, SentinelVerdict, SessionSecurity, SkillCommandOrigin
 from carapace.server import app, sandbox_app
@@ -3592,6 +3593,41 @@ def test_sandbox_usage_reports_count_and_limits(client, auth_headers):
 
     assert resp.status_code == 200
     assert resp.json() == {"count": 23, "warn_at": 20, "max": 100}
+
+
+def test_session_sandbox_stats_returns_the_window(client, auth_headers, admin_auth_headers):
+    sid = client.post("/api/sessions", headers=auth_headers).json()["session_id"]
+    t = datetime(2026, 11, 29, 12, 0, tzinfo=UTC)
+    sample = StatsSample(t=t, cpu_percent=12.5, memory_bytes=512, disk_bytes=2048)
+    srv._engine.sandbox_mgr.stats.return_value = SandboxStats(
+        cpu_cores=2.0,
+        memory_limit_bytes=1024,
+        disk_limit_bytes=4096,
+        latest=sample,
+        history_start=t,
+        samples=[sample],
+    )
+
+    resp = client.get(f"/api/sessions/{sid}/sandbox/stats?window=1h", headers=auth_headers)
+
+    assert resp.status_code == 200
+    assert resp.json() == {
+        "cpu_cores": 2.0,
+        "memory_limit_bytes": 1024,
+        "disk_limit_bytes": 4096,
+        "history_start": "2026-11-29T12:00:00Z",
+        "latest": {"t": "2026-11-29T12:00:00Z", "cpu_percent": 12.5, "memory_bytes": 512, "disk_bytes": 2048},
+        "samples": [{"t": "2026-11-29T12:00:00Z", "cpu_percent": 12.5, "memory_bytes": 512, "disk_bytes": 2048}],
+    }
+    srv._engine.sandbox_mgr.stats.assert_called_once_with(sid, "1h")
+    assert client.get(f"/api/sessions/{sid}/sandbox/stats?window=1h", headers=admin_auth_headers).status_code == 404
+
+
+def test_session_sandbox_stats_rejects_unknown_windows(client, auth_headers):
+    sid = client.post("/api/sessions", headers=auth_headers).json()["session_id"]
+
+    assert client.get(f"/api/sessions/{sid}/sandbox/stats?window=7d", headers=auth_headers).status_code == 422
+    assert client.get(f"/api/sessions/{sid}/sandbox/stats", headers=auth_headers).status_code == 422
 
 
 def test_start_session_sandbox_rejects_running_agent(client, auth_headers):
