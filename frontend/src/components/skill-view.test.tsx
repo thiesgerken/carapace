@@ -110,7 +110,9 @@ test("a shared skill's page reads SKILL.md from its build, has no files link and
     const text = view.container.textContent ?? "";
     assert.match(text, /Shared instructions\./);
     assert.match(text, /github:someone\/tracker/);
-    assert.match(text, /aaaaaaa/);
+    // The origin has its own line; locked rev, date and the update verdict share the one below it.
+    const origin = Array.from(view.container.querySelectorAll("code")).find((code) => code.textContent === "github:someone/tracker");
+    assert.equal(origin?.nextElementSibling?.textContent, "aaaaaaaNov 1, 2026·Update availablebbbbbbbNov 20, 2026Update");
     assert.equal(view.container.querySelector('a[href^="/knowledge"]'), null);
 
     await click(button(view.container, "Update")!);
