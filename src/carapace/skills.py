@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import SplitResult, urlencode, urlsplit, urlunsplit
 
 
 class SkillsFlakeError(ValueError):
@@ -89,7 +89,11 @@ def origin_link(locked: dict[str, Any], original: dict[str, Any]) -> OriginLink 
     A plain `git+https` URL may be any forge, so it links the repository and never guesses a forge's tree URL.
     """
     subdir = original.get("dir") or locked.get("dir")
+    # ponytail: the lock doesn't say which branch is a repo's default, so main and master count as the default and
+    # get no badge; any other named branch or tag does.
     ref = original.get("ref")
+    if ref is not None and ref.removeprefix("refs/heads/") in ("main", "master"):
+        ref = None
     match locked["type"]:
         case "github" | "gitlab" as forge:
             host = locked.get("host") or f"{forge}.com"
@@ -102,14 +106,20 @@ def origin_link(locked: dict[str, Any], original: dict[str, Any]) -> OriginLink 
             parts = urlsplit(locked["url"])
             if parts.scheme != "https" or parts.hostname is None:
                 return None
-            # hostname and port only: credentials in the URL must not end up in a link.
-            host = parts.hostname + (f":{parts.port}" if parts.port else "")
+            host = _host_and_port(parts)
             path = parts.path.strip("/")
             return OriginLink(
                 url=f"https://{host}/{path}", label=f"{host}/{path.removesuffix('.git')}", dir=subdir, ref=ref
             )
         case _:
             return None
+
+
+def _host_and_port(parts: SplitResult) -> str:
+    """The URL's host and port without its userinfo: a token in a git URL must not reach a UI, a log or the agent."""
+    assert parts.hostname is not None, f"no host in {parts.geturl()!r}"
+    host = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
+    return host + (f":{parts.port}" if parts.port else "")
 
 
 def flake_ref(attributes: dict[str, Any]) -> str:
@@ -120,8 +130,13 @@ def flake_ref(attributes: dict[str, Any]) -> str:
         case "github" | "gitlab" | "sourcehut":
             ref = attributes.get("ref") or attributes.get("rev")
             base = f"{kind}:{attributes['owner']}/{attributes['repo']}" + (f"/{ref}" if ref else "")
+            # A self-hosted forge: without it the reference would resolve to the public one.
+            query = {key: attributes[key] for key in ("host",) if key in attributes} | query
         case "git":
-            base = f"git+{attributes['url']}"
+            url = urlsplit(attributes["url"])
+            if url.hostname is not None:
+                url = url._replace(netloc=_host_and_port(url))
+            base = f"git+{urlunsplit(url)}"
             query = {key: attributes[key] for key in ("ref", "rev") if key in attributes} | query
         case "path":
             base = f"path:{attributes['path']}"

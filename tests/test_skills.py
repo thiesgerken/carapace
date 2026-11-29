@@ -164,6 +164,17 @@ def test_a_listed_skill_says_where_it_comes_from_and_what_is_locked() -> None:
             {"type": "git", "url": "https://example.com/r.git", "ref": "main", "dir": "a/b"},
             "git+https://example.com/r.git?ref=main&dir=a/b",
         ),
+        # A self-hosted forge keeps its host, or the reference would point at the public one.
+        (
+            {"type": "gitlab", "owner": "group%2Fsub", "repo": "r", "host": "gitlab.example.com", "dir": "x"},
+            "gitlab:group%2Fsub/r?host=gitlab.example.com&dir=x",
+        ),
+        ({"type": "github", "owner": "o", "repo": "r", "host": "git.corp.example"}, "github:o/r?host=git.corp.example"),
+        # A token in a git URL never reaches the UI, the update texts or the agent.
+        (
+            {"type": "git", "url": "https://user:token@example.com:8443/r.git", "ref": "main"},
+            "git+https://example.com:8443/r.git?ref=main",
+        ),
         ({"type": "path", "path": "/srv/skills/x"}, "path:/srv/skills/x"),
         ({"type": "indirect", "id": "flake-utils"}, "flake-utils"),
         ({"type": "tarball", "url": "https://example.com/x.tar.gz"}, "https://example.com/x.tar.gz"),
@@ -204,8 +215,8 @@ _REV = "c" * 40
         # Any forge: the repository's root, never a guessed tree URL, and no credentials from the URL.
         (
             {"type": "git", "url": "https://token@git.example.com/o/r.git?ref=main", "rev": _REV},
-            {"type": "git", "url": "https://token@git.example.com/o/r.git", "ref": "main", "dir": "x"},
-            OriginLink("https://git.example.com/o/r.git", "git.example.com/o/r", "x", "main"),
+            {"type": "git", "url": "https://token@git.example.com/o/r.git", "ref": "release", "dir": "x"},
+            OriginLink("https://git.example.com/o/r.git", "git.example.com/o/r", "x", "release"),
         ),
         (
             {"type": "git", "url": "ssh://git@example.com/o/r.git", "rev": _REV},
@@ -264,3 +275,12 @@ def test_a_listed_skill_carries_its_origin_link() -> None:
     assert tracker.origin_link == OriginLink(
         f"https://github.com/someone/skills/tree/{_REV}/tracker", "github.com/someone/skills", "tracker", None
     )
+
+
+@pytest.mark.parametrize("ref", ["main", "master", "refs/heads/main"])
+def test_a_default_branch_gets_no_ref_badge(ref: str) -> None:
+    locked = {"type": "git", "url": "https://git.example.com/o/r.git", "rev": _REV}
+    link = origin_link(locked, {"type": "git", "url": "https://git.example.com/o/r.git", "ref": ref, "dir": "x"})
+
+    assert link is not None
+    assert (link.ref, link.dir) == (None, "x")
