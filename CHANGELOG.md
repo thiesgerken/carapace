@@ -1,6 +1,25 @@
 # CHANGELOG
 
 
+## v0.207.2 (2026-11-29)
+
+### 🐛 Fix a bug
+
+- fix: bound the first exec's wait for the start's skill profile sync
+- fix: first exec after a sandbox start waits for the skill profile
+
+### 💄 Add or update the UI and style files
+
+- ui: hide the inspector's Content tab while it has nothing to show
+
+### ♻️ Refactor code
+
+- refactor: exec notes go below the output limit's cut
+
+### 📝 Add or update documentation
+
+- docs: the Content tab appears only once the session has content
+
 ## v0.207.1 (2026-11-29)
 
 ### 🐛 Fix a bug
