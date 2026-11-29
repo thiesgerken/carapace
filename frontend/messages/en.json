@@ -4,6 +4,7 @@
         "description": "Security-first personal AI agent"
     },
     "navigation": {
+        "openSidebar": "Open navigation",
         "home": "Home",
         "settings": "Settings",
         "jobs": "Jobs",
@@ -127,6 +128,7 @@
             "unbound": "not bound",
             "unbind": "Unbind",
             "enabled": "Enabled",
+            "enabledHint": "Off: the skill is ignored as if skills/flake.nix didn't list it. No build, no commands in new sessions.",
             "notKnownYet": "Its settings show once the skill has been evaluated.",
             "noSettings": "This skill has no settings.",
             "required": "required",
@@ -1465,7 +1467,6 @@
             "details": "Details",
             "done": "Done"
         },
-        "memoryChip": "Memory",
         "memory": {
             "title": "Memory",
             "openInMemory": "Open in Memory"

@@ -1,7 +1,7 @@
 "use client";
 
 import { Loader2, RotateCcw } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useTranslations } from "next-intl";
 
 import { searchCredentials, type CredentialEntry, type KnowledgeSkillConfig, type KnowledgeSkillSetting, type SkillConfigValue } from "@/lib/api";
@@ -88,6 +88,7 @@ export function SkillConfigForm({
   const t = useTranslations("skills.config");
   const settings = skill.settings ?? [];
   const [enabled, setEnabled] = useState(skill.enabled);
+  const enabledHintId = useId();
   const [draft, setDraft] = useState<Draft>(() => Object.fromEntries(settings.map((setting) => [setting.name, setting.value])));
   const slots = skill.credentials ?? [];
   const [bindings, setBindings] = useState<Record<string, string | null>>(() =>
@@ -122,9 +123,18 @@ export function SkillConfigForm({
         onSave(enabled, changed, changedBindings);
       }}
     >
-      <label className="flex items-center gap-2 font-medium">
-        <input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} className="h-4 w-4" />
-        {t("enabled")}
+      <label className="flex items-start gap-2">
+        <input
+          type="checkbox"
+          checked={enabled}
+          onChange={(event) => setEnabled(event.target.checked)}
+          aria-describedby={enabledHintId}
+          className="mt-0.5 h-4 w-4 shrink-0"
+        />
+        <span className="min-w-0">
+          <span className="block font-medium">{t("enabled")}</span>
+          <span id={enabledHintId} className="block text-xs text-muted-foreground">{t("enabledHint")}</span>
+        </span>
       </label>
       {skill.detail ? (
         <div className="space-y-1 text-xs">

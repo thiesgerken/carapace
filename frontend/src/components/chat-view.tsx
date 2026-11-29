@@ -4,7 +4,7 @@ import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Archive, Bot, Brain, ExternalLink, Globe, Link2, Link2Off, Loader2, Lock, MessageSquare, PanelRightClose, PanelRightOpen, Pin, Play, RotateCcw, Save, Settings2, Square, Star, Terminal } from "lucide-react";
+import { Archive, Bot, ExternalLink, Globe, Link2, Link2Off, Loader2, Lock, MessageSquare, PanelRightClose, PanelRightOpen, Pin, Play, RotateCcw, Save, Settings2, Square, Star, Terminal } from "lucide-react";
 import { EmojiText } from "@/components/emoji-text";
 import { ChatMemorySection } from "@/components/chat-memory-section";
 import { ChatUsageSection, useSessionUsage } from "@/components/chat-usage-section";
@@ -1196,7 +1196,6 @@ export function ChatView({
   const targetEvent = useSearchParams().get("event");
   const scrolledToEventRef = useRef<string | null>(null);
   const memoryState = useMemorySessionDetail(server, sessionId);
-  const hasMemory = memoryState.detail?.current != null;
   const [memoryOpen, setMemoryOpen] = useState(false);
   // The open usage breakdown refetches on every live usage update, and mid-turn whenever an LLM
   // request starts or ends (turn usage only arrives with the turn's end).
@@ -1920,11 +1919,6 @@ export function ChatView({
     selectInspectorTab(tab);
     if (window.matchMedia("(min-width: 64rem)").matches) showInspector(true);
     else setMobileInspectorOpen(true);
-  }
-
-  function showMemorySection(): void {
-    setMemoryOpen(true);
-    showInspectorTab("content");
   }
 
   function showUsageSection(): void {
@@ -2924,16 +2918,6 @@ export function ChatView({
           <SessionHeader
             sessionId={sessionId}
             title={session?.title}
-            titleAccessory={hasMemory ? (
-              <button
-                type="button"
-                onClick={showMemorySection}
-                className="inline-flex shrink-0 items-center gap-1 rounded-full bg-accent px-2 py-0.5 text-[11px] font-medium text-accent-foreground transition-colors hover:bg-accent/70"
-              >
-                <Brain className="h-3 w-3" />
-                {t("memoryChip")}
-              </button>
-            ) : null}
             idAccessory={<SandboxHeaderStatus sandbox={sandbox} t={t} />}
           >
             <SessionMenu

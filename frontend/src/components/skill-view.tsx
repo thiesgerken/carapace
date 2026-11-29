@@ -139,14 +139,15 @@ export function SkillView({ server, name }: { server: string; name: string }) {
                 <GitBranch className="h-3.5 w-3.5" />
                 {t("origin")}
               </h2>
-              <div className="grid gap-3 text-xs sm:grid-cols-[1fr_2fr]">
-                <div className="min-w-0">
-                  <code className="block break-all font-mono">{skill.origin}</code>
-                  <div className="mt-0.5 text-muted-foreground" title={tList("columns.locked")}>
+              <div className="text-xs">
+                <code className="block break-all font-mono">{skill.origin}</code>
+                <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1">
+                  <span className="text-muted-foreground" title={tList("columns.locked")}>
                     {skill.locked_rev || skill.locked_at ? <Rev rev={skill.locked_rev} at={skill.locked_at} /> : tList("local")}
-                  </div>
+                  </span>
+                  <span aria-hidden="true" className="text-muted-foreground">·</span>
+                  <UpdateVerdict update={skill.update} applying={applying} onApply={apply} />
                 </div>
-                <UpdateVerdict update={skill.update} applying={applying} onApply={apply} />
               </div>
             </section>
 

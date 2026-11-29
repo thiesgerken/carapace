@@ -391,3 +391,24 @@ test("approval badges: none for an unreviewed call, an icon per verdict, and a t
     restore();
   }
 });
+
+test("on phones an exec row hides its verb behind the description, for sighted users only; other rows keep theirs", async () => {
+  const restore = installDom();
+  try {
+    const label = async (tool: string, args: Record<string, unknown>) => {
+      const view = await renderReact(
+        <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
+          <ToolCallBadge tool={tool} args={args} detail="" result="ok" />
+        </NextIntlClientProvider>,
+      );
+      const span = view.container.querySelector("button span.font-medium");
+      const result = { text: span?.textContent, srOnlyOnPhones: span?.className.includes("sr-only md:not-sr-only") };
+      await view.unmount();
+      return result;
+    };
+    assert.deepEqual(await label("exec", { command: "ls -la /workspace" }), { text: "executed", srOnlyOnPhones: true });
+    assert.deepEqual(await label("read", { path: "/workspace/notes.md" }), { text: "read", srOnlyOnPhones: false });
+  } finally {
+    restore();
+  }
+});

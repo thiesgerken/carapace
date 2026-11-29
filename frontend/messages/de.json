@@ -4,6 +4,7 @@
         "description": "Sicherheitsorientierter persönlicher KI-Agent"
     },
     "navigation": {
+        "openSidebar": "Navigation öffnen",
         "home": "Start",
         "settings": "Einstellungen",
         "jobs": "Jobs",
@@ -127,6 +128,7 @@
             "unbound": "nicht verknüpft",
             "unbind": "Verknüpfung lösen",
             "enabled": "Aktiv",
+            "enabledHint": "Aus: Der Skill wird ignoriert, als stünde er nicht in skills/flake.nix. Kein Build, keine Befehle in neuen Sessions.",
             "notKnownYet": "Die Einstellungen erscheinen, sobald der Skill ausgewertet ist.",
             "noSettings": "Dieser Skill hat keine Einstellungen.",
             "required": "erforderlich",
@@ -1465,7 +1467,6 @@
             "details": "Details",
             "done": "Fertig"
         },
-        "memoryChip": "Gedächtnis",
         "memory": {
             "title": "Gedächtnis",
             "openInMemory": "Im Gedächtnis öffnen"
