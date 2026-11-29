@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 
 class SkillsFlakeError(ValueError):
@@ -16,6 +16,19 @@ class SkillsFlakeError(ValueError):
 # The inputs of skills/flake.nix that every skill follows; all other inputs are skills.
 _SHARED_INPUTS = frozenset({"nixpkgs", "carapace"})
 _FIX = "List the skills in skills/flake.nix and run `nix flake lock ./skills` (docs/skill-flakes.md)."
+
+
+@dataclass(frozen=True, slots=True)
+class OriginLink:
+    """A page of a skill's source in a browser, for the flake types whose URLs are known without guessing the forge."""
+
+    url: str
+    # host/owner/repo, the short name the link shows.
+    label: str
+    # The flake's subdirectory in the repository, if it is not at the root.
+    dir: str | None
+    # The branch or tag the flake reference names; None when it follows the default branch.
+    ref: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,6 +43,8 @@ class ListedSkill:
     # The commit and its time the lock pins; None for a local skill, which the lock does not pin.
     locked_rev: str | None
     locked_at: datetime | None
+    # None for a local skill and for sources without a known browser URL (git+ssh, tarballs, indirect flakes).
+    origin_link: OriginLink | None
 
 
 def parse_skills_lock(text: str) -> list[ListedSkill]:
@@ -55,15 +70,46 @@ def parse_skills_lock(text: str) -> list[ListedSkill]:
 
 def _listed_skill(name: str, node: dict[str, Any]) -> ListedSkill:
     locked = node["locked"]
+    original = node.get("original", locked)
     directory = _local_directory(name, node)
     modified = locked.get("lastModified")
     return ListedSkill(
         name=name,
         directory=directory,
-        origin=f"./{directory}" if directory is not None else flake_ref(node.get("original", locked)),
+        origin=f"./{directory}" if directory is not None else flake_ref(original),
         locked_rev=locked.get("rev"),
         locked_at=datetime.fromtimestamp(modified, UTC) if modified is not None else None,
+        origin_link=origin_link(locked, original),
     )
+
+
+def origin_link(locked: dict[str, Any], original: dict[str, Any]) -> OriginLink | None:
+    """Where a browser shows the locked source: the locked commit's tree on GitHub and GitLab, else a repo's root.
+
+    A plain `git+https` URL may be any forge, so it links the repository and never guesses a forge's tree URL.
+    """
+    subdir = original.get("dir") or locked.get("dir")
+    ref = original.get("ref")
+    match locked["type"]:
+        case "github" | "gitlab" as forge:
+            host = locked.get("host") or f"{forge}.com"
+            # A GitLab subgroup is written owner%2Fsubgroup in a flake reference.
+            repo = f"{locked['owner']}/{locked['repo']}".replace("%2F", "/")
+            tree = "tree" if forge == "github" else "-/tree"
+            url = f"https://{host}/{repo}/{tree}/{locked['rev']}" + (f"/{subdir}" if subdir else "")
+            return OriginLink(url=url, label=f"{host}/{repo}", dir=subdir, ref=ref)
+        case "git":
+            parts = urlsplit(locked["url"])
+            if parts.scheme != "https" or parts.hostname is None:
+                return None
+            # hostname and port only: credentials in the URL must not end up in a link.
+            host = parts.hostname + (f":{parts.port}" if parts.port else "")
+            path = parts.path.strip("/")
+            return OriginLink(
+                url=f"https://{host}/{path}", label=f"{host}/{path.removesuffix('.git')}", dir=subdir, ref=ref
+            )
+        case _:
+            return None
 
 
 def flake_ref(attributes: dict[str, Any]) -> str:

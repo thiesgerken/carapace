@@ -159,10 +159,17 @@ def test_a_graft_keeps_an_id_another_input_still_uses() -> None:
 def _listed(name: str, *, local: bool) -> ListedSkill:
     if local:
         return ListedSkill(
-            name=name, directory=PurePosixPath(name), origin=f"./{name}", locked_rev=None, locked_at=None
+            name=name,
+            directory=PurePosixPath(name),
+            origin=f"./{name}",
+            locked_rev=None,
+            locked_at=None,
+            origin_link=None,
         )
     at = datetime(2026, 11, 1, tzinfo=UTC)
-    return ListedSkill(name=name, directory=None, origin=f"github:someone/{name}", locked_rev=_OLD_REV, locked_at=at)
+    return ListedSkill(
+        name=name, directory=None, origin=f"github:someone/{name}", locked_rev=_OLD_REV, locked_at=at, origin_link=None
+    )
 
 
 def test_the_agent_reads_origin_rev_and_verdict() -> None:

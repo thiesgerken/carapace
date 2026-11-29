@@ -9,8 +9,10 @@ from pathlib import Path, PurePosixPath
 import pytest
 
 from carapace.skills import (
+    OriginLink,
     SkillsFlakeError,
     flake_ref,
+    origin_link,
     parse_skills_lock,
     read_skills_flake,
 )
@@ -169,3 +171,96 @@ def test_a_listed_skill_says_where_it_comes_from_and_what_is_locked() -> None:
 )
 def test_flake_references_read_as_written(attributes: dict[str, str], ref: str) -> None:
     assert flake_ref(attributes) == ref
+
+
+_REV = "c" * 40
+
+
+@pytest.mark.parametrize(
+    ("locked", "original", "link"),
+    [
+        (
+            {"type": "github", "owner": "o", "repo": "r", "rev": _REV},
+            {"type": "github", "owner": "o", "repo": "r", "dir": "skills/x"},
+            OriginLink(f"https://github.com/o/r/tree/{_REV}/skills/x", "github.com/o/r", "skills/x", None),
+        ),
+        (
+            {"type": "github", "owner": "o", "repo": "r", "rev": _REV},
+            {"type": "github", "owner": "o", "repo": "r", "ref": "v1.2"},
+            OriginLink(f"https://github.com/o/r/tree/{_REV}", "github.com/o/r", None, "v1.2"),
+        ),
+        (
+            {"type": "gitlab", "owner": "group%2Fsub", "repo": "r", "rev": _REV, "host": "gitlab.example.com"},
+            {"type": "gitlab", "owner": "group%2Fsub", "repo": "r", "dir": "x"},
+            OriginLink(
+                f"https://gitlab.example.com/group/sub/r/-/tree/{_REV}/x", "gitlab.example.com/group/sub/r", "x", None
+            ),
+        ),
+        (
+            {"type": "gitlab", "owner": "o", "repo": "r", "rev": _REV},
+            {"type": "gitlab", "owner": "o", "repo": "r"},
+            OriginLink(f"https://gitlab.com/o/r/-/tree/{_REV}", "gitlab.com/o/r", None, None),
+        ),
+        # Any forge: the repository's root, never a guessed tree URL, and no credentials from the URL.
+        (
+            {"type": "git", "url": "https://token@git.example.com/o/r.git?ref=main", "rev": _REV},
+            {"type": "git", "url": "https://token@git.example.com/o/r.git", "ref": "main", "dir": "x"},
+            OriginLink("https://git.example.com/o/r.git", "git.example.com/o/r", "x", "main"),
+        ),
+        (
+            {"type": "git", "url": "ssh://git@example.com/o/r.git", "rev": _REV},
+            {"type": "git", "url": "ssh://git@example.com/o/r.git"},
+            None,
+        ),
+        ({"type": "path", "path": "./x"}, {"type": "path", "path": "./x"}, None),
+        (
+            {"type": "tarball", "url": "https://example.com/x.tar.gz"},
+            {"type": "tarball", "url": "https://example.com/x.tar.gz"},
+            None,
+        ),
+        ({"type": "file", "url": "https://example.com/x"}, {"type": "file", "url": "https://example.com/x"}, None),
+        (
+            {"type": "github", "owner": "o", "repo": "r", "rev": _REV},
+            {"type": "indirect", "id": "x"},
+            OriginLink(f"https://github.com/o/r/tree/{_REV}", "github.com/o/r", None, None),
+        ),
+        (
+            {"type": "sourcehut", "owner": "~o", "repo": "r", "rev": _REV},
+            {"type": "sourcehut", "owner": "~o", "repo": "r"},
+            None,
+        ),
+    ],
+)
+def test_an_origin_links_to_its_source_where_the_url_is_known(
+    locked: dict[str, str], original: dict[str, str], link: OriginLink | None
+) -> None:
+    assert origin_link(locked, original) == link
+
+
+def test_a_listed_skill_carries_its_origin_link() -> None:
+    lock = {
+        "nodes": {
+            "root": {"inputs": {"notes": "notes", "tracker": "tracker"}},
+            "notes": {"locked": {"type": "path", "path": "./notes"}},
+            "tracker": {
+                "locked": {
+                    "type": "github",
+                    "owner": "someone",
+                    "repo": "skills",
+                    "rev": _REV,
+                    "lastModified": 1,
+                    **NAR,
+                },
+                "original": {"type": "github", "owner": "someone", "repo": "skills", "dir": "tracker"},
+            },
+        },
+        "root": "root",
+        "version": 7,
+    }
+
+    notes, tracker = parse_skills_lock(json.dumps(lock))
+
+    assert notes.origin_link is None
+    assert tracker.origin_link == OriginLink(
+        f"https://github.com/someone/skills/tree/{_REV}/tracker", "github.com/someone/skills", "tracker", None
+    )
