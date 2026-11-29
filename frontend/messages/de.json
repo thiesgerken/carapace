@@ -1428,8 +1428,9 @@
                 "range": "Zeitraum",
                 "cpu": "CPU",
                 "memory": "RAM",
+                "disk": "Speicher",
                 "cpuValue": "{value} von {cores, plural, one {# Kern} other {# Kernen}}",
-                "memoryValue": "{value} von {limit}",
+                "ofLimit": "{value} von {limit}",
                 "graph": "{series} der letzten {range}",
                 "noSamples": "Keine Messwerte in diesem Zeitraum"
             }

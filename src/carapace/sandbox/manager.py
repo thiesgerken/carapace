@@ -656,7 +656,7 @@ class SandboxManager:
     async def destroy_session(self, session_id: str) -> None:
         await self._session_lifecycle.destroy_session(session_id)
         clear_sandbox_snapshot(self._session_factory, session_id)
-        self._stats.history.forget(session_id)
+        self._stats.forget(session_id)
 
     async def reset_session(self, session_id: str) -> None:
         await self._session_lifecycle.reset_session(session_id)
@@ -674,7 +674,11 @@ class SandboxManager:
         await self._stats.sample(list(self._sessions.values()))
 
     def stats(self, session_id: str, window: StatsWindow) -> SandboxStats:
-        return self._stats.history.window(session_id, window, datetime.now(tz=UTC))
+        stats = self._stats.history.window(session_id, window, datetime.now(tz=UTC))
+        if stats.cpu_cores is None:
+            return stats
+        snapshot = load_sandbox_snapshot(self._session_factory, session_id)
+        return stats.model_copy(update={"disk_limit_bytes": snapshot.provisioned_bytes if snapshot else None})
 
     async def cleanup_idle(self) -> None:
         await self._session_lifecycle.cleanup_idle(self.cleanup_session)

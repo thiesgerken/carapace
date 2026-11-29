@@ -10,7 +10,7 @@ import { ChatMemorySection } from "@/components/chat-memory-section";
 import { ChatUsageSection, useSessionUsage } from "@/components/chat-usage-section";
 import { useMemorySessionDetail } from "@/components/memory-extraction-detail";
 import { SandboxGitControls } from "@/components/git-sync";
-import { SandboxStatsSection, useSandboxStats } from "@/components/sandbox-stats-section";
+import { availableRanges, SandboxStatsSection, useSandboxStats } from "@/components/sandbox-stats-section";
 import { ModelPicker, withSelectedModelOption } from "@/components/model-picker";
 import { SessionBudgetSection, type SessionBudgetField } from "@/components/session-budget-section";
 import { InspectorTabs } from "@/components/inspector-tabs";
@@ -124,15 +124,18 @@ const SANDBOX_STARTUP_TOOL_NAMES = new Set(["read_skill", "read", "write", "str_
 // agent picks up from there. English on purpose, every model follows it whatever the UI language.
 const CONTINUE_PROMPT = "Continue.";
 
+/** *liveUsedBytes* is the running sandbox's newest measurement; the snapshot's is only taken at scale-down. */
 function sandboxStorageLabel(
   snapshot: SessionSandboxSnapshot | null,
   t: (key: string, values?: Record<string, string | number | Date>) => string,
+  liveUsedBytes: number | null = null,
 ): string {
   if (!snapshot) return "";
   if (snapshot.status === "missing" && !snapshot.storage_present) return "";
   const details: string[] = [];
-  if (typeof snapshot.last_measured_used_bytes === "number") {
-    details.push(t("sandbox.storage.used", { size: formatBytes(snapshot.last_measured_used_bytes) }));
+  const usedBytes = liveUsedBytes ?? snapshot.last_measured_used_bytes;
+  if (typeof usedBytes === "number") {
+    details.push(t("sandbox.storage.used", { size: formatBytes(usedBytes) }));
   } else if (!snapshot.storage_present) {
     details.push(t("sandbox.storage.none"));
   }
@@ -1206,6 +1209,12 @@ export function ChatView({
   const [sandboxStatsRange, setSandboxStatsRange] = useState<SandboxStatsWindow>("10m");
   const environmentVisible = inspectorTab === "environment" && (inspectorOpen || mobileInspectorOpen);
   const sandboxStats = useSandboxStats(server, token, sessionId, sandboxStatsRange, environmentVisible);
+  // A range can disappear (another session, eviction): fall back to the largest one left. Adjusting state while
+  // rendering avoids drawing the vanished range once more.
+  const availableStatsRanges = sandboxStats ? availableRanges(sandboxStats) : null;
+  if (availableStatsRanges && !availableStatsRanges.includes(sandboxStatsRange)) {
+    setSandboxStatsRange(availableStatsRanges[availableStatsRanges.length - 1]);
+  }
   // The open usage card refetches mid-turn while turn usage only arrives at turn ends: show its
   // newer gauges, so the Budget and Usage cards never disagree. Only while open, since a closed
   // card's last fetch goes stale.
@@ -2784,7 +2793,13 @@ export function ChatView({
                     : t("sandbox.checking")}
               </span>
             </div>
-            <div className="text-xs text-muted-foreground">{sandboxStorageLabel(sandbox, t)}</div>
+            <div className="text-xs text-muted-foreground">
+              {sandboxStorageLabel(
+                sandbox,
+                t,
+                sandbox?.status === "running" ? (sandboxStats?.stats.latest?.disk_bytes ?? null) : null,
+              )}
+            </div>
             {sandboxIdentifier(sandbox) ? (
               <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
                 <span>{t("sandbox.fields.id")}</span>

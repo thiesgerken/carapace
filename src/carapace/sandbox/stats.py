@@ -1,10 +1,11 @@
-"""CPU and RAM history of running sandboxes, read from the cgroup v2 files inside each container.
+"""CPU, RAM and disk history of running sandboxes.
 
-The same files exist under Docker and Kubernetes, so one exec serves both runtimes. The values come
-from inside the untrusted sandbox and are only displayed, never acted on.
+CPU and RAM come from the cgroup v2 files inside each container. The same files exist under Docker
+and Kubernetes, so one exec serves both runtimes. Disk is the workspace usage the runtime measures,
+once a minute. The values come from the untrusted sandbox and are only displayed, never acted on.
 
 The history lives in memory and is lost on restart: 10 s samples for the last hour, and one-minute
-buckets for the last day, where CPU is averaged and RAM keeps its peak so short spikes survive.
+buckets for the last day, where CPU is averaged and RAM and disk keep their peak so short spikes survive.
 """
 
 from __future__ import annotations
@@ -27,6 +28,8 @@ COARSE_BUCKET = timedelta(minutes=1)
 COARSE_BUCKETS = 1440  # one day of one-minute buckets
 RETENTION = timedelta(hours=24)
 _READ_TIMEOUT_SECONDS = 5
+# Every sixth round, i.e. once a minute: on Docker the workspace is measured by walking all its files.
+DISK_EVERY_ROUNDS = 6
 
 # `grep -H .` prefixes every line with its file name, so the files' varying line counts parse unambiguously.
 # `nproc` stands in for the core count when cpu.max sets no quota.
@@ -92,6 +95,8 @@ class StatsSample(BaseModel):
     # Share of the sandbox's CPU allowance (``cpu_cores``) in use, so 100 means all of it.
     cpu_percent: float
     memory_bytes: int
+    # The newest workspace measurement, carried forward between measurements; None until one succeeded.
+    disk_bytes: int | None
 
 
 class SandboxStats(BaseModel):
@@ -99,6 +104,10 @@ class SandboxStats(BaseModel):
 
     cpu_cores: float | None = None
     memory_limit_bytes: int | None = None
+    # The provisioned workspace volume on Kubernetes; Docker workspaces have no limit.
+    disk_limit_bytes: int | None = None
+    # When the oldest retained sample was taken: ranges reaching further back show nothing more.
+    history_start: datetime | None = None
     # The newest 10 s sample, whatever the window: the day view's last point is a minute aggregate.
     latest: StatsSample | None = None
     samples: list[StatsSample] = []
@@ -118,10 +127,12 @@ def _bucket_start(t: datetime) -> datetime:
 
 
 def _bucket_sample(samples: list[StatsSample]) -> StatsSample:
+    disk = [s.disk_bytes for s in samples if s.disk_bytes is not None]
     return StatsSample(
         t=_bucket_start(samples[0].t),
         cpu_percent=sum(s.cpu_percent for s in samples) / len(samples),
         memory_bytes=max(s.memory_bytes for s in samples),
+        disk_bytes=max(disk, default=None),
     )
 
 
@@ -148,6 +159,9 @@ class _SessionHistory:
             samples = list(self.fine)
         return [s for s in samples if s.t >= start]
 
+    def start(self) -> datetime:
+        return self.coarse[0].t if self.coarse else self.fine[0].t
+
 
 class SandboxStatsHistory:
     """The in-memory sample history per session, kept for a day after the session's newest sample."""
@@ -156,7 +170,9 @@ class SandboxStatsHistory:
         self._counters: dict[str, _Counter] = {}
         self._histories: dict[str, _SessionHistory] = {}
 
-    def record(self, session_id: str, container_id: str, reading: CgroupReading, t: datetime) -> None:
+    def record(
+        self, session_id: str, container_id: str, reading: CgroupReading, disk_bytes: int | None, t: datetime
+    ) -> None:
         """Add a sample from *reading*. The first read of a container only sets the CPU counter."""
         previous = self._counters.get(session_id)
         self._counters[session_id] = _Counter(container_id=container_id, usage_usec=reading.usage_usec, t=t)
@@ -178,6 +194,7 @@ class SandboxStatsHistory:
                 t=t,
                 cpu_percent=used_usec / elapsed_usec / reading.cpu_cores * 100,
                 memory_bytes=reading.memory_bytes,
+                disk_bytes=disk_bytes,
             )
         )
 
@@ -189,6 +206,7 @@ class SandboxStatsHistory:
             cpu_cores=history.cpu_cores,
             memory_limit_bytes=history.memory_limit_bytes,
             latest=history.fine[-1],
+            history_start=history.start(),
             samples=history.samples_since(now - _WINDOW_SPANS[window], window),
         )
 
@@ -219,16 +237,30 @@ class SandboxStatsSampler:
     def __init__(self, runtime: ContainerRuntime) -> None:
         self._runtime = runtime
         self.history = SandboxStatsHistory()
+        self._round = 0
+        self._disk_bytes: dict[str, int | None] = {}
 
     async def sample(self, containers: list[SessionContainer]) -> None:
         """Sample every container; one that fails is logged and skipped, the others still count."""
+        measure_disk = self._round % DISK_EVERY_ROUNDS == 0
+        self._round += 1
+        sampled = {sc.session_id for sc in containers}
         try:
-            await asyncio.gather(*(self._sample_one(sc) for sc in containers))
+            await asyncio.gather(*(self._sample_one(sc, measure_disk=measure_disk) for sc in containers))
         finally:
             # Also when an unexpected error escapes, so one broken sandbox can't stop eviction for all.
-            self.history.prune({sc.session_id for sc in containers}, datetime.now(tz=UTC))
+            self.history.prune(sampled, datetime.now(tz=UTC))
+            for session_id in self._disk_bytes.keys() - sampled:
+                del self._disk_bytes[session_id]
 
-    async def _sample_one(self, sc: SessionContainer) -> None:
+    def forget(self, session_id: str) -> None:
+        self.history.forget(session_id)
+        self._disk_bytes.pop(session_id, None)
+
+    async def _sample_one(self, sc: SessionContainer, *, measure_disk: bool) -> None:
+        # A sandbox that just started gets its first disk value right away instead of up to a minute later.
+        if measure_disk or sc.session_id not in self._disk_bytes:
+            await self._measure_disk(sc)
         try:
             reading = await self._read(sc.container_id)
         except ContainerGoneError:
@@ -238,7 +270,22 @@ class SandboxStatsSampler:
         except SandboxStatsError as exc:
             logger.warning(f"Cannot read sandbox stats of session {sc.session_id}: {exc}")
             return
-        self.history.record(sc.session_id, sc.container_id, reading, datetime.now(tz=UTC))
+        self.history.record(
+            sc.session_id, sc.container_id, reading, self._disk_bytes.get(sc.session_id), datetime.now(tz=UTC)
+        )
+
+    async def _measure_disk(self, sc: SessionContainer) -> None:
+        """Measure the workspace; on failure the previous value stays, and CPU and RAM sampling goes on."""
+        try:
+            self._disk_bytes[sc.session_id] = await self._runtime.measure_workspace_usage(
+                sc.session_id, sc.container_id
+            )
+        except ContainerGoneError:
+            logger.debug(f"Sandbox of session {sc.session_id} went away before its workspace was measured")
+        except OSError as exc:
+            # Docker walks the workspace on the host, where the agent's files may be unreadable.
+            logger.warning(f"Cannot measure the workspace of session {sc.session_id}: {exc}")
+            self._disk_bytes.setdefault(sc.session_id, None)
 
     async def _read(self, container_id: str) -> CgroupReading:
         result = await self._runtime.exec(container_id, STATS_COMMAND, timeout=_READ_TIMEOUT_SECONDS)

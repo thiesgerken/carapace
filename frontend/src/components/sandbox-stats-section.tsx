@@ -18,6 +18,13 @@ const WINDOW_MS: Record<SandboxStatsWindow, number> = {
   "24h": 24 * 60 * 60_000,
 };
 
+/** A range shows up once the history reaches back further than the range before it shows. */
+const MIN_HISTORY_MS: Record<SandboxStatsWindow, number> = {
+  "10m": 0,
+  "1h": WINDOW_MS["10m"],
+  "24h": WINDOW_MS["1h"],
+};
+
 /** Samples further apart than this break the line, so a scaled-down sandbox shows as a gap. */
 const GAP_MS: Record<SandboxStatsWindow, number> = {
   "10m": 25_000,
@@ -28,7 +35,7 @@ const GAP_MS: Record<SandboxStatsWindow, number> = {
 // The graphs scale to the range's peak, since the limits are in the text. The floors keep an idle sandbox's
 // noise from filling the height.
 const CPU_SCALE_FLOOR_PERCENT = 5;
-const MEMORY_SCALE_FLOOR_BYTES = 64 * 1024 ** 2;
+const BYTES_SCALE_FLOOR = 64 * 1024 ** 2;
 const PEAK_HEADROOM = 1.1;
 
 const VIEW_WIDTH = 300;
@@ -78,20 +85,34 @@ export function useSandboxStats(
   return outcome?.sessionId === sessionId ? outcome : null;
 }
 
-/** The area and line paths of each unbroken run of samples, scaled into the sparkline's view box. */
+/** The ranges that show more than the one before them; `10m` always counts. */
+export function availableRanges({ stats, fetchedAt }: SandboxStatsState): SandboxStatsWindow[] {
+  const age = stats.history_start === null ? 0 : fetchedAt - Date.parse(stats.history_start);
+  return SANDBOX_STATS_WINDOWS.filter((range) => age >= MIN_HISTORY_MS[range]);
+}
+
+/**
+ * The area and line paths of each unbroken run of samples, scaled into the sparkline's view box. A gap in time
+ * or a sample without a value (no disk measurement yet) breaks the run.
+ */
 export function sparklinePaths(
   samples: SandboxStatsSample[],
-  value: (sample: SandboxStatsSample) => number,
+  value: (sample: SandboxStatsSample) => number | null,
   { start, end, max, gapMs }: { start: number; end: number; max: number; gapMs: number },
 ): { area: string; line: string }[] {
   const runs: { x: number; y: number }[][] = [];
   let previousT: number | null = null;
   for (const sample of samples) {
+    const v = value(sample);
+    if (v === null) {
+      previousT = null;
+      continue;
+    }
     const t = Date.parse(sample.t);
     if (previousT === null || t - previousT > gapMs) runs.push([]);
     previousT = t;
     const x = ((t - start) / (end - start)) * VIEW_WIDTH;
-    const y = VIEW_HEIGHT - (Math.min(value(sample), max) / max) * VIEW_HEIGHT;
+    const y = VIEW_HEIGHT - (Math.min(v, max) / max) * VIEW_HEIGHT;
     runs[runs.length - 1].push({ x: round(x), y: round(y) });
   }
   return runs.map((points) => {
@@ -111,12 +132,13 @@ function round(n: number): number {
   return Math.round(n * 10) / 10;
 }
 
-type Series = "cpu" | "memory";
+type Series = "cpu" | "memory" | "disk";
 
-// The categorical palette of the other inspector charts: CPU in sky, RAM in violet.
+// The categorical palette of the other inspector charts: CPU in sky, RAM in violet, disk in emerald.
 const SERIES_CLASSES: Record<Series, { line: string; area: string }> = {
   cpu: { line: "stroke-sky-500 dark:stroke-sky-400", area: "fill-sky-500/15 dark:fill-sky-400/20" },
   memory: { line: "stroke-violet-500 dark:stroke-violet-400", area: "fill-violet-500/15 dark:fill-violet-400/20" },
+  disk: { line: "stroke-emerald-500 dark:stroke-emerald-400", area: "fill-emerald-500/15 dark:fill-emerald-400/20" },
 };
 
 function Sparkline({ series, label, paths }: { series: Series; label: string; paths: { area: string; line: string }[] }) {
@@ -171,10 +193,15 @@ function StatRow({
   );
 }
 
+/** The peak-based scale of one series: its limit is in the text, so the graph shows the shape. */
+function scaleMax(values: (number | null)[], floor: number): number {
+  return Math.max(floor, ...values.filter((v) => v !== null).map((v) => v * PEAK_HEADROOM));
+}
+
 /**
- * CPU and RAM sparklines of the session's sandbox with a range switch. Shown whenever the server holds
+ * CPU, RAM and disk sparklines of the session's sandbox with a range switch. Shown whenever the server holds
  * samples from the last day, also after a scale-down, so the history stays visible; the current values
- * show only while the sandbox runs.
+ * show only while the sandbox runs. The caller keeps `range` among `availableRanges`.
  */
 export function SandboxStatsSection({
   state,
@@ -195,18 +222,19 @@ export function SandboxStatsSection({
 
   const latest = running ? stats.latest : null;
   const scale = { start: state.fetchedAt - WINDOW_MS[range], end: state.fetchedAt, gapMs: GAP_MS[range] };
-  const cpuMax = Math.max(CPU_SCALE_FLOOR_PERCENT, ...stats.samples.map((s) => s.cpu_percent * PEAK_HEADROOM));
-  const memoryMax = Math.max(MEMORY_SCALE_FLOOR_BYTES, ...stats.samples.map((s) => s.memory_bytes * PEAK_HEADROOM));
   const percent = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 0 });
   const cpuValue = latest ? percent.format(latest.cpu_percent / 100) : "–";
-  const memoryValue = latest ? formatBytes(latest.memory_bytes) : "–";
+  const bytesValue = (bytes: number | null | undefined, limit: number | null) => {
+    const value = typeof bytes === "number" ? formatBytes(bytes) : "–";
+    return limit === null ? value : t("ofLimit", { value, limit: formatBytes(limit) });
+  };
 
   return (
     <div className="mt-4 space-y-2">
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs text-muted-foreground">{t("title")}</span>
         <div role="radiogroup" aria-label={t("range")} className="flex rounded-md bg-muted p-0.5 text-[11px] font-medium">
-          {SANDBOX_STATS_WINDOWS.map((option) => (
+          {availableRanges(state).map((option) => (
             <button
               key={option}
               type="button"
@@ -229,18 +257,30 @@ export function SandboxStatsSection({
         label={t("cpu")}
         value={t("cpuValue", { value: cpuValue, cores: cpuCores })}
         graphLabel={t("graph", { series: t("cpu"), range })}
-        paths={sparklinePaths(stats.samples, (s) => s.cpu_percent, { ...scale, max: cpuMax })}
+        paths={sparklinePaths(stats.samples, (s) => s.cpu_percent, {
+          ...scale,
+          max: scaleMax(stats.samples.map((s) => s.cpu_percent), CPU_SCALE_FLOOR_PERCENT),
+        })}
       />
       <StatRow
         series="memory"
         label={t("memory")}
-        value={
-          stats.memory_limit_bytes === null
-            ? memoryValue
-            : t("memoryValue", { value: memoryValue, limit: formatBytes(stats.memory_limit_bytes) })
-        }
+        value={bytesValue(latest?.memory_bytes, stats.memory_limit_bytes)}
         graphLabel={t("graph", { series: t("memory"), range })}
-        paths={sparklinePaths(stats.samples, (s) => s.memory_bytes, { ...scale, max: memoryMax })}
+        paths={sparklinePaths(stats.samples, (s) => s.memory_bytes, {
+          ...scale,
+          max: scaleMax(stats.samples.map((s) => s.memory_bytes), BYTES_SCALE_FLOOR),
+        })}
+      />
+      <StatRow
+        series="disk"
+        label={t("disk")}
+        value={bytesValue(latest?.disk_bytes, stats.disk_limit_bytes)}
+        graphLabel={t("graph", { series: t("disk"), range })}
+        paths={sparklinePaths(stats.samples, (s) => s.disk_bytes, {
+          ...scale,
+          max: scaleMax(stats.samples.map((s) => s.disk_bytes), BYTES_SCALE_FLOOR),
+        })}
       />
     </div>
   );
