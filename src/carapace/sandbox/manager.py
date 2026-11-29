@@ -274,7 +274,8 @@ class SandboxManager:
             raise
 
         if needs_startup or recreated:
-            # A sandbox that just started or came back has no profile, or an old one; nothing waits for it.
+            # A sandbox that just started or came back has no profile, or an old one. Only its next exec
+            # waits for this sync (`wait_after_start`), so the start itself does not.
             self._profile_sync.start(ensured_sc, marker=None)
         if needs_startup:
             try:

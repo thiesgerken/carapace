@@ -3,6 +3,7 @@ they are on PATH."""
 
 from __future__ import annotations
 
+import dataclasses
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
@@ -346,3 +347,32 @@ def test_several_unbound_slots_are_named_in_the_plural() -> None:
 
     assert hint.startswith("weather: credential slots A, B are not bound; bind them to password-manager entries")
     assert '{"weather": {"credentials": {"A": "<backend>/<id>", "B": "<backend>/<id>"}}}' in hint
+
+
+@pytest.mark.anyio
+async def test_list_skills_says_each_skills_build_state_and_why(tmp_path: Path) -> None:
+    weather = _build("weather", "succeeded", weather=_PLAIN)
+    mail = _build("mail", "failed")
+    mail_before = _build("mail", "succeeded", mail=_PLAIN)
+    notes = _build("notes", "building")
+    off = dataclasses.replace(_build("off", "succeeded"), enabled=False)
+    sync_a, sync_b = _build("sync-a", "succeeded", sync=_PLAIN), _build("sync-b", "succeeded", sync=_PLAIN)
+    deps = _deps(tmp_path, [])
+    skill_builds = cast(Any, deps.skill_builds)
+    skill_builds.ensure_built = AsyncMock(return_value=[weather, mail, notes, off, sync_a, sync_b])
+    skill_builds.installable = AsyncMock(return_value=[weather, mail_before, notes, sync_a, sync_b])
+    ctx = RunContext(deps=deps, model=deps.agent_model, usage=RunUsage())
+
+    result = await create_agent(deps)._function_toolset.tools["list_skills"].function(ctx)
+
+    assert result.splitlines()[1:] == [
+        "- weather: demo [not at HEAD] (built)",
+        "- mail: demo [not at HEAD] (failed: error: attribute 'packages' missing; read_skill shows the build log; "
+        "the commands of its last build are on PATH)",
+        "- notes: demo [not at HEAD] (building)",
+        "- off: demo [not at HEAD] (off in skills/config.json)",
+        "- sync-a: demo [not at HEAD] (excluded, its commands are not on PATH: its command 'sync' is also a "
+        "command of sync-b)",
+        "- sync-b: demo [not at HEAD] (excluded, its commands are not on PATH: its command 'sync' is also a "
+        "command of sync-a)",
+    ]

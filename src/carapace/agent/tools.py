@@ -327,6 +327,30 @@ async def _skill_commands(ctx: RunContext[Deps], build: SkillBuild) -> str:
     )
 
 
+def _build_state(build: SkillBuild, installed: SkillBuild | None, excluded: str | None) -> str:
+    """A skill's build state for list_skills, with the reason for failed and excluded.
+
+    *installed* is the build the profile holds instead of a head build that is not done (`installable`).
+    """
+    if not build.enabled:
+        return "off in skills/config.json"
+    if excluded:
+        return f"excluded, its commands are not on PATH: {excluded}"
+    match build.state:
+        case "succeeded":
+            return "built"
+        case "building":
+            state = "building"
+        case "failed":
+            last_line = next((line for line in reversed(build.detail.splitlines()) if line.strip()), "")
+            state = f"failed: {last_line.strip()}; read_skill shows the build log"
+        case "unavailable":
+            state = f"unavailable: {build.detail}"
+    if installed is not None and installed.state == "succeeded":
+        state += "; the commands of its last build are on PATH"
+    return state
+
+
 def _skill_files(build: SkillBuild) -> str:
     """Where the skill directory is in the sandbox, for the scripts and references its SKILL.md mentions."""
     files = "\n".join(f"- {path}" for path in build.skill_files if path != "SKILL.md")
@@ -379,13 +403,16 @@ _SANDBOX_INSTRUCTIONS = (
     "(`README.md`, `sessions/`, `weeks/`, `months/`, `facts/`); read-only, the mirror reverts edits pushed there\n"
     "Use `rg` to search archived conversations by session ID, message text, "
     "tool names, or JSON fields when you need prior context.\n"
-    "Call `read_skill(skill_name)` before using a skill. A skill's commands are on PATH once it is built; "
-    "`read_skill` waits until they are there and says what each command asks for when it starts.\n"
+    "The commands of every built skill are on PATH. `read_skill(skill_name)` returns a skill's instructions, "
+    "its commands with what each one asks for when it starts, and its files; it waits while the skill builds "
+    "until the commands are on PATH. Call it before using a skill. `list_skills` shows each skill's build state: "
+    "built, building, failed, unavailable, off or excluded, with the reason.\n"
     "A skill is an input of `skills/flake.nix`, named by its attribute: a local one is `skills/<name>/` with "
     "`SKILL.md` and a `flake.nix`, listed as `path:./<name>`; another comes from a flake elsewhere. "
     "The skill list and `read_skill` see only the pushed knowledge repo, so a new or changed skill takes effect "
-    "after commit and push: the sentinel reviews the push, the builder builds it, and `read_skill` then puts its "
-    "commands on PATH in this session too. Before writing or changing a skill, read the `create-skill` skill.\n\n"
+    "after commit and push: the sentinel reviews the push, the builder builds it, and `read_skill` then waits "
+    "until its commands are on PATH in this session too. "
+    "Before writing or changing a skill, read the `create-skill` skill.\n\n"
     "## Tools\n"
     "The sandbox is built with Nix; there is no `apt`. Preinstalled are the usual shell tools, Git, curl, "
     "jq, `rg`, Node.js with npm, uv and Python. Anything else comes from nixpkgs, from a binary cache "
@@ -529,12 +556,19 @@ def create_agent(deps: Deps) -> Agent[Deps, str | TaskDone | TaskFailed | Deferr
 
     @agent.tool
     async def list_skills(ctx: RunContext[Deps]) -> str:
-        """List all available skills (names and descriptions)."""
-        catalog = ctx.deps.skill_catalog
-        if not catalog:
+        """List every skill with its description and build state."""
+        builds = await ctx.deps.skill_builds.ensure_built(ctx.deps.knowledge_dir)
+        if not builds:
             return "No skills available."
+        descriptions = {s.name: s.description.strip() for s in ctx.deps.skill_catalog}
+        installable = {b.skill: b for b in await ctx.deps.skill_builds.installable(ctx.deps.knowledge_dir)}
+        excluded = profile_plan(list(installable.values())).excluded
         sources, config_error = await _skills_at_head(ctx)
-        lines = [f"- {s.name}: {s.description.strip()} [{sources.get(s.name, 'not at HEAD')}]" for s in catalog]
+        lines = [
+            f"- {b.skill}: {descriptions.get(b.skill, b.description or '')} [{sources.get(b.skill, 'not at HEAD')}] "
+            f"({_build_state(b, installable.get(b.skill), excluded.get(b.skill))})"
+            for b in builds
+        ]
         result = "\n\n".join(part for part in ("Available skills:\n" + "\n".join(lines), config_error) if part)
         return _emit_tool_result(ctx, "list_skills", result)
 
@@ -795,6 +829,7 @@ def create_agent(deps: Deps) -> Agent[Deps, str | TaskDone | TaskFailed | Deferr
             if exec_result.stderr is not None:
                 finished = (exec_result.stdout, exec_result.stderr)
             notes += exec_result.notes
+            footer += exec_result.notes
             if (leftover := exec_result.leftover_note()) is not None:
                 footer.append(leftover)
                 notes.append(leftover)

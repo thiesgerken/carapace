@@ -41,6 +41,10 @@ skill.mkSkill {
 
 The skill directory in the store, which `read_skill` and the sandbox see, gets the final `SKILL.md`: `mkSkill`'s `instructions`, by default the contents of `src/SKILL.md`. A `SKILL.md` that still starts with YAML frontmatter fails the evaluation, with a message that points at [the upgrade script](upgrading-to-skill-flakes.md#skillmd-frontmatter). There is no `disabled` switch: a skill is active when `skills/flake.nix` lists it and `skills/config.json` does not set `"enable": false` for it.
 
+## Listing skills (`list_skills`)
+
+`list_skills` returns every skill `skills/flake.nix` lists at the pushed `HEAD` with its description, origin and build state: `built`, `building`, `failed` (with the last line of the build log), `unavailable` (the builder cannot be reached), `off` (`"enable": false` in `skills/config.json`) or `excluded` (built, but its commands are not on `PATH` because another skill has a command of the same name). A skill whose current build is not done or failed while the profile holds its last succeeded build says so. It never waits for a build.
+
 ## Reading a skill (`read_skill`)
 
 The agent calls `read_skill(skill_name)` before it uses a skill. Nothing is activated or granted: the agent could read the file anyway, and its commands ask for what they need when they start, through [`cgate`](sandbox.md#declaring-needs-up-front-cgate) and `ccred`, reviewed per `exec`.

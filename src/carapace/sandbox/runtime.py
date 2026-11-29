@@ -57,7 +57,8 @@ class ExecResult(BaseModel):
     stderr: str | None
     # Set by the exec flow, which kills processes left over from earlier calls first.
     leftover_processes_killed: int = 0
-    # Sentences appended to ``output`` for the agent, kept apart for the client.
+    # Sentences for the agent below the output (the exec tool's footer, which the output limit never cuts),
+    # kept apart for the client.
     notes: list[str] = []
 
     @classmethod

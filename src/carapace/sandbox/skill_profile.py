@@ -4,6 +4,9 @@ The sync is an ordinary process in the sandbox, so the leftover-process killer b
 like any other (no exemption a root agent could borrow). The killer reports the profile's marker, and the
 sync starts again right after it: a killed `nix-env` keeps every path it substituted, so each run continues
 where the last one stopped, and the profile only ever switches as a whole.
+
+The sync a sandbox start begins is the exception: the first exec after it waits for it instead of killing it,
+since a sandbox that just started or resumed has no skill commands, or old ones, until it is done.
 """
 
 from __future__ import annotations
@@ -23,12 +26,18 @@ from .session_lifecycle import SessionContainer
 SYNC_PID_FILE = f"{SKILLS_PROFILE}.sync-pid"
 # A cold sync of a large skill set takes minutes; one that runs longer is stuck.
 _SYNC_TIMEOUT_SECONDS = 1800
+# How long the first exec after a start waits for the start's sync. A measured sync takes about 32 s; the
+# margin covers a cold cache. A sync that takes longer must not hold the session's exec lock.
+START_SYNC_WAIT_SECONDS = 300
 # bash reports a SIGKILLed child as 128 + 9: the killer before an exec ended this sync.
 _KILLED = 137
 
 _HINT = (
     "[carapace] Skill commands are still being installed in this sandbox. "
     "If a skill command was not found, try again in a moment."
+)
+_NOT_INSTALLED_YET = (
+    "[carapace] Skill commands are not on PATH yet: the skill profile of this sandbox is still being installed."
 )
 
 type ProfilePlanCallback = Callable[[str], Awaitable[ProfilePlan]]
@@ -39,6 +48,8 @@ class SkillProfileSync:
         self._runtime = runtime
         self._plan_for_session: ProfilePlanCallback | None = None
         self._tasks: dict[str, asyncio.Task[str | None]] = {}
+        # The sync each sandbox start began, until the next exec has waited for it.
+        self._after_start: dict[str, asyncio.Task[str | None]] = {}
         # Sessions whose `nix-env` runs right now: what the "still being installed" hint means.
         self._installing: set[str] = set()
 
@@ -55,6 +66,28 @@ class SkillProfileSync:
         task = asyncio.create_task(self._sync(sc, marker))
         task.add_done_callback(lambda done: _log_crash(done, sc.session_id))
         self._tasks[sc.session_id] = task
+        if marker is None:
+            self._after_start[sc.session_id] = task
+
+    async def wait_after_start(self, session_id: str) -> bool:
+        """Wait for the sync the last sandbox start began, once; False when it outlasted the wait.
+
+        Every later exec goes straight on. After a timeout, the exec's killer ends the sync like any other
+        and it starts again behind the exec.
+        """
+        if (task := self._after_start.get(session_id)) is None:
+            return True
+        done, _ = await asyncio.wait({task}, timeout=START_SYNC_WAIT_SECONDS)
+        # Only now: an exec cancelled while it waits leaves the wait to the next one. A start in between
+        # (one outside the exec lock) put its own sync there, which the next exec waits for.
+        if self._after_start.get(session_id) is task:
+            del self._after_start[session_id]
+        if not done:
+            logger.warning(
+                f"Skill profile sync of session {session_id} still runs after {START_SYNC_WAIT_SECONDS}s; "
+                "the exec goes on without it"
+            )
+        return bool(done)
 
     async def sync(self, sc: SessionContainer) -> str | None:
         """Bring the profile to the session's plan and wait for it: why it failed, or None.
@@ -89,7 +122,12 @@ class SkillProfileSync:
             return result
         if result.exit_code != 127 and "command not found" not in result.output:
             return result
-        return result.model_copy(update={"output": f"{result.output}\n{_HINT}", "notes": [*result.notes, _HINT]})
+        return result.model_copy(update={"notes": [*result.notes, _HINT]})
+
+    @staticmethod
+    def with_not_installed_note(result: ExecResult) -> ExecResult:
+        """Tell the agent the exec ran before the start's sync was done, so a missing command is not a mystery."""
+        return result.model_copy(update={"notes": [*result.notes, _NOT_INSTALLED_YET]})
 
     async def _sync(self, sc: SessionContainer, marker: str | None) -> str | None:
         """Why the sync failed, or None when the profile holds the plan."""
