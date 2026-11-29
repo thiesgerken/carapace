@@ -138,10 +138,23 @@ export function Sidebar({
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
   const [referenceTime, setReferenceTime] = useState<number>(() => Date.now());
   const [searchQuery, setSearchQuery] = useState("");
+  // Opened from the header; a query keeps the row open on its own, so a typed search never hides.
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searchVisible = searchOpen || searchQuery !== "";
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
   const [searchMode, setSearchMode] = useState<SessionSearchMode>("title");
   const [searchRevision, setSearchRevision] = useState(0);
   const search = useSessionSearch(server, token, searchQuery, searchMode, searchRevision);
   const searchHits = search.hits;
+
+  useEffect(() => {
+    if (searchOpen) searchInputRef.current?.focus();
+  }, [searchOpen]);
+
+  function closeSearch(): void {
+    setSearchOpen(false);
+    setSearchQuery("");
+  }
   const searching = searchHits !== null;
   const activeSessions = sessions.filter((session) => !session.attributes.archived);
   const archivedSessions = showArchivedSessions
@@ -495,31 +508,39 @@ export function Sidebar({
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex items-center gap-2 px-4 py-3">
+      <div className="flex items-center gap-2 py-2.5 pl-4 pr-3">
         <Link
           href="/"
           onClick={onNavigate}
-          className="flex min-w-0 items-center gap-1.5 rounded-sm text-sm font-semibold leading-none tracking-tight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+          className="mr-auto flex min-w-0 items-center gap-1.5 rounded-sm text-sm font-semibold leading-none tracking-tight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
         >
           <Image src={agentIcon(currentUser?.agentIcon)} alt="" width={18} height={18} aria-hidden="true" className="shrink-0" />
           <span className="truncate">{currentUser?.agentName?.trim() || t("app.name")}</span>
         </Link>
-      </div>
-
-      {/* New session button */}
-      <div className="px-3 pt-1 pb-1">
+        <button
+          type="button"
+          onClick={() => (searchVisible ? closeSearch() : setSearchOpen(true))}
+          aria-expanded={searchVisible}
+          title={tSidebar("search.placeholder")}
+          aria-label={tSidebar("search.placeholder")}
+          className={cn(
+            "shrink-0 rounded-lg p-2 transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            searchVisible ? "text-primary" : "text-muted-foreground hover:text-foreground",
+          )}
+        >
+          <Search className="h-4 w-4" />
+        </button>
         <NewSessionButton
           onCreate={(options) => {
             onNavigate();
             onNew(options);
           }}
           disabled={loading}
-          fullWidth
         />
       </div>
 
-      {/* Session search */}
-      <div className="px-3 pt-1 pb-1">
+      {/* Session search, on demand */}
+      {searchVisible ? <div className="px-3 pb-1">
         <div className="flex items-center gap-1.5 rounded-lg border border-border bg-background pl-2.5 pr-1 focus-within:ring-2 focus-within:ring-ring">
           {search.loading ? (
             <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground" aria-hidden="true" />
@@ -527,31 +548,21 @@ export function Sidebar({
             <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
           )}
           <input
+            ref={searchInputRef}
             type="text"
             enterKeyHint="search"
             value={searchQuery}
             onChange={(event) => setSearchQuery(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === "Escape" && searchQuery) {
+              if (event.key === "Escape") {
                 event.preventDefault();
-                setSearchQuery("");
+                closeSearch();
               }
             }}
             placeholder={tSidebar("search.placeholder")}
             aria-label={tSidebar("search.placeholder")}
             className="min-w-0 flex-1 bg-transparent py-1.5 text-base outline-none placeholder:text-muted-foreground sm:text-sm"
           />
-          {searchQuery ? (
-            <button
-              type="button"
-              onClick={() => setSearchQuery("")}
-              title={tSidebar("search.clear")}
-              aria-label={tSidebar("search.clear")}
-              className="shrink-0 rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          ) : null}
           <div
             role="radiogroup"
             aria-label={tSidebar("search.mode")}
@@ -576,8 +587,17 @@ export function Sidebar({
               </button>
             ))}
           </div>
+          <button
+            type="button"
+            onClick={closeSearch}
+            title={tSidebar("search.close")}
+            aria-label={tSidebar("search.close")}
+            className="shrink-0 rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
         </div>
-      </div>
+      </div> : null}
 
       {/* Session list */}
       <div ref={scrollRootRef} className="flex-1 overflow-y-auto px-3 py-2">

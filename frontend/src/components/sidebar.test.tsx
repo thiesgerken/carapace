@@ -4,7 +4,7 @@ import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.share
 import { NextIntlClientProvider } from "next-intl";
 
 import english from "../../messages/en.json";
-import { click, installDom, renderReact, runInAct } from "../../test/react-test-utils";
+import { click, installDom, renderReact, runInAct, setInputValue } from "../../test/react-test-utils";
 import type { SessionInfo } from "@/lib/types";
 import { LocaleProvider } from "./locale-provider";
 import { Sidebar } from "./sidebar";
@@ -73,6 +73,65 @@ test("a session row is a title and one meta line, with its actions behind a ⋯ 
 
     await click(titleLine);
     assert.deepEqual(calls, ["archived demo-1 true", "select demo-1"]);
+    await view.unmount();
+  } finally {
+    globalThis.fetch = originalFetch;
+    restore();
+  }
+});
+
+test("the header's magnifier opens the search row focused; Escape or its X closes it and clears the query", async () => {
+  const restore = installDom();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(JSON.stringify([]))) as typeof fetch;
+  try {
+    const view = await renderReact(
+      <PathnameContext.Provider value="/">
+        <LocaleProvider>
+          <NextIntlClientProvider locale="en" messages={english} timeZone="UTC">
+            <Sidebar
+              server=""
+              token="demo"
+              sessions={[session]}
+              activeSessionId={null}
+              onSelect={() => {}}
+              onNew={() => {}}
+              onNavigate={() => {}}
+              onUpdateAttributes={async () => session}
+              onSetArchived={async () => {}}
+              archivingSessionIds={[]}
+              onDelete={async () => {}}
+              onDisconnect={() => {}}
+              githubUrl="https://github.com/thiesgerken/carapace"
+            />
+          </NextIntlClientProvider>
+        </LocaleProvider>
+      </PathnameContext.Provider>,
+    );
+    const input = () => view.container.querySelector<HTMLInputElement>('input[aria-label="Search sessions"]');
+    const toggle = view.container.querySelector('button[aria-label="Search sessions"]')!;
+    assert.equal(input(), null);
+    assert.equal(toggle.getAttribute("aria-expanded"), "false");
+
+    await click(toggle);
+    assert.equal(document.activeElement, input());
+    assert.equal(toggle.getAttribute("aria-expanded"), "true");
+    assert.ok(view.container.querySelector('[role="radiogroup"][aria-label="Search in"]'));
+
+    await setInputValue(input()!, "garden");
+    await runInAct(() => {
+      input()!.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    assert.equal(input(), null);
+
+    // Reopened, the query starts empty; the X closes the row too.
+    await click(toggle);
+    assert.equal(input()!.value, "");
+    await setInputValue(input()!, "garden");
+    await click(view.container.querySelector('button[aria-label="Close search"]')!);
+    assert.equal(input(), null);
+    await click(toggle);
+    assert.equal(input()!.value, "");
     await view.unmount();
   } finally {
     globalThis.fetch = originalFetch;

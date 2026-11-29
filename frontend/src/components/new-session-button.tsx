@@ -24,41 +24,38 @@ function withOption(options: NewSessionOptions, key: SessionOptionKey, checked: 
 interface NewSessionButtonProps {
   onCreate: (options?: NewSessionOptions) => void;
   disabled?: boolean;
-  fullWidth?: boolean;
   className?: string;
 }
 
+/** A compact "+" split button: creates a session, with the ▾ choosing its options first. */
 export function NewSessionButton({
   onCreate,
   disabled = false,
-  fullWidth = false,
   className,
 }: NewSessionButtonProps) {
   const t = useTranslations("newSessionButton");
   const [options, setOptions] = useState<NewSessionOptions>({});
 
   return (
-    <div className={cn("flex items-stretch", fullWidth && "w-full", className)}>
+    <div className={cn("flex shrink-0 items-stretch", className)}>
       <button
         onClick={() => onCreate(options)}
         disabled={disabled}
         title={t("title")}
         aria-label={t("title")}
         className={cn(
-          "flex items-center gap-2 rounded-l-lg border border-border px-3 py-2 text-sm transition-colors",
+          "flex items-center rounded-l-lg border border-border px-2 py-1.5 transition-colors",
           "bg-background hover:bg-muted",
           "disabled:opacity-50",
-          fullWidth && "flex-1 justify-start",
         )}
       >
         <Plus className="h-4 w-4" />
-        {t("label")}
       </button>
       <SessionOptionsDropdown
         options={options}
         onChange={setOptions}
         disabled={disabled}
-        className="rounded-r-lg border-l-0"
+        className="rounded-r-lg border-l-0 px-1.5"
       />
     </div>
   );
