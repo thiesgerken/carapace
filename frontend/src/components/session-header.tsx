@@ -7,6 +7,14 @@ import { useOpenSidebar } from "@/components/app-shell-context";
 import { EmojiText } from "@/components/emoji-text";
 
 /**
+ * Whether the page at *pathname* shows a session header, and with it the phone's sidebar button. Truthy like the
+ * page's own check: `/?session=` is the home view, which has no header and needs the app bar.
+ */
+export function showsSessionHeader(pathname: string | null, activeSessionId: string | null): boolean {
+  return pathname === "/" && Boolean(activeSessionId);
+}
+
+/**
  * The session's title and id, with *idAccessory* after the id and *children* as actions on the right. On phones
  * it is the page's only bar, so it starts with the button that opens the sidebar.
  */

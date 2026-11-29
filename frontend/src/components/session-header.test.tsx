@@ -6,7 +6,7 @@ import messages from "../../messages/en.json";
 import { click, installDom, renderReact } from "../../test/react-test-utils";
 
 import { OpenSidebarProvider } from "./app-shell-context";
-import { SessionHeader } from "./session-header";
+import { SessionHeader, showsSessionHeader } from "./session-header";
 
 test("inside the app chrome the header starts with a phone-only button that opens the sidebar", async () => {
   const restore = installDom();
@@ -44,4 +44,13 @@ test("outside the app chrome the header has no sidebar button", async () => {
   } finally {
     restore();
   }
+});
+
+test("only a page with an actual session shows the header instead of the app bar", () => {
+  assert.equal(showsSessionHeader("/", "s1"), true);
+  // `/?session=` renders the home view, which has no header: the app bar must stay.
+  assert.equal(showsSessionHeader("/", ""), false);
+  assert.equal(showsSessionHeader("/", null), false);
+  assert.equal(showsSessionHeader("/knowledge", "s1"), false);
+  assert.equal(showsSessionHeader(null, "s1"), false);
 });

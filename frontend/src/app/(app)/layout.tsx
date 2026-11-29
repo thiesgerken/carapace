@@ -6,6 +6,7 @@ import { Menu, X } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { AppShellProvider, OpenSidebarProvider, useAppShell } from "@/components/app-shell-context";
 import { ConnectForm } from "@/components/connect-form";
+import { showsSessionHeader } from "@/components/session-header";
 import { Sidebar } from "@/components/sidebar";
 import { Toast } from "@/components/toast";
 import { VersionBadge } from "@/components/version-badge";
@@ -26,7 +27,7 @@ function AppChrome({ children }: { children: ReactNode }) {
 
   const isSettings = pathname?.startsWith("/settings") ?? false;
   // A session page's header (chat and debug view) opens the sidebar itself, so phones need no bar above it.
-  const hasSessionHeader = pathname === "/" && shell.activeSessionId !== null;
+  const hasSessionHeader = showsSessionHeader(pathname, shell.activeSessionId);
   const { name: brand, icon: brandIcon } = useBrand();
 
   // The icon assets live in public/ rather than as app/ file conventions, so nothing
