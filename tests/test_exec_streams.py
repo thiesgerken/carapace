@@ -126,7 +126,7 @@ async def test_the_notes_the_agent_reads_below_the_output_reach_the_client_as_da
     text = await _run_exec(_deps(tmp_path, ran, results))
 
     killed = "Killed 2 leftover process(es) from earlier commands."
-    assert text == f"\n[stderr] bash: weather: command not found\n\n{hint}\n\n{killed}\n[exit code: 127]"
+    assert text == f"\n[stderr] bash: weather: command not found\n\n{hint}\n{killed}\n[exit code: 127]"
     [result] = results
     assert result.streams is not None
     assert result.streams.notes == [hint, killed]
@@ -144,14 +144,15 @@ async def test_an_unfinished_exec_has_no_streams_so_the_client_shows_the_agent_t
 
 
 @pytest.mark.asyncio
-async def test_the_output_limit_never_cuts_the_exit_code(tmp_path: Path) -> None:
-    killed = ExecResult.from_streams(137, "clean looking output\n" * 10, "").for_agent()
+async def test_the_output_limit_never_cuts_the_exit_code_or_the_leftover_note(tmp_path: Path) -> None:
+    killed = ExecResult.from_streams(137, "clean looking output\n" * 10, "")
+    killed = killed.model_copy(update={"leftover_processes_killed": 1}).for_agent()
     results: list[ToolResult] = []
 
     text = await _run_exec(_deps(tmp_path, killed, results, max_chars=50))
 
     assert "[Output truncated" in text
-    assert text.endswith("]\n[exit code: 137 (SIGKILL)]")
+    assert text.endswith("]\nKilled 1 leftover process(es) from earlier commands.\n[exit code: 137 (SIGKILL)]")
     [result] = results
     assert result.output == text
 
