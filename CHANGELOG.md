@@ -1,6 +1,23 @@
 # CHANGELOG
 
 
+## v0.208.3 (2026-11-29)
+
+### 💄 Add or update the UI and style files
+
+- ui: compact sidebar header with search on demand
+
+### ♿️ Improve accessibility
+
+- fix: return focus to the magnifier when the sidebar search closes
+
+### 📝 Add or update documentation
+
+- docs: say how reviewers see the other theme
+- docs: name the repo in the body-file call too
+- docs: upload screenshots without a body, then write the picture tags
+- docs: theme-aware PR screenshots with fixed widths
+
 ## v0.208.2 (2026-11-29)
 
 ### 💄 Add or update the UI and style files
