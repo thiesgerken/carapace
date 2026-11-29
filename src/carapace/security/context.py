@@ -300,7 +300,7 @@ class SessionSecurity:
         self._last_synced_idx: int = 0
         self._session_factory = session_factory
         self._user_escalation_callback: (
-            Callable[[str, str, dict[str, Any]], Awaitable[UserEscalationDecision]] | None
+            Callable[[str, str, dict[str, Any]], Awaitable[UserEscalationDecision | None]] | None
         ) = None
         self._domain_info_callback: (
             Callable[[str, str, ApprovalSource | None, ApprovalVerdict | None, str | None], None] | None
@@ -552,7 +552,7 @@ class SessionSecurity:
 
     def set_user_escalation_callback(
         self,
-        callback: Callable[[str, str, dict[str, Any]], Awaitable[UserEscalationDecision]] | None,
+        callback: Callable[[str, str, dict[str, Any]], Awaitable[UserEscalationDecision | None]] | None,
     ) -> None:
         self._user_escalation_callback = callback
 
@@ -746,6 +746,9 @@ class SessionSecurity:
             logger.warning(f"No user escalation callback for session {self.session_id}, denying {subject}")
             return UserEscalationDecision(allowed=False)
         decision = await self._user_escalation_callback(self.session_id, subject, context)
+        if decision is None:
+            # Released or closed without an answer (superseded, turn ended): a denial, but not the user's.
+            return UserEscalationDecision(allowed=False)
         self.append(
             ApprovalEntry(
                 tool=context["kind"],
