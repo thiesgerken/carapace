@@ -137,11 +137,20 @@ The demo user also has memory data for the Memory pages and the home page: `memo
 
    For "before" pictures, run the base branch's frontend (e.g. from a worktree on `origin/main`) against the same server, e.g. `CARAPACE_BACKEND_URL=http://127.0.0.1:7511 npm run dev -- --port 7519` in its `frontend/`, and capture from there into another directory.
 
-4. Attach the pictures to the PR instead of committing them. gh 2.99 or newer uploads images natively and rewrites `![alt](./file.png)` references in the body:
+4. Attach the pictures to the PR instead of committing them, one theme-aware image per light/dark pair, so readers see the variant of their own GitHub theme. Reviewers check the other variant by switching their GitHub theme. gh 2.99 or newer uploads the files with `--attach`, but it only rewrites markdown references (`![alt](./file.png)`), not paths inside HTML tags. So upload first: without a body flag, gh appends one `![name](URL)` line per file to the body. Then read the URLs back:
 
    ```sh
    cd /tmp/shots
-   gh pr edit 123 -R thiesgerken/carapace --body-file body.md --attach ./budget-light.png --attach ./budget-dark.png
+   gh pr edit 123 -R thiesgerken/carapace --attach ./budget-light.png --attach ./budget-dark.png
+   gh pr view 123 -R thiesgerken/carapace --json body --jq .body   # the user-attachments URLs
+   ```
+
+   Then write the real body with a `<picture>` per pair, and set it with `gh pr edit 123 -R thiesgerken/carapace --body-file body.md`. Give every `<img>` a `width`: the PNGs are 2560 px wide, and GitHub doesn't scale images down inside tables, so a table without widths scrolls sideways and hides its right column. Put before and after side by side in a two-column table at `width="480"` (phone shots at `width="240"`). A page without a before picture gets `width="800"` on its own:
+
+   ```markdown
+   | Before | After |
+   | --- | --- |
+   | <picture><source media="(prefers-color-scheme: dark)" srcset="BEFORE_DARK_URL"><img alt="Budget stop, before" src="BEFORE_LIGHT_URL" width="480"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="AFTER_DARK_URL"><img alt="Budget stop, after" src="AFTER_LIGHT_URL" width="480"></picture> |
    ```
 
 The README screenshots in `docs/assets/screenshots/` are not regenerated automatically, and most of them can't come from `screenshot.mjs`: the chat opens scrolled to the bottom, and some shots need scrolling or expanded tool details, which the script doesn't do. To retake them, run steps 1 and 2, commit the four sessions' archives (**Knowledge** in the Environment tab) and start the sandboxes of `demo-sandbox-tour`, `demo-recipe-skill` and `demo-pancake-recipe`, so the inspector shows live state. Then log in as `demo` in a 1600×900 browser window with the inspector open, and take them in light mode:
