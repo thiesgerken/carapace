@@ -399,17 +399,7 @@ async def test_the_first_exec_after_a_start_waits_for_the_sync_and_later_ones_do
         return ExecResult(stderr="", stdout="", exit_code=0, output="")
 
     def exec_command() -> asyncio.Task[ExecResult]:
-        return asyncio.create_task(
-            coordinator.exec(
-                "s1",
-                "weather",
-                ensure_session=AsyncMock(return_value=_SC),
-                recreate_session=AsyncMock(),
-                log_container_tail=AsyncMock(),
-                exec_in_container=run_command,
-                tool_call_id=None,
-            )
-        )
+        return _exec_weather(coordinator, run_command)
 
     # What a sandbox start or resume does.
     sync.start(_SC, marker=None)
@@ -430,3 +420,64 @@ async def test_the_first_exec_after_a_start_waits_for_the_sync_and_later_ones_do
     assert profile_at_exec == [(_path("a-skill"),), (_path("a-skill"),)]
     stub.hold.set()
     await _idle_tasks(sync)
+
+
+def _exec_weather(coordinator: SandboxExecCoordinator, run_command: Any) -> asyncio.Task[ExecResult]:
+    return asyncio.create_task(
+        coordinator.exec(
+            "s1",
+            "weather",
+            ensure_session=AsyncMock(return_value=_SC),
+            recreate_session=AsyncMock(),
+            log_container_tail=AsyncMock(),
+            exec_in_container=run_command,
+            tool_call_id=None,
+        )
+    )
+
+
+async def _not_found(_sc: SessionContainer, _command: str, _timeout: int, **_kwargs: object) -> ExecResult:
+    return ExecResult(stderr="", stdout="", exit_code=127, output="bash: weather: command not found")
+
+
+@pytest.mark.anyio
+async def test_an_exec_cancelled_while_it_waits_leaves_the_wait_to_the_next_one() -> None:
+    stub = SandboxStub(ProfilePlan(store_paths=(_path("a-skill"),), excluded={}))
+    coordinator, sync = _coordinator(stub)
+    stub.hold = asyncio.Event()
+    sync.start(_SC, marker=None)
+    first = _exec_weather(coordinator, _not_found)
+    while not stub.syncs:
+        await asyncio.sleep(0)
+    first.cancel()
+    await asyncio.wait({first})
+
+    second = _exec_weather(coordinator, _not_found)
+    await asyncio.sleep(0.01)
+    assert (second.done(), stub.syncs) == (False, 1)
+    stub.hold.set()
+    await second
+    assert stub.profile == (_path("a-skill"),)
+
+
+@pytest.mark.anyio
+async def test_a_start_sync_that_outlasts_the_wait_is_killed_and_the_exec_says_so(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("carapace.sandbox.skill_profile.START_SYNC_WAIT_SECONDS", 0.01)
+    stub = SandboxStub(ProfilePlan(store_paths=(_path("a-skill"),), excluded={}))
+    coordinator, sync = _coordinator(stub)
+    stub.hold = asyncio.Event()
+    sync.start(_SC, marker=None)
+
+    result = await _exec_weather(coordinator, _not_found)
+
+    assert result.notes == [
+        "[carapace] Skill commands are not on PATH yet: the skill profile of this sandbox is still being installed."
+    ]
+    # The killer ended the start's sync, and it started again behind the exec.
+    while stub.syncs < 2:
+        await asyncio.sleep(0)
+    stub.hold.set()
+    await _idle_tasks(sync)
+    assert stub.profile == (_path("a-skill"),)

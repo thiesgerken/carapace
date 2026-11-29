@@ -26,12 +26,18 @@ from .session_lifecycle import SessionContainer
 SYNC_PID_FILE = f"{SKILLS_PROFILE}.sync-pid"
 # A cold sync of a large skill set takes minutes; one that runs longer is stuck.
 _SYNC_TIMEOUT_SECONDS = 1800
+# How long the first exec after a start waits for the start's sync. A measured sync takes about 32 s; the
+# margin covers a cold cache. A sync that takes longer must not hold the session's exec lock.
+START_SYNC_WAIT_SECONDS = 300
 # bash reports a SIGKILLed child as 128 + 9: the killer before an exec ended this sync.
 _KILLED = 137
 
 _HINT = (
     "[carapace] Skill commands are still being installed in this sandbox. "
     "If a skill command was not found, try again in a moment."
+)
+_NOT_INSTALLED_YET = (
+    "[carapace] Skill commands are not on PATH yet: the skill profile of this sandbox is still being installed."
 )
 
 type ProfilePlanCallback = Callable[[str], Awaitable[ProfilePlan]]
@@ -63,10 +69,25 @@ class SkillProfileSync:
         if marker is None:
             self._after_start[sc.session_id] = task
 
-    async def wait_after_start(self, session_id: str) -> None:
-        """Wait for the sync the last sandbox start began, once; every later exec goes straight on."""
-        if (task := self._after_start.pop(session_id, None)) is not None:
-            await asyncio.wait({task})
+    async def wait_after_start(self, session_id: str) -> bool:
+        """Wait for the sync the last sandbox start began, once; False when it outlasted the wait.
+
+        Every later exec goes straight on. After a timeout, the exec's killer ends the sync like any other
+        and it starts again behind the exec.
+        """
+        if (task := self._after_start.get(session_id)) is None:
+            return True
+        done, _ = await asyncio.wait({task}, timeout=START_SYNC_WAIT_SECONDS)
+        # Only now: an exec cancelled while it waits leaves the wait to the next one. A start in between
+        # (one outside the exec lock) put its own sync there, which the next exec waits for.
+        if self._after_start.get(session_id) is task:
+            del self._after_start[session_id]
+        if not done:
+            logger.warning(
+                f"Skill profile sync of session {session_id} still runs after {START_SYNC_WAIT_SECONDS}s; "
+                "the exec goes on without it"
+            )
+        return bool(done)
 
     async def sync(self, sc: SessionContainer) -> str | None:
         """Bring the profile to the session's plan and wait for it: why it failed, or None.
@@ -102,6 +123,13 @@ class SkillProfileSync:
         if result.exit_code != 127 and "command not found" not in result.output:
             return result
         return result.model_copy(update={"output": f"{result.output}\n{_HINT}", "notes": [*result.notes, _HINT]})
+
+    @staticmethod
+    def with_not_installed_note(result: ExecResult) -> ExecResult:
+        """Tell the agent the exec ran before the start's sync was done, so a missing command is not a mystery."""
+        return result.model_copy(
+            update={"output": f"{result.output}\n{_NOT_INSTALLED_YET}", "notes": [*result.notes, _NOT_INSTALLED_YET]}
+        )
 
     async def _sync(self, sc: SessionContainer, marker: str | None) -> str | None:
         """Why the sync failed, or None when the profile holds the plan."""

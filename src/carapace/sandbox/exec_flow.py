@@ -151,16 +151,19 @@ class SandboxExecCoordinator:
 
         Leftover processes are killed before the exec scope opens, so only processes started by this
         call can use what its boundary requests are granted. The first exec after a sandbox start waits
-        for the skill profile sync that start began, instead of killing it and running without skills.
+        (bounded) for the skill profile sync that start began, instead of killing it and running without skills.
         """
 
         async def run_in(container: SessionContainer) -> ExecResult:
-            await self._profile_sync.wait_after_start(session_id)
+            profile_ready = await self._profile_sync.wait_after_start(session_id)
             leftover_processes_killed = await self.kill_leftover_processes(container)
             self._resume_profile_sync(container)
             self._grant_exec_scope(session_id, command, tool_call_id=tool_call_id)
             result = await exec_in_container(container, command, timeout, workdir=workdir, stdin=stdin)
-            result = self._profile_sync.with_hint(session_id, result)
+            if profile_ready:
+                result = self._profile_sync.with_hint(session_id, result)
+            else:
+                result = self._profile_sync.with_not_installed_note(result)
             return result.model_copy(update={"leftover_processes_killed": leftover_processes_killed})
 
         async with self.hold_exec_lock(session_id):

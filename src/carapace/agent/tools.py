@@ -385,7 +385,7 @@ _SANDBOX_INSTRUCTIONS = (
     "The commands of every built skill are on PATH. `read_skill(skill_name)` returns a skill's instructions, "
     "its commands with what each one asks for when it starts, and its files; it waits while the skill builds "
     "until the commands are on PATH. Call it before using a skill. `list_skills` shows each skill's build state: "
-    "built, building, failed, off or excluded, with the reason for the last two.\n"
+    "built, building, failed, unavailable, off or excluded, with the reason.\n"
     "A skill is an input of `skills/flake.nix`, named by its attribute: a local one is `skills/<name>/` with "
     "`SKILL.md` and a `flake.nix`, listed as `path:./<name>`; another comes from a flake elsewhere. "
     "The skill list and `read_skill` see only the pushed knowledge repo, so a new or changed skill takes effect "
@@ -535,7 +535,7 @@ def create_agent(deps: Deps) -> Agent[Deps, str | TaskDone | TaskFailed | Deferr
 
     @agent.tool
     async def list_skills(ctx: RunContext[Deps]) -> str:
-        """List every skill with its description and build state: built, building, failed, off or excluded."""
+        """List every skill with its description and build state."""
         builds = await ctx.deps.skill_builds.ensure_built(ctx.deps.knowledge_dir)
         if not builds:
             return "No skills available."
