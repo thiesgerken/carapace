@@ -156,7 +156,7 @@ async def test_an_mcp_server_lists_its_tools_through_its_own_command(tmp_path: P
 @pytest.mark.anyio
 async def test_a_denied_listing_is_reported_and_the_rest_still_returns(tmp_path: Path) -> None:
     deps = _deps(tmp_path, [_build("tracker", "succeeded", tracker=_TRACKER)])
-    denial = "error: Sentinel denied this operation. Not for this task.\n[exit code: 1]"
+    denial = "error: Sentinel denied this operation. Not for this task."
     cast(Any, deps.sandbox).exec_command = AsyncMock(
         return_value=ExecResult(stderr="", stdout="", exit_code=1, output=denial, leftover_processes_killed=2)
     )
@@ -168,7 +168,7 @@ async def test_a_denied_listing_is_reported_and_the_rest_still_returns(tmp_path:
     assert result.endswith(
         "# Tools of `tracker`\n\nThe tools could not be listed; the server may still answer a call: "
         + denial
-        + "\n\nListing them killed 2 leftover process(es) from earlier commands."
+        + "\n[exit code: 1]\n\nListing them killed 2 leftover process(es) from earlier commands."
     )
 
 

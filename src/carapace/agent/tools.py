@@ -4,6 +4,7 @@ import json
 import posixpath
 import re
 import secrets
+import signal
 from datetime import date
 from pathlib import PurePosixPath
 from typing import Annotated, Any
@@ -209,6 +210,17 @@ async def _prepare_exec_tool_result(ctx: RunContext[Deps], result: str) -> tuple
     return truncate_exec_output_with_saved_path(result, max_chars, spill_path)
 
 
+def exit_code_marker(exit_code: int) -> str | None:
+    """How the agent learns an exec failed, naming the signal for 128+N (137: SIGKILL); None for 0."""
+    if exit_code == 0:
+        return None
+    try:
+        signal_name = f" ({signal.Signals(exit_code - 128).name})" if exit_code > 128 else ""
+    except ValueError:
+        signal_name = ""
+    return f"[exit code: {exit_code}{signal_name}]"
+
+
 def _emit_tool_result(
     ctx: RunContext[Deps],
     tool_name: str,
@@ -216,9 +228,15 @@ def _emit_tool_result(
     exit_code: int = 0,
     files: tuple[SentFileInfo, ...] = (),
     streams: ExecStreams | None = None,
+    footer: str | None = None,
 ) -> str:
-    """Apply configured output limit, notify subscribers, and return the string passed to the model."""
+    """Apply configured output limit, notify subscribers, and return the string passed to the model.
+
+    *footer* goes below the cut output, so the limit never drops it.
+    """
     limited = truncate_tool_output(result, ctx.deps.config.agent.tool_output_max_chars)
+    if footer is not None:
+        limited += f"\n{footer}"
     _notify_result(ctx, tool_name, limited, exit_code, files, streams)
     return limited
 
@@ -356,7 +374,10 @@ async def _mcp_tools(ctx: RunContext[Deps], server: str) -> str:
     if result.exit_code == 0:
         lines.append(result.output.strip())
     else:
-        lines.append(f"The tools could not be listed; the server may still answer a call: {result.output.strip()}")
+        lines.append(
+            "The tools could not be listed; the server may still answer a call: "
+            f"{result.output.strip()}\n{exit_code_marker(result.exit_code)}"
+        )
     if result.leftover_processes_killed:
         lines += [
             "",
@@ -797,6 +818,8 @@ def create_agent(deps: Deps) -> Agent[Deps, str | TaskDone | TaskFailed | Deferr
         # The finished command's stdout and stderr for the client, and the notes the agent's text adds to them.
         finished: tuple[str, str] | None = None
         notes: list[str] = []
+        # Lines below the output limit's cut: what the agent must not miss however long the output is.
+        footer: list[str] = []
         try:
             with span("exec", "exec", command=command) as call:
                 exec_result = await ctx.deps.sandbox.exec_command(session_id, command, tool_call_id=ctx.tool_call_id)
@@ -807,7 +830,7 @@ def create_agent(deps: Deps) -> Agent[Deps, str | TaskDone | TaskFailed | Deferr
                 finished = (exec_result.stdout, exec_result.stderr)
             notes += exec_result.notes
             if (leftover := exec_result.leftover_note()) is not None:
-                result += f"\n\n{leftover}"
+                footer.append(leftover)
                 notes.append(leftover)
         except Exception as exc:
             _log_sandbox_tool_exception("exec", session_id)
@@ -832,6 +855,8 @@ def create_agent(deps: Deps) -> Agent[Deps, str | TaskDone | TaskFailed | Deferr
             if finished
             else None
         )
-        return _emit_tool_result(ctx, "exec", result, exit_code, streams=streams)
+        if (marker := exit_code_marker(exit_code)) is not None:
+            footer.append(marker)
+        return _emit_tool_result(ctx, "exec", result, exit_code, streams=streams, footer="\n".join(footer) or None)
 
     return agent

@@ -78,11 +78,8 @@ class ExecResult(BaseModel):
         return f"Killed {self.leftover_processes_killed} leftover process(es) from earlier commands."
 
     def for_agent(self) -> ExecResult:
-        """``output`` as the agent's exec tool returns it: a non-zero exit code appended, never empty."""
-        output = self.output
-        if self.exit_code != 0 and f"[exit code: {self.exit_code}]" not in output:
-            output += f"\n[exit code: {self.exit_code}]"
-        return self.model_copy(update={"output": output or "(no output)"})
+        """``output`` as the agent's exec tool starts from: never empty."""
+        return self.model_copy(update={"output": self.output or "(no output)"})
 
 
 SandboxRuntimeKind = Literal["docker", "kubernetes"]
