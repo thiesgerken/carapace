@@ -1,6 +1,17 @@
 # CHANGELOG
 
 
+## v0.208.0 (2026-11-29)
+
+### ✨ Introduce new features
+
+- feat: workspace disk usage in the sandbox stats, ranges only when they add something
+- feat: sandbox CPU and RAM history in the environment tab
+
+### 🐛 Fix a bug
+
+- fix: sandbox stats show the working set and scale graphs to the peak
+
 ## v0.207.2 (2026-11-29)
 
 ### 🐛 Fix a bug
