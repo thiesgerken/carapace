@@ -6136,6 +6136,48 @@ def test_a_credential_lookup_that_does_not_resolve_says_so(
     assert response.status_code == status
 
 
+_HIDDEN_ITEM_ID = "00000008-0000-4000-8000-000000000008"
+
+
+def _registry_hiding_an_item() -> tuple[CredentialRegistry, FakeBitwardenClient]:
+    cfg = BitwardenCredentialBackendConfig(hide=[_HIDDEN_ITEM_ID])
+    backend = BitwardenBackend(name="bw", base_url="http://bitwarden.local", cfg=cfg)
+    fake_client = FakeBitwardenClient({})
+    backend._client = fake_client  # type: ignore[assignment]
+    registry = CredentialRegistry()
+    registry.register("bw", backend)
+    return registry, fake_client
+
+
+def test_a_credential_lookup_cannot_reach_a_hidden_entry_through_dot_segments(
+    client: TestClient, auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    registry, fake_client = _registry_hiding_an_item()
+    monkeypatch.setattr(srv, "_credential_registry_for_user", AsyncMock(return_value=registry))
+
+    response = client.get(f"/api/knowledge/credentials/bw/%2E%2E/item/{_HIDDEN_ITEM_ID}", headers=auth_headers)
+
+    assert response.status_code == 404
+    assert fake_client.calls == []
+
+
+def test_a_sandbox_credential_fetch_cannot_reach_a_hidden_entry_through_dot_segments(
+    client: TestClient, auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sid = client.post("/api/sessions", headers=auth_headers).json()["session_id"]
+    registry, fake_client = _registry_hiding_an_item()
+    monkeypatch.setattr(srv, "_credential_registry_for_session", AsyncMock(return_value=registry))
+    vault_path = f"bw/../password/{_HIDDEN_ITEM_ID}"
+    _running_exec("ccred get", approved={(vault_path, "password")})
+
+    response = TestClient(sandbox_app).get(
+        f"/credentials/bw/%2E%2E/password/{_HIDDEN_ITEM_ID}", headers=_sandbox_basic_auth(sid)
+    )
+
+    assert response.status_code == 404
+    assert fake_client.calls == []
+
+
 def test_the_sandbox_listing_keeps_to_credential_metadata(
     client: TestClient, auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

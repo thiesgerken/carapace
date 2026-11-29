@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -15,6 +16,10 @@ from ..models.credentials import (
     CredentialValueKind,
 )
 from .protocol import CredentialBackendError, UnsupportedCredentialValueKindError, is_exposed, require_exposed
+
+# Item ids are lowercase UUIDs. Anything else would reach the `bw serve` URL as path segments (`../password/<id>`)
+# or as another spelling of an id, and so get past `hide`, which compares the identifier as given.
+_ITEM_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 # Bitwarden's item `type` numbers.
 _ITEM_TYPES: dict[int, CredentialEntryType] = {1: "login", 2: "secure_note", 3: "card", 4: "identity", 5: "ssh_key"}
@@ -88,9 +93,15 @@ class BitwardenBackend:
     def _vault_path(self, uuid: str) -> str:
         return f"{self._name}/{uuid}"
 
+    def _require_item_id(self, identifier: str) -> None:
+        """Raise ``KeyError`` for anything but an exposed item id, before it goes into a `bw serve` URL."""
+        if not _ITEM_ID.fullmatch(identifier):
+            raise KeyError(f"Credential '{identifier}' not found in backend '{self._name}'")
+        require_exposed(identifier, self._cfg, self._name)
+
     async def fetch(self, identifier: str, kind: CredentialValueKind = "password") -> str:
         """Fetch a password, login name, or provider-specific JSON by item UUID."""
-        require_exposed(identifier, self._cfg, self._name)
+        self._require_item_id(identifier)
         object_type = {"password": "password", "login": "username", "json": "item"}[kind]
         resp = await self._get(f"/object/{object_type}/{identifier}", operation=f"fetch {kind}")
         if resp.status_code == 404:
@@ -108,7 +119,7 @@ class BitwardenBackend:
 
     async def write(self, identifier: str, value: str) -> None:
         """Store *value* in the item's login password field (read-modify-write via bw serve)."""
-        require_exposed(identifier, self._cfg, self._name)
+        self._require_item_id(identifier)
         resp = await self._get(f"/object/item/{identifier}", operation="fetch item for update")
         if resp.status_code == 404:
             raise KeyError(f"Credential '{identifier}' not found in backend '{self._name}'")
@@ -124,7 +135,7 @@ class BitwardenBackend:
         put_resp.raise_for_status()
 
     async def _fetch_item(self, identifier: str) -> dict[str, Any]:
-        require_exposed(identifier, self._cfg, self._name)
+        self._require_item_id(identifier)
         resp = await self._get(f"/object/item/{identifier}", operation="fetch item metadata")
         if resp.status_code == 404:
             raise KeyError(f"Credential '{identifier}' not found in backend '{self._name}'")
