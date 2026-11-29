@@ -1,29 +1,62 @@
 "use client";
 
-import { Loader2, RefreshCw, SlidersHorizontal } from "lucide-react";
+import { ChevronRight, CircleAlert, CircleCheck, CircleSlash, CircleX, CloudOff, Loader2, RefreshCw, TriangleAlert } from "lucide-react";
 import Link from "next/link";
-import { Fragment, useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useLocale, useTranslations } from "next-intl";
 
-import { applySkillUpdate, checkSkillUpdates, fetchSkillSources, type KnowledgeSkillSources } from "@/lib/api";
+import {
+  applySkillUpdate,
+  checkSkillUpdates,
+  fetchSkillSources,
+  type KnowledgeSkillConfig,
+  type KnowledgeSkillSource,
+  type KnowledgeSkillSources,
+  type KnowledgeSkillUpdate,
+} from "@/lib/api";
 import { useSkillsConfig } from "@/hooks/use-skills-config";
 import { formatAbsoluteTime } from "@/lib/format-time";
 import { skillHref } from "@/lib/knowledge-links";
+import { cn } from "@/lib/utils";
 
-import { SkillBadges } from "./skill-badges";
+import { SkillBadges, skillSetupGaps } from "./skill-badges";
 import { SkillConfigForm } from "./skill-config-form";
+import { SkillOrigin } from "./skill-origin";
 import { Rev, UpdateVerdict } from "./skill-update";
 
 const POLL_MS = 2000;
 
-/** Every skill skills/flake.nix lists: where it comes from, what is locked, and whether something newer is there. */
+/** What a row shows of an update the user started and the server has not answered yet. */
+type UpdateOverride = Pick<KnowledgeSkillSource, "locked_rev" | "locked_at" | "update">;
+
+/** The row of a skill whose available update is being applied: already current, locked at the available commit. */
+function updatedOverride(update: KnowledgeSkillUpdate): UpdateOverride {
+  return {
+    locked_rev: update.available_rev,
+    locked_at: update.available_at,
+    update: { state: "current", available_rev: null, available_at: null, detail: "" },
+  };
+}
+
+function without<T>(record: Record<string, T>, key: string): Record<string, T> {
+  return Object.fromEntries(Object.entries(record).filter(([name]) => name !== key));
+}
+
+function toggled(set: ReadonlySet<string>, key: string): ReadonlySet<string> {
+  const next = new Set(set);
+  if (!next.delete(key)) next.add(key);
+  return next;
+}
+
+/** Every skill skills/flake.nix lists, one row each: what it does and how it stands, the rest when opened. */
 export function SkillSourcesPanel({ server }: { server: string }) {
   const t = useTranslations("skills.list");
   const locale = useLocale();
   const [sources, setSources] = useState<KnowledgeSkillSources | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [applying, setApplying] = useState<string | null>(null);
-  const [open, setOpen] = useState<string | null>(null);
+  // Per skill, so updates of two skills never undo each other's optimistic row.
+  const [overrides, setOverrides] = useState<Record<string, UpdateOverride>>({});
+  const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
   const { config, error: configError, saving, save } = useSkillsConfig(server);
 
   useEffect(() => {
@@ -58,15 +91,16 @@ export function SkillSourcesPanel({ server }: { server: string }) {
     }
   }
 
-  async function apply(name: string) {
+  /** Shows the skill updated right away; the server's answer replaces that, or undoes it when the update failed. */
+  async function apply(name: string, update: KnowledgeSkillUpdate) {
     setError(null);
-    setApplying(name);
+    setOverrides((current) => ({ ...current, [name]: updatedOverride(update) }));
     try {
       setSources(await applySkillUpdate(server, name));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setApplying(null);
+      setOverrides((current) => without(current, name));
     }
   }
 
@@ -98,68 +132,147 @@ export function SkillSourcesPanel({ server }: { server: string }) {
       {sources.check_error ? <p className="mt-2 text-xs text-destructive">{sources.check_error}</p> : null}
       {error ? <p className="mt-2 text-xs text-destructive">{error}</p> : null}
       {configError ? <p className="mt-2 text-xs text-destructive">{configError}</p> : null}
-      <table className="mt-3 w-full text-left text-xs">
-        <thead className="text-muted-foreground">
-          <tr className="border-b border-border">
-            <th className="py-1.5 pr-3 font-medium">{t("columns.skill")}</th>
-            <th className="w-2/5 py-1.5 font-medium">{t("columns.update")}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {sources.skills.map((skill) => {
-            const skillConfig = config?.skills.find((entry) => entry.name === skill.name);
-            return (
-              <Fragment key={skill.name}>
-                <tr className="border-b border-border/60 align-top last:border-0">
-                  <td className="py-2 pr-3">
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 font-medium">
-                      <Link href={skillHref(skill.name)} className="underline-offset-2 hover:underline">
-                        {skill.name}
-                      </Link>
-                      <SkillBadges overridden={skill.overridden} config={skillConfig} />
-                      {skillConfig ? (
-                        <button
-                          type="button"
-                          aria-expanded={open === skill.name}
-                          onClick={() => setOpen(open === skill.name ? null : skill.name)}
-                          className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-normal text-muted-foreground hover:bg-muted"
-                        >
-                          <SlidersHorizontal className="h-3 w-3" />
-                          {t("configure")}
-                        </button>
-                      ) : null}
-                    </div>
-                    {/* Origin and what is locked under the name, so the verdict keeps its column on a phone. */}
-                    <code className="mt-0.5 block break-all font-mono text-muted-foreground" title={t("columns.origin")}>
-                      {skill.origin}
-                    </code>
-                    <div className="mt-0.5 text-muted-foreground" title={t("columns.locked")}>
-                      {skill.path ? t("local") : <Rev rev={skill.locked_rev} at={skill.locked_at} />}
-                    </div>
-                  </td>
-                  <td className="py-2">
-                    <UpdateVerdict update={skill.update} applying={applying !== null} onApply={() => apply(skill.name)} />
-                  </td>
-                </tr>
-                {open === skill.name && skillConfig && config ? (
-                  <tr className="border-b border-border/60">
-                    <td colSpan={2} className="pb-3">
-                      {/* Keyed by config.json's version: a save, or anyone's commit, starts the form afresh. */}
-                      <SkillConfigForm
-                        server={server}
-                        key={config.base}
-                        skill={skillConfig}
-                        saving={saving === skill.name}
-                        onSave={(enable, settings, credentials) => save(skill.name, enable, settings, credentials)}
+      <ul className="-mx-2 mt-3 space-y-0.5">
+        {sources.skills.map((listed) => {
+          const override = overrides[listed.name];
+          const skill = override ? { ...listed, ...override } : listed;
+          const skillConfig = config?.skills.find((entry) => entry.name === skill.name);
+          const expanded = open.has(skill.name);
+          return (
+            <li key={skill.name} className={cn("rounded-lg transition-colors", expanded ? "bg-inset" : "hover:bg-muted/60")}>
+              <button
+                type="button"
+                aria-expanded={expanded}
+                onClick={() => setOpen((current) => toggled(current, skill.name))}
+                className="flex w-full min-w-0 items-center gap-2 rounded-lg px-2 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <ChevronRight className={cn("h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform", expanded && "rotate-90")} />
+                <span className="shrink-0 font-medium">{skill.name}</span>
+                <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{skill.description}</span>
+                <SkillStatus config={skillConfig} update={skill.update} updating={override !== undefined} />
+              </button>
+              {expanded ? (
+                <div className="space-y-2 pb-3 pl-7.5 pr-2 text-xs">
+                  <div className="min-w-0">
+                    <SkillOrigin origin={skill.origin} link={skill.origin_link} />
+                    <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1">
+                      <span className="text-muted-foreground" title={t("locked")}>
+                        {skill.path ? t("local") : <Rev rev={skill.locked_rev} at={skill.locked_at} />}
+                      </span>
+                      <span aria-hidden="true" className="text-muted-foreground">·</span>
+                      <UpdateVerdict
+                        update={skill.update}
+                        applying={override !== undefined}
+                        onApply={() => listed.update && void apply(listed.name, listed.update)}
                       />
-                    </td>
-                  </tr>
-                ) : null}
-              </Fragment>
-            );
-          })}
-        </tbody>
-      </table>
+                      <SkillBadges overridden={skill.overridden} config={skillConfig} />
+                    </div>
+                  </div>
+                  {skillConfig && config ? (
+                    // Keyed by config.json's version: a save, or anyone's commit, starts the form afresh.
+                    <SkillConfigForm
+                      server={server}
+                      key={config.base}
+                      skill={skillConfig}
+                      saving={saving === skill.name}
+                      onSave={(enable, settings, credentials) => save(skill.name, enable, settings, credentials)}
+                    />
+                  ) : null}
+                  <Link href={skillHref(skill.name)} className="inline-block font-medium text-primary underline-offset-2 hover:underline">
+                    {t("details")} →
+                  </Link>
+                </div>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
     </section>
   );
+}
+
+function StatusIcon({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <span role="img" aria-label={label} title={label} className="inline-flex h-4 w-4 items-center justify-center">
+      {children}
+    </span>
+  );
+}
+
+/** The row's state at a glance, icons only with their words in the tooltip: setup gaps, update, build. */
+function SkillStatus({
+  config,
+  update,
+  updating,
+}: {
+  config: KnowledgeSkillConfig | undefined;
+  update: KnowledgeSkillSource["update"];
+  updating: boolean;
+}) {
+  const t = useTranslations("skills");
+  const { needsConfig, unbound } = skillSetupGaps(config);
+  const gaps = [needsConfig ? t("badges.needsConfig") : null, unbound ? t("badges.credentialUnbound") : null]
+    .filter((gap) => gap !== null)
+    .join(" · ");
+  return (
+    <span className="flex shrink-0 items-center gap-1.5">
+      {gaps ? (
+        <StatusIcon label={gaps}>
+          <TriangleAlert className="h-3.5 w-3.5 text-warning" />
+        </StatusIcon>
+      ) : null}
+      {updating ? (
+        <StatusIcon label={t("list.update.applying")}>
+          <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
+        </StatusIcon>
+      ) : update?.state === "available" ? (
+        <StatusIcon label={t("list.update.available")}>
+          <span className="h-2 w-2 rounded-full bg-primary" />
+        </StatusIcon>
+      ) : update?.state === "outdated" || update?.state === "failed" ? (
+        <StatusIcon label={[t(`list.update.${update.state}`), update.detail].filter(Boolean).join(": ")}>
+          <CircleAlert className="h-3.5 w-3.5 text-warning" />
+        </StatusIcon>
+      ) : null}
+      {config ? <BuildIcon config={config} /> : null}
+    </span>
+  );
+}
+
+function BuildIcon({ config }: { config: KnowledgeSkillConfig }) {
+  const t = useTranslations("skills");
+  if (!config.enabled) {
+    return (
+      <StatusIcon label={t("list.off")}>
+        <CircleSlash className="h-3.5 w-3.5 text-muted-foreground" />
+      </StatusIcon>
+    );
+  }
+  const label = t(`build.state.${config.state}`);
+  switch (config.state) {
+    case "succeeded":
+      return (
+        <StatusIcon label={label}>
+          <CircleCheck className="h-3.5 w-3.5 text-success" />
+        </StatusIcon>
+      );
+    case "building":
+      return (
+        <StatusIcon label={label}>
+          <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
+        </StatusIcon>
+      );
+    case "failed":
+      return (
+        <StatusIcon label={label}>
+          <CircleX className="h-3.5 w-3.5 text-destructive" />
+        </StatusIcon>
+      );
+    case "unavailable":
+      return (
+        <StatusIcon label={label}>
+          <CloudOff className="h-3.5 w-3.5 text-muted-foreground" />
+        </StatusIcon>
+      );
+  }
 }

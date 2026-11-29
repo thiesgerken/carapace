@@ -21,15 +21,23 @@ const checked: KnowledgeSkillSources = {
       name: "tracker",
       path: null,
       origin: "github:someone/tracker",
+      origin_link: {
+        url: `https://github.com/someone/tracker/tree/${"a".repeat(40)}`,
+        label: "github.com/someone/tracker",
+        dir: null,
+        ref: "stable",
+      },
       locked_rev: "a".repeat(40),
       locked_at: "2026-11-01T00:00:00Z",
       update: { state: "available", available_rev: "b".repeat(40), available_at: "2026-11-20T00:00:00Z", detail: "" },
       overridden: true,
+      description: "Track parcels.",
     },
     {
       name: "notes",
       path: "skills/notes",
       origin: "./notes",
+      origin_link: null,
       locked_rev: null,
       locked_at: null,
       update: {
@@ -39,66 +47,98 @@ const checked: KnowledgeSkillSources = {
         detail: "Its inputs changed: run `nix flake update notes --flake ./skills` and commit skills/flake.lock.",
       },
       overridden: false,
+      description: "Take notes.",
     },
     {
       name: "archive",
       path: null,
       origin: "https://example.com/archive.tar.gz",
+      origin_link: null,
       locked_rev: null,
       locked_at: "2026-11-02T00:00:00Z",
       update: { state: "current", available_rev: null, available_at: null, detail: "" },
       overridden: false,
+      description: null,
     },
   ],
 };
 
 const noConfig: KnowledgeSkillsConfig = { base: "", skills: [] };
 
-test("the skill list shows origin, locked rev and the update verdict, and starts a check", async () => {
+/** Serves the list from *list*, and each update POST from *onUpdate*; records the requests. */
+function serve(list: () => KnowledgeSkillSources, onUpdate: (name: string) => Promise<Response>, requests: string[], config = noConfig) {
+  return (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const method = init?.method ?? "GET";
+    const path = new URL(String(input)).pathname;
+    if (path.endsWith("/config")) return Response.json(config);
+    requests.push(`${method} ${path}`);
+    if (method === "POST" && path.endsWith("/update")) return onUpdate(decodeURIComponent(path.split("/")[4]));
+    if (method === "POST") return Response.json({ ...list(), checking: true });
+    return Response.json(list());
+  }) as typeof fetch;
+}
+
+async function renderPanel() {
+  const view = await renderReact(
+    <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
+      <SkillSourcesPanel server={SERVER} />
+    </NextIntlClientProvider>,
+  );
+  await flushReact();
+  return view;
+}
+
+const rowOf = (container: HTMLElement, name: string) =>
+  Array.from(container.querySelectorAll("li")).find((row) => row.querySelector("button[aria-expanded] .font-medium")?.textContent === name)!;
+const header = (container: HTMLElement, name: string) => rowOf(container, name).querySelector<HTMLButtonElement>("button[aria-expanded]")!;
+const settle = () => runInAct(() => new Promise((resolve) => setTimeout(resolve, 0)));
+
+test("a collapsed row is the name, the description and its state as icons; opening it shows origin, lock and verdict", async () => {
   const restore = installDom();
   const originalFetch = globalThis.fetch;
   const requests: string[] = [];
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const method = init?.method ?? "GET";
-    const path = new URL(String(input)).pathname;
-    if (path.endsWith("/config")) return Response.json(noConfig);
-    requests.push(`${method} ${path}`);
-    return Response.json(method === "POST" ? { ...checked, checking: true } : checked);
-  }) as typeof fetch;
-
+  globalThis.fetch = serve(() => checked, () => Promise.reject(new Error("unexpected")), requests);
   try {
-    const view = await renderReact(
-      <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
-        <SkillSourcesPanel server={SERVER} />
-      </NextIntlClientProvider>,
-    );
-    await flushReact();
-    const text = () => view.container.textContent ?? "";
-    assert.match(text(), /github:someone\/tracker/);
-    assert.match(text(), /aaaaaaa/);
-    assert.match(text(), /Update available/);
-    assert.match(text(), /bbbbbbb/);
-    assert.match(text(), /Lock outdated/);
-    assert.match(text(), /nix flake update notes --flake \.\/skills/);
-    // A tarball input has no rev: its lock date, not "local".
-    const archiveRow = Array.from(view.container.querySelectorAll("tr")).find((row) => row.textContent?.includes("archive.tar.gz"));
-    assert.match(archiveRow?.textContent ?? "", /Nov 2, 2026/);
-    assert.doesNotMatch(archiveRow?.textContent ?? "", /local/);
-    // Every row links to the skill's page, also a skill without a directory.
-    assert.equal(view.container.querySelector('a[href="/skills?name=notes"]')?.textContent, "notes");
-    assert.equal(view.container.querySelector('a[href="/skills?name=tracker"]')?.textContent, "tracker");
-    // Only the skill skills/flake.nix overrides carries the marker.
-    const rowOf = (name: string) => Array.from(view.container.querySelectorAll("tr")).find((row) => row.textContent?.includes(name));
-    assert.match(rowOf("github:someone/tracker")?.textContent ?? "", /overridden/);
-    assert.doesNotMatch(rowOf("./notes")?.textContent ?? "", /overridden/);
+    const view = await renderPanel();
+    const tracker = rowOf(view.container, "tracker");
+    assert.equal(header(view.container, "tracker").getAttribute("aria-expanded"), "false");
+    assert.match(tracker.textContent ?? "", /Track parcels\./);
+    // The state says itself in tooltips only, nothing of the origin before the row opens.
+    assert.ok(tracker.querySelector('[role="img"][aria-label="Update available"]'));
+    assert.ok(rowOf(view.container, "notes").querySelector('[role="img"][aria-label^="Lock outdated: Its inputs changed"]'));
+    assert.doesNotMatch(tracker.textContent ?? "", /github/);
+    // The name is no link: Details is.
+    assert.equal(view.container.querySelector('a[href^="/skills"]'), null);
 
-    const button = Array.from(view.container.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Check for updates");
-    assert.ok(button);
-    await click(button);
-    await runInAct(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    // Several rows open at once.
+    await click(header(view.container, "tracker"));
+    await click(header(view.container, "archive"));
+    assert.equal(header(view.container, "tracker").getAttribute("aria-expanded"), "true");
+    assert.equal(header(view.container, "archive").getAttribute("aria-expanded"), "true");
 
+    const link = tracker.querySelector<HTMLAnchorElement>('a[href^="https://github.com"]');
+    assert.equal(link?.textContent, "github.com/someone/tracker");
+    // The full reference stays at hand.
+    assert.equal(link?.title, "github:someone/tracker");
+    assert.match(tracker.textContent ?? "", /stable/);
+    assert.match(tracker.textContent ?? "", /aaaaaaa/);
+    assert.match(tracker.textContent ?? "", /Update availablebbbbbbb/);
+    assert.match(tracker.textContent ?? "", /overridden/);
+    assert.equal(tracker.querySelector<HTMLAnchorElement>('a[href="/skills?name=tracker"]')?.textContent, "Details →");
+    // Without a known URL the reference shows as written; a tarball has no rev, so its lock date, not "local".
+    const archive = rowOf(view.container, "archive");
+    assert.match(archive.textContent ?? "", /https:\/\/example\.com\/archive\.tar\.gz/);
+    assert.match(archive.textContent ?? "", /Nov 2, 2026/);
+    assert.doesNotMatch(archive.textContent ?? "", /local/);
+
+    await click(header(view.container, "tracker"));
+    assert.equal(header(view.container, "tracker").getAttribute("aria-expanded"), "false");
+
+    const check = Array.from(view.container.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Check for updates")!;
+    await click(check);
+    await settle();
     assert.deepEqual(requests, ["GET /api/knowledge/skills", "POST /api/knowledge/skills/updates/check"]);
-    assert.match(text(), /Checking…/);
+    assert.match(view.container.textContent ?? "", /Checking…/);
     await view.unmount();
   } finally {
     globalThis.fetch = originalFetch;
@@ -106,36 +146,91 @@ test("the skill list shows origin, locked rev and the update verdict, and starts
   }
 });
 
-test("an available update has an Update button; a refused update shows the server's reason", async () => {
+const twoUpdates: KnowledgeSkillSources = {
+  ...checked,
+  skills: [
+    checked.skills[0],
+    { ...checked.skills[0], name: "weather", origin: "github:someone/weather", description: "Forecasts.", overridden: false },
+  ],
+};
+
+/** The list after *name*'s update landed: locked at the available commit, current. */
+function updated(list: KnowledgeSkillSources, name: string): KnowledgeSkillSources {
+  return {
+    ...list,
+    skills: list.skills.map((skill) =>
+      skill.name !== name ? skill : {
+        ...skill,
+        locked_rev: skill.update!.available_rev,
+        locked_at: skill.update!.available_at,
+        update: { state: "current", available_rev: null, available_at: null, detail: "" },
+      },
+    ),
+  };
+}
+
+test("an update shows its skill updated at once and only that row as updating; the server's answer takes over", async () => {
   const restore = installDom();
   const originalFetch = globalThis.fetch;
   const requests: string[] = [];
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const method = init?.method ?? "GET";
-    const path = new URL(String(input)).pathname;
-    if (path.endsWith("/config")) return Response.json(noConfig);
-    requests.push(`${method} ${path}`);
-    if (method === "POST") {
-      return Response.json({ detail: "skills/flake.lock changed in the meantime; nothing was committed" }, { status: 409 });
-    }
-    return Response.json(checked);
-  }) as typeof fetch;
-
+  let answer: (response: Response) => void = () => {};
+  globalThis.fetch = serve(() => twoUpdates, () => new Promise<Response>((resolve) => (answer = resolve)), requests);
   try {
-    const view = await renderReact(
-      <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
-        <SkillSourcesPanel server={SERVER} />
-      </NextIntlClientProvider>,
-    );
-    await flushReact();
+    const view = await renderPanel();
+    await click(header(view.container, "tracker"));
+    await click(header(view.container, "weather"));
+    const updateButton = (name: string) =>
+      Array.from(rowOf(view.container, name).querySelectorAll("button")).find((b) => b.textContent?.trim() === "Update");
+    await click(updateButton("tracker")!);
+
+    // Optimistic: current, locked at the commit it updates to, while the request is still out.
+    const tracker = rowOf(view.container, "tracker");
+    assert.match(tracker.textContent ?? "", /Up to date/);
+    assert.match(tracker.textContent ?? "", /bbbbbbb/);
+    assert.doesNotMatch(tracker.textContent ?? "", /aaaaaaa/);
+    assert.ok(tracker.querySelector('[role="img"][aria-label="Updating…"]'));
+    // Scoped: the other skill keeps its own update, button and all.
+    const weather = rowOf(view.container, "weather");
+    assert.ok(updateButton("weather"));
+    assert.equal(weather.querySelector('[role="img"][aria-label="Updating…"]'), null);
+
+    answer(Response.json(updated(twoUpdates, "tracker")));
+    await settle();
+    assert.deepEqual(requests, ["GET /api/knowledge/skills", "POST /api/knowledge/skills/tracker/update"]);
+    assert.equal(rowOf(view.container, "tracker").querySelector('[role="img"][aria-label="Updating…"]'), null);
+    assert.match(rowOf(view.container, "tracker").textContent ?? "", /Up to date/);
+    assert.ok(updateButton("weather"));
+    await view.unmount();
+  } finally {
+    globalThis.fetch = originalFetch;
+    restore();
+  }
+});
+
+test("a refused update puts its row back as it was and shows the server's reason", async () => {
+  const restore = installDom();
+  const originalFetch = globalThis.fetch;
+  const requests: string[] = [];
+  globalThis.fetch = serve(
+    () => checked,
+    async () => Response.json({ detail: "skills/flake.lock changed in the meantime; nothing was committed" }, { status: 409 }),
+    requests,
+  );
+  try {
+    const view = await renderPanel();
+    await click(header(view.container, "tracker"));
     const updates = Array.from(view.container.querySelectorAll("button")).filter((b) => b.textContent?.trim() === "Update");
     // Only tracker has an update; the outdated and current skills get no button.
     assert.equal(updates.length, 1);
     await click(updates[0]);
-    await runInAct(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    await settle();
 
     assert.deepEqual(requests, ["GET /api/knowledge/skills", "POST /api/knowledge/skills/tracker/update"]);
     assert.match(view.container.textContent ?? "", /changed in the meantime/);
+    const tracker = rowOf(view.container, "tracker");
+    assert.match(tracker.textContent ?? "", /Update availablebbbbbbb/);
+    assert.match(tracker.textContent ?? "", /aaaaaaa/);
+    assert.ok(Array.from(tracker.querySelectorAll("button")).some((b) => b.textContent?.trim() === "Update"));
     await view.unmount();
   } finally {
     globalThis.fetch = originalFetch;
@@ -181,12 +276,12 @@ test("a skill missing a setting or a binding says so, and saving commits only wh
     );
     await flushReact();
     const text = () => view.container.textContent ?? "";
+    // Collapsed, what setup lacks is one warning icon with both gaps in its tooltip.
+    assert.ok(view.container.querySelector('[role="img"][aria-label="Needs configuration · Credential not bound"]'));
+
+    await click(header(view.container, "tracker"));
     assert.match(text(), /Needs configuration/);
     assert.match(text(), /Credential not bound/);
-
-    const settings = Array.from(view.container.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Settings");
-    assert.ok(settings);
-    await click(settings);
     // Nix's own word on the values, in the same table.
     assert.match(text(), /no value for its setting DAYS/);
     const days = view.container.querySelector<HTMLInputElement>("#skill-setting-DAYS");
@@ -238,7 +333,7 @@ test("a repo without a usable skills flake says why, with the fix", async () => 
     );
     await flushReact();
     assert.match(view.container.querySelector('[role="alert"]')?.textContent ?? "", /nix flake lock \.\/skills/);
-    assert.equal(view.container.querySelector("table"), null);
+    assert.equal(view.container.querySelector("ul"), null);
     await view.unmount();
   } finally {
     globalThis.fetch = originalFetch;

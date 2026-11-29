@@ -23,6 +23,7 @@ const built: KnowledgeSkillBuild = {
 const weather: KnowledgeSkillDetail = {
   name: "weather",
   origin: "./weather",
+  origin_link: null,
   locked_rev: null,
   locked_at: null,
   update: null,
@@ -35,6 +36,7 @@ const weather: KnowledgeSkillDetail = {
 const tracker: KnowledgeSkillDetail = {
   name: "tracker",
   origin: "github:someone/tracker",
+  origin_link: { url: `https://github.com/someone/tracker/tree/${"a".repeat(40)}`, label: "github.com/someone/tracker", dir: "skills/tracker", ref: null },
   locked_rev: "a".repeat(40),
   locked_at: "2026-11-01T00:00:00Z",
   update: { state: "available", available_rev: "b".repeat(40), available_at: "2026-11-20T00:00:00Z", detail: "" },
@@ -109,10 +111,13 @@ test("a shared skill's page reads SKILL.md from its build, has no files link and
     const view = await renderSkill("tracker");
     const text = view.container.textContent ?? "";
     assert.match(text, /Shared instructions\./);
-    assert.match(text, /github:someone\/tracker/);
-    // The origin has its own line; locked rev, date and the update verdict share the one below it.
-    const origin = Array.from(view.container.querySelectorAll("code")).find((code) => code.textContent === "github:someone/tracker");
-    assert.equal(origin?.nextElementSibling?.textContent, "aaaaaaaNov 1, 2026·Update availablebbbbbbbNov 20, 2026Update");
+    // The origin links to its source on its own line, the full flake reference in the tooltip; locked rev, date
+    // and the update verdict share the line below it.
+    const link = view.container.querySelector<HTMLAnchorElement>('a[href^="https://github.com/someone/tracker/tree/"]');
+    assert.equal(link?.textContent, "github.com/someone/tracker");
+    assert.equal(link?.title, "github:someone/tracker");
+    assert.equal(link?.parentElement?.textContent, "github.com/someone/tracker· skills/tracker");
+    assert.equal(link?.parentElement?.nextElementSibling?.textContent, "aaaaaaaNov 1, 2026·Update availablebbbbbbbNov 20, 2026Update");
     assert.equal(view.container.querySelector('a[href^="/knowledge"]'), null);
 
     await click(button(view.container, "Update")!);
