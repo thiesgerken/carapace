@@ -385,3 +385,48 @@ async def test_a_waited_sync_reports_why_it_failed() -> None:
     failure = await coordinator.sync_skill_profile("s1", ensure_session=AsyncMock(return_value=_SC))
 
     assert failure == "The skill profile sync failed: error: cannot substitute path"
+
+
+@pytest.mark.anyio
+async def test_the_first_exec_after_a_start_waits_for_the_sync_and_later_ones_do_not() -> None:
+    stub = SandboxStub(ProfilePlan(store_paths=(_path("a-skill"),), excluded={}))
+    coordinator, sync = _coordinator(stub)
+    stub.hold = asyncio.Event()
+    profile_at_exec: list[tuple[str, ...]] = []
+
+    async def run_command(_sc: SessionContainer, _command: str, _timeout: int, **_kwargs: object) -> ExecResult:
+        profile_at_exec.append(stub.profile)
+        return ExecResult(stderr="", stdout="", exit_code=0, output="")
+
+    def exec_command() -> asyncio.Task[ExecResult]:
+        return asyncio.create_task(
+            coordinator.exec(
+                "s1",
+                "weather",
+                ensure_session=AsyncMock(return_value=_SC),
+                recreate_session=AsyncMock(),
+                log_container_tail=AsyncMock(),
+                exec_in_container=run_command,
+                tool_call_id=None,
+            )
+        )
+
+    # What a sandbox start or resume does.
+    sync.start(_SC, marker=None)
+    first = exec_command()
+    while not stub.syncs:
+        await asyncio.sleep(0)
+    await asyncio.sleep(0.01)
+    assert (first.done(), profile_at_exec) == (False, [])
+
+    stub.hold.set()
+    await first
+    assert profile_at_exec == [(_path("a-skill"),)]
+
+    # A newer plan syncs in the background behind the killer; the exec does not wait for it.
+    stub.hold = asyncio.Event()
+    stub.plan = ProfilePlan(store_paths=(_path("a-skill"), _path("b-skill")), excluded={})
+    await exec_command()
+    assert profile_at_exec == [(_path("a-skill"),), (_path("a-skill"),)]
+    stub.hold.set()
+    await _idle_tasks(sync)

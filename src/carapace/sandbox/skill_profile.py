@@ -4,6 +4,9 @@ The sync is an ordinary process in the sandbox, so the leftover-process killer b
 like any other (no exemption a root agent could borrow). The killer reports the profile's marker, and the
 sync starts again right after it: a killed `nix-env` keeps every path it substituted, so each run continues
 where the last one stopped, and the profile only ever switches as a whole.
+
+The sync a sandbox start begins is the exception: the first exec after it waits for it instead of killing it,
+since a sandbox that just started or resumed has no skill commands, or old ones, until it is done.
 """
 
 from __future__ import annotations
@@ -39,6 +42,8 @@ class SkillProfileSync:
         self._runtime = runtime
         self._plan_for_session: ProfilePlanCallback | None = None
         self._tasks: dict[str, asyncio.Task[str | None]] = {}
+        # The sync each sandbox start began, until the next exec has waited for it.
+        self._after_start: dict[str, asyncio.Task[str | None]] = {}
         # Sessions whose `nix-env` runs right now: what the "still being installed" hint means.
         self._installing: set[str] = set()
 
@@ -55,6 +60,13 @@ class SkillProfileSync:
         task = asyncio.create_task(self._sync(sc, marker))
         task.add_done_callback(lambda done: _log_crash(done, sc.session_id))
         self._tasks[sc.session_id] = task
+        if marker is None:
+            self._after_start[sc.session_id] = task
+
+    async def wait_after_start(self, session_id: str) -> None:
+        """Wait for the sync the last sandbox start began, once; every later exec goes straight on."""
+        if (task := self._after_start.pop(session_id, None)) is not None:
+            await asyncio.wait({task})
 
     async def sync(self, sc: SessionContainer) -> str | None:
         """Bring the profile to the session's plan and wait for it: why it failed, or None.

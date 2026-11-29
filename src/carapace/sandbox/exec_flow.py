@@ -150,10 +150,12 @@ class SandboxExecCoordinator:
         """Run a command in the sandbox and return the raw ExecResult.
 
         Leftover processes are killed before the exec scope opens, so only processes started by this
-        call can use what its boundary requests are granted.
+        call can use what its boundary requests are granted. The first exec after a sandbox start waits
+        for the skill profile sync that start began, instead of killing it and running without skills.
         """
 
         async def run_in(container: SessionContainer) -> ExecResult:
+            await self._profile_sync.wait_after_start(session_id)
             leftover_processes_killed = await self.kill_leftover_processes(container)
             self._resume_profile_sync(container)
             self._grant_exec_scope(session_id, command, tool_call_id=tool_call_id)
