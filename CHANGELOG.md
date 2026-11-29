@@ -1,6 +1,12 @@
 # CHANGELOG
 
 
+## v0.208.4 (2026-11-29)
+
+### ⏪️ Revert changes
+
+- revert: side-by-side light/dark screenshots in PRs again
+
 ## v0.208.3 (2026-11-29)
 
 ### 💄 Add or update the UI and style files
