@@ -1,6 +1,17 @@
 # CHANGELOG
 
 
+## v0.208.1 (2026-11-29)
+
+### 🐛 Fix a bug
+
+- fix: log no user decision for an escalation nobody answered
+- fix: tell the sentinel how the user answered an escalation
+
+### 📝 Add or update documentation
+
+- docs: an unanswered escalation logs no user decision
+
 ## v0.208.0 (2026-11-29)
 
 ### ✨ Introduce new features
