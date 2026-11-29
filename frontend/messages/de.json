@@ -918,7 +918,6 @@
         }
     },
     "newSessionButton": {
-        "label": "Neu",
         "title": "Neue Session",
         "chooseOptions": "Session-Optionen auswählen",
         "private": {
@@ -1691,7 +1690,7 @@
             "titleHint": "Session-Titel durchsuchen",
             "fulltext": "Volltext",
             "fulltextHint": "Titel und Chatnachrichten durchsuchen",
-            "clear": "Suche leeren",
+            "close": "Suche schließen",
             "searching": "Suche läuft",
             "failed": "Suche fehlgeschlagen",
             "noResults": "Keine passenden Sessions"
