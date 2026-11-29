@@ -137,7 +137,7 @@ The demo user also has memory data for the Memory pages and the home page: `memo
 
    For "before" pictures, run the base branch's frontend (e.g. from a worktree on `origin/main`) against the same server, e.g. `CARAPACE_BACKEND_URL=http://127.0.0.1:7511 npm run dev -- --port 7519` in its `frontend/`, and capture from there into another directory.
 
-4. Attach the pictures to the PR instead of committing them, one theme-aware image per light/dark pair, so readers see the variant of their own GitHub theme. gh 2.99 or newer uploads the files with `--attach`, but it only rewrites markdown references (`![alt](./file.png)`), not paths inside HTML tags. So upload first: without a body flag, gh appends one `![name](URL)` line per file to the body. Then read the URLs back:
+4. Attach the pictures to the PR instead of committing them, one theme-aware image per light/dark pair, so readers see the variant of their own GitHub theme. Reviewers check the other variant by switching their GitHub theme. gh 2.99 or newer uploads the files with `--attach`, but it only rewrites markdown references (`![alt](./file.png)`), not paths inside HTML tags. So upload first: without a body flag, gh appends one `![name](URL)` line per file to the body. Then read the URLs back:
 
    ```sh
    cd /tmp/shots
