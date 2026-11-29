@@ -40,27 +40,30 @@ export function UpdateVerdict({
     failed: { icon: <CircleAlert className="h-3.5 w-3.5" />, cls: "text-destructive", label: t("failed") },
   };
   const style = states[update?.state ?? "unchecked"];
+  // Wraps as needed, so it fits a narrow table cell as well as the end of a meta line.
   return (
-    <div className="min-w-0">
+    <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
       <span className={`inline-flex items-center gap-1 font-medium ${style.cls}`} title={update?.detail || undefined}>
         {style.icon}
         {style.label}
       </span>
       {update?.state === "available" ? (
-        <div className="text-muted-foreground">
-          <Rev rev={update.available_rev} at={update.available_at} />
+        <>
+          <span className="text-muted-foreground">
+            <Rev rev={update.available_rev} at={update.available_at} />
+          </span>
           <button
             type="button"
             onClick={onApply}
             disabled={applying}
-            className="mt-1 flex items-center gap-1.5 rounded-md bg-primary px-2 py-0.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
+            className="flex items-center gap-1.5 rounded-md bg-primary px-2 py-0.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {applying ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ArrowUpCircle className="h-3.5 w-3.5" />}
             {applying ? t("applying") : t("apply")}
           </button>
-        </div>
+        </>
       ) : null}
-      {update?.state === "outdated" ? <p className="mt-0.5 break-words text-muted-foreground">{update.detail}</p> : null}
+      {update?.state === "outdated" ? <p className="basis-full break-words text-muted-foreground">{update.detail}</p> : null}
     </div>
   );
 }
