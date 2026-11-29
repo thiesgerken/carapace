@@ -1,10 +1,10 @@
 "use client";
 
-import { Suspense, useEffect, useState, type ReactNode } from "react";
+import { Suspense, useCallback, useEffect, useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { Menu, X } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { AppShellProvider, useAppShell } from "@/components/app-shell-context";
+import { AppShellProvider, OpenSidebarProvider, useAppShell } from "@/components/app-shell-context";
 import { ConnectForm } from "@/components/connect-form";
 import { Sidebar } from "@/components/sidebar";
 import { Toast } from "@/components/toast";
@@ -22,8 +22,11 @@ function AppChrome({ children }: { children: ReactNode }) {
   const shell = useAppShell();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   useSwipeDrawer(sidebarOpen, setSidebarOpen);
+  const openSidebar = useCallback(() => setSidebarOpen(true), []);
 
   const isSettings = pathname?.startsWith("/settings") ?? false;
+  // A session page's header (chat and debug view) opens the sidebar itself, so phones need no bar above it.
+  const hasSessionHeader = pathname === "/" && shell.activeSessionId !== null;
   const { name: brand, icon: brandIcon } = useBrand();
 
   // The icon assets live in public/ rather than as app/ file conventions, so nothing
@@ -99,7 +102,7 @@ function AppChrome({ children }: { children: ReactNode }) {
       {/* Main content */}
       <main className="flex min-h-0 flex-1 flex-col min-w-0 overflow-clip">
         {/* Mobile header */}
-        <div className="flex items-center gap-3 border-b border-border px-4 py-2 md:hidden">
+        {hasSessionHeader ? null : <div className="flex items-center gap-3 border-b border-border px-4 py-2 md:hidden">
           <button
             onClick={() => setSidebarOpen(!sidebarOpen)}
             className="rounded-md p-2.5 hover:bg-muted transition-colors"
@@ -114,9 +117,9 @@ function AppChrome({ children }: { children: ReactNode }) {
               <VersionBadge frontendVersion={BUILD_APP_VERSION} backendVersion={shell.serverVersion} />
             )}
           </div>
-        </div>
+        </div>}
 
-        {children}
+        <OpenSidebarProvider value={openSidebar}>{children}</OpenSidebarProvider>
       </main>
 
       {shell.pendingArchive ? (

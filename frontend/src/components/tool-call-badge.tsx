@@ -908,7 +908,16 @@ export function ToolCallBadge({
               <ToolIcon className="h-3 w-3 shrink-0 text-foreground/65 dark:text-foreground/70" />
             ) : null;
           })()}
-          <span className={cn("font-medium", artifactMissing ? "text-muted-foreground" : "text-foreground/85 dark:text-foreground/90", artifactSlug !== null ? "min-w-0 truncate" : "shrink-0")} title={artifactSlug !== null ? toolLabel : undefined}>
+          <span
+            className={cn(
+              "font-medium",
+              artifactMissing ? "text-muted-foreground" : "text-foreground/85 dark:text-foreground/90",
+              artifactSlug !== null ? "min-w-0 truncate" : "shrink-0",
+              // On phones an exec row leaves out its verb for the description, which says more; screen readers keep it.
+              isExecTool && argsSummary && "sr-only md:not-sr-only",
+            )}
+            title={artifactSlug !== null ? toolLabel : undefined}
+          >
             {toolLabel}
           </span>
           {argsSummary ? (

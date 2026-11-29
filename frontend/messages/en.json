@@ -4,6 +4,7 @@
         "description": "Security-first personal AI agent"
     },
     "navigation": {
+        "openSidebar": "Open navigation",
         "home": "Home",
         "settings": "Settings",
         "jobs": "Jobs",
@@ -1466,7 +1467,6 @@
             "details": "Details",
             "done": "Done"
         },
-        "memoryChip": "Memory",
         "memory": {
             "title": "Memory",
             "openInMemory": "Open in Memory"

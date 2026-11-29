@@ -4,6 +4,7 @@
         "description": "Sicherheitsorientierter persönlicher KI-Agent"
     },
     "navigation": {
+        "openSidebar": "Navigation öffnen",
         "home": "Start",
         "settings": "Einstellungen",
         "jobs": "Jobs",
@@ -1466,7 +1467,6 @@
             "details": "Details",
             "done": "Fertig"
         },
-        "memoryChip": "Gedächtnis",
         "memory": {
             "title": "Gedächtnis",
             "openInMemory": "Im Gedächtnis öffnen"
