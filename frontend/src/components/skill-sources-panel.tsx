@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronRight, CircleAlert, CircleCheck, CircleSlash, CircleX, CloudOff, Loader2, RefreshCw, TriangleAlert } from "lucide-react";
+import { ChevronRight, CircleAlert, CircleCheck, CircleX, CloudOff, Loader2, PowerOff, RefreshCw, TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
 import { useLocale, useTranslations } from "next-intl";
@@ -139,7 +139,7 @@ export function SkillSourcesPanel({ server }: { server: string }) {
           const skillConfig = config?.skills.find((entry) => entry.name === skill.name);
           const expanded = open.has(skill.name);
           return (
-            <li key={skill.name} className={cn("rounded-lg transition-colors", expanded ? "bg-inset" : "hover:bg-muted/60")}>
+            <li key={skill.name} className={cn("rounded-lg transition-colors", expanded ? "bg-background" : "hover:bg-muted/60")}>
               <button
                 type="button"
                 aria-expanded={expanded}
@@ -165,6 +165,9 @@ export function SkillSourcesPanel({ server }: { server: string }) {
                         applying={override !== undefined}
                         onApply={() => listed.update && void apply(listed.name, listed.update)}
                       />
+                    </div>
+                    {/* Its own line, so the words for the row's icons don't wrap into the verdict; empty, it takes no room. */}
+                    <div className="mt-1 flex flex-wrap items-center gap-2 empty:hidden">
                       <SkillBadges overridden={skill.overridden} config={skillConfig} />
                     </div>
                   </div>
@@ -244,7 +247,7 @@ function BuildIcon({ config }: { config: KnowledgeSkillConfig }) {
   if (!config.enabled) {
     return (
       <StatusIcon label={t("list.off")}>
-        <CircleSlash className="h-3.5 w-3.5 text-muted-foreground" />
+        <PowerOff className="h-3.5 w-3.5 text-muted-foreground" />
       </StatusIcon>
     );
   }
