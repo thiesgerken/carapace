@@ -15,7 +15,7 @@ from pydantic_ai.usage import RunUsage
 
 from carapace.agent.autonomy import AutonomyStreak
 from carapace.agent.deps import Deps
-from carapace.agent.tools import create_agent
+from carapace.agent.tools import create_agent, exit_code_marker
 from carapace.builder.skill_builds import SkillBuilds
 from carapace.builder.skill_updates import no_fetch_credentials
 from carapace.credentials import CredentialRegistry
@@ -38,11 +38,16 @@ def test_the_agent_reads_stdout_then_stderr_behind_a_marker() -> None:
     assert (unfinished.output, unfinished.stdout, unfinished.stderr) == ("Error: command timed out (30s)", "", None)
 
 
-def test_the_agent_reads_a_non_zero_exit_code_and_never_an_empty_output() -> None:
-    assert ExecResult.from_streams(1, "partial\n", "").for_agent().output == "partial\n\n[exit code: 1]"
+def test_the_agent_never_reads_an_empty_output() -> None:
     assert ExecResult.from_streams(0, "", "").for_agent().output == "(no output)"
-    timed_out = ExecResult.unfinished(-1, "Error: command timed out (30s)").for_agent()
-    assert timed_out.output == "Error: command timed out (30s)\n[exit code: -1]"
+
+
+def test_the_exit_code_marker_names_the_signal_that_ended_the_command() -> None:
+    assert exit_code_marker(0) is None
+    assert exit_code_marker(1) == "[exit code: 1]"
+    assert exit_code_marker(-1) == "[exit code: -1]"
+    assert exit_code_marker(137) == "[exit code: 137 (SIGKILL)]"
+    assert exit_code_marker(255) == "[exit code: 255]"
 
 
 def _deps(tmp_path: Path, exec_result: ExecResult, results: list[ToolResult], *, max_chars: int = 16_000) -> Deps:
@@ -121,7 +126,7 @@ async def test_the_notes_the_agent_reads_below_the_output_reach_the_client_as_da
     text = await _run_exec(_deps(tmp_path, ran, results))
 
     killed = "Killed 2 leftover process(es) from earlier commands."
-    assert text == f"\n[stderr] bash: weather: command not found\n\n{hint}\n[exit code: 127]\n\n{killed}"
+    assert text == f"\n[stderr] bash: weather: command not found\n\n{hint}\n\n{killed}\n[exit code: 127]"
     [result] = results
     assert result.streams is not None
     assert result.streams.notes == [hint, killed]
@@ -134,8 +139,21 @@ async def test_an_unfinished_exec_has_no_streams_so_the_client_shows_the_agent_t
     await _run_exec(_deps(tmp_path, ExecResult.unfinished(-1, "Error: command timed out (30s)"), results))
 
     [result] = results
-    assert result.output == "Error: command timed out (30s)"
+    assert result.output == "Error: command timed out (30s)\n[exit code: -1]"
     assert result.streams is None
+
+
+@pytest.mark.asyncio
+async def test_the_output_limit_never_cuts_the_exit_code(tmp_path: Path) -> None:
+    killed = ExecResult.from_streams(137, "clean looking output\n" * 10, "").for_agent()
+    results: list[ToolResult] = []
+
+    text = await _run_exec(_deps(tmp_path, killed, results, max_chars=50))
+
+    assert "[Output truncated" in text
+    assert text.endswith("]\n[exit code: 137 (SIGKILL)]")
+    [result] = results
+    assert result.output == text
 
 
 def test_the_session_saves_and_sends_the_streams_and_the_duration_of_a_recorded_call(
