@@ -6,9 +6,13 @@ import { NextIntlClientProvider } from "next-intl";
 import english from "../../messages/en.json";
 import { installDom, renderReact, runInAct } from "../../test/react-test-utils";
 import type { SessionArtifact } from "@/lib/api";
-import { SessionArtifactsSection } from "./session-artifacts-section";
+import { SessionArtifactsSection, useSessionArtifacts } from "./session-artifacts-section";
 
 const SERVER = "https://carapace.example.test";
+
+function Artifacts() {
+  return <SessionArtifactsSection artifacts={useSessionArtifacts(SERVER, "s1", 3)} />;
+}
 
 async function render(artifacts: SessionArtifact[]) {
   const requests: string[] = [];
@@ -18,7 +22,7 @@ async function render(artifacts: SessionArtifact[]) {
   }) as typeof fetch;
   const view = await renderReact(
     <NextIntlClientProvider locale="en" messages={english} timeZone="UTC">
-      <SessionArtifactsSection server={SERVER} sessionId="s1" refreshKey={3} />
+      <Artifacts />
     </NextIntlClientProvider>,
   );
   await runInAct(() => setTimeout(0));
