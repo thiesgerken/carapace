@@ -161,10 +161,13 @@ class SessionApprovalMixin:
     def _make_escalation_cb(
         self,
         active: ActiveSession,
-    ) -> Callable[[str, str, dict[str, Any]], Awaitable[UserEscalationDecision]]:
-        """Build a callback that broadcasts sentinel escalations (proxy domain or git push) to subscribers."""
+    ) -> Callable[[str, str, dict[str, Any]], Awaitable[UserEscalationDecision | None]]:
+        """Build a callback that broadcasts sentinel escalations to subscribers.
 
-        async def _escalate(session_id: str, subject: str, context: dict[str, Any]) -> UserEscalationDecision:
+        It returns None when the request closed without the user's answer (superseded, turn ended).
+        """
+
+        async def _escalate(session_id: str, subject: str, context: dict[str, Any]) -> UserEscalationDecision | None:
             request_id = secrets.token_hex(8)
             notif_id = build_escalation_notification_id(session_id, request_id)
             cmd = context.get("command", "")
@@ -200,7 +203,7 @@ class SessionApprovalMixin:
             active.pending_escalations = [p for p in active.pending_escalations if p["request_id"] != request_id]
             await self._clear_pending_notification(active, session_id, notif_id)
             if response is None:
-                return UserEscalationDecision(allowed=False)
+                return None
             return UserEscalationDecision(
                 allowed=response.decision != "deny", message=normalize_optional_message(response.message)
             )

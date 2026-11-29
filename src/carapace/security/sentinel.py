@@ -186,8 +186,11 @@ def _format_entry(entry: ActionLogEntry) -> str:
             return f"[tool_result]: {tool} → {status}"
         case AgentResponseEntry(text=text):
             return f"[agent]: {text!r}"
-        case ApprovalEntry(tool=tool, args=args, decision=decision):
-            return f"[user_decision]: user {decision} {tool}({_format_args(args)})"
+        case ApprovalEntry(tool=tool, args=args, decision=decision, message=message):
+            line = f"[user_decision]: user {decision} {tool}({_format_args(args)})"
+            if message:
+                line += f" with the comment {message!r}"
+            return line
         case UserVouchedEntry():
             return "[user_vouched]: user confirmed agent is trustworthy"
         case GitPushEntry(ref=ref, decision=decision, explanation=explanation):

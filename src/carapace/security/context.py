@@ -79,10 +79,14 @@ class AgentResponseEntry(BaseModel):
 
 
 class ApprovalEntry(BaseModel):
+    """The user's answer to an escalation: *tool* is its kind (``domain_access``, ``git_push``, ...)."""
+
     type: Literal["approval"] = "approval"
     tool: str
     args: dict[str, Any]
     decision: Literal["approved", "denied"] = "approved"
+    # The comment the user gave with the decision.
+    message: str | None = None
 
 
 class UserVouchedEntry(BaseModel):
@@ -296,7 +300,7 @@ class SessionSecurity:
         self._last_synced_idx: int = 0
         self._session_factory = session_factory
         self._user_escalation_callback: (
-            Callable[[str, str, dict[str, Any]], Awaitable[UserEscalationDecision]] | None
+            Callable[[str, str, dict[str, Any]], Awaitable[UserEscalationDecision | None]] | None
         ) = None
         self._domain_info_callback: (
             Callable[[str, str, ApprovalSource | None, ApprovalVerdict | None, str | None], None] | None
@@ -548,7 +552,7 @@ class SessionSecurity:
 
     def set_user_escalation_callback(
         self,
-        callback: Callable[[str, str, dict[str, Any]], Awaitable[UserEscalationDecision]] | None,
+        callback: Callable[[str, str, dict[str, Any]], Awaitable[UserEscalationDecision | None]] | None,
     ) -> None:
         self._user_escalation_callback = callback
 
@@ -736,10 +740,38 @@ class SessionSecurity:
         )
 
     async def escalate_to_user(self, subject: str, context: dict[str, Any]) -> UserEscalationDecision:
+        """Ask the user, and log the answer: the sentinel judges later requests knowing what the user allowed."""
         if self._user_escalation_callback is None:
+            # Nobody was asked, so there is no user decision to log; the caller records the denial.
             logger.warning(f"No user escalation callback for session {self.session_id}, denying {subject}")
             return UserEscalationDecision(allowed=False)
-        return await self._user_escalation_callback(self.session_id, subject, context)
+        decision = await self._user_escalation_callback(self.session_id, subject, context)
+        if decision is None:
+            # Released or closed without an answer (superseded, turn ended): a denial, but not the user's.
+            return UserEscalationDecision(allowed=False)
+        self.append(
+            ApprovalEntry(
+                tool=context["kind"],
+                args=_escalation_subject(subject, context),
+                decision="approved" if decision.allowed else "denied",
+                message=normalize_optional_message(decision.message),
+            )
+        )
+        return decision
+
+
+def _escalation_subject(subject: str, context: dict[str, Any]) -> dict[str, Any]:
+    """What an escalation asked for, compact: the sentinel saw the full request when it escalated it."""
+    match context["kind"]:
+        case "domain_access":
+            return {"domain": subject}
+        case "git_push":
+            return {"ref": context["ref"]}
+        case "credential_access":
+            # Up-front requests come as credential access too, with their domains.
+            return {key: context[key] for key in ("vault_paths", "domains") if context[key]}
+        case kind:
+            raise ValueError(f"Unknown escalation kind {kind!r} for {subject}")
 
 
 def copy_sentinel_state(session_factory: SessionFactory, source_id: str, target_id: str) -> None:

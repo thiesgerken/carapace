@@ -223,6 +223,8 @@ def test_missing_user_escalation_callback_denies() -> None:
     security = SessionSecurity("session-1")
     result = asyncio.run(security.escalate_to_user("example.com", {"kind": "domain_access"}))
     assert result == UserEscalationDecision(allowed=False)
+    # Nobody was asked, so the action log claims no user decision.
+    assert security.action_log == []
 
 
 def _titled_session(mgr: SessionManager, title: str, *, user: str = "thies", events: list[dict] | None = None) -> str:

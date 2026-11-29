@@ -20,6 +20,7 @@ from pydantic_ai.messages import (
 )
 
 import carapace.usage as usage_mod
+from carapace.security.context import ApprovalEntry
 from carapace.session.open_approvals import ORPHANED_APPROVAL_MESSAGE
 from carapace.usage import LlmContext, LlmRequestState, ModelUsage
 from carapace.ws_models import ApprovalRequest, EscalationResponse
@@ -368,8 +369,8 @@ def test_failed_turn_closes_pending_escalation_and_releases_its_waiter(tmp_path:
             assert active.agent_task is not None
             await active.agent_task
 
-        decision = await asyncio.wait_for(waiters[0], timeout=1)
-        assert decision.allowed is False
+        # Released without the user's answer.
+        assert await asyncio.wait_for(waiters[0], timeout=1) is None
         assert active.pending_escalations == []
 
         events = _without_timestamps(engine.session_mgr.load_events(sid))
@@ -425,7 +426,7 @@ def test_cancel_closes_escalation_whose_waiter_saw_the_cancel_first(tmp_path: Pa
             await asyncio.sleep(0.05)
             await engine.submit_cancel(sid)
 
-        assert (await asyncio.wait_for(waiters[0], timeout=1)).allowed is False
+        assert await asyncio.wait_for(waiters[0], timeout=1) is None
         assert active.pending_escalations == []
         events = _without_timestamps(engine.session_mgr.load_events(sid))
         assert [event["role"] for event in events] == [
@@ -486,7 +487,7 @@ def test_cancel_releases_every_waiting_escalation(tmp_path: Path, db_factory):
             await engine.submit_cancel(sid)
 
         decisions = await asyncio.wait_for(asyncio.gather(*waiters), timeout=1)
-        assert [decision.allowed for decision in decisions] == [False, False]
+        assert decisions == [None, None]
         assert active.pending_escalations == []
 
     with _patch_sentinel():
@@ -510,7 +511,7 @@ def test_answer_that_races_turn_closure_does_not_allow(tmp_path: Path, db_factor
         await engine.submit_approval(sid, EscalationResponse(request_id=pending["request_id"], decision="allow"))
         engine._close_turn_approvals(active, sid)
 
-        assert (await asyncio.wait_for(waiter, timeout=1)).allowed is False
+        assert await asyncio.wait_for(waiter, timeout=1) is None
         assert active.autonomy.count == 3
         events = _without_timestamps(engine.session_mgr.load_events(sid))
         assert [(event["role"], event.get("decision_source")) for event in events] == [
@@ -527,20 +528,26 @@ def test_new_escalation_supersedes_a_stale_one_for_the_same_domain(tmp_path: Pat
         engine = _make_engine(tmp_path, session_factory=db_factory)
         sid = engine.session_mgr.create_session(user="thies").session_id
         active = engine.get_or_activate(sid)
-        escalate = engine._make_escalation_cb(active)
+        security = active.security
+        assert security is not None
+        context = {"kind": "domain_access", "command": "curl"}
 
         active.autonomy.count = 3
-        stale = asyncio.create_task(escalate(sid, "a.example", {"kind": "domain_access", "command": "curl"}))
+        stale = asyncio.create_task(security.escalate_to_user("a.example", context))
         await asyncio.sleep(0.01)
-        fresh = asyncio.create_task(escalate(sid, "a.example", {"kind": "domain_access", "command": "curl"}))
+        fresh = asyncio.create_task(security.escalate_to_user("a.example", context))
 
         assert (await asyncio.wait_for(stale, timeout=1)).allowed is False
-        # Superseding is not a human interaction.
+        # Superseding is not a human interaction: no autonomy reset, and no user decision for the sentinel.
         assert active.autonomy.count == 3
+        assert not any(isinstance(entry, ApprovalEntry) for entry in security.action_log)
         [pending] = active.pending_escalations
         await engine.submit_approval(sid, EscalationResponse(request_id=pending["request_id"], decision="allow"))
         assert (await asyncio.wait_for(fresh, timeout=1)).allowed is True
         assert active.autonomy.count == 0
+        assert [entry for entry in security.action_log if isinstance(entry, ApprovalEntry)] == [
+            ApprovalEntry(tool="domain_access", args={"domain": "a.example"}, decision="approved")
+        ]
 
     with _patch_sentinel():
         asyncio.run(_run())
