@@ -145,7 +145,7 @@ The demo user also has memory data for the Memory pages and the home page: `memo
    gh pr view 123 -R thiesgerken/carapace --json body --jq .body   # the user-attachments URLs
    ```
 
-   Then write the real body with a `<picture>` per pair, and set it with `gh pr edit 123 --body-file body.md`. Give every `<img>` a `width`: the PNGs are 2560 px wide, and GitHub doesn't scale images down inside tables, so a table without widths scrolls sideways and hides its right column. Put before and after side by side in a two-column table at `width="480"` (phone shots at `width="240"`). A page without a before picture gets `width="800"` on its own:
+   Then write the real body with a `<picture>` per pair, and set it with `gh pr edit 123 -R thiesgerken/carapace --body-file body.md`. Give every `<img>` a `width`: the PNGs are 2560 px wide, and GitHub doesn't scale images down inside tables, so a table without widths scrolls sideways and hides its right column. Put before and after side by side in a two-column table at `width="480"` (phone shots at `width="240"`). A page without a before picture gets `width="800"` on its own:
 
    ```markdown
    | Before | After |
