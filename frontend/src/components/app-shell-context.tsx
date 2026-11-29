@@ -132,6 +132,18 @@ export interface AppShell {
 
 const AppShellContext = createContext<AppShell | null>(null);
 
+// Apart from AppShell, so the session header can offer the drawer without needing the whole shell (or a
+// fake one in tests): null outside the app chrome.
+const OpenSidebarContext = createContext<(() => void) | null>(null);
+
+/** Provides how to open the sidebar drawer on phones. */
+export const OpenSidebarProvider = OpenSidebarContext.Provider;
+
+/** Opens the sidebar drawer on phones; null outside the app chrome. */
+export function useOpenSidebar(): (() => void) | null {
+  return useContext(OpenSidebarContext);
+}
+
 export function useAppShell(): AppShell {
   const value = useContext(AppShellContext);
   if (!value) {

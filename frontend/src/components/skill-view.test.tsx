@@ -110,7 +110,9 @@ test("a shared skill's page reads SKILL.md from its build, has no files link and
     const text = view.container.textContent ?? "";
     assert.match(text, /Shared instructions\./);
     assert.match(text, /github:someone\/tracker/);
-    assert.match(text, /aaaaaaa/);
+    // The origin has its own line; locked rev, date and the update verdict share the one below it.
+    const origin = Array.from(view.container.querySelectorAll("code")).find((code) => code.textContent === "github:someone/tracker");
+    assert.equal(origin?.nextElementSibling?.textContent, "aaaaaaaNov 1, 2026·Update availablebbbbbbbNov 20, 2026Update");
     assert.equal(view.container.querySelector('a[href^="/knowledge"]'), null);
 
     await click(button(view.container, "Update")!);
@@ -138,6 +140,9 @@ test("a skill that is off has its page, marked off, with the form to turn it on"
     assert.match(card?.textContent ?? "", /off/);
     const enabled = Array.from(view.container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'))[0];
     assert.equal(enabled.checked, false);
+    // What "off" means is spelled out next to the checkbox, not only in a tooltip.
+    const hint = view.container.querySelector(`[id="${enabled.getAttribute("aria-describedby")}"]`);
+    assert.match(hint?.textContent ?? "", /ignored as if skills\/flake\.nix didn't list it/);
     await view.unmount();
   } finally {
     globalThis.fetch = originalFetch;

@@ -3,7 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Bot, Loader2, Lock, Mail, MessageSquare, Pin, Save, Search, Star, X } from "lucide-react";
+import { Bot, Loader2, Lock, Mail, Pin, Save, Search, Star, X } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { EmojiText } from "@/components/emoji-text";
 import { useAppLocale } from "@/components/locale-provider";
@@ -440,7 +440,6 @@ export function Sidebar({
         )}
       >
         <div className="flex min-w-0 items-center gap-2.5 overflow-hidden">
-          <MessageSquare className={cn("h-4 w-4 shrink-0", active ? "text-primary" : "text-muted-foreground")} />
           <div className="min-w-0 flex-1 truncate text-sm font-medium" title={session.title || session.session_id}>
             {session.title ? (
               <EmojiText text={session.title} />

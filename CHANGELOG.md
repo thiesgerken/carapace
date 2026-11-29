@@ -1,6 +1,22 @@
 # CHANGELOG
 
 
+## v0.208.2 (2026-11-29)
+
+### 💄 Add or update the UI and style files
+
+- ui: explain what turning a skill off does
+- ui: skill origin on its own line, its rev and update verdict below
+- ui: leaner mobile session header and session list
+
+### ⬆️ Upgrade dependencies
+
+- chore: upgrade j178/prek-action action to v3.1.2
+
+### 🐛 Fix a bug
+
+- fix: keep the phone app bar on /?session= with an empty id
+
 ## v0.208.1 (2026-11-29)
 
 ### 🐛 Fix a bug
