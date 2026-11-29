@@ -30,7 +30,9 @@ _READ_TIMEOUT_SECONDS = 5
 
 # `grep -H .` prefixes every line with its file name, so the files' varying line counts parse unambiguously.
 # `nproc` stands in for the core count when cpu.max sets no quota.
-STATS_COMMAND = "cd /sys/fs/cgroup && grep -H . cpu.stat memory.current memory.max cpu.max && echo nproc:$(nproc)"
+STATS_COMMAND = (
+    "cd /sys/fs/cgroup && grep -H . cpu.stat memory.current memory.stat memory.max cpu.max && echo nproc:$(nproc)"
+)
 
 StatsWindow = Literal["10m", "1h", "24h"]
 _WINDOW_SPANS: dict[StatsWindow, timedelta] = {
@@ -48,6 +50,8 @@ class CgroupReading(BaseModel):
     """One read of a sandbox's cgroup counters and limits."""
 
     usage_usec: int = Field(ge=0)
+    # The working set, as `docker stats` and `kubectl top` show it: page cache the kernel can drop
+    # right away (`inactive_file`) left out, so a large clone or read doesn't look like memory pressure.
     memory_bytes: int = Field(ge=0)
     memory_limit_bytes: int | None = Field(gt=0)
     cpu_cores: float = Field(gt=0)
@@ -61,6 +65,7 @@ class CgroupReading(BaseModel):
                 name, value = line.split(":", 1)
                 lines.setdefault(name, []).append(value.strip())
             cpu_stat = dict(_key_value(line) for line in lines["cpu.stat"])
+            memory_stat = dict(_key_value(line) for line in lines["memory.stat"])
             (memory_current,) = lines["memory.current"]
             (memory_max,) = lines["memory.max"]
             (cpu_max,) = lines["cpu.max"]
@@ -68,7 +73,7 @@ class CgroupReading(BaseModel):
             quota, period = cpu_max.split()
             return cls(
                 usage_usec=int(cpu_stat["usage_usec"]),
-                memory_bytes=int(memory_current),
+                memory_bytes=max(0, int(memory_current) - int(memory_stat["inactive_file"])),
                 memory_limit_bytes=None if memory_max == "max" else int(memory_max),
                 cpu_cores=int(nproc) if quota == "max" else int(quota) / int(period),
             )
@@ -90,10 +95,12 @@ class StatsSample(BaseModel):
 
 
 class SandboxStats(BaseModel):
-    """A session's sandbox history over one window, with the limits of its newest sample."""
+    """A session's sandbox history over one window, with the limits and values of its newest sample."""
 
     cpu_cores: float | None = None
     memory_limit_bytes: int | None = None
+    # The newest 10 s sample, whatever the window: the day view's last point is a minute aggregate.
+    latest: StatsSample | None = None
     samples: list[StatsSample] = []
 
 
@@ -181,6 +188,7 @@ class SandboxStatsHistory:
         return SandboxStats(
             cpu_cores=history.cpu_cores,
             memory_limit_bytes=history.memory_limit_bytes,
+            latest=history.fine[-1],
             samples=history.samples_since(now - _WINDOW_SPANS[window], window),
         )
 
@@ -214,8 +222,11 @@ class SandboxStatsSampler:
 
     async def sample(self, containers: list[SessionContainer]) -> None:
         """Sample every container; one that fails is logged and skipped, the others still count."""
-        await asyncio.gather(*(self._sample_one(sc) for sc in containers))
-        self.history.prune({sc.session_id for sc in containers}, datetime.now(tz=UTC))
+        try:
+            await asyncio.gather(*(self._sample_one(sc) for sc in containers))
+        finally:
+            # Also when an unexpected error escapes, so one broken sandbox can't stop eviction for all.
+            self.history.prune({sc.session_id for sc in containers}, datetime.now(tz=UTC))
 
     async def _sample_one(self, sc: SessionContainer) -> None:
         try:

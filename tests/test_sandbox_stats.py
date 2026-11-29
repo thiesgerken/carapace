@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -26,6 +27,7 @@ def _cgroup_output(
     *,
     usage_usec: int = 1_000_000,
     memory: int = 50_000_000,
+    inactive_file: int = 10_000_000,
     memory_max: str = "1073741824",
     cpu_max: str = "200000 100000",
     nproc: int = 8,
@@ -37,6 +39,9 @@ def _cgroup_output(
             "cpu.stat:system_usec 400000",
             "cpu.stat:nr_periods 0",
             f"memory.current:{memory}",
+            "memory.stat:anon 30000000",
+            f"memory.stat:inactive_file {inactive_file}",
+            "memory.stat:active_file 5000000",
             f"memory.max:{memory_max}",
             f"cpu.max:{cpu_max}",
             f"nproc:{nproc}",
@@ -49,12 +54,16 @@ def _reading(usage_usec: int, *, memory: int = 100, cpu_cores: float = 2.0) -> C
 
 
 class TestCgroupReading:
-    def test_parses_limits(self):
+    def test_parses_limits_and_the_working_set(self):
         reading = CgroupReading.parse(_cgroup_output())
 
+        # RAM leaves out the page cache the kernel can drop right away (inactive_file).
         assert reading == CgroupReading(
-            usage_usec=1_000_000, memory_bytes=50_000_000, memory_limit_bytes=1073741824, cpu_cores=2.0
+            usage_usec=1_000_000, memory_bytes=40_000_000, memory_limit_bytes=1073741824, cpu_cores=2.0
         )
+
+    def test_working_set_never_goes_negative(self):
+        assert CgroupReading.parse(_cgroup_output(memory=100, inactive_file=200)).memory_bytes == 0
 
     def test_without_limits_uses_the_visible_cpus_and_no_memory_limit(self):
         reading = CgroupReading.parse(_cgroup_output(memory_max="max", cpu_max="max 100000", nproc=10))
@@ -70,6 +79,7 @@ class TestCgroupReading:
         [
             "",
             _cgroup_output().replace("cpu.stat:usage_usec", "cpu.stat:usage"),
+            _cgroup_output().replace("memory.stat:inactive_file", "memory.stat:inactive"),
             _cgroup_output(memory_max="lots"),
             _cgroup_output(cpu_max="max 100000", nproc=0),
             _cgroup_output(cpu_max="100000 0"),
@@ -173,10 +183,23 @@ class TestHistory:
 
         assert history.window("s1", "1h", T0 + timedelta(seconds=10)).samples == []
 
+    def test_latest_is_the_newest_fine_sample_in_every_window(self):
+        history = SandboxStatsHistory()
+        history.record("s1", "c1", _reading(0), T0)
+        history.record("s1", "c1", _reading(2_000_000, memory=800), T0 + timedelta(seconds=10))
+        history.record("s1", "c1", _reading(4_000_000, memory=200), T0 + timedelta(seconds=20))
+        now = T0 + timedelta(seconds=20)
+
+        latest = {window: history.window("s1", window, now).latest for window in ("10m", "1h", "24h")}
+
+        assert {(s.cpu_percent, s.memory_bytes) for s in latest.values() if s} == {(10.0, 200)}
+        # The day view's last point is the minute's aggregate (RAM peak), not the current value.
+        assert history.window("s1", "24h", now).samples[-1].memory_bytes == 800
+
     def test_unknown_session_is_empty(self):
         stats = SandboxStatsHistory().window("nope", "24h", T0)
 
-        assert (stats.cpu_cores, stats.memory_limit_bytes, stats.samples) == (None, None, [])
+        assert (stats.cpu_cores, stats.memory_limit_bytes, stats.latest, stats.samples) == (None, None, None, [])
 
 
 def _container(session_id: str, container_id: str, last_used: float = 1000.0) -> SessionContainer:
@@ -224,6 +247,23 @@ class TestSampler:
         await mgr.sample_stats()
 
         assert [len(mgr.stats(sid, "10m").samples) for sid in ("gone", "odd", "failing", "ok")] == [0, 0, 0, 1]
+
+    @pytest.mark.anyio
+    async def test_an_unexpected_error_still_prunes(self, tmp_path: Path, db_factory):
+        runtime = make_runtime_mock()
+        runtime.exec.side_effect = None
+        runtime.exec.return_value = ExecResult.from_streams(0, _cgroup_output(), "")
+        mgr = _sandbox_manager(runtime=runtime, data_dir=tmp_path, knowledge_dir=tmp_path, session_factory=db_factory)
+        mgr._sessions["s1"] = _container("s1", "c1")
+        await mgr.sample_stats()
+        prune = MagicMock(wraps=mgr._stats.history.prune)
+        mgr._stats.history.prune = prune
+        runtime.exec.side_effect = RuntimeError("runtime API down")
+
+        with pytest.raises(RuntimeError):
+            await mgr.sample_stats()
+
+        prune.assert_called_once()
 
     @pytest.mark.anyio
     async def test_destroying_the_session_drops_its_history(self, tmp_path: Path, db_factory):

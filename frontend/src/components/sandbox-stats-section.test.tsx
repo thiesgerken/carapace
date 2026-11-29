@@ -17,7 +17,9 @@ function sample(secondsBeforeNow: number, cpu: number, memory: number): SandboxS
 const STATS: SandboxStats = {
   cpu_cores: 2,
   memory_limit_bytes: 1024 ** 3,
-  samples: [sample(20, 10, 200 * 1024 ** 2), sample(10, 42.4, 412 * 1024 ** 2)],
+  // Not the last of the samples: in the day view that one is a minute aggregate.
+  latest: sample(5, 42.4, 412 * 1024 ** 2),
+  samples: [sample(20, 10, 200 * 1024 ** 2), sample(10, 33, 440 * 1024 ** 2)],
 };
 
 async function renderSection(
@@ -56,6 +58,23 @@ test("shows the current CPU and RAM with their limits and one graph each", async
   }
 });
 
+test("graphs scale to the range's peak rather than the limit", async () => {
+  const view = await renderSection(STATS);
+  try {
+    const lines = [...view.container.querySelectorAll("svg path[fill=none]")].map((path) => path.getAttribute("d"));
+    // The peak sits at 1/1.1 of the height (40 / 1.1 ≈ 3.6 from the top), for CPU and RAM alike.
+    assert.deepEqual(lines, ["M290,29 L295,3.6", "M290,23.5 L295,3.6"]);
+  } finally {
+    await view.cleanup();
+  }
+});
+
+test("an idle sandbox's noise stays near the bottom", () => {
+  const idle = [sample(20, 0.5, 0), sample(10, 1, 0)];
+  const [run] = sparklinePaths(idle, (s) => s.cpu_percent, { start: NOW - 600_000, end: NOW, max: 5, gapMs: 25_000 });
+  assert.equal(run.line, "M290,36 L295,32");
+});
+
 test("a scaled-down sandbox keeps its history but shows no current values", async () => {
   const view = await renderSection({ ...STATS, memory_limit_bytes: null }, { running: false });
   try {
@@ -69,7 +88,7 @@ test("a scaled-down sandbox keeps its history but shows no current values", asyn
 });
 
 test("hidden without any samples from the last day", async () => {
-  for (const stats of [null, { cpu_cores: null, memory_limit_bytes: null, samples: [] }]) {
+  for (const stats of [null, { cpu_cores: null, memory_limit_bytes: null, latest: null, samples: [] }]) {
     const view = await renderSection(stats);
     try {
       assert.equal(view.container.innerHTML, "");

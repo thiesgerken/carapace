@@ -25,6 +25,12 @@ const GAP_MS: Record<SandboxStatsWindow, number> = {
   "24h": 150_000,
 };
 
+// The graphs scale to the range's peak, since the limits are in the text. The floors keep an idle sandbox's
+// noise from filling the height.
+const CPU_SCALE_FLOOR_PERCENT = 5;
+const MEMORY_SCALE_FLOOR_BYTES = 64 * 1024 ** 2;
+const PEAK_HEADROOM = 1.1;
+
 const VIEW_WIDTH = 300;
 const VIEW_HEIGHT = 40;
 
@@ -187,12 +193,10 @@ export function SandboxStatsSection({
   const cpuCores = stats?.cpu_cores;
   if (state === null || stats === undefined || cpuCores == null) return null;
 
-  const latest = running ? stats.samples.at(-1) : undefined;
+  const latest = running ? stats.latest : null;
   const scale = { start: state.fetchedAt - WINDOW_MS[range], end: state.fetchedAt, gapMs: GAP_MS[range] };
-  // CPU can briefly exceed its allowance by measuring jitter; RAM without a limit scales to its peak.
-  const cpuMax = Math.max(100, ...stats.samples.map((s) => s.cpu_percent));
-  const memoryPeak = Math.max(1, ...stats.samples.map((s) => s.memory_bytes));
-  const memoryMax = stats.memory_limit_bytes ?? memoryPeak * 1.1;
+  const cpuMax = Math.max(CPU_SCALE_FLOOR_PERCENT, ...stats.samples.map((s) => s.cpu_percent * PEAK_HEADROOM));
+  const memoryMax = Math.max(MEMORY_SCALE_FLOOR_BYTES, ...stats.samples.map((s) => s.memory_bytes * PEAK_HEADROOM));
   const percent = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 0 });
   const cpuValue = latest ? percent.format(latest.cpu_percent / 100) : "–";
   const memoryValue = latest ? formatBytes(latest.memory_bytes) : "–";

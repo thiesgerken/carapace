@@ -249,10 +249,10 @@ Unclaimed warm-pool members belong to no user and never count.
 
 ### Resource stats
 
-The Environment tab of the web UI's inspector graphs the CPU and RAM of a session's sandbox over the last 10 minutes, hour or day (`GET /api/sessions/{id}/sandbox/stats?window=10m|1h|24h`). Every 10 s the server reads the cgroup v2 files of each running sandbox (`cpu.stat`, `memory.current`, `memory.max`, `cpu.max`) with one exec, the same under Docker and Kubernetes:
+The Environment tab of the web UI's inspector graphs the CPU and RAM of a session's sandbox over the last 10 minutes, hour or day (`GET /api/sessions/{id}/sandbox/stats?window=10m|1h|24h`). Every 10 s the server reads the cgroup v2 files of each running sandbox (`cpu.stat`, `memory.current`, `memory.stat`, `memory.max`, `cpu.max`) with one exec, the same under Docker and Kubernetes:
 
 - **CPU** is the `usage_usec` delta between two reads over the wall time between them, as a share of the sandbox's cores: the `cpu.max` quota, or the CPUs visible in the container (`nproc`) without one. 100 % means the sandbox uses its whole allowance.
-- **RAM** is `memory.current` (page cache included) against the `memory.max` limit, if any.
+- **RAM** is the working set, as `docker stats` and `kubectl top` show it: `memory.current` minus the page cache the kernel can drop right away (`inactive_file` in `memory.stat`), against the `memory.max` limit, if any.
 
 The exec goes to the runtime directly, not through the agent's exec path: sampling doesn't reset the idle timeout, kill leftover processes or enter the action log. The values come from inside the sandbox, so a process there can fake them; they are only displayed.
 

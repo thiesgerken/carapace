@@ -74,10 +74,12 @@ export interface SandboxStatsSample {
   memory_bytes: number;
 }
 
-/** A session's sandbox CPU and RAM history over one window; the limits are null without any samples. */
+/** A session's sandbox CPU and RAM history over one window; limits and `latest` are null without any samples. */
 export interface SandboxStats {
   cpu_cores: number | null;
   memory_limit_bytes: number | null;
+  /** The newest 10 s sample whatever the window; the day view's last point is a minute aggregate. */
+  latest: SandboxStatsSample | null;
   samples: SandboxStatsSample[];
 }
 

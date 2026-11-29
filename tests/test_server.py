@@ -3597,10 +3597,9 @@ def test_sandbox_usage_reports_count_and_limits(client, auth_headers):
 
 def test_session_sandbox_stats_returns_the_window(client, auth_headers, admin_auth_headers):
     sid = client.post("/api/sessions", headers=auth_headers).json()["session_id"]
+    sample = StatsSample(t=datetime(2026, 11, 29, 12, 0, tzinfo=UTC), cpu_percent=12.5, memory_bytes=512)
     srv._engine.sandbox_mgr.stats.return_value = SandboxStats(
-        cpu_cores=2.0,
-        memory_limit_bytes=1024,
-        samples=[StatsSample(t=datetime(2026, 11, 29, 12, 0, tzinfo=UTC), cpu_percent=12.5, memory_bytes=512)],
+        cpu_cores=2.0, memory_limit_bytes=1024, latest=sample, samples=[sample]
     )
 
     resp = client.get(f"/api/sessions/{sid}/sandbox/stats?window=1h", headers=auth_headers)
@@ -3609,6 +3608,7 @@ def test_session_sandbox_stats_returns_the_window(client, auth_headers, admin_au
     assert resp.json() == {
         "cpu_cores": 2.0,
         "memory_limit_bytes": 1024,
+        "latest": {"t": "2026-11-29T12:00:00Z", "cpu_percent": 12.5, "memory_bytes": 512},
         "samples": [{"t": "2026-11-29T12:00:00Z", "cpu_percent": 12.5, "memory_bytes": 512}],
     }
     srv._engine.sandbox_mgr.stats.assert_called_once_with(sid, "1h")
