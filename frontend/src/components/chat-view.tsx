@@ -58,7 +58,7 @@ import { isRecord } from "@/lib/decoding";
 import { knowledgeBrowseHref } from "@/lib/knowledge-links";
 import { artifactReferences } from "@/lib/artifacts";
 import { formatRelativeTime } from "@/lib/format-time";
-import type { InspectorTab } from "@/lib/inspector-tabs";
+import { type InspectorTab, shownInspectorTab, visibleInspectorTabs } from "@/lib/inspector-tabs";
 import { getInspectorOpen, getInspectorTab, getPresenceClientId, saveInspectorOpen, saveInspectorTab } from "@/lib/storage";
 import {
   canArchiveSession,
@@ -91,7 +91,7 @@ import {
 } from "@/lib/live-tool-calls";
 import { Message } from "./message";
 import { ToolCallGroup, groupRenderItems } from "./tool-call-group";
-import { SessionArtifactsSection } from "./session-artifacts-section";
+import { hasSessionArtifacts, SessionArtifactsSection, useSessionArtifacts } from "./session-artifacts-section";
 import { ChatInput } from "./chat-input";
 import { SessionHeader } from "./session-header";
 import { SessionMenu } from "./session-menu";
@@ -1880,6 +1880,11 @@ export function ChatView({
 
   const terminalIndices = completedTurnMessageIndices(messages);
   const latestTerminalIndex = terminalIndices.length > 0 ? terminalIndices[terminalIndices.length - 1] : -1;
+  const artifacts = useSessionArtifacts(server, sessionId, latestTerminalIndex);
+  // Content stays hidden while both still load, and for sessions memory doesn't cover (404) without artifacts.
+  const hasContent = memoryState.detail != null || memoryState.error != null || hasSessionArtifacts(artifacts);
+  const visibleTabs = visibleInspectorTabs(hasContent);
+  const shownTab = shownInspectorTab(inspectorTab, visibleTabs);
   // The card being written carries the request's counter; the waiting line covers the other phases.
   const streamingCall = waiting ? streamingCallIndex(messages, llmActivity) : -1;
   // Between model requests the waiting line acts out what the turn waits on: the user, or a tool call's step.
@@ -2865,14 +2870,14 @@ export function ChatView({
           onSourceNavigate={() => setMobileInspectorOpen(false)}
         />
 
-        <SessionArtifactsSection server={server} sessionId={sessionId} refreshKey={latestTerminalIndex} />
+        <SessionArtifactsSection artifacts={artifacts} />
       </>
     ),
   };
-  const inspectorTabs = <InspectorTabs value={inspectorTab} onChange={selectInspectorTab} />;
+  const inspectorTabs = <InspectorTabs tabs={visibleTabs} value={shownTab} onChange={selectInspectorTab} />;
   const inspectorPanel = (
-    <div role="tabpanel" aria-label={t(`inspector.tabs.${inspectorTab}`)} className="divide-y divide-border">
-      {inspectorPanels[inspectorTab]}
+    <div role="tabpanel" aria-label={t(`inspector.tabs.${shownTab}`)} className="divide-y divide-border">
+      {inspectorPanels[shownTab]}
     </div>
   );
 
@@ -3052,7 +3057,7 @@ export function ChatView({
           <aside className="hidden min-h-0 flex-col bg-surface lg:flex">
             <div className="px-4 pt-3">{inspectorTabs}</div>
             {/* Keyed by tab, so a new tab (or a jump to one) starts at its top. */}
-            <div key={inspectorTab} className="min-h-0 flex-1 overflow-y-auto px-4">{inspectorPanel}</div>
+            <div key={shownTab} className="min-h-0 flex-1 overflow-y-auto px-4">{inspectorPanel}</div>
           </aside>
         ) : null}
       </div>
@@ -3089,7 +3094,7 @@ export function ChatView({
               </div>
             </div>
             <div className="px-4 pt-3">{inspectorTabs}</div>
-            <div key={inspectorTab} className="min-h-0 flex-1 overflow-y-auto px-4 pb-[max(1.5rem,calc(env(safe-area-inset-bottom)+0.75rem))]">
+            <div key={shownTab} className="min-h-0 flex-1 overflow-y-auto px-4 pb-[max(1.5rem,calc(env(safe-area-inset-bottom)+0.75rem))]">
               {inspectorPanel}
             </div>
           </div>
