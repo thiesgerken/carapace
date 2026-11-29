@@ -149,7 +149,7 @@ export function SkillSourcesPanel({ server }: { server: string }) {
                 <ChevronRight className={cn("h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform", expanded && "rotate-90")} />
                 <span className="shrink-0 font-medium">{skill.name}</span>
                 <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{skill.description}</span>
-                <SkillStatus config={skillConfig} update={skill.update} updating={override !== undefined} />
+                <SkillStatus config={skillConfig} update={skill.update} />
               </button>
               {expanded ? (
                 <div className="space-y-2 pb-3 pl-7.5 pr-2 text-xs">
@@ -203,15 +203,7 @@ function StatusIcon({ label, children }: { label: string; children: ReactNode })
 }
 
 /** The row's state at a glance, icons only with their words in the tooltip: setup gaps, update, build. */
-function SkillStatus({
-  config,
-  update,
-  updating,
-}: {
-  config: KnowledgeSkillConfig | undefined;
-  update: KnowledgeSkillSource["update"];
-  updating: boolean;
-}) {
+function SkillStatus({ config, update }: { config: KnowledgeSkillConfig | undefined; update: KnowledgeSkillSource["update"] }) {
   const t = useTranslations("skills");
   const { needsConfig, unbound } = skillSetupGaps(config);
   const gaps = [needsConfig ? t("badges.needsConfig") : null, unbound ? t("badges.credentialUnbound") : null]
@@ -224,11 +216,7 @@ function SkillStatus({
           <TriangleAlert className="h-3.5 w-3.5 text-warning" />
         </StatusIcon>
       ) : null}
-      {updating ? (
-        <StatusIcon label={t("list.update.applying")}>
-          <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
-        </StatusIcon>
-      ) : update?.state === "available" ? (
+      {update?.state === "available" ? (
         <StatusIcon label={t("list.update.available")}>
           <span className="h-2 w-2 rounded-full bg-primary" />
         </StatusIcon>

@@ -169,7 +169,7 @@ function updated(list: KnowledgeSkillSources, name: string): KnowledgeSkillSourc
   };
 }
 
-test("an update shows its skill updated at once and only that row as updating; the server's answer takes over", async () => {
+test("an update shows its skill updated at once, in the collapsed header too, and leaves the other rows alone; the server's answer takes over", async () => {
   const restore = installDom();
   const originalFetch = globalThis.fetch;
   const requests: string[] = [];
@@ -188,18 +188,57 @@ test("an update shows its skill updated at once and only that row as updating; t
     assert.match(tracker.textContent ?? "", /Up to date/);
     assert.match(tracker.textContent ?? "", /bbbbbbb/);
     assert.doesNotMatch(tracker.textContent ?? "", /aaaaaaa/);
-    assert.ok(tracker.querySelector('[role="img"][aria-label="Updating…"]'));
-    // Scoped: the other skill keeps its own update, button and all.
-    const weather = rowOf(view.container, "weather");
+    // The header looks done too: no update icon, like any current skill.
+    assert.equal(header(view.container, "tracker").querySelector('[role="img"][aria-label^="Update"]'), null);
+    // Scoped: the other skill keeps its own update, button and dot.
     assert.ok(updateButton("weather"));
-    assert.equal(weather.querySelector('[role="img"][aria-label="Updating…"]'), null);
+    assert.ok(header(view.container, "weather").querySelector('[role="img"][aria-label="Update available"]'));
 
     answer(Response.json(updated(twoUpdates, "tracker")));
     await settle();
     assert.deepEqual(requests, ["GET /api/knowledge/skills", "POST /api/knowledge/skills/tracker/update"]);
-    assert.equal(rowOf(view.container, "tracker").querySelector('[role="img"][aria-label="Updating…"]'), null);
     assert.match(rowOf(view.container, "tracker").textContent ?? "", /Up to date/);
     assert.ok(updateButton("weather"));
+    await view.unmount();
+  } finally {
+    globalThis.fetch = originalFetch;
+    restore();
+  }
+});
+
+test("two updates in flight each keep their own optimistic row until their own answer lands", async () => {
+  const restore = installDom();
+  const originalFetch = globalThis.fetch;
+  const requests: string[] = [];
+  const answers = new Map<string, (response: Response) => void>();
+  globalThis.fetch = serve(() => twoUpdates, (name) => new Promise<Response>((resolve) => answers.set(name, resolve)), requests);
+  try {
+    const view = await renderPanel();
+    await click(header(view.container, "tracker"));
+    await click(header(view.container, "weather"));
+    const updateButton = (name: string) =>
+      Array.from(rowOf(view.container, name).querySelectorAll("button")).find((b) => b.textContent?.trim() === "Update");
+    await click(updateButton("tracker")!);
+    await click(updateButton("weather")!);
+    for (const name of ["tracker", "weather"]) {
+      assert.match(rowOf(view.container, name).textContent ?? "", /Up to date/);
+      assert.match(rowOf(view.container, name).textContent ?? "", /bbbbbbb/);
+    }
+
+    // tracker's answer still lists weather's update; weather stays updated until its own answer.
+    answers.get("tracker")!(Response.json(updated(twoUpdates, "tracker")));
+    await settle();
+    assert.match(rowOf(view.container, "weather").textContent ?? "", /Up to date/);
+    assert.equal(updateButton("weather"), undefined);
+
+    answers.get("weather")!(Response.json(updated(updated(twoUpdates, "tracker"), "weather")));
+    await settle();
+    assert.deepEqual(requests, [
+      "GET /api/knowledge/skills",
+      "POST /api/knowledge/skills/tracker/update",
+      "POST /api/knowledge/skills/weather/update",
+    ]);
+    for (const name of ["tracker", "weather"]) assert.match(rowOf(view.container, name).textContent ?? "", /Up to date/);
     await view.unmount();
   } finally {
     globalThis.fetch = originalFetch;

@@ -1952,7 +1952,6 @@ export interface KnowledgeSkillUpdate {
   detail: string;
 }
 
-/** A skill skills/flake.nix lists at HEAD: where it comes from, and the last update check's verdict. */
 /** Where a browser shows a skill's source, as the server derives it from the lock. */
 export interface KnowledgeSkillOriginLink {
   url: string;
@@ -1963,6 +1962,7 @@ export interface KnowledgeSkillOriginLink {
   ref: string | null;
 }
 
+/** A skill skills/flake.nix lists at HEAD: where it comes from, and the last update check's verdict. */
 export interface KnowledgeSkillSource {
   name: string;
   /** The skill's directory in the repo; null for a skill from another flake. */
