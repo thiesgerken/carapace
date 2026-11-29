@@ -118,9 +118,7 @@ async def test_a_stream_past_the_output_limit_says_how_much_it_cut(tmp_path: Pat
 async def test_the_notes_the_agent_reads_below_the_output_reach_the_client_as_data(tmp_path: Path) -> None:
     hint = "[carapace] Skill commands are still being installed in this sandbox."
     ran = ExecResult.from_streams(127, "", "bash: weather: command not found\n")
-    ran = ran.model_copy(
-        update={"output": f"{ran.output}\n{hint}", "notes": [hint], "leftover_processes_killed": 2}
-    ).for_agent()
+    ran = ran.model_copy(update={"notes": [hint], "leftover_processes_killed": 2}).for_agent()
     results: list[ToolResult] = []
 
     text = await _run_exec(_deps(tmp_path, ran, results))
@@ -144,15 +142,16 @@ async def test_an_unfinished_exec_has_no_streams_so_the_client_shows_the_agent_t
 
 
 @pytest.mark.asyncio
-async def test_the_output_limit_never_cuts_the_exit_code_or_the_leftover_note(tmp_path: Path) -> None:
+async def test_the_output_limit_never_cuts_the_notes_or_the_exit_code(tmp_path: Path) -> None:
+    hint = "[carapace] Skill commands are still being installed in this sandbox."
     killed = ExecResult.from_streams(137, "clean looking output\n" * 10, "")
-    killed = killed.model_copy(update={"leftover_processes_killed": 1}).for_agent()
+    killed = killed.model_copy(update={"leftover_processes_killed": 1, "notes": [hint]}).for_agent()
     results: list[ToolResult] = []
 
     text = await _run_exec(_deps(tmp_path, killed, results, max_chars=50))
 
     assert "[Output truncated" in text
-    assert text.endswith("]\nKilled 1 leftover process(es) from earlier commands.\n[exit code: 137 (SIGKILL)]")
+    assert text.endswith(f"]\n{hint}\nKilled 1 leftover process(es) from earlier commands.\n[exit code: 137 (SIGKILL)]")
     [result] = results
     assert result.output == text
 

@@ -829,6 +829,7 @@ def create_agent(deps: Deps) -> Agent[Deps, str | TaskDone | TaskFailed | Deferr
             if exec_result.stderr is not None:
                 finished = (exec_result.stdout, exec_result.stderr)
             notes += exec_result.notes
+            footer += exec_result.notes
             if (leftover := exec_result.leftover_note()) is not None:
                 footer.append(leftover)
                 notes.append(leftover)

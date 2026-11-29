@@ -186,7 +186,7 @@ async def test_command_not_found_during_a_sync_gets_a_hint() -> None:
     assert sync.with_hint("s1", missing) == missing
     sync._installing.add("s1")
 
-    assert "Skill commands are still being installed" in sync.with_hint("s1", missing).output
+    assert "Skill commands are still being installed" in sync.with_hint("s1", missing).notes[0]
     ok = ExecResult(stderr="", stdout="hi", exit_code=0, output="hi")
     assert sync.with_hint("s1", ok) == ok
 
