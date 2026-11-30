@@ -177,7 +177,7 @@ class Transcript:
         self.events.append(event)
         return tool_id
 
-    def result(self, tool_id: str, tool: str, output: str, exit_code: int = 0) -> None:
+    def result(self, tool_id: str, tool: str, output: str, exit_code: int = 0, skill_icon: str | None = None) -> None:
         self.events.append(
             {
                 "role": "tool_result",
@@ -186,6 +186,7 @@ class Transcript:
                 "exit_code": exit_code,
                 "tool_id": tool_id,
                 "timestamp": self._stamp(3),
+                "skill_icon": skill_icon,
             }
         )
 
@@ -342,7 +343,7 @@ def _pancake_recipe(start: datetime) -> Transcript:
     t = Transcript(start)
     t.user("I really need a pancake recipe", turn_id=PANCAKE_TURN_ID)
     skill = t.call("read_skill", {"skill_name": "web"})
-    t.result(skill, "read_skill", _WEB_SKILL)
+    t.result(skill, "read_skill", _WEB_SKILL, skill_icon="lucide:globe")
     # Access decisions happen while their exec runs, so they come before its result.
     search = t.call("exec", {"command": _SEARCH})
     t.domain("search.example.org", search)
@@ -393,6 +394,7 @@ def _recipe_skill(start: datetime) -> Transcript:
         "read_skill",
         "# Create Skill\n\nCreate or update skills under `skills/<name>/`. Read REFERENCE.md first.\n\n"
         "The skill has no flake.nix, so it has no commands.",
+        skill_icon="lucide:wand-sparkles",
     )
     read = t.call("read", {"path": "skills/create-skill/REFERENCE.md", "offset": 0, "limit": 100})
     t.result(read, "read", "# Writing skills\n\nA skill is a folder with a SKILL.md ...")
