@@ -147,6 +147,13 @@ class KnowledgeSkillOriginLink(BaseModel):
     ref: str | None
 
 
+class KnowledgeSkillRepo(BaseModel):
+    """The repository a skill comes from, whatever ref or subdirectory (see skills.SkillRepo); the list groups by it."""
+
+    label: str
+    url: str | None
+
+
 class KnowledgeSkillSource(BaseModel):
     """A skill skills/flake.nix lists at HEAD: where it comes from, and the last update check's verdict."""
 
@@ -155,6 +162,8 @@ class KnowledgeSkillSource(BaseModel):
     path: str | None
     origin: str
     origin_link: KnowledgeSkillOriginLink | None
+    # None for a local skill.
+    source: KnowledgeSkillRepo | None
     locked_rev: str | None
     locked_at: datetime | None
     # None until a check covered it.
@@ -440,6 +449,7 @@ async def skill_sources(builds: SkillBuilds, repo_dir: Path) -> KnowledgeSkillSo
             path=f"skills/{skill.directory}" if skill.directory is not None else None,
             origin=skill.origin,
             origin_link=origin_link_view(skill.origin_link),
+            source=KnowledgeSkillRepo(**asdict(skill.source)) if skill.source is not None else None,
             locked_rev=skill.locked_rev,
             locked_at=skill.locked_at,
             update=last_update(builds, repo_dir, skill.name),

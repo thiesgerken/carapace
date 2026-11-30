@@ -6,7 +6,7 @@ import messages from "../../messages/en.json";
 import { click, flushReact, installDom, renderReact, runInAct, setInputValue } from "../../test/react-test-utils";
 import type { KnowledgeSkillsConfig, KnowledgeSkillSources } from "@/lib/api";
 
-import { SkillSourcesPanel } from "./skill-sources-panel";
+import { groupSkills, SkillSourcesPanel } from "./skill-sources-panel";
 
 const SERVER = "https://carapace.example.test";
 
@@ -20,13 +20,14 @@ const checked: KnowledgeSkillSources = {
     {
       name: "tracker",
       path: null,
-      origin: "github:someone/tracker",
+      origin: "github:someone/tools/stable?dir=skills/tracker",
       origin_link: {
-        url: `https://github.com/someone/tracker/tree/${"a".repeat(40)}`,
-        label: "github.com/someone/tracker",
-        dir: null,
+        url: `https://github.com/someone/tools/tree/${"a".repeat(40)}/skills/tracker`,
+        label: "github.com/someone/tools",
+        dir: "skills/tracker",
         ref: "stable",
       },
+      source: { label: "github.com/someone/tools", url: "https://github.com/someone/tools" },
       locked_rev: "a".repeat(40),
       locked_at: "2026-11-01T00:00:00Z",
       update: { state: "available", available_rev: "b".repeat(40), available_at: "2026-11-20T00:00:00Z", detail: "" },
@@ -38,6 +39,7 @@ const checked: KnowledgeSkillSources = {
       path: "skills/notes",
       origin: "./notes",
       origin_link: null,
+      source: null,
       locked_rev: null,
       locked_at: null,
       update: {
@@ -54,6 +56,7 @@ const checked: KnowledgeSkillSources = {
       path: null,
       origin: "https://example.com/archive.tar.gz",
       origin_link: null,
+      source: { label: "https://example.com/archive.tar.gz", url: null },
       locked_rev: null,
       locked_at: "2026-11-02T00:00:00Z",
       update: { state: "current", available_rev: null, available_at: null, detail: "" },
@@ -116,10 +119,11 @@ test("a collapsed row is the name, the description and its state as icons; openi
     assert.equal(header(view.container, "tracker").getAttribute("aria-expanded"), "true");
     assert.equal(header(view.container, "archive").getAttribute("aria-expanded"), "true");
 
+    // The heading names the repository, so the row links only the directory, the full reference at hand.
     const link = tracker.querySelector<HTMLAnchorElement>('a[href^="https://github.com"]');
-    assert.equal(link?.textContent, "github.com/someone/tracker");
-    // The full reference stays at hand.
-    assert.equal(link?.title, "github:someone/tracker");
+    assert.equal(link?.textContent, "skills/tracker");
+    assert.equal(link?.title, "github:someone/tools/stable?dir=skills/tracker");
+    assert.doesNotMatch(tracker.textContent ?? "", /github\.com\/someone\/tools/);
     assert.match(tracker.textContent ?? "", /stable/);
     assert.match(tracker.textContent ?? "", /aaaaaaa/);
     assert.match(tracker.textContent ?? "", /Update availablebbbbbbb/);
@@ -139,6 +143,56 @@ test("a collapsed row is the name, the description and its state as icons; openi
     await settle();
     assert.deepEqual(requests, ["GET /api/knowledge/skills", "POST /api/knowledge/skills/updates/check"]);
     assert.match(view.container.textContent ?? "", /Checking…/);
+    await view.unmount();
+  } finally {
+    globalThis.fetch = originalFetch;
+    restore();
+  }
+});
+
+const headings = (container: HTMLElement) => Array.from(container.querySelectorAll("h3")).map((heading) => heading.textContent);
+
+test("skills group by repository, the local ones first, then by label; skills by name within", async () => {
+  const skill = checked.skills[0];
+  const tools = checked.skills[0].source;
+  const groups = groupSkills([
+    { ...skill, name: "zebra", source: { label: "gitlab.com/x/y", url: null } },
+    { ...skill, name: "weather" },
+    checked.skills[2],
+    { ...skill, name: "alpha" },
+    checked.skills[1],
+  ]);
+  assert.deepEqual(
+    groups.map((group) => [group.source?.label ?? null, group.skills.map((listed) => listed.name)]),
+    [
+      [null, ["notes"]],
+      ["github.com/someone/tools", ["alpha", "weather"]],
+      ["gitlab.com/x/y", ["zebra"]],
+      ["https://example.com/archive.tar.gz", ["archive"]],
+    ],
+  );
+  assert.deepEqual(groups[1].source, tools);
+
+  const restore = installDom();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = serve(() => checked, () => Promise.reject(new Error("unexpected")), []);
+  try {
+    const view = await renderPanel();
+    assert.deepEqual(headings(view.container), [
+      "Local1 skill",
+      "github.com/someone/tools1 skill1 update",
+      "https://example.com/archive.tar.gz1 skill",
+    ]);
+    // A repository with a known page links its root; one without stays plain text.
+    const repo = view.container.querySelector<HTMLAnchorElement>("h3 a");
+    assert.equal(repo?.href, "https://github.com/someone/tools");
+    assert.equal(view.container.querySelectorAll("h3 a").length, 1);
+    // A folder for the local skills, a git folder for every repository, both decorative.
+    const icons = Array.from(view.container.querySelectorAll('h3 > svg[aria-hidden="true"]'));
+    assert.deepEqual(
+      icons.map((icon) => icon.classList.contains("lucide-folder-git-2")),
+      [false, true, true],
+    );
     await view.unmount();
   } finally {
     globalThis.fetch = originalFetch;
@@ -181,7 +235,10 @@ test("an update shows its skill updated at once, in the collapsed header too, an
     await click(header(view.container, "weather"));
     const updateButton = (name: string) =>
       Array.from(rowOf(view.container, name).querySelectorAll("button")).find((b) => b.textContent?.trim() === "Update");
+    assert.deepEqual(headings(view.container), ["github.com/someone/tools2 skills2 updates"]);
     await click(updateButton("tracker")!);
+    // The group's count follows the optimistic row.
+    assert.deepEqual(headings(view.container), ["github.com/someone/tools2 skills1 update"]);
 
     // Optimistic: current, locked at the commit it updates to, while the request is still out.
     const tracker = rowOf(view.container, "tracker");

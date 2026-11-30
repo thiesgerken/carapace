@@ -121,6 +121,11 @@
                 "available": "Update available",
                 "outdated": "Lock outdated",
                 "failed": "Check failed"
+            },
+            "group": {
+                "local": "Local",
+                "skills": "{count, plural, one {# skill} other {# skills}}",
+                "updates": "{count, plural, one {# update} other {# updates}}"
             }
         },
         "config": {

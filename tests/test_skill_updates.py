@@ -25,7 +25,7 @@ from carapace.builder.skill_updates import (
     no_fetch_credentials,
 )
 from carapace.git.store import ConcurrentChangeError, GitStore
-from carapace.skills import ListedSkill
+from carapace.skills import ListedSkill, SkillRepo
 from tests.skills_flake import write_skills_flake
 
 _OLD_REV, _NEW_REV = "a" * 40, "b" * 40
@@ -165,10 +165,17 @@ def _listed(name: str, *, local: bool) -> ListedSkill:
             locked_rev=None,
             locked_at=None,
             origin_link=None,
+            source=None,
         )
     at = datetime(2026, 11, 1, tzinfo=UTC)
     return ListedSkill(
-        name=name, directory=None, origin=f"github:someone/{name}", locked_rev=_OLD_REV, locked_at=at, origin_link=None
+        name=name,
+        directory=None,
+        origin=f"github:someone/{name}",
+        locked_rev=_OLD_REV,
+        locked_at=at,
+        origin_link=None,
+        source=SkillRepo(label=f"github.com/someone/{name}", url=f"https://github.com/someone/{name}"),
     )
 
 
