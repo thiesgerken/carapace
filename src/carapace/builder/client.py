@@ -53,6 +53,9 @@ class BuilderClient:
         self._client = httpx.AsyncClient(
             base_url=url, headers={"Authorization": f"Bearer {token}"}, timeout=timeout_seconds
         )
+        # A build's answer waits for its turn among the builder's capped builds and then for the build, which
+        # the builder times out itself: reading it has no deadline, connecting and sending keep theirs.
+        self._build_timeout = httpx.Timeout(timeout_seconds, read=None)
         self._info: BuilderInfo | None = None
 
     async def check_system(self) -> BuilderInfo:
@@ -107,8 +110,9 @@ class BuilderClient:
     ) -> BuildResult:
         """Build *skill* of a skills directory archive (`git archive` of its tree). Blocks until the build ends.
 
-        A stored result is returned as it is, unless it is a failure and *retry* is set. Builds can
-        take minutes; callers must not hold up a push or a session on this.
+        A stored result is returned as it is, unless it is a failure and *retry* is set. Builds can queue and
+        take minutes; callers must not hold up a push or a session on this. Cancelling the call closes the
+        request, and the builder drops the build if it has not started yet.
         """
         await self._ensure_system()
         response = await self._client.put(
@@ -116,6 +120,7 @@ class BuilderClient:
             params={"skill": skill, "retry": retry},
             files={"archive": archive},
             data=_credential_form(credential),
+            timeout=self._build_timeout,
         )
         response.raise_for_status()
         return BuildResult.model_validate(response.json())

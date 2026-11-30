@@ -286,8 +286,12 @@ class SkillBuilds:
             build = next((build for build in builds if build.skill == skill), None)
             if build is None or build.state != "building":
                 return build
+            task = self._running[build.key]
             with span("skill", SKILL_BUILD_WAIT_SPAN, skill=skill):
-                await asyncio.shield(self._running[build.key])
+                # Not shield: a build cancelled for a newer head ends this wait, and the loop takes the new key.
+                await asyncio.wait({task})
+            if not task.cancelled():
+                task.result()
 
     async def sync_roots(self, repo_dirs: Iterable[Path]) -> None:
         """Tell the builder which build keys the heads of *repo_dirs* have; it may collect the others.
@@ -330,7 +334,19 @@ class SkillBuilds:
             # Without a commit there is nothing to list.
             self._heads[repo_dir] = await _skills_at_head(repo_dir) if commit else []
             self._head_commits[repo_dir] = commit
+            self._drop_superseded()
         return self._heads[repo_dir]
+
+    def _drop_superseded(self) -> None:
+        """Stop the builds of keys that no repo's head has any more; the builder drops those not started yet.
+
+        A key is shared by every repo with the same skill, so only one that no head lists is superseded. A lock
+        change re-keys every skill, and quick pushes would otherwise keep one rebuild wave per commit going.
+        """
+        wanted = {skill.key for skills in self._heads.values() for skill in skills}
+        for key, task in self._running.items():
+            if key not in wanted:
+                task.cancel()
 
     def _remember_succeeded(self, repo_dir: Path, builds: list[SkillBuild]) -> None:
         listed = {build.skill for build in builds}

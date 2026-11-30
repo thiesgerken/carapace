@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -219,7 +220,9 @@ async def test_declarations_this_builder_cannot_read_leave_the_build_alone(
 def test_the_api_serves_files_of_a_stored_build(directory: str, tmp_path: Path) -> None:
     store = SkillStore(tmp_path / "state", GRACE)
     store.save(BuildResult(key=KEY, skill="demo", state="succeeded", skill_dir=directory))
-    api = TestClient(builder_app.create_app(TOKEN, store, "x86_64-linux", []))
+    api = TestClient(
+        builder_app.create_app(TOKEN, store, "x86_64-linux", [], max_builds=1, build_timeout=timedelta(minutes=30))
+    )
 
     assert api.get(f"/builds/{KEY}/files/references/syntax.md").status_code == 401
     response = api.get(f"/builds/{KEY}/files/references/syntax.md", headers=AUTH)

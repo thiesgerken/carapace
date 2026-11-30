@@ -89,6 +89,12 @@ builder:
     # fails with 401. There, set existingSecret, created in both the release and the builder
     # namespace.
     existingSecret: ""
+  # -- Skill builds that run at once; more wait their turn. Each one can take a GB of memory or more,
+  # so raise it together with `resources.limits.memory`.
+  maxBuilds: 2
+  # -- Minutes one build may run, from its start (not from when it queued), before it is stopped and
+  # fails; the skill page's Retry builds it again
+  buildTimeoutMinutes: 30
   persistence:
     # -- The builder's Nix store: built skills, their dependencies and nixpkgs sources
     size: 20Gi

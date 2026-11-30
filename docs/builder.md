@@ -19,7 +19,9 @@ The build API listens on port 8330. Every route except `/healthz` requires `Auth
 
 `{key}` is a sha256 (64 hex characters) the server computes over everything the skill's build depends on ([skills.md](skills.md#building-skills)). It is the cache key: a key that has a result, succeeded or failed, is answered from it without building (unless it failed and `retry` is set), and its archive is not even read. The key is the caller's claim: the builder does not recompute it from the archive, and keeping key and archive together is the server's job. A wrong key sticks until it is retried or collected. `<name>` is an attribute of `packages.<system>` in `skills/flake.nix`: a letter or `_`, then letters, digits, `_`, `'` or `-`, since it ends up in a flake reference.
 
-`PUT` blocks until the build ends, which takes seconds for a small change and a few minutes for a cold uv skill. Requests for the same key wait for each other; different keys build in parallel. Callers must not hold up a push or a session on it.
+`PUT` blocks until the build ends, which takes seconds for a small change and a few minutes for a cold uv skill. Requests for the same key wait for each other. Different keys build in parallel, at most `CARAPACE_BUILDER_MAX_BUILDS` (default 2) at once, since every change to `skills/flake.lock` re-keys every skill and a few quick pushes would otherwise start several full rebuild waves together. The rest wait for a slot, and a key that already has a result never waits. A waiting request whose client leaves is dropped before its build starts; uvicorn does not cancel a handler on its own, so the builder checks every second. A build that has started runs to its end and stores its result. It may run for `CARAPACE_BUILDER_BUILD_TIMEOUT_MINUTES` (default 30), counted from its start, not from when it queued. After that the builder kills its `nix` process and stores a failure that says so, which the skill page's Retry builds again. Callers must not hold up a push or a session on a build.
+
+`POST /updates` only fetches and writes lock files, so it never waits for a build slot.
 
 A result:
 
@@ -114,7 +116,7 @@ What stays after a GC run is the runtime closure of every skill the heads refere
 
 ## Running it
 
-The server builds a skill after a push that changes its key and otherwise on first use (see [skills.md](skills.md#building-skills)). It finds the builder through `CARAPACE_BUILDER_URL`, `CARAPACE_BUILDER_CACHE_URL` (its cache, port 8331) and `CARAPACE_BUILDER_TOKEN`; the two URLs come together. Without them there is no builder, and skills with commands are not built. The server logs a warning at start. `CARAPACE_BUILDER_TIMEOUT_SECONDS` (default 1800) bounds one request.
+The server builds a skill after a push that changes its key and otherwise on first use (see [skills.md](skills.md#building-skills)). It finds the builder through `CARAPACE_BUILDER_URL`, `CARAPACE_BUILDER_CACHE_URL` (its cache, port 8331) and `CARAPACE_BUILDER_TOKEN`; the two URLs come together. Without them there is no builder, and skills with commands are not built. The server logs a warning at start. `CARAPACE_BUILDER_TIMEOUT_SECONDS` (default 1800) bounds every request to the builder except the wait for a build's answer: a build can queue behind others, and the builder times it out itself (see [API](#api)). Connecting and sending the archive keep the bound. The server stops waiting for builds of keys that no knowledge repo's head lists any more, for example after another lock change, and the builder then drops them unless they already started.
 
 ### Docker Compose
 
