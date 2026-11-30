@@ -236,6 +236,9 @@ def _commit_all(repo: Path, message: str) -> None:
 @pytest.fixture
 def repo(tmp_path: Path) -> Path:
     _git(tmp_path, "init", "-q")
+    # The commit's author is the user; git still wants a committer, which CI's sandbox has none of.
+    _git(tmp_path, "config", "user.name", "carapace")
+    _git(tmp_path, "config", "user.email", "carapace@example.com")
     (tmp_path / "skills" / "notes").mkdir(parents=True)
     (tmp_path / "skills" / "notes" / "flake.nix").write_text("{ outputs = _: { }; }\n")
     write_skills_flake(tmp_path / "skills", ["notes"], external=["tracker"])
@@ -369,7 +372,7 @@ async def test_an_uninstall_removes_the_input_its_config_entry_and_its_override_
     _commit_all(repo, "override")
     installs = _installs(FakeBuilder(uninstall=SkillUninstall(edit=without_input(repo, "tracker"))))
 
-    preview = await installs.preview_uninstall(repo, "tracker")
+    preview = await installs.preview_uninstall(repo, "tracker", overridden=False)
     await _commit(repo, installs, preview.id)
 
     assert (preview.config_entry, preview.directory) == (True, "skills/tracker")
@@ -387,7 +390,7 @@ async def test_an_uninstall_leaves_a_local_skills_directory_of_that_name_alone(t
     _commit_all(tmp_path, "skills")
     installs = _installs(FakeBuilder(uninstall=SkillUninstall(edit=without_input(tmp_path, "tracker"))))
 
-    preview = await installs.preview_uninstall(tmp_path, "tracker")
+    preview = await installs.preview_uninstall(tmp_path, "tracker", overridden=False)
 
     assert (preview.config_entry, preview.directory) == (False, None)
 
@@ -396,9 +399,9 @@ async def test_a_local_skill_cannot_be_uninstalled(repo: Path) -> None:
     builder = FakeBuilder()
 
     with pytest.raises(InstallRefusedError, match="local skill"):
-        await _installs(builder).preview_uninstall(repo, "notes")
+        await _installs(builder).preview_uninstall(repo, "notes", overridden=False)
     with pytest.raises(SkillNotListedError):
-        await _installs(builder).preview_uninstall(repo, "nobody")
+        await _installs(builder).preview_uninstall(repo, "nobody", overridden=False)
 
     assert builder.asked == []
 
@@ -435,7 +438,7 @@ async def test_a_refused_uninstall_puts_the_removed_directory_back(repo: Path) -
     (repo / "skills" / "tracker" / "household.md").write_text("Household\n")
     _commit_all(repo, "override")
     installs = _installs(FakeBuilder(uninstall=SkillUninstall(edit=without_input(repo, "tracker"))))
-    preview = await installs.preview_uninstall(repo, "tracker")
+    preview = await installs.preview_uninstall(repo, "tracker", overridden=False)
     (repo / "skills" / "notes" / "SKILL.md").write_text("# Notes\n")
     _commit_all(repo, "a push in between")
 
@@ -444,3 +447,12 @@ async def test_a_refused_uninstall_puts_the_removed_directory_back(repo: Path) -
 
     assert (repo / "skills" / "tracker" / "household.md").read_text() == "Household\n"
     assert _git(repo, "status", "--porcelain") == ""
+
+
+async def test_an_overridden_skill_is_refused_with_what_to_do_first(repo: Path) -> None:
+    builder = FakeBuilder()
+
+    with pytest.raises(InstallRefusedError, match=r"remove overrides\.tracker there first"):
+        await _installs(builder).preview_uninstall(repo, "tracker", overridden=True)
+
+    assert builder.asked == []
