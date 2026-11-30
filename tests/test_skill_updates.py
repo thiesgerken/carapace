@@ -272,7 +272,7 @@ async def test_a_moved_rev_with_the_same_skill_directory_offers_no_update(repo: 
     assert check.skills["tracker"] == SkillUpdate(state="current")
     assert check.locks == {}
     with pytest.raises(UpdateRefusedError, match="no update for tracker"):
-        await updates.pending_update(repo, "tracker")
+        await updates.pending_update(repo, ["tracker"])
 
 
 @pytest.mark.anyio
@@ -343,7 +343,7 @@ async def test_applying_an_update_commits_only_that_skill_as_the_user(repo: Path
     before = json.loads((repo / "skills" / "flake.lock").read_text())
     updates = await _available(repo)
 
-    pending = await updates.pending_update(repo, "tracker")
+    pending = await updates.pending_update(repo, ["tracker"])
     await GitStore(repo).commit_replacing(
         "skills/flake.lock",
         pending.lock_text,
@@ -365,9 +365,41 @@ async def test_applying_an_update_commits_only_that_skill_as_the_user(repo: Path
 
 
 @pytest.mark.anyio
+async def test_a_batch_update_is_one_commit_with_the_lock_of_the_grafts_one_after_the_other(tmp_path: Path) -> None:
+    _git(tmp_path, "init", "-q")
+    write_skills_flake(tmp_path / "skills", [], external=["tracker", "weather"])
+    _git(tmp_path, "add", "-A")
+    _git(tmp_path, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "skills")
+    head = json.loads((tmp_path / "skills" / "flake.lock").read_text())
+    # Each builder lock moves its own skill, and Nix re-locked the other one along the way as well.
+    moved = {name: copy.deepcopy(head) for name in ("tracker", "weather")}
+    for lock in moved.values():
+        for name, rev in (("tracker", _NEW_REV), ("weather", "c" * 40)):
+            lock["nodes"][name]["locked"]["rev"] = rev
+    moved["tracker"]["nodes"]["weather"]["locked"]["rev"] = "d" * 40
+    builder = FakeBuilder(
+        {name: InputUpdate(lock=json.dumps(lock), skill_dir_changed=True) for name, lock in moved.items()}
+    )
+    updates = SkillUpdates(cast(BuilderClient, builder), no_fetch_credentials)
+    await _checked(updates, tmp_path)
+
+    pending = await updates.pending_update(tmp_path, ["weather", "tracker"])
+
+    one_after_the_other = graft(graft(head, moved["tracker"], "tracker"), moved["weather"], "weather")
+    assert json.loads(pending.lock_text) == one_after_the_other
+    assert {name: one_after_the_other["nodes"][name]["locked"]["rev"] for name in ("tracker", "weather")} == {
+        "tracker": _NEW_REV,
+        "weather": "c" * 40,
+    }
+    assert pending.message == "⬆️ skills: update tracker, weather"
+    with pytest.raises(UpdateRefusedError, match="no update for nobody"):
+        await updates.pending_update(tmp_path, ["tracker", "nobody"])
+
+
+@pytest.mark.anyio
 async def test_a_lock_that_changed_after_the_check_is_not_overwritten(repo: Path) -> None:
     updates = await _available(repo)
-    pending = await updates.pending_update(repo, "tracker")
+    pending = await updates.pending_update(repo, ["tracker"])
     # A push lands between preparing the update and committing it.
     (repo / "skills" / "flake.lock").write_text("{}\n")
     _git(repo, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qam", "relock")
@@ -385,7 +417,7 @@ async def test_a_lock_that_changed_after_the_check_is_not_overwritten(repo: Path
     assert _git(repo, "status", "--porcelain") == ""
     # And once HEAD's skills/ moved on, the old check no longer offers the update at all.
     with pytest.raises(UpdateRefusedError, match="check for updates again"):
-        await updates.pending_update(repo, "tracker")
+        await updates.pending_update(repo, ["tracker"])
 
 
 @pytest.mark.anyio
@@ -393,13 +425,13 @@ async def test_only_an_available_update_can_be_applied(repo: Path) -> None:
     updates = await _available(repo)
 
     with pytest.raises(UpdateRefusedError, match="no update for notes"):
-        await updates.pending_update(repo, "notes")
+        await updates.pending_update(repo, ["notes"])
 
 
 @pytest.mark.anyio
 async def test_a_push_of_anything_under_skills_makes_the_update_stale(repo: Path) -> None:
     updates = await _available(repo)
-    pending = await updates.pending_update(repo, "tracker")
+    pending = await updates.pending_update(repo, ["tracker"])
     # Only flake.nix changes: the lock blob is the same, but it may no longer describe the flake.
     (repo / "skills" / "flake.nix").write_text("{ outputs = _: { x = 1; }; }\n")
     _git(repo, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qam", "flake only")
@@ -419,7 +451,7 @@ async def test_a_push_of_anything_under_skills_makes_the_update_stale(repo: Path
 @pytest.mark.anyio
 async def test_a_failed_commit_leaves_the_checkout_clean(repo: Path) -> None:
     updates = await _available(repo)
-    pending = await updates.pending_update(repo, "tracker")
+    pending = await updates.pending_update(repo, ["tracker"])
 
     # Not "Name <email>": git refuses the commit after the file is written and staged.
     with pytest.raises(RuntimeError, match="git commit failed"):

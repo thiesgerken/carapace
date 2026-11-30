@@ -25,10 +25,13 @@ export function Rev({ rev, at }: { rev: string | null; at: string | null }) {
 export function UpdateVerdict({
   update,
   applying,
+  disabled = false,
   onApply,
 }: {
   update: KnowledgeSkillUpdate | null;
   applying: boolean;
+  /** Another update is in flight. */
+  disabled?: boolean;
   onApply: () => void;
 }) {
   const t = useTranslations("skills.list.update");
@@ -55,7 +58,7 @@ export function UpdateVerdict({
           <button
             type="button"
             onClick={onApply}
-            disabled={applying}
+            disabled={applying || disabled}
             className="flex items-center gap-1.5 rounded-md bg-primary px-2 py-0.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {applying ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ArrowUpCircle className="h-3.5 w-3.5" />}

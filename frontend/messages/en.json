@@ -106,6 +106,7 @@
         },
         "list": {
             "check": "Check for updates",
+            "updateAll": "Update all",
             "checking": "Checking…",
             "checkedAt": "Checked {date}",
             "neverChecked": "Not checked yet",

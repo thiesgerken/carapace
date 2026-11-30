@@ -61,7 +61,7 @@ class UpdateCheck:
 
 @dataclass(frozen=True, slots=True)
 class PendingUpdate:
-    """skills/flake.lock with one skill updated, to commit if HEAD still has the skills/ it was made from."""
+    """skills/flake.lock with some skills updated, to commit if HEAD still has the skills/ it was made from."""
 
     # The skills/ tree at HEAD it was made from: a push in between, of the lock or anything the lock
     # describes, makes it stale.
@@ -223,18 +223,27 @@ class SkillUpdates:
         if latest is None or latest.skills_tree != skills_tree:
             self.start(repo_dir)
 
-    async def pending_update(self, repo_dir: Path, name: str) -> PendingUpdate:
-        """The lock that takes the update the last check found for *name*, made from the lock at HEAD."""
+    async def pending_update(self, repo_dir: Path, names: list[str]) -> PendingUpdate:
+        """The lock that takes the updates the last check found for *names*, made from the lock at HEAD.
+
+        One graft per skill: each replaces only its own input, so they compose into one commit.
+        """
+        if not names:
+            raise UpdateRefusedError("No skill to update.")
         check = self._checks.get(repo_dir)
-        update = check.skills.get(name) if check else None
-        if check is None or update is None or update.state != "available":
-            raise UpdateRefusedError(f"The last check found no update for {name}.")
+        names = sorted(set(names))
+        found = check.skills if check is not None else {}
+        updates = {name: found[name] for name in names if name in found and found[name].state == "available"}
+        missing = [name for name in names if name not in updates]
+        if check is None or missing:
+            raise UpdateRefusedError(f"The last check found no update for {', '.join(missing)}.")
         head = await skills_flake_at_head(repo_dir)
         if head is None or head.tree != check.skills_tree:
             raise UpdateRefusedError("skills/ changed since the last check; check for updates again.")
-        lock = graft(json.loads(head.lock_text), check.locks[name], name)
-        rev = f" to {update.available_rev[:7]}" if update.available_rev else ""
-        return PendingUpdate(base_tree=head.tree, lock_text=_lock_json(lock), message=f"⬆️ skills: update {name}{rev}")
+        lock = json.loads(head.lock_text)
+        for name in names:
+            lock = graft(lock, check.locks[name], name)
+        return PendingUpdate(base_tree=head.tree, lock_text=_lock_json(lock), message=_update_message(updates))
 
     async def wait(self, repo_dir: Path) -> None:
         if (task := self._running.get(repo_dir)) is not None:
@@ -284,6 +293,16 @@ class SkillUpdates:
                 if skills[name].state == "available":
                     locks[name] = updated
         return UpdateCheck(head.tree, now, skills, locks=locks)
+
+
+def _update_message(updates: dict[str, SkillUpdate]) -> str:
+    """Names the commit a single update moves to; a batch is named by its skills alone."""
+    match list(updates.items()):
+        case [(name, update)]:
+            rev = f" to {update.available_rev[:7]}" if update.available_rev else ""
+            return f"⬆️ skills: update {name}{rev}"
+        case _:
+            return f"⬆️ skills: update {', '.join(updates)}"
 
 
 def _log_crash(task: asyncio.Task[None], repo_dir: Path) -> None:

@@ -7,7 +7,7 @@ import { useTranslations } from "next-intl";
 
 import { MarkdownContent } from "@/components/markdown-content";
 import { useSkillsConfig } from "@/hooks/use-skills-config";
-import { applySkillUpdate, fetchSkill, retrySkillBuild, type KnowledgeSkillDetail } from "@/lib/api";
+import { applySkillUpdates, fetchSkill, retrySkillBuild, type KnowledgeSkillDetail } from "@/lib/api";
 import { knowledgeBrowseHref } from "@/lib/knowledge-links";
 
 import { SkillBadges } from "./skill-badges";
@@ -68,7 +68,7 @@ export function SkillView({ server, name }: { server: string; name: string }) {
     setFailure(null);
     setApplying(true);
     try {
-      await applySkillUpdate(server, name);
+      await applySkillUpdates(server, [name]);
       setReloadToken((token) => token + 1);
     } catch (err) {
       setFailure({ name, message: message(err) });
