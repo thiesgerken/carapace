@@ -218,7 +218,7 @@ export function SkillSourcesPanel({ server }: { server: string }) {
           {sources.checking ? t("checking") : t("check")}
         </button>
         {withUpdates(sources.skills).length > 0 ? (
-          <UpdateAllButton disabled={updating} onClick={() => void apply(sources.skills)} className="px-2.5 py-1" />
+          <UpdateAllButton variant="primary" disabled={updating} onClick={() => void apply(sources.skills)} />
         ) : null}
       </div>
       {sources.config_error ? <p className="mt-2 text-xs text-destructive">{sources.config_error}</p> : null}
@@ -232,7 +232,7 @@ export function SkillSourcesPanel({ server }: { server: string }) {
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 pr-2">
               <SkillGroupHeading source={group.source} count={group.skills.length} updates={withUpdates(group.skills).length} />
               {withUpdates(group.skills).length > 0 ? (
-                <UpdateAllButton disabled={updating} onClick={() => void apply(group.skills)} className="ml-auto px-2 py-0.5" />
+                <UpdateAllButton variant="quiet" disabled={updating} onClick={() => void apply(group.skills)} />
               ) : null}
             </div>
             <ul className="mt-1 space-y-0.5">{group.skills.map(renderRow)}</ul>
@@ -266,7 +266,8 @@ function SkillGroupHeading({ source, count, updates }: { source: KnowledgeSkillR
   );
 }
 
-function UpdateAllButton({ disabled, onClick, className }: { disabled: boolean; onClick: () => void; className: string }) {
+/** The list's one main action is the global button (*primary*); a group's (*quiet*) stays as light as its heading. */
+function UpdateAllButton({ variant, disabled, onClick }: { variant: "primary" | "quiet"; disabled: boolean; onClick: () => void }) {
   const t = useTranslations("skills.list");
   return (
     <button
@@ -274,8 +275,10 @@ function UpdateAllButton({ disabled, onClick, className }: { disabled: boolean; 
       onClick={onClick}
       disabled={disabled}
       className={cn(
-        "inline-flex shrink-0 items-center gap-1.5 rounded-md bg-primary text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50",
-        className,
+        "inline-flex shrink-0 items-center gap-1.5 rounded-md text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50",
+        variant === "primary"
+          ? "bg-primary px-2.5 py-1 text-primary-foreground hover:bg-primary/90"
+          : "ml-auto px-1.5 py-0.5 text-primary hover:bg-primary/10",
       )}
     >
       <ArrowUpCircle className="h-3.5 w-3.5" />
