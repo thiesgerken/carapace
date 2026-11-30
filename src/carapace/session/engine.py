@@ -220,6 +220,15 @@ class SessionEngine(
             return active.state.skill_catalog
         return self._skill_builds.catalog(self._knowledge_dir_for_session(session_id))
 
+    def _skill_icons_for_session(self, session_id: str) -> dict[str, str]:
+        """The icons of the catalog's skills, from their builds: kept apart, since the catalog is in the prompt."""
+        knowledge_dir = self._knowledge_dir_for_session(session_id)
+        builds = (
+            self._skill_builds.readable(knowledge_dir, skill.name)
+            for skill in self._skill_catalog_for_session(session_id)
+        )
+        return {build.skill: build.icon for build in builds if build is not None and build.icon is not None}
+
     async def _ensure_skill_catalog(self, active: ActiveSession) -> None:
         """Take the session's skill catalog from the builds once and keep it, like the memory block.
 

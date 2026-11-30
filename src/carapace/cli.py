@@ -126,6 +126,11 @@ def _replay_history(client: httpx.Client, session_id: str, limit: int) -> None:
 # --- Rendering helpers for server responses ---
 
 
+def _skill_icon_prefix(icon: str | None) -> str:
+    """A skill's emoji and a space; nothing for a lucide icon, which a terminal cannot draw, or for none."""
+    return "" if icon is None or icon.startswith("lucide:") else f"{icon} "
+
+
 def _render_command_result(data: dict[str, Any]) -> None:
     cmd = data.get("command", "")
     payload: Any = data.get("data", {})
@@ -175,7 +180,7 @@ def _render_command_result(data: dict[str, Any]) -> None:
                 console.print("No skills available.")
             else:
                 for s in payload:
-                    console.print(f"  [bold]{s['name']}[/bold]: {s['description']}")
+                    console.print(f"  {_skill_icon_prefix(s.get('icon'))}[bold]{s['name']}[/bold]: {s['description']}")
 
         case "usage":
             _render_usage(payload)

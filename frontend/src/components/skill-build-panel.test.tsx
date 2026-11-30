@@ -10,8 +10,8 @@ import { SkillBuildPanel } from "./skill-build-panel";
 
 const KEY = "9f2b6c1e4d8a3f7b0c5e2d9a6b1f4c8e7d3a0b5c2e9f6d1a8b4c7e0f3a6d9b2c";
 
-const failed: KnowledgeSkillBuild = { state: "failed", key: KEY, commands: {}, log_tail: "error: flake.lock is missing nixpkgs", description: null, overridden: false };
-const building: KnowledgeSkillBuild = { state: "building", key: KEY, commands: {}, log_tail: "", description: null, overridden: false };
+const failed: KnowledgeSkillBuild = { state: "failed", key: KEY, commands: {}, log_tail: "error: flake.lock is missing nixpkgs", description: null, icon: null, overridden: false };
+const building: KnowledgeSkillBuild = { state: "building", key: KEY, commands: {}, log_tail: "", description: null, icon: null, overridden: false };
 
 const retryButton = (container: HTMLElement) =>
   Array.from(container.querySelectorAll("button")).find((button) => button.textContent?.trim() === "Retry");

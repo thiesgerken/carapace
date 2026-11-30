@@ -433,3 +433,22 @@ def test_only_the_skill_build_wait_is_shown(monkeypatch: pytest.MonkeyPatch) -> 
     lines = [line.strip() for line in console.export_text().splitlines() if line.strip()]
     assert lines[0] == "waiting for the skill build…"
     assert "Done." in lines[1]
+
+
+def test_skills_show_an_emoji_icon_and_skip_a_lucide_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    console = Console(record=True, width=200)
+    monkeypatch.setattr(cli_module, "console", console)
+
+    cli_module._render_command_result(
+        {
+            "command": "skills",
+            "data": [
+                {"name": "weather", "description": "Forecasts", "icon": "🌦️"},
+                {"name": "web", "description": "Search the web", "icon": "lucide:globe"},
+                {"name": "notes", "description": "Notes", "icon": None},
+            ],
+        }
+    )
+
+    lines = [line.strip() for line in console.export_text().splitlines() if line.strip()]
+    assert lines == ["🌦️ weather: Forecasts", "web: Search the web", "notes: Notes"]

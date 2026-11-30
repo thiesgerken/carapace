@@ -52,6 +52,8 @@ class ToolResult:
     files: tuple[SentFileInfo, ...] = field(default_factory=tuple)
     # Only on an exec whose command finished. ``output`` stays the agent's text.
     streams: ExecStreams | None = None
+    # Only on a read_skill that read the skill: mkSkill's icon for its card. Never part of ``output``.
+    skill_icon: str | None = None
     # Wall-clock time from the call's record to its result. Only the session layer measures it, like ``tool_id``.
     duration_ms: int | None = None
 

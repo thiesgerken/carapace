@@ -343,6 +343,7 @@ class SessionTurnMixin(SessionTurnHost):
                         "model_tool_call_id": tr.model_tool_call_id,
                         "files": [f.model_dump() for f in tr.files] if tr.files else None,
                         "streams": tr.streams.model_dump() if tr.streams else None,
+                        "skill_icon": tr.skill_icon,
                         "duration_ms": tr.duration_ms,
                     }
                 ],

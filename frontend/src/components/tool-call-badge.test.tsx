@@ -325,8 +325,14 @@ test("read_skill names the skill, says what it waits for, and shows the skill on
     await view.rerender(card({ loading: true, runningSpans: [tool, { spanId: "p", kind: "skill", name: "profile sync", startedAt: 0 }] }));
     assert.match(text(), /Installing the skill's commands…/);
 
-    await view.rerender(card({ result: "# weather\n\n# Commands\n- `weather`: Current weather\n\nThe commands are on PATH." }));
+    const puzzle = () => view.container.querySelector("svg.lucide-puzzle");
+    assert.ok(puzzle(), "the tool's own icon until the skill's is known");
+    await view.rerender(
+      card({ result: "# weather\n\n# Commands\n- `weather`: Current weather\n\nThe commands are on PATH.", skillIcon: "🌦️" }),
+    );
     assert.doesNotMatch(text(), /Installing|Waiting/);
+    assert.equal(puzzle(), null);
+    assert.equal(view.container.querySelector('button span[aria-hidden="true"]')?.textContent, "🌦️");
     (view.container.querySelector("button") as HTMLButtonElement).click();
     await new Promise((resolve) => setTimeout(resolve, 0));
     assert.match(text(), /The commands are on PATH\./);

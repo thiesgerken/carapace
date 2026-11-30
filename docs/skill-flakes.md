@@ -133,9 +133,10 @@ A slot is bound with a picker that searches the user's password manager on the s
 
 ## Commands and what they need
 
-`mkSkill { name, description, src, instructions ? <src/SKILL.md>, extraFiles ? { }, commands ? { }, needs ? { }, settings ? { }, credentials ? { } }` builds the package.
+`mkSkill { name, description, src, icon ? null, instructions ? <src/SKILL.md>, extraFiles ? { }, commands ? { }, needs ? { }, settings ? { }, credentials ? { } }` builds the package.
 
 - `description` is the skill's line in the agent's catalog: what it does and when to use it.
+- `icon` shows next to the skill's name in the web UI: in the skill list, on its page and on the `read_skill` card. It is one emoji (`icon = "🧭";`) or a [lucide](https://lucide.dev/icons) icon by name (`icon = "lucide:compass";`). The server checks only the form, exactly one grapheme or `lucide:` followed by lowercase letters, digits and dashes, and fails the build for anything else (Nix itself only checks for a string, since it cannot count graphemes). Whether a lucide name exists only the frontend knows, and it shows nothing for one it lacks. The bundled skills use lucide icons, which ship with the frontend that draws them. A shared skill had better use an emoji: lucide renames and drops icons now and then, and a `lucide:` name that is gone silently disappears. The CLI's `/skills` shows emojis and skips `lucide:` icons. The icon is not in the catalog, so changing it never touches the cached prompt prefix ([persistent-context.md](persistent-context.md)).
 - `src` is the skill directory, normally `./.`. The skill directory in the store is a copy of it with `SKILL.md` set to `instructions` and the `extraFiles` added, a derivation of its own that the package references, so the sandbox gets `SKILL.md`, scripts and references together with the commands.
 - `instructions` default to the contents of `src/SKILL.md`, which holds only the instructions. Instructions that start with YAML frontmatter fail the evaluation.
 - `extraFiles` maps paths relative to the skill directory to files (`{ "albums.md" = ./albums.md; }`). A path that `src` already has, or `SKILL.md`, fails the evaluation: added files never shadow the skill's own.
@@ -231,6 +232,7 @@ nix eval --json 'path:skills#manifests.x86_64-linux.weather'
   "enable": true,
   "name": "weather",
   "description": "Current weather and forecasts. Use when the user asks about the weather.",
+  "icon": "lucide:cloud-sun",
   "overridden": false,
   "skillDir": "/nix/store/…-skill-weather-dir",
   "settings": { "CITY": "Berlin", "UNITS": "metric" },

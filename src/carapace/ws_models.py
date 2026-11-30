@@ -174,6 +174,8 @@ class ToolResultInfo(BaseModel):
     files: list[SentFileInfo] | None = None
     # Only on an exec whose command finished; ``result`` stays the text the agent read.
     streams: ExecStreams | None = None
+    # Only on a read_skill that read the skill: mkSkill's icon (one emoji or ``lucide:<name>``) for its card.
+    skill_icon: str | None = None
     # None for a call that was never recorded (list_skills).
     duration_ms: int | None = None
 

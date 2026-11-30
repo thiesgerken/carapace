@@ -808,6 +808,7 @@ export function Message({
           exitCode={message.exitCode}
           streams={message.streams}
           durationMs={message.durationMs}
+          skillIcon={message.skillIcon}
           loading={message.loading}
           compaction={message.compaction}
           server={server}

@@ -96,7 +96,7 @@ let
           {
             enable = true;
             inherit description;
-            inherit (package.passthru.carapace) name skillDir;
+            inherit (package.passthru.carapace) name skillDir icon;
             overridden = overrides ? ${attr};
             inherit (cfg) settings;
             credentials = lib.mapAttrs (

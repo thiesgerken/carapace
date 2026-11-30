@@ -35,6 +35,8 @@ server = [
     "markdown>=3,<4",
     "kr8s>=0.20,<1",
     "tiktoken>=0.8,<1",
+    # Grapheme clusters (`\X`), which the stdlib's re lacks: a skill's icon is one.
+    "regex>=2024.11",
     "redis>=8,<9",
     "pywebpush>=2,<3",
     "joserfc>=1.6.5",
@@ -68,6 +70,7 @@ dev = [
     "ruff>=0.15.10",
     "types-croniter>=6.2.2.20260508",
     "types-pyyaml>=6.0.12.20260510",
+    "types-regex>=2024.11.6",
 ]
 
 [build-system]

@@ -18,7 +18,7 @@ import carapace.server as srv
 from carapace.builder import skill_builds, skills_head
 from carapace.builder.client import BuilderClient
 from carapace.builder.models import BuildResult, FetchCredential, SettingDeclaration, SkillDeclarations, UpdatedLocks
-from carapace.builder.skill_builds import SkillBuilds
+from carapace.builder.skill_builds import SkillBuilds, is_skill_icon
 from carapace.builder.skill_updates import UpdateCheck, no_fetch_credentials
 from carapace.spans import TurnTrace, attach
 from tests.skills_flake import write_skills_flake
@@ -956,3 +956,67 @@ async def test_declarations_outlive_a_rekey_even_from_a_build_that_failed(repo: 
     assert weather.state == "building" and weather.declarations is None
     assert builds.declarations(repo, weather) == declared
     held.set()
+
+
+@pytest.mark.parametrize(
+    ("icon", "valid"),
+    [
+        ("🧭", True),
+        # One grapheme of several code points: a flag, a family, a skin tone, a keycap, a variation selector.
+        ("🇩🇪", True),
+        ("👩‍👩‍👧", True),
+        ("👍🏽", True),
+        ("1️⃣", True),
+        ("❤️", True),
+        ("lucide:compass", True),
+        ("lucide:cloud-sun-2", True),
+        ("", False),
+        (" ", False),
+        ("🧭🧭", False),
+        ("ab", False),
+        ("compass", False),
+        ("lucide:", False),
+        ("lucide:Compass", False),
+        ("lucide:cloud_sun", False),
+        ("lucide:compass ", False),
+    ],
+)
+def test_an_icon_is_one_grapheme_or_a_lucide_name(icon: str, valid: bool) -> None:
+    assert is_skill_icon(icon) is valid
+
+
+@pytest.mark.anyio
+async def test_a_build_carries_its_icon_and_an_older_manifest_has_none(repo: Path) -> None:
+    builder = FakeBuilder()
+    with_icon = _answer_with({"weather": "Current weather", "notes": "Notes"}, icon="lucide:cloud-sun")
+    # _METADATA has no icon at all, as helpers older than mkSkill's icon write it.
+    builder.answer = lambda key, skill: (
+        with_icon(key, skill) if skill == "weather" else _answer_with({"notes": "Notes"})(key, skill)
+    )
+    builds = SkillBuilds(cast(BuilderClient, builder), no_fetch_credentials)
+    await builds.ensure_built(repo)
+    await _settled(builds, repo)
+
+    assert {build.skill: build.icon for build in await builds.ensure_built(repo)} == {
+        "notes": None,
+        "weather": "lucide:cloud-sun",
+    }
+    # Only the UI shows it: the catalog in the cached prompt stays as it was.
+    assert {info.name: info.description for info in builds.catalog(repo)} == {
+        "notes": "Notes",
+        "weather": "Current weather",
+    }
+
+
+@pytest.mark.anyio
+async def test_an_icon_of_the_wrong_form_fails_the_build(repo: Path) -> None:
+    builder = FakeBuilder()
+    builder.answer = _answer_with({"weather": "Current weather", "notes": "Notes"}, icon="compass")
+    builds = SkillBuilds(cast(BuilderClient, builder), no_fetch_credentials)
+    await builds.ensure_built(repo)
+    await _settled(builds, repo)
+
+    weather = next(build for build in await builds.ensure_built(repo) if build.skill == "weather")
+
+    assert weather.state == "failed" and weather.icon is None
+    assert "icon 'compass' is neither one emoji nor lucide:<name>" in weather.detail

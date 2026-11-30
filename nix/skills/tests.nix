@@ -173,6 +173,7 @@ let
   # A skill with settings: its needs follow from their values, which skills/config.json sets.
   weather = skillLib.mkSkill {
     description = "A test skill";
+    icon = "lucide:cloud-sun";
     src = fixture;
     name = "weather";
     settings = {
@@ -361,11 +362,14 @@ assert pkgs.lib.assertMsg (
   }
   && configured.weather.commands.show.needs.domains == [ "berlin.example.com" ]
   && configured.weather.enable
+  && configured.weather.icon == "lucide:cloud-sun"
   &&
     configured.notes == {
       enable = true;
       name = "notes";
       description = "A test skill";
+      # Without an icon in mkSkill.
+      icon = null;
       overridden = false;
       skillDir = notes.passthru.carapace.skillDir;
       settings = { };
@@ -421,6 +425,11 @@ assert pkgs.lib.assertMsg (fails configured.broken) "skillsFlake evaluated a bro
 assert pkgs.lib.assertMsg (
   (manifestsWith { weather.enable = false; }).weather == { enable = false; }
 ) "skillsFlake did not turn weather off";
+assert pkgs.lib.assertMsg (fails
+  (notes.override (_: {
+    icon = [ "🧭" ];
+  })).passthru.carapace
+) "mkSkill accepted an icon that is no string";
 assert pkgs.lib.assertMsg (fails
   (skillLib.mkSkill {
     description = "A test skill";

@@ -440,6 +440,7 @@ server = [
     { name = "pywebpush" },
     { name = "pyyaml" },
     { name = "redis" },
+    { name = "regex" },
     { name = "sqlalchemy" },
     { name = "tenacity" },
     { name = "tiktoken" },
@@ -456,6 +457,7 @@ dev = [
     { name = "ruff" },
     { name = "types-croniter" },
     { name = "types-pyyaml" },
+    { name = "types-regex" },
 ]
 
 [package.metadata]
@@ -485,6 +487,7 @@ requires-dist = [
     { name = "pywebpush", marker = "extra == 'server'", specifier = ">=2,<3" },
     { name = "pyyaml", marker = "extra == 'server'", specifier = ">=6,<7" },
     { name = "redis", marker = "extra == 'server'", specifier = ">=8,<9" },
+    { name = "regex", marker = "extra == 'server'", specifier = ">=2024.11" },
     { name = "rich", specifier = ">=15,<16" },
     { name = "sqlalchemy", marker = "extra == 'server'", specifier = ">=2.1,<2.2" },
     { name = "tenacity", marker = "extra == 'server'", specifier = ">=9,<10" },
@@ -506,6 +509,7 @@ dev = [
     { name = "ruff", specifier = ">=0.15.10" },
     { name = "types-croniter", specifier = ">=6.2.2.20260508" },
     { name = "types-pyyaml", specifier = ">=6.0.12.20260510" },
+    { name = "types-regex", specifier = ">=2024.11.6" },
 ]
 
 [[package]]
@@ -3464,6 +3468,15 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/3d/fe/e4d32b089d06f3b5d2f3f1909b1cb450ce2e18ea6e2c1863d2b29ad0090e/types_pyyaml-6.0.12.20261122.tar.gz", hash = "sha256:7fa577c893a1db255cbb02320884ffcb97b7a219fe515bec6c5f15d5d3af41ed", size = 19093, upload-time = "2026-11-22T08:57:28.481Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/4c/71/8dc5553ca25c3a4799ce789f8300d2c3933d427585222c431c77450ed60d/types_pyyaml-6.0.12.20261122-py3-none-any.whl", hash = "sha256:689fbbe883b60471166dede9dba6ac0dbdbcf0ea98062d7ec195430f5bbdb009", size = 21356, upload-time = "2026-11-22T08:57:27.509Z" },
+]
+
+[[package]]
+name = "types-regex"
+version = "2026.11.25.20261127"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/94/93/7df09fdaa5b34e9bf5bd6ec8787f5dc8035b5d1183b7217ef5ace815bdd7/types_regex-2026.11.25.20261127.tar.gz", hash = "sha256:d3af64aaab09e0db9651c8e5a06693ee2b39ee3c92ba188f0bf1ea9fad1fb636", size = 14647, upload-time = "2026-11-27T10:13:39.154Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/a8/51/2f25db022c8c1b3882655665e4bcc85b33638e1d9d44b72c61d87116869e/types_regex-2026.11.25.20261127-py3-none-any.whl", hash = "sha256:9cd942da2996e65225c963d9812734f7cb45f979577d11576452c8212d8e065f", size = 11235, upload-time = "2026-11-27T10:13:38.131Z" },
 ]
 
 [[package]]

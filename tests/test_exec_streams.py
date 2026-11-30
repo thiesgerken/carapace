@@ -156,7 +156,7 @@ async def test_the_output_limit_never_cuts_the_notes_or_the_exit_code(tmp_path: 
     assert result.output == text
 
 
-def test_the_session_saves_and_sends_the_streams_and_the_duration_of_a_recorded_call(
+def test_the_session_saves_and_sends_the_streams_skill_icon_and_duration_of_a_recorded_call(
     tmp_path: Path, db_factory: Any
 ) -> None:
     streams = ExecStreams(
@@ -181,6 +181,9 @@ def test_the_session_saves_and_sends_the_streams_and_the_duration_of_a_recorded_
             )
             # Without a recorded call there is nothing to measure from.
             deps.tool_result_callback(ToolResult(tool="list_skills", output="none", model_tool_call_id="call-list"))
+            deps.tool_result_callback(
+                ToolResult(tool="read_skill", output="…", model_tool_call_id="call-read", skill_icon="🧭")
+            )
             return [], "done", "", None
 
         with patch("carapace.session.engine.run_agent_turn", new=_turn), patch("carapace.session.turns.time", clock):
@@ -189,15 +192,19 @@ def test_the_session_saves_and_sends_the_streams_and_the_duration_of_a_recorded_
             assert turn is not None
             await asyncio.wait_for(turn, timeout=5)
 
-        exec_event, list_event = [e for e in engine.session_mgr.load_events(sid) if e["role"] == "tool_result"]
+        exec_event, list_event, read_event = [
+            e for e in engine.session_mgr.load_events(sid) if e["role"] == "tool_result"
+        ]
         assert exec_event["duration_ms"] == 250
         saved = HistoryMessage.model_validate(exec_event)
         assert saved.streams == streams
         assert list_event["duration_ms"] is None
+        assert HistoryMessage.model_validate(read_event).skill_icon == "🧭"
 
-        sent_exec, sent_list = sub.tool_results
+        sent_exec, sent_list, sent_read = sub.tool_results
         assert (sent_exec.streams, sent_exec.duration_ms) == (streams, exec_event["duration_ms"])
         assert sent_list.duration_ms is None
+        assert sent_read.skill_icon == "🧭"
 
     with _patch_sentinel():
         asyncio.run(_run())

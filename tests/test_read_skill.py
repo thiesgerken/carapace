@@ -31,6 +31,7 @@ from carapace.credentials import CredentialRegistry
 from carapace.git.store import GitStore
 from carapace.models.config import Config
 from carapace.models.session import SessionState
+from carapace.models.tooling import ToolResult
 from carapace.sandbox.manager import SandboxLimitError, SandboxManager
 from carapace.sandbox.runtime import ExecResult
 from carapace.security.context import SessionSecurity, ToolCallEntry
@@ -170,6 +171,19 @@ async def test_a_denied_listing_is_reported_and_the_rest_still_returns(tmp_path:
         + denial
         + "\n[exit code: 1]\n\nListing them killed 2 leftover process(es) from earlier commands."
     )
+
+
+@pytest.mark.anyio
+async def test_the_card_gets_the_skills_icon_and_the_agent_never_reads_it(tmp_path: Path) -> None:
+    built = dataclasses.replace(_build("weather", "succeeded"), icon="lucide:cloud-sun")
+    deps = _deps(tmp_path, [built])
+    results: list[ToolResult] = []
+    deps.tool_result_callback = results.append
+
+    text = await _read_skill(deps, "weather")
+
+    assert [(result.tool, result.skill_icon) for result in results] == [("read_skill", "lucide:cloud-sun")]
+    assert "lucide" not in text
 
 
 @pytest.mark.anyio

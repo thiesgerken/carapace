@@ -13,6 +13,7 @@ import { knowledgeBrowseHref } from "@/lib/knowledge-links";
 import { SkillBadges } from "./skill-badges";
 import { SkillBuildPanel } from "./skill-build-panel";
 import { SkillConfigForm } from "./skill-config-form";
+import { SkillIcon } from "./skill-icon";
 import { SkillOrigin } from "./skill-origin";
 import { Rev, UpdateVerdict } from "./skill-update";
 
@@ -97,7 +98,11 @@ export function SkillView({ server, name }: { server: string; name: string }) {
           <>
             <section className="rounded-lg bg-surface p-4">
               <div className="flex flex-wrap items-center gap-2">
-                <Puzzle className="h-4 w-4 shrink-0 text-accent-foreground/70" />
+                {skill.build.icon ? (
+                  <SkillIcon icon={skill.build.icon} className="h-5 w-5 text-lg text-accent-foreground/70" />
+                ) : (
+                  <Puzzle className="h-4 w-4 shrink-0 text-accent-foreground/70" />
+                )}
                 <h1 className="min-w-0 break-all font-mono text-lg font-semibold">{skill.name}</h1>
                 <SkillBadges overridden={skill.build.overridden} config={skillConfig} />
                 {skill.path ? (
