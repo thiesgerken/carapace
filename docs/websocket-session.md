@@ -86,7 +86,7 @@ Each message is one JSON object with a `type` field.
 | `domain_access_approval_request` | Sentinel escalated **proxy domain** access          | `request_id`, `domain`, `command`                                                                |
 | `git_push_approval_request`      | Sentinel escalated **git push**                     | `request_id`, `ref`, `explanation`, `changed_files`                                              |
 | `credential_approval_request`    | Sentinel escalated **credential** access or an up-front request | `request_id`, `vault_paths`, `names`, `descriptions`, `domains`, `explanation`       |
-| `done`                           | Agent turn finished                                 | `content` (final assistant text), `turn_id`, optional `thinking`, `usage`, `final_status`        |
+| `done`                           | Agent turn finished                                 | `content` (final assistant text, empty when an attended turn ends without an answer), `turn_id`, optional `thinking`, `usage`, `final_status` |
 | `command_result`                 | Slash command or turn-control acknowledgement       | `command`, `data` (arbitrary)                                                                    |
 | `error`                          | Parse error, busy agent, archived session, failed turn, etc. | `detail`, `turn_terminal`; on the error that ended a turn also its `turn_id`; optional `traceback` |
 | `cancelled`                      | Turn cancelled after `cancel`                       | `detail` (default explains cancellation), `turn_id`                                              |
