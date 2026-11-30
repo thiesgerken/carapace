@@ -10,6 +10,7 @@ import {
   checkSkillUpdates,
   fetchSkillSources,
   type KnowledgeSkillConfig,
+  type KnowledgeSkillRepo,
   type KnowledgeSkillSource,
   type KnowledgeSkillSources,
   type KnowledgeSkillUpdate,
@@ -48,7 +49,27 @@ function toggled(set: ReadonlySet<string>, key: string): ReadonlySet<string> {
   return next;
 }
 
-/** Every skill skills/flake.nix lists, one row each: what it does and how it stands, the rest when opened. */
+/** The skills of one repository, or the local ones (no source). */
+export interface SkillGroup {
+  source: KnowledgeSkillRepo | null;
+  skills: KnowledgeSkillSource[];
+}
+
+/** The local skills first, then each repository by its label; the skills by name within. */
+export function groupSkills(skills: KnowledgeSkillSource[]): SkillGroup[] {
+  const groups = new Map<string | null, SkillGroup>();
+  for (const skill of skills) {
+    const key = skill.source?.label ?? null;
+    const group = groups.get(key) ?? { source: skill.source, skills: [] };
+    group.skills.push(skill);
+    groups.set(key, group);
+  }
+  return Array.from(groups.values())
+    .sort((a, b) => (a.source === null ? -1 : b.source === null ? 1 : a.source.label.localeCompare(b.source.label)))
+    .map((group) => ({ ...group, skills: group.skills.toSorted((a, b) => a.name.localeCompare(b.name)) }));
+}
+
+/** Every skill skills/flake.nix lists, grouped by where it comes from, one row each: what it does and how it stands, the rest when opened. */
 export function SkillSourcesPanel({ server }: { server: string }) {
   const t = useTranslations("skills.list");
   const locale = useLocale();
@@ -104,6 +125,63 @@ export function SkillSourcesPanel({ server }: { server: string }) {
     }
   }
 
+  function renderRow(listed: KnowledgeSkillSource) {
+    const override = overrides[listed.name];
+    const skill = override ? { ...listed, ...override } : listed;
+    const skillConfig = config?.skills.find((entry) => entry.name === skill.name);
+    const expanded = open.has(skill.name);
+    return (
+      <li key={skill.name} className={cn("rounded-lg transition-colors", expanded ? "bg-background" : "hover:bg-muted/60")}>
+        <button
+          type="button"
+          aria-expanded={expanded}
+          onClick={() => setOpen((current) => toggled(current, skill.name))}
+          className="flex w-full min-w-0 items-center gap-2 rounded-lg px-2 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <ChevronRight className={cn("h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform", expanded && "rotate-90")} />
+          <span className="shrink-0 font-medium">{skill.name}</span>
+          <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{skill.description}</span>
+          <SkillStatus config={skillConfig} update={skill.update} />
+        </button>
+        {expanded ? (
+          <div className="space-y-2 pb-3 pl-7.5 pr-2 text-xs">
+            <div className="min-w-0">
+              <SkillOrigin origin={skill.origin} link={skill.origin_link} repoShown />
+              <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1">
+                <span className="text-muted-foreground" title={t("locked")}>
+                  {skill.path ? t("local") : <Rev rev={skill.locked_rev} at={skill.locked_at} />}
+                </span>
+                <span aria-hidden="true" className="text-muted-foreground">·</span>
+                <UpdateVerdict
+                  update={skill.update}
+                  applying={override !== undefined}
+                  onApply={() => listed.update && void apply(listed.name, listed.update)}
+                />
+              </div>
+              {/* Its own line, so the words for the row's icons don't wrap into the verdict; empty, it takes no room. */}
+              <div className="mt-1 flex flex-wrap items-center gap-2 empty:hidden">
+                <SkillBadges overridden={skill.overridden} config={skillConfig} />
+              </div>
+            </div>
+            {skillConfig && config ? (
+              // Keyed by config.json's version: a save, or anyone's commit, starts the form afresh.
+              <SkillConfigForm
+                server={server}
+                key={config.base}
+                skill={skillConfig}
+                saving={saving === skill.name}
+                onSave={(enable, settings, credentials) => save(skill.name, enable, settings, credentials)}
+              />
+            ) : null}
+            <Link href={skillHref(skill.name)} className="inline-block font-medium text-primary underline-offset-2 hover:underline">
+              {t("details")} →
+            </Link>
+          </div>
+        ) : null}
+      </li>
+    );
+  }
+
   if (!sources) return error ? <p className="text-sm text-destructive">{error}</p> : null;
   if (sources.skills_error) {
     return (
@@ -132,65 +210,40 @@ export function SkillSourcesPanel({ server }: { server: string }) {
       {sources.check_error ? <p className="mt-2 text-xs text-destructive">{sources.check_error}</p> : null}
       {error ? <p className="mt-2 text-xs text-destructive">{error}</p> : null}
       {configError ? <p className="mt-2 text-xs text-destructive">{configError}</p> : null}
-      <ul className="-mx-2 mt-3 space-y-0.5">
-        {sources.skills.map((listed) => {
-          const override = overrides[listed.name];
-          const skill = override ? { ...listed, ...override } : listed;
-          const skillConfig = config?.skills.find((entry) => entry.name === skill.name);
-          const expanded = open.has(skill.name);
-          return (
-            <li key={skill.name} className={cn("rounded-lg transition-colors", expanded ? "bg-background" : "hover:bg-muted/60")}>
-              <button
-                type="button"
-                aria-expanded={expanded}
-                onClick={() => setOpen((current) => toggled(current, skill.name))}
-                className="flex w-full min-w-0 items-center gap-2 rounded-lg px-2 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <ChevronRight className={cn("h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform", expanded && "rotate-90")} />
-                <span className="shrink-0 font-medium">{skill.name}</span>
-                <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{skill.description}</span>
-                <SkillStatus config={skillConfig} update={skill.update} />
-              </button>
-              {expanded ? (
-                <div className="space-y-2 pb-3 pl-7.5 pr-2 text-xs">
-                  <div className="min-w-0">
-                    <SkillOrigin origin={skill.origin} link={skill.origin_link} />
-                    <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1">
-                      <span className="text-muted-foreground" title={t("locked")}>
-                        {skill.path ? t("local") : <Rev rev={skill.locked_rev} at={skill.locked_at} />}
-                      </span>
-                      <span aria-hidden="true" className="text-muted-foreground">·</span>
-                      <UpdateVerdict
-                        update={skill.update}
-                        applying={override !== undefined}
-                        onApply={() => listed.update && void apply(listed.name, listed.update)}
-                      />
-                    </div>
-                    {/* Its own line, so the words for the row's icons don't wrap into the verdict; empty, it takes no room. */}
-                    <div className="mt-1 flex flex-wrap items-center gap-2 empty:hidden">
-                      <SkillBadges overridden={skill.overridden} config={skillConfig} />
-                    </div>
-                  </div>
-                  {skillConfig && config ? (
-                    // Keyed by config.json's version: a save, or anyone's commit, starts the form afresh.
-                    <SkillConfigForm
-                      server={server}
-                      key={config.base}
-                      skill={skillConfig}
-                      saving={saving === skill.name}
-                      onSave={(enable, settings, credentials) => save(skill.name, enable, settings, credentials)}
-                    />
-                  ) : null}
-                  <Link href={skillHref(skill.name)} className="inline-block font-medium text-primary underline-offset-2 hover:underline">
-                    {t("details")} →
-                  </Link>
-                </div>
-              ) : null}
-            </li>
-          );
-        })}
-      </ul>
+      <div className="-mx-2 mt-3 space-y-4">
+        {groupSkills(sources.skills).map((group) => (
+          <section key={group.source?.label ?? ""}>
+            <SkillGroupHeading
+              source={group.source}
+              count={group.skills.length}
+              updates={group.skills.filter((listed) => (overrides[listed.name] ?? listed).update?.state === "available").length}
+            />
+            <ul className="mt-1 space-y-0.5">{group.skills.map(renderRow)}</ul>
+          </section>
+        ))}
+      </div>
     </section>
+  );
+}
+
+/** A group's heading: its repository (linked where the server knows a URL) or "Local", its size and pending updates. */
+function SkillGroupHeading({ source, count, updates }: { source: KnowledgeSkillRepo | null; count: number; updates: number }) {
+  const t = useTranslations("skills.list.group");
+  const labelClass = "break-all font-mono font-medium text-foreground";
+  return (
+    <h3 className="flex flex-wrap items-baseline gap-x-2 px-2 text-xs">
+      {source === null ? (
+        <span className="font-medium text-foreground">{t("local")}</span>
+      ) : source.url ? (
+        <a href={source.url} target="_blank" rel="noreferrer" className={cn(labelClass, "underline-offset-2 hover:underline")}>
+          {source.label}
+        </a>
+      ) : (
+        <span className={labelClass}>{source.label}</span>
+      )}
+      <span className="text-muted-foreground">{t("skills", { count })}</span>
+      {updates > 0 ? <span className="text-primary">{t("updates", { count: updates })}</span> : null}
+    </h3>
   );
 }
 

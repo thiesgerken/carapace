@@ -32,6 +32,16 @@ class OriginLink:
 
 
 @dataclass(frozen=True, slots=True)
+class SkillRepo:
+    """The repository a skill comes from, whatever ref, commit or subdirectory: skills from one repository share it."""
+
+    # host/owner/repo where a browser URL is known, else the flake reference without ref, rev and dir.
+    label: str
+    # The repository's root page; None for sources without a known browser URL (git+ssh, tarballs).
+    url: str | None
+
+
+@dataclass(frozen=True, slots=True)
 class ListedSkill:
     """An input of skills/flake.nix: a skill, named by its attribute."""
 
@@ -45,6 +55,8 @@ class ListedSkill:
     locked_at: datetime | None
     # None for a local skill and for sources without a known browser URL (git+ssh, tarballs, indirect flakes).
     origin_link: OriginLink | None
+    # None for a local skill.
+    source: SkillRepo | None
 
 
 def parse_skills_lock(text: str) -> list[ListedSkill]:
@@ -80,6 +92,7 @@ def _listed_skill(name: str, node: dict[str, Any]) -> ListedSkill:
         locked_rev=locked.get("rev"),
         locked_at=datetime.fromtimestamp(modified, UTC) if modified is not None else None,
         origin_link=origin_link(locked, original),
+        source=skill_source(locked),
     )
 
 
@@ -94,23 +107,45 @@ def origin_link(locked: dict[str, Any], original: dict[str, Any]) -> OriginLink 
     ref = original.get("ref")
     if ref is not None and ref.removeprefix("refs/heads/") in ("main", "master"):
         ref = None
+    repo = _browsable_repo(locked)
+    if repo is None:
+        return None
+    label, url = repo
+    if locked["type"] in ("github", "gitlab"):
+        tree = "tree" if locked["type"] == "github" else "-/tree"
+        url = f"{url}/{tree}/{locked['rev']}" + (f"/{subdir}" if subdir else "")
+    return OriginLink(url=url, label=label, dir=subdir, ref=ref)
+
+
+def skill_source(locked: dict[str, Any]) -> SkillRepo | None:
+    """The repository a locked input comes from; None for a local skill, which comes from this repo."""
+    if locked["type"] == "path":
+        return None
+    if (repo := _browsable_repo(locked)) is not None:
+        label, url = repo
+        return SkillRepo(label=label, url=url)
+    attributes = {key: value for key, value in locked.items() if key not in ("ref", "rev", "dir")}
+    if attributes["type"] == "git":
+        # A locked git URL may carry the ref as a query, as in `?ref=main`.
+        attributes["url"] = urlunsplit(urlsplit(attributes["url"])._replace(query=""))
+    return SkillRepo(label=flake_ref(attributes), url=None)
+
+
+def _browsable_repo(locked: dict[str, Any]) -> tuple[str, str] | None:
+    """The repository's host/path label and root page, for GitHub, GitLab and any `git+https` URL; None otherwise."""
     match locked["type"]:
         case "github" | "gitlab" as forge:
             host = locked.get("host") or f"{forge}.com"
             # A GitLab subgroup is written owner%2Fsubgroup in a flake reference.
             repo = f"{locked['owner']}/{locked['repo']}".replace("%2F", "/")
-            tree = "tree" if forge == "github" else "-/tree"
-            url = f"https://{host}/{repo}/{tree}/{locked['rev']}" + (f"/{subdir}" if subdir else "")
-            return OriginLink(url=url, label=f"{host}/{repo}", dir=subdir, ref=ref)
+            return f"{host}/{repo}", f"https://{host}/{repo}"
         case "git":
             parts = urlsplit(locked["url"])
             if parts.scheme != "https" or parts.hostname is None:
                 return None
             host = _host_and_port(parts)
             path = parts.path.strip("/")
-            return OriginLink(
-                url=f"https://{host}/{path}", label=f"{host}/{path.removesuffix('.git')}", dir=subdir, ref=ref
-            )
+            return f"{host}/{path.removesuffix('.git')}", f"https://{host}/{path}"
         case _:
             return None
 

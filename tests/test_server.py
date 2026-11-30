@@ -5815,6 +5815,10 @@ def test_the_skill_list_shows_origins_and_an_update_check_on_request(
         "dir": None,
         "ref": None,
     }
+    assert [skill["source"] for skill in listed["skills"]] == [
+        {"label": "github.com/someone/tracker", "url": "https://github.com/someone/tracker"},
+        None,
+    ]
     assert [skill["description"] for skill in listed["skills"]] == [None, None]
     assert listed["config_error"].startswith("skills/config.json has entries for gone,")
     assert listed["skills_error"] is None

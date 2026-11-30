@@ -1962,6 +1962,14 @@ export interface KnowledgeSkillOriginLink {
   ref: string | null;
 }
 
+/** The repository a skill comes from, whatever ref or subdirectory: the skill list groups by it. */
+export interface KnowledgeSkillRepo {
+  /** host/owner/repo where a browser URL is known, else the flake reference without ref, rev and dir. */
+  label: string;
+  /** The repository's root page; null without a known browser URL. */
+  url: string | null;
+}
+
 /** A skill skills/flake.nix lists at HEAD: where it comes from, and the last update check's verdict. */
 export interface KnowledgeSkillSource {
   name: string;
@@ -1970,6 +1978,8 @@ export interface KnowledgeSkillSource {
   origin: string;
   /** Null for a local skill and for sources without a known browser URL. */
   origin_link: KnowledgeSkillOriginLink | null;
+  /** Null for a local skill. */
+  source: KnowledgeSkillRepo | null;
   locked_rev: string | null;
   locked_at: string | null;
   /** Null until a check covered it. */

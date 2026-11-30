@@ -10,11 +10,13 @@ import pytest
 
 from carapace.skills import (
     OriginLink,
+    SkillRepo,
     SkillsFlakeError,
     flake_ref,
     origin_link,
     parse_skills_lock,
     read_skills_flake,
+    skill_source,
 )
 from tests.skills_flake import write_skills_flake
 
@@ -275,6 +277,35 @@ def test_a_listed_skill_carries_its_origin_link() -> None:
     assert tracker.origin_link == OriginLink(
         f"https://github.com/someone/skills/tree/{_REV}/tracker", "github.com/someone/skills", "tracker", None
     )
+
+
+@pytest.mark.parametrize(
+    ("locked", "source"),
+    [
+        # Neither the subdirectory nor the commit: every skill of the repository shares one source.
+        (
+            {"type": "github", "owner": "o", "repo": "r", "rev": _REV, "dir": "skills/x"},
+            SkillRepo("github.com/o/r", "https://github.com/o/r"),
+        ),
+        (
+            {"type": "gitlab", "owner": "group%2Fsub", "repo": "r", "rev": _REV, "host": "gitlab.example.com"},
+            SkillRepo("gitlab.example.com/group/sub/r", "https://gitlab.example.com/group/sub/r"),
+        ),
+        # No credentials from the URL.
+        (
+            {"type": "git", "url": "https://token@git.example.com/o/r.git?ref=main", "rev": _REV},
+            SkillRepo("git.example.com/o/r", "https://git.example.com/o/r.git"),
+        ),
+        # Without a browser URL, the flake reference names it, still without ref, commit or credentials.
+        (
+            {"type": "git", "url": "ssh://git@example.com/o/r.git?ref=v1", "ref": "v1", "rev": _REV, "dir": "x"},
+            SkillRepo("git+ssh://example.com/o/r.git", None),
+        ),
+        ({"type": "path", "path": "./x"}, None),
+    ],
+)
+def test_a_skill_source_is_its_repository(locked: dict[str, str], source: SkillRepo | None) -> None:
+    assert skill_source(locked) == source
 
 
 @pytest.mark.parametrize("ref", ["main", "master", "refs/heads/main"])
