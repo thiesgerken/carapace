@@ -1,4 +1,4 @@
-"""Keeps each sandbox's skill profile at what its owner's head resolves to, in the background.
+"""Keeps each sandbox's skill profile at the builds of its session's activated skills, in the background.
 
 The sync is an ordinary process in the sandbox, so the leftover-process killer before every exec kills it
 like any other (no exemption a root agent could borrow). The killer reports the profile's marker, and the
@@ -6,7 +6,8 @@ sync starts again right after it: a killed `nix-env` keeps every path it substit
 where the last one stopped, and the profile only ever switches as a whole.
 
 The sync a sandbox start begins is the exception: the first exec after it waits for it instead of killing it,
-since a sandbox that just started or resumed has no skill commands, or old ones, until it is done.
+since a sandbox that just started or resumed has no skill commands, or old ones, until it is done. A session
+that activated nothing has nothing to sync, so a fresh sandbox of it starts no `nix-env` at all.
 """
 
 from __future__ import annotations
@@ -36,6 +37,10 @@ _HINT = (
     "[carapace] Skill commands are still being installed in this sandbox. "
     "If a skill command was not found, try again in a moment."
 )
+_NOT_ACTIVATED = (
+    "[carapace] Only the commands of skills read_skill activated in this session are on PATH. "
+    "If this is a skill command, call read_skill first."
+)
 _NOT_INSTALLED_YET = (
     "[carapace] Skill commands are not on PATH yet: the skill profile of this sandbox is still being installed."
 )
@@ -60,7 +65,7 @@ class SkillProfileSync:
         """Bring the profile to the session's plan in the background, unless *marker* says it is there.
 
         *marker* is what the sandbox last finished syncing to; None for a sandbox that just started, which
-        always syncs (`nix-env` is a no-op when nothing changed).
+        always syncs (`nix-env` is a no-op when nothing changed) unless its plan is empty.
         """
         self.stop(sc.session_id)
         task = asyncio.create_task(self._sync(sc, marker))
@@ -97,8 +102,7 @@ class SkillProfileSync:
         if (running := self._tasks.get(sc.session_id)) is not None:
             # Its plan may predate a build that just finished: let it end, then compare again.
             await asyncio.wait({running})
-        marker = await self._runtime.exec(sc.container_id, ["/bin/sh", "-c", KILLER_MARKER], timeout=30)
-        self.start(sc, marker=marker.stdout.strip())
+        self.start(sc, marker=await self._read_marker(sc))
         task = self._tasks[sc.session_id]
         await asyncio.wait({task})
         if task.cancelled():
@@ -117,17 +121,21 @@ class SkillProfileSync:
         return session_id in self._installing
 
     def with_hint(self, session_id: str, result: ExecResult) -> ExecResult:
-        """Point a "command not found" during a running sync at the sync."""
-        if not self.is_syncing(session_id):
-            return result
+        """Point a "command not found" at a running sync, or else at read_skill."""
         if result.exit_code != 127 and "command not found" not in result.output:
             return result
-        return result.model_copy(update={"notes": [*result.notes, _HINT]})
+        hint = _HINT if self.is_syncing(session_id) else _NOT_ACTIVATED
+        return result.model_copy(update={"notes": [*result.notes, hint]})
 
     @staticmethod
     def with_not_installed_note(result: ExecResult) -> ExecResult:
         """Tell the agent the exec ran before the start's sync was done, so a missing command is not a mystery."""
         return result.model_copy(update={"notes": [*result.notes, _NOT_INSTALLED_YET]})
+
+    async def _read_marker(self, sc: SessionContainer) -> str:
+        """What the sandbox last finished syncing to; empty when it never synced."""
+        result = await self._runtime.exec(sc.container_id, ["/bin/sh", "-c", KILLER_MARKER], timeout=30)
+        return result.stdout.strip()
 
     async def _sync(self, sc: SessionContainer, marker: str | None) -> str | None:
         """Why the sync failed, or None when the profile holds the plan."""
@@ -135,7 +143,14 @@ class SkillProfileSync:
         if self._plan_for_session is None:
             return None
         plan = await self._plan_for_session(session_id)
-        if plan.digest == marker:
+        if marker is None and not plan.store_paths:
+            # Every start passes None. A resumed sandbox may hold an older profile that has to go; only one that
+            # never synced (no marker file) is empty already and needs no `nix-env`.
+            try:
+                marker = await self._read_marker(sc)
+            except ContainerGoneError:
+                return "The sandbox went away during the skill profile sync."
+        if plan.digest == marker or (not plan.store_paths and not marker):
             return None
         script = f"echo $$ > {SYNC_PID_FILE}\n{sync_script(plan)}rm -f {SYNC_PID_FILE}\n"
         try:

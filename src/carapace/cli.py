@@ -681,7 +681,7 @@ async def _read_server_responses(
                         console.print(f"  [dim]{msg['tool']}({msg['args']}) {detail}[/dim]")
 
                 case "span" if show_tool_events and msg.get("status") == "running":
-                    # Only `read_skill` waits for a build. Profile syncs also run on every sandbox start,
+                    # Only `read_skill` waits for a build. Profile syncs also run on sandbox starts,
                     # where nothing waits for them, so they are not announced.
                     if (msg.get("kind"), msg.get("name")) == ("skill", SKILL_BUILD_WAIT_SPAN):
                         _stop_live()

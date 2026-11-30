@@ -46,21 +46,34 @@ def _build(skill: str, *commands: str, state: str = "succeeded") -> SkillBuild:
     )
 
 
-def test_the_plan_holds_every_built_skill_and_nothing_that_failed() -> None:
-    plan = profile_plan([_build("b", "notes"), _build("a", "weather"), _build("c", "mail", state="failed")])
+def test_the_plan_holds_every_built_activated_skill_and_nothing_that_failed() -> None:
+    builds = [_build("b", "notes"), _build("a", "weather"), _build("c", "mail", state="failed"), _build("d", "x")]
+    plan = profile_plan(builds, ["a", "b", "c"])
 
     assert plan.store_paths == (_path("a-skill"), _path("a-skill-man"), _path("b-skill"), _path("b-skill-man"))
     assert plan.excluded == {}
 
 
+def test_a_session_that_activated_nothing_has_an_empty_plan() -> None:
+    assert profile_plan([_build("a", "weather")], []) == ProfilePlan(store_paths=(), excluded={})
+
+
 def test_skills_sharing_a_command_name_both_stay_out_and_say_why() -> None:
-    plan = profile_plan([_build("a", "sync", "a-only"), _build("b", "sync"), _build("c", "notes")])
+    builds = [_build("a", "sync", "a-only"), _build("b", "sync"), _build("c", "notes")]
+    plan = profile_plan(builds, ["a", "b", "c"])
 
     assert plan.store_paths == (_path("c-skill"), _path("c-skill-man"))
     assert plan.excluded == {
         "a": "its command 'sync' is also a command of b",
         "b": "its command 'sync' is also a command of a",
     }
+
+
+def test_a_collision_with_a_skill_that_is_not_activated_does_not_count() -> None:
+    plan = profile_plan([_build("a", "sync"), _build("b", "sync")], ["a"])
+
+    assert plan.store_paths == (_path("a-skill"), _path("a-skill-man"))
+    assert plan.excluded == {}
 
 
 def test_the_sync_sets_the_profile_exactly_or_empties_it() -> None:
@@ -178,12 +191,12 @@ async def test_an_up_to_date_profile_is_left_alone_and_a_new_build_is_synced() -
 
 
 @pytest.mark.anyio
-async def test_command_not_found_during_a_sync_gets_a_hint() -> None:
+async def test_command_not_found_points_at_read_skill_or_at_a_running_sync() -> None:
     stub = SandboxStub(ProfilePlan(store_paths=(_path("a-skill"),), excluded={}))
     _, sync = _coordinator(stub)
     missing = ExecResult(stderr="", stdout="", exit_code=127, output="bash: weather: command not found")
 
-    assert sync.with_hint("s1", missing) == missing
+    assert "call read_skill first" in sync.with_hint("s1", missing).notes[0]
     sync._installing.add("s1")
 
     assert "Skill commands are still being installed" in sync.with_hint("s1", missing).notes[0]
@@ -210,7 +223,33 @@ def _sandbox_manager(tmp_path: Path, db_factory: Any, runtime: Any, **kwargs: An
 
 
 @pytest.mark.anyio
-async def test_a_fresh_sandbox_syncs_without_anyone_asking(tmp_path: Path, db_factory: Any) -> None:
+async def test_a_fresh_sandbox_of_a_session_that_activated_nothing_runs_no_sync() -> None:
+    stub = SandboxStub(ProfilePlan(store_paths=(), excluded={}))
+    coordinator, sync = _coordinator(stub)
+
+    sync.start(_SC, marker=None)
+    await _idle_tasks(sync)
+    await _after_exec_killer(coordinator)
+    await _idle_tasks(sync)
+
+    assert stub.syncs == 0
+
+
+@pytest.mark.anyio
+async def test_a_resumed_sandbox_with_an_older_profile_is_emptied_at_start() -> None:
+    stub = SandboxStub(ProfilePlan(store_paths=(), excluded={}))
+    old = ProfilePlan(store_paths=(_path("a-skill"),), excluded={})
+    stub.profile, stub.marker = old.store_paths, old.digest
+    _, sync = _coordinator(stub)
+
+    sync.start(_SC, marker=None)
+    await _idle_tasks(sync)
+
+    assert (stub.profile, stub.marker, stub.syncs) == ((), stub.plan.digest, 1)
+
+
+@pytest.mark.anyio
+async def test_a_started_sandbox_syncs_activated_skills_unasked(tmp_path: Path, db_factory: Any) -> None:
     stub = SandboxStub(ProfilePlan(store_paths=(_path("a-skill"),), excluded={}))
     runtime = make_runtime_mock()
     runtime.exec = AsyncMock(side_effect=stub.exec)
@@ -272,8 +311,8 @@ async def test_the_sync_in_a_claimed_warm_sandbox_runs_with_the_session_env(tmp_
 
 def test_a_removed_or_disabled_skill_drops_out_of_the_plan() -> None:
     # Disabled and removed skills are not among the builds SkillBuilds reports for the head (#599).
-    before = profile_plan([_build("a", "weather"), _build("b", "notes")])
-    after = profile_plan([_build("a", "weather")])
+    before = profile_plan([_build("a", "weather"), _build("b", "notes")], ["a", "b"])
+    after = profile_plan([_build("a", "weather")], ["a", "b"])
 
     assert set(before.store_paths) - set(after.store_paths) == {_path("b-skill"), _path("b-skill-man")}
 
@@ -282,7 +321,7 @@ def test_paths_that_are_not_store_paths_are_refused() -> None:
     build = SkillBuild(skill="a", key="a" * 64, state="succeeded", store_paths=["--remove-all"], commands={}, detail="")
 
     with pytest.raises(ValueError, match="not store paths"):
-        profile_plan([build])
+        profile_plan([build], ["a"])
 
 
 @pytest.mark.anyio

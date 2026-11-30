@@ -303,7 +303,10 @@ async def _skills_at_head(ctx: RunContext[Deps]) -> tuple[dict[str, str], str | 
 
 
 async def _skill_commands(ctx: RunContext[Deps], build: SkillBuild) -> str:
-    """The skill's commands and files, and whether they are in the sandbox, once the profile sync is done."""
+    """The skill's commands and files, and whether they are in the sandbox, once the profile sync is done.
+
+    The skill is activated already, so the sync puts its commands on PATH.
+    """
     skill_name = build.skill
     match build.state:
         case "failed":
@@ -313,7 +316,8 @@ async def _skill_commands(ctx: RunContext[Deps], build: SkillBuild) -> str:
     docs = _command_docs(build.commands)
     if unbound := sorted({slot for command in build.commands for slot in build.unbound(command)}):
         docs += f"\n\n{unbound_slot_hint(build.skill, unbound)} Until then, the commands that need it are refused."
-    if reason := profile_plan(await ctx.deps.skill_builds.installable(ctx.deps.knowledge_dir)).excluded.get(skill_name):
+    installable = await ctx.deps.skill_builds.installable(ctx.deps.knowledge_dir)
+    if reason := profile_plan(installable, ctx.deps.session_state.activated_skills).excluded.get(skill_name):
         return f"{docs}\n\nThese commands are not on PATH: {reason}. Rename one of them in its flake."
     try:
         failure = await ctx.deps.sandbox.sync_skill_profile(ctx.deps.session_state.session_id)
@@ -330,7 +334,7 @@ async def _skill_commands(ctx: RunContext[Deps], build: SkillBuild) -> str:
     )
 
 
-def _build_state(build: SkillBuild, installed: SkillBuild | None, excluded: str | None) -> str:
+def _build_state(build: SkillBuild, installed: SkillBuild | None, excluded: str | None, *, activated: bool) -> str:
     """A skill's build state for list_skills, with the reason for failed and excluded.
 
     *installed* is the build the profile holds instead of a head build that is not done (`installable`).
@@ -341,7 +345,7 @@ def _build_state(build: SkillBuild, installed: SkillBuild | None, excluded: str 
         return f"excluded, its commands are not on PATH: {excluded}"
     match build.state:
         case "succeeded":
-            return "built"
+            return "built, activated" if activated else "built"
         case "building":
             state = "building"
         case "failed":
@@ -349,7 +353,7 @@ def _build_state(build: SkillBuild, installed: SkillBuild | None, excluded: str 
             state = f"failed: {last_line.strip()}; read_skill shows the build log"
         case "unavailable":
             state = f"unavailable: {build.detail}"
-    if installed is not None and installed.state == "succeeded":
+    if activated and installed is not None and installed.state == "succeeded":
         state += "; the commands of its last build are on PATH"
     return state
 
@@ -406,9 +410,10 @@ _SANDBOX_INSTRUCTIONS = (
     "(`README.md`, `sessions/`, `weeks/`, `months/`, `facts/`); read-only, the mirror reverts edits pushed there\n"
     "Use `rg` to search archived conversations by session ID, message text, "
     "tool names, or JSON fields when you need prior context.\n"
-    "The commands of every built skill are on PATH. `read_skill(skill_name)` returns a skill's instructions, "
-    "its commands with what each one asks for when it starts, and its files; it waits while the skill builds "
-    "until the commands are on PATH. Call it before using a skill. `list_skills` shows each skill's build state: "
+    "A skill's commands are on PATH only once `read_skill(skill_name)` activated the skill in this session. "
+    "It returns the skill's instructions, its commands with what each one asks for when it starts, and its files; "
+    "it waits while the skill builds until the commands are on PATH. Call it before using a skill. "
+    "`list_skills` shows each skill's build state: "
     "built, building, failed, unavailable, off or excluded, with the reason.\n"
     "A skill is an input of `skills/flake.nix`, named by its attribute: a local one is `skills/<name>/` with "
     "`SKILL.md` and a `flake.nix`, listed as `path:./<name>`; another comes from a flake elsewhere. "
@@ -567,11 +572,12 @@ def create_agent(deps: Deps) -> Agent[Deps, str | TaskDone | TaskFailed | Deferr
             return "No skills available."
         descriptions = {s.name: s.description.strip() for s in ctx.deps.skill_catalog}
         installable = {b.skill: b for b in await ctx.deps.skill_builds.installable(ctx.deps.knowledge_dir)}
-        excluded = profile_plan(list(installable.values())).excluded
+        activated = ctx.deps.session_state.activated_skills
+        excluded = profile_plan(list(installable.values()), activated).excluded
         sources, config_error = await _skills_at_head(ctx)
         lines = [
             f"- {b.skill}: {descriptions.get(b.skill, b.description or '')} [{sources.get(b.skill, 'not at HEAD')}] "
-            f"({_build_state(b, installable.get(b.skill), excluded.get(b.skill))})"
+            f"({_build_state(b, installable.get(b.skill), excluded.get(b.skill), activated=b.skill in activated)})"
             for b in builds
         ]
         result = "\n\n".join(part for part in ("Available skills:\n" + "\n".join(lines), config_error) if part)
@@ -579,9 +585,10 @@ def create_agent(deps: Deps) -> Agent[Deps, str | TaskDone | TaskFailed | Deferr
 
     @agent.tool
     async def read_skill(ctx: RunContext[Deps], skill_name: str) -> str:
-        """Read a skill: its SKILL.md, commands and files, and whether they are in the sandbox. Call before using it.
+        """Read and activate a skill: its SKILL.md, commands and files. Call before using it.
 
-        Waits while the skill builds and its commands are being installed in the sandbox.
+        Only activated skills have their commands on PATH. Waits while the skill builds and its commands are
+        being installed in the sandbox.
         """
         if not _SKILL_NAME.fullmatch(skill_name):
             return _emit_tool_result(ctx, "read_skill", f"Error: {skill_name!r} is not a skill name.", exit_code=1)
@@ -612,6 +619,9 @@ def create_agent(deps: Deps) -> Agent[Deps, str | TaskDone | TaskFailed | Deferr
             return _emit_tool_result(
                 ctx, "read_skill", f"Error: {skill_name} has no SKILL.md to read: {reason}", exit_code=1
             )
+        if skill_name not in ctx.deps.session_state.activated_skills:
+            ctx.deps.session_state.activated_skills.append(skill_name)
+            ctx.deps.save_session_state()
         commands = await _skill_commands(ctx, build)
         sources, config_error = await _skills_at_head(ctx)
         parts = (instructions.rstrip(), sources.get(skill_name, ""), commands, config_error)

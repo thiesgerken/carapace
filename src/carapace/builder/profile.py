@@ -1,10 +1,11 @@
-"""What the sandbox's skill profile should hold: the built skills, minus those whose command names collide."""
+"""What the sandbox's skill profile should hold: the session's activated skills, minus colliding command names."""
 
 from __future__ import annotations
 
 import hashlib
 import re
 import shlex
+from collections.abc import Collection
 from dataclasses import dataclass
 
 from .skill_builds import SkillBuild
@@ -31,13 +32,13 @@ class ProfilePlan:
         return hashlib.sha256("\n".join(self.store_paths).encode()).hexdigest()
 
 
-def profile_plan(builds: list[SkillBuild]) -> ProfilePlan:
-    """Every succeeded skill's store paths, except skills that share a command name with another.
+def profile_plan(builds: list[SkillBuild], activated: Collection[str]) -> ProfilePlan:
+    """The store paths of every succeeded *activated* skill, except skills that share a command name with another.
 
     Nix refuses to install two packages with the same file, and the whole transaction fails, so both
     skills of a collision stay out rather than letting one of them win by accident.
     """
-    built = [build for build in builds if build.state == "succeeded"]
+    built = [build for build in builds if build.state == "succeeded" and build.skill in activated]
     providers: dict[str, list[str]] = {}
     for build in built:
         for command in build.commands:

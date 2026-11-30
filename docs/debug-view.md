@@ -342,7 +342,7 @@ escalation waits with reason `approval`. The title is generated after the turn a
 | `sandbox` | `ensure` | a sandbox start, resume or re-attach before a call can run | |
 | `sandbox` | `create`, `resume`, `warm claim`, `wait_for_ready`, `knowledge clone`, `hooks`, `proxy setup`, `git identity` | the steps of a start, under `ensure` | `claimed` on `warm claim`, `ready` on `wait_for_ready` |
 | `skill` | `build wait` | `read_skill` waiting for the skill's build | `skill` |
-| `skill` | `profile sync` | bringing the sandbox's skill profile to the owner's head ([sandbox.md](sandbox.md#skill-commands-on-path)) | `paths` |
+| `skill` | `profile sync` | bringing the sandbox's skill profile to the session's activated skills ([sandbox.md](sandbox.md#skill-commands-on-path)) | `paths` |
 | `skill` | `list tools` | `read_skill` running an MCP server's `<server> --list-tools` | `server` |
 | `domain` | the domain (≤ 200 chars) | a proxy domain check | `domain` (≤ 200 chars), `allowed` |
 
