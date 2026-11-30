@@ -366,10 +366,17 @@ class SkillBuilds:
         return self._last_succeeded.get((repo_dir, build.skill), build)
 
     def _start(self, builder: BuilderClient, repo_dir: Path, skill: _HeadSkill, *, retry: bool = False) -> None:
-        self._looked_up[skill.key] = asyncio.Event()
-        task = asyncio.create_task(self._build(builder, repo_dir, skill, retry=retry))
-        task.add_done_callback(lambda done: _log_crash(done, skill))
+        looked_up = asyncio.Event()
+        self._looked_up[skill.key] = looked_up
+        task = asyncio.create_task(self._build(builder, repo_dir, skill, looked_up, retry=retry))
         self._running[skill.key] = task
+        task.add_done_callback(lambda done: self._finished(skill, done))
+
+    def _finished(self, skill: _HeadSkill, task: asyncio.Task[None]) -> None:
+        # A done callback, not a finally in _build: a task cancelled before its first step never runs that.
+        self._looked_up.pop(skill.key).set()
+        del self._running[skill.key]
+        _log_crash(task, skill)
 
     def _outcome(self, repo_dir: Path, skill: _HeadSkill) -> _Outcome:
         result = self._known(skill)
@@ -383,17 +390,11 @@ class SkillBuilds:
             return _NO_BUILDER
         return self._results.get(skill.key) or _BUILDING
 
-    async def _build(self, builder: BuilderClient, repo_dir: Path, skill: _HeadSkill, *, retry: bool) -> None:
-        looked_up = self._looked_up[skill.key]
-        try:
-            credential = self._fetch_credentials(repo_dir)
-            self._results[skill.key] = await _build_outcome(
-                builder, repo_dir, skill, credential, looked_up, retry=retry
-            )
-        finally:
-            looked_up.set()
-            del self._looked_up[skill.key]
-            del self._running[skill.key]
+    async def _build(
+        self, builder: BuilderClient, repo_dir: Path, skill: _HeadSkill, looked_up: asyncio.Event, *, retry: bool
+    ) -> None:
+        credential = self._fetch_credentials(repo_dir)
+        self._results[skill.key] = await _build_outcome(builder, repo_dir, skill, credential, looked_up, retry=retry)
 
 
 async def _build_outcome(

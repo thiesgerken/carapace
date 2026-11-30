@@ -289,4 +289,6 @@ def main() -> None:
         raise SystemExit("CARAPACE_BUILDER_MAX_BUILDS must be at least 1")
     # Counted from the start of the build, not the time it queued; a cold uv skill takes minutes.
     build_timeout = timedelta(minutes=float(os.environ.get("CARAPACE_BUILDER_BUILD_TIMEOUT_MINUTES", 30)))
+    if build_timeout <= timedelta():
+        raise SystemExit("CARAPACE_BUILDER_BUILD_TIMEOUT_MINUTES must be more than 0")
     asyncio.run(_serve(token, upstreams, grace, interval, max_builds, build_timeout))

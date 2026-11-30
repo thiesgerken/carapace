@@ -1110,3 +1110,23 @@ async def test_a_read_skill_waiting_on_a_superseded_key_gets_the_new_heads_build
 
     assert old in cancelled
     assert weather is not None and weather.state == "succeeded" and weather.key == _key(repo, "weather")
+
+
+@pytest.mark.anyio
+async def test_a_build_cancelled_before_its_first_step_leaves_nothing_behind(repo: Path) -> None:
+    builder = FakeBuilder()
+    builds = SkillBuilds(cast(BuilderClient, builder), no_fetch_credentials)
+    weather = next(skill for skill in await skill_builds._skills_at_head(repo) if skill.name == "weather")
+
+    # What a newer head does to a build that was only just scheduled.
+    builds._start(cast(BuilderClient, builder), repo, weather)
+    task = builds._running[weather.key]
+    task.cancel()
+    await asyncio.wait({task})
+    # Done callbacks run one step after the task ended.
+    await asyncio.sleep(0)
+
+    assert weather.key not in builds._running and weather.key not in builds._looked_up
+    # Nothing keeps it "building": the next request builds it.
+    built = await asyncio.wait_for(builds.wait_built(repo, "weather"), timeout=5)
+    assert built is not None and built.state == "succeeded"
