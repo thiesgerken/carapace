@@ -105,9 +105,7 @@ def install_ref(catalog_ref: str, catalog_dir: str, skill: ListedSkill) -> str:
     """
     if skill.directory is None:
         return skill.origin
-    return with_dir(
-        catalog_ref, posixpath.join(catalog_dir, str(skill.directory)) if catalog_dir else str(skill.directory)
-    )
+    return with_dir(catalog_ref, posixpath.join(catalog_dir, str(skill.directory)))
 
 
 type SourceKey = tuple[str, str]
@@ -215,8 +213,11 @@ class SkillCatalogs:
     async def _refresh(self, repo_dir: Path) -> None:
         try:
             refs, _ = await _catalog_refs(repo_dir)
-            read = await asyncio.gather(*(self._read_catalog(repo_dir, ref) for ref in refs))
-            self._read |= {(repo_dir, ref): result for ref, result in zip(refs, read, strict=True)}
+            # Until every catalog at HEAD has a read: one added while this ran found it running and started nothing.
+            while refs:
+                read = await asyncio.gather(*(self._read_catalog(repo_dir, ref) for ref in refs))
+                self._read |= {(repo_dir, ref): result for ref, result in zip(refs, read, strict=True)}
+                refs = [ref for ref in (await _catalog_refs(repo_dir))[0] if (repo_dir, ref) not in self._read]
         finally:
             del self._running[repo_dir]
 
@@ -226,6 +227,9 @@ class SkillCatalogs:
             return _Read(now, None, "No skill builder is configured (CARAPACE_BUILDER_URL).")
         previous = self._read.get((repo_dir, ref))
         known = previous.listing if previous is not None else None
+        # A skill that failed may have failed for a moment (a fetch): the same version is evaluated again then.
+        if known is not None and known.skills is not None and any(skill.error for skill in known.skills.values()):
+            known = None
         try:
             result = await self._builder.catalog(
                 ref, known.locked_url if known is not None else None, self._fetch_credentials(repo_dir)
@@ -285,8 +289,7 @@ def _entry(
 ) -> CatalogEntry:
     summary = summaries.get(skill.name) or CatalogSkill(error="The builder said nothing about this skill.")
     if skill.directory is not None:
-        directory = posixpath.join(catalog_dir, str(skill.directory)) if catalog_dir else str(skill.directory)
-        key, source = source_key(catalog_repo, directory), None
+        key, source = source_key(catalog_repo, posixpath.join(catalog_dir, str(skill.directory))), None
     else:
         key = source_key(skill.source, skill.subdir)
         own = catalog_repo is not None and skill.source is not None and skill.source.label == catalog_repo.label

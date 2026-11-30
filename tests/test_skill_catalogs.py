@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import subprocess
 from pathlib import Path, PurePosixPath
@@ -210,8 +211,15 @@ async def test_the_view_lists_each_catalogs_skills_with_install_references_and_i
     assert entries["tracker"].install_ref == "github:someone/tracker"
 
 
+def _healthy_alice() -> CatalogResult:
+    result = _alice()
+    assert result.listing is not None and result.listing.skills is not None
+    skills = {**result.listing.skills, "tracker": CatalogSkill(description="Track parcels.")}
+    return CatalogResult(listing=result.listing.model_copy(update={"skills": skills}))
+
+
 async def test_a_catalog_at_the_version_read_before_is_not_evaluated_again(repo: Path) -> None:
-    builder = FakeBuilder({CARAPACE_CATALOG: _carapace_catalog(), ALICE: _alice()})
+    builder = FakeBuilder({CARAPACE_CATALOG: _carapace_catalog(), ALICE: _healthy_alice()})
     catalogs = SkillCatalogs(cast(BuilderClient, builder), no_fetch_credentials)
     await _viewed(catalogs, repo)
 
@@ -221,6 +229,55 @@ async def test_a_catalog_at_the_version_read_before_is_not_evaluated_again(repo:
 
     assert builder.asked[-1] == (ALICE, f"github:alice/knowledge/{'4' * 40}?dir=skills")
     assert [entry.name for entry in view.catalogs[1].skills] == ["tracker", "weather"]
+    assert view.catalogs[1].skills[0].description == "Track parcels."
+
+
+async def test_a_catalog_with_a_failed_skill_is_evaluated_again_on_refresh(repo: Path) -> None:
+    builder = FakeBuilder({CARAPACE_CATALOG: _carapace_catalog(), ALICE: _alice()})
+    catalogs = SkillCatalogs(cast(BuilderClient, builder), no_fetch_credentials)
+    await _viewed(catalogs, repo)
+    builder.answers[ALICE] = _healthy_alice()
+
+    catalogs.start(repo)
+    await catalogs.wait(repo)
+    view = await catalogs.view(repo)
+
+    assert builder.asked[-1] == (ALICE, None)
+    assert {entry.name: entry.error for entry in view.catalogs[1].skills} == {"tracker": "", "weather": ""}
+
+
+async def test_a_catalog_added_while_a_refresh_runs_is_read_by_that_refresh(repo: Path) -> None:
+    (repo / "skills" / "catalogs.json").write_text("[]\n")
+    _commit_all(repo)
+    bob = "github:bob/knowledge?dir=skills"
+    builder = GatedBuilder({CARAPACE_CATALOG: _carapace_catalog(), bob: _carapace_catalog()})
+    catalogs = SkillCatalogs(cast(BuilderClient, builder), no_fetch_credentials)
+    catalogs.start(repo)
+    await builder.reading.wait()
+
+    # The commit of the add lands while the built-in catalog is being read; its start() finds a refresh running.
+    (repo / "skills" / "catalogs.json").write_text(json.dumps([bob]))
+    _commit_all(repo)
+    catalogs.start(repo)
+    builder.gate.set()
+    await catalogs.wait(repo)
+
+    view = await catalogs.view(repo)
+    assert [ref for ref, _ in builder.asked] == [CARAPACE_CATALOG, bob]
+    assert view.catalogs[1].checked_at is not None and not view.refreshing
+
+
+class GatedBuilder(FakeBuilder):
+    """Holds every read until *gate* is set, and says when the first one started."""
+
+    def __init__(self, answers: dict[str, CatalogResult]) -> None:
+        super().__init__(answers)
+        self.reading, self.gate = asyncio.Event(), asyncio.Event()
+
+    async def catalog(self, ref: str, known: str | None, credential: FetchCredential | None) -> CatalogResult:
+        self.reading.set()
+        await self.gate.wait()
+        return await super().catalog(ref, known, credential)
 
 
 async def test_a_broken_catalogs_json_leaves_the_built_in_catalog(repo: Path) -> None:
@@ -324,6 +381,17 @@ async def test_one_skill_that_cannot_be_fetched_does_not_hide_the_others(
     ("ref", "metadata", "message"),
     [
         ("path:/nix/var/carapace-builder", None, "names a path on the builder's disk"),
+        # An indirect reference resolved through the builder's registry to a path on its disk.
+        (
+            "flake:mine",
+            {
+                "url": "path:/nix/var/carapace-builder",
+                "locked": {"type": "path", "path": "/nix/var/carapace-builder"},
+                "original": {"type": "indirect", "id": "mine"},
+                "locks": {"nodes": {"root": {"inputs": {}}}, "root": "root", "version": 7},
+            },
+            "reads the builder's disk",
+        ),
         ("github:alice/nothing", None, "error: cannot fetch"),
         ("github:alice/unlocked", {"url": "github:alice/unlocked/x", "locked": {}}, "has no flake.lock"),
     ],
@@ -337,8 +405,7 @@ async def test_a_catalog_that_cannot_be_read_says_why(
     result = await nix.read_catalog(ref, _SYSTEM, tmp_path, None, None)
 
     assert result.listing is None and message in result.log_tail
-    if ref.startswith("path:"):
-        assert fake.runs == []
+    assert not any(args[:2] == ("nix", "eval") for args, _ in fake.runs)
 
 
 def test_listed_skills_carry_their_subdirectory() -> None:

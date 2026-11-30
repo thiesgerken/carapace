@@ -73,7 +73,7 @@ def parse_skills_lock(text: str) -> list[ListedSkill]:
         inputs = nodes[lock["root"]].get("inputs", {})
         for node_id, node in nodes.items():
             if node_id != lock["root"]:
-                _refuse_builder_local(node_id, node)
+                refuse_builder_local(node_id, node)
                 _refuse_without_nar_hash(node_id, node)
         skills = [
             _listed_skill(name, nodes[node]) for name, node in sorted(inputs.items()) if name not in SHARED_INPUTS
@@ -194,7 +194,7 @@ def _without_userinfo(url: str) -> str:
     return urlunsplit(parts._replace(netloc=_host_and_port(parts))) if parts.hostname is not None else url
 
 
-def _refuse_builder_local(node_id: str, node: dict[str, Any]) -> None:
+def refuse_builder_local(node_id: str, node: dict[str, Any]) -> None:
     """Any node, nested ones and nixpkgs included: a path on the builder's own disk would read the builder,
     not this repo, and land in the shared store the binary cache serves."""
     for attributes in (node["locked"], node.get("original") or {}):

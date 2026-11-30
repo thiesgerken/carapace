@@ -163,15 +163,17 @@ export function SkillCatalogsPanel({ server, onInstalled }: { server: string; on
               <h3 className="min-w-0 font-medium text-foreground">
                 <SkillOrigin origin={catalog.ref} link={catalog.link} />
               </h3>
-              <span className="text-muted-foreground">{t("skills", { count: catalog.skills.length })}</span>
-              {catalog.checked_at ? (
-                <span className="text-muted-foreground" title={formatAbsoluteTime(catalog.checked_at, locale)}>
-                  {t("checkedAt", { date: formatAbsoluteTime(catalog.checked_at, locale) })}
-                </span>
-              ) : null}
               {catalog.builtin ? (
-                <span className="ml-auto rounded-sm bg-muted px-1.5 py-0.5 text-muted-foreground">{t("builtin")}</span>
-              ) : (
+                <span className="rounded-sm bg-muted px-1.5 py-0.5 text-muted-foreground">{t("builtin")}</span>
+              ) : null}
+              {/* When it was read stays in the tooltip, so the heading fits one line beside the repository. */}
+              <span
+                className="text-muted-foreground"
+                title={catalog.checked_at ? t("checkedAt", { date: formatAbsoluteTime(catalog.checked_at, locale) }) : undefined}
+              >
+                {t("skills", { count: catalog.skills.length })}
+              </span>
+              {catalog.builtin ? null : (
                 <button
                   type="button"
                   onClick={() => void run(() => changeSkillCatalog(server, catalog.ref, "remove"))}

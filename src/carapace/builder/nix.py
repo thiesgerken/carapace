@@ -19,7 +19,7 @@ from pathlib import Path
 from loguru import logger
 from pydantic import ValidationError
 
-from ..skills import SkillsFlakeError, parse_skills_lock, reads_local_disk
+from ..skills import SkillsFlakeError, parse_skills_lock, reads_local_disk, refuse_builder_local
 from .models import (
     BuildResult,
     CatalogListing,
@@ -608,7 +608,9 @@ async def read_catalog(
         return CatalogResult(log_tail=f"{ref} has no flake.lock; a catalog is a skills flake with its lock committed.")
     lock = json.dumps(metadata["locks"])
     try:
-        # Before anything evaluates it: a path on the builder's own disk would read the builder.
+        # Before anything evaluates it: a path on the builder's own disk would read the builder. The catalog itself
+        # too, which an indirect reference (`flake:foo`) resolves through the builder's registries.
+        refuse_builder_local(ref, {"locked": metadata["locked"], "original": metadata["original"]})
         listed = parse_skills_lock(lock)
     except SkillsFlakeError as exc:
         return CatalogResult(log_tail=str(exc))

@@ -217,7 +217,7 @@
             "add": "Hinzufügen",
             "converted": "Fügt <code>{ref}</code> hinzu",
             "skills": "{count, plural, one {# Skill} other {# Skills}}",
-            "checkedAt": "gelesen {date}",
+            "checkedAt": "Gelesen {date}",
             "builtin": "eingebaut",
             "remove": "Entfernen",
             "reading": "Katalog wird gelesen…",
