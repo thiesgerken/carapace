@@ -106,6 +106,7 @@
         },
         "list": {
             "check": "Nach Updates suchen",
+            "updateAll": "Alle aktualisieren",
             "checking": "Wird geprüft…",
             "checkedAt": "Geprüft {date}",
             "neverChecked": "Noch nicht geprüft",

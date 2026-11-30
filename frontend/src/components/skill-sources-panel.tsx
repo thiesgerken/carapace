@@ -1,12 +1,12 @@
 "use client";
 
-import { ChevronRight, CircleAlert, CircleCheck, CircleX, CloudOff, Folder, FolderGit2, Loader2, PowerOff, RefreshCw, TriangleAlert } from "lucide-react";
+import { ArrowUpCircle, ChevronRight, CircleAlert, CircleCheck, CircleX, CloudOff, Folder, FolderGit2, Loader2, PowerOff, RefreshCw, TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
 import { useLocale, useTranslations } from "next-intl";
 
 import {
-  applySkillUpdate,
+  applySkillUpdates,
   checkSkillUpdates,
   fetchSkillSources,
   type KnowledgeSkillConfig,
@@ -38,10 +38,6 @@ function updatedOverride(update: KnowledgeSkillUpdate): UpdateOverride {
     locked_at: update.available_at,
     update: { state: "current", available_rev: null, available_at: null, detail: "" },
   };
-}
-
-function without<T>(record: Record<string, T>, key: string): Record<string, T> {
-  return Object.fromEntries(Object.entries(record).filter(([name]) => name !== key));
 }
 
 function toggled(set: ReadonlySet<string>, key: string): ReadonlySet<string> {
@@ -76,8 +72,9 @@ export function SkillSourcesPanel({ server }: { server: string }) {
   const locale = useLocale();
   const [sources, setSources] = useState<KnowledgeSkillSources | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // Per skill, so updates of two skills never undo each other's optimistic row.
+  // The skills of the update in flight, at most one at a time: the server refuses a second one per repo.
   const [overrides, setOverrides] = useState<Record<string, UpdateOverride>>({});
+  const updating = Object.keys(overrides).length > 0;
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
   const { config, error: configError, saving, save } = useSkillsConfig(server);
 
@@ -113,16 +110,25 @@ export function SkillSourcesPanel({ server }: { server: string }) {
     }
   }
 
-  /** Shows the skill updated right away; the server's answer replaces that, or undoes it when the update failed. */
-  async function apply(name: string, update: KnowledgeSkillUpdate) {
+  /** The skills of *skills* with an update available, as the list shows them (an update in flight counts as done). */
+  function withUpdates(skills: KnowledgeSkillSource[]): KnowledgeSkillSource[] {
+    return skills.filter((listed) => (overrides[listed.name] ?? listed).update?.state === "available");
+  }
+
+  /**
+   * Updates the available ones of *skills* in one commit. Shows them updated right away; the server's answer replaces
+   * that, or undoes it when the update failed.
+   */
+  async function apply(skills: KnowledgeSkillSource[]) {
+    const batch = skills.flatMap((listed) => (listed.update?.state === "available" ? [[listed.name, listed.update] as const] : []));
     setError(null);
-    setOverrides((current) => ({ ...current, [name]: updatedOverride(update) }));
+    setOverrides(Object.fromEntries(batch.map(([name, update]) => [name, updatedOverride(update)])));
     try {
-      setSources(await applySkillUpdate(server, name));
+      setSources(await applySkillUpdates(server, batch.map(([name]) => name)));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setOverrides((current) => without(current, name));
+      setOverrides({});
     }
   }
 
@@ -160,7 +166,8 @@ export function SkillSourcesPanel({ server }: { server: string }) {
                 <UpdateVerdict
                   update={skill.update}
                   applying={override !== undefined}
-                  onApply={() => listed.update && void apply(listed.name, listed.update)}
+                  disabled={updating}
+                  onApply={() => void apply([listed])}
                 />
               </div>
               {/* Its own line, so the words for the row's icons don't wrap into the verdict; empty, it takes no room. */}
@@ -210,6 +217,9 @@ export function SkillSourcesPanel({ server }: { server: string }) {
           {sources.checking ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
           {sources.checking ? t("checking") : t("check")}
         </button>
+        {withUpdates(sources.skills).length > 0 ? (
+          <UpdateAllButton variant="primary" disabled={updating} onClick={() => void apply(sources.skills)} />
+        ) : null}
       </div>
       {sources.config_error ? <p className="mt-2 text-xs text-destructive">{sources.config_error}</p> : null}
       {sources.check_error ? <p className="mt-2 text-xs text-destructive">{sources.check_error}</p> : null}
@@ -218,11 +228,13 @@ export function SkillSourcesPanel({ server }: { server: string }) {
       <div className="-mx-2 mt-3 space-y-4">
         {groupSkills(sources.skills).map((group) => (
           <section key={group.source?.label ?? ""}>
-            <SkillGroupHeading
-              source={group.source}
-              count={group.skills.length}
-              updates={group.skills.filter((listed) => (overrides[listed.name] ?? listed).update?.state === "available").length}
-            />
+            {/* Wraps the button below a heading that doesn't fit beside it, rather than breaking the label. */}
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 pr-2">
+              <SkillGroupHeading source={group.source} count={group.skills.length} updates={withUpdates(group.skills).length} />
+              {withUpdates(group.skills).length > 0 ? (
+                <UpdateAllButton variant="quiet" disabled={updating} onClick={() => void apply(group.skills)} />
+              ) : null}
+            </div>
             <ul className="mt-1 space-y-0.5">{group.skills.map(renderRow)}</ul>
           </section>
         ))}
@@ -251,6 +263,27 @@ function SkillGroupHeading({ source, count, updates }: { source: KnowledgeSkillR
       <span className="text-muted-foreground">{t("skills", { count })}</span>
       {updates > 0 ? <span className="text-primary">{t("updates", { count: updates })}</span> : null}
     </h3>
+  );
+}
+
+/** The list's one main action is the global button (*primary*); a group's (*quiet*) stays as light as its heading. */
+function UpdateAllButton({ variant, disabled, onClick }: { variant: "primary" | "quiet"; disabled: boolean; onClick: () => void }) {
+  const t = useTranslations("skills.list");
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      className={cn(
+        "inline-flex shrink-0 items-center gap-1.5 rounded-md text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50",
+        variant === "primary"
+          ? "bg-primary px-2.5 py-1 text-primary-foreground hover:bg-primary/90"
+          : "ml-auto px-1.5 py-0.5 text-primary hover:bg-primary/10",
+      )}
+    >
+      <ArrowUpCircle className="h-3.5 w-3.5" />
+      {t("updateAll")}
+    </button>
   );
 }
 

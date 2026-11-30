@@ -128,7 +128,7 @@ test("a shared skill's page reads SKILL.md from its build, has no files link and
 
     assert.deepEqual(requests, [
       "GET /api/knowledge/skills/tracker",
-      "POST /api/knowledge/skills/tracker/update",
+      "POST /api/knowledge/skills/update",
       "GET /api/knowledge/skills/tracker",
     ]);
     await view.unmount();

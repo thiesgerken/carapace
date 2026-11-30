@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
+from collections import defaultdict
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
@@ -12,7 +14,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
 from loguru import logger
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from ..api_keys import Access, Scope
 from ..artifacts import artifact_index, artifact_title, is_artifact_slug
@@ -502,29 +504,43 @@ def _commit_author(user: UserIdentity) -> str:
     return f"{name} <{email}>"
 
 
-@router.post("/knowledge/skills/{name}/update")
-async def update_skill(
-    name: str,
+class KnowledgeSkillUpdateRequest(BaseModel):
+    names: list[str] = Field(min_length=1)
+
+
+# One update at a time per knowledge repo: a second one would only find skills/ changed under it and fail late.
+_update_locks: defaultdict[Path, asyncio.Lock] = defaultdict(asyncio.Lock)
+
+
+@router.post("/knowledge/skills/update")
+async def update_skills(
+    request: KnowledgeSkillUpdateRequest,
     user: Annotated[UserIdentity, Depends(require(Scope.knowledge, Access.write))],
 ) -> KnowledgeSkillSources:
-    """Commit the update the last check found for skill *name*, then push and build as after a sandbox push.
+    """Commit the updates the last check found for the skills *names* in one commit, then push and build as after
+    a sandbox push. Answers 409 at once while another update of the repo runs.
 
     The user acts, so the commit is theirs and skips the sentinel.
     """
     handle = server._knowledge_repo_registry.get_for_user(user.username)
     root = handle.knowledge_dir.resolve()
-    try:
-        pending = await server._skill_builds.updates.pending_update(root, name)
-        await handle.git_store.commit_replacing(
-            "skills/flake.lock",
-            pending.lock_text,
-            unchanged={"skills": pending.base_tree},
-            message=pending.message,
-            author=_commit_author(user),
-        )
-    except (UpdateRefusedError, ConcurrentChangeError) as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    await server._after_push(user.username)
+    lock = _update_locks[root]
+    if lock.locked():
+        raise HTTPException(status_code=409, detail="Another skill update is running; try again when it is done.")
+    async with lock:
+        try:
+            pending = await server._skill_builds.updates.pending_update(root, request.names)
+            await handle.git_store.commit_replacing(
+                "skills/flake.lock",
+                pending.lock_text,
+                unchanged={"skills": pending.base_tree},
+                message=pending.message,
+                author=_commit_author(user),
+            )
+        except (UpdateRefusedError, ConcurrentChangeError) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        # Builds start in the background: the lock covers the commit and the push, not the builds.
+        await server._after_push(user.username)
     return await skill_sources(server._skill_builds, root)
 
 

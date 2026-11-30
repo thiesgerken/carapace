@@ -71,14 +71,18 @@ const checked: KnowledgeSkillSources = {
 
 const noConfig: KnowledgeSkillsConfig = { base: "", skills: [] };
 
-/** Serves the list from *list*, and each update POST from *onUpdate*; records the requests. */
-function serve(list: () => KnowledgeSkillSources, onUpdate: (name: string) => Promise<Response>, requests: string[], config = noConfig) {
+/** Serves the list from *list*, and each update POST from *onUpdate*; records the requests, an update with its names. */
+function serve(list: () => KnowledgeSkillSources, onUpdate: (names: string[]) => Promise<Response>, requests: string[], config = noConfig) {
   return (async (input: RequestInfo | URL, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     const path = new URL(String(input)).pathname;
     if (path.endsWith("/config")) return Response.json(config);
+    if (method === "POST" && path.endsWith("/skills/update")) {
+      const { names } = JSON.parse(String(init?.body)) as { names: string[] };
+      requests.push(`${method} ${path} ${names.join(",")}`);
+      return onUpdate(names);
+    }
     requests.push(`${method} ${path}`);
-    if (method === "POST" && path.endsWith("/update")) return onUpdate(decodeURIComponent(path.split("/")[4]));
     if (method === "POST") return Response.json({ ...list(), checking: true });
     return Response.json(list());
   }) as typeof fetch;
@@ -255,15 +259,15 @@ test("an update shows its skill updated at once, in the collapsed header too, an
     assert.doesNotMatch(tracker.textContent ?? "", /aaaaaaa/);
     // The header looks done too: no update icon, like any current skill.
     assert.equal(header(view.container, "tracker").querySelector('[role="img"][aria-label^="Update"]'), null);
-    // Scoped: the other skill keeps its own update, button and dot.
-    assert.ok(updateButton("weather"));
+    // Scoped: the other skill keeps its own update and dot, its button waits for this update to finish.
+    assert.equal(updateButton("weather")?.disabled, true);
     assert.ok(header(view.container, "weather").querySelector('[role="img"][aria-label="Update available"]'));
 
     answer(Response.json(updated(twoUpdates, "tracker")));
     await settle();
-    assert.deepEqual(requests, ["GET /api/knowledge/skills", "POST /api/knowledge/skills/tracker/update"]);
+    assert.deepEqual(requests, ["GET /api/knowledge/skills", "POST /api/knowledge/skills/update tracker"]);
     assert.match(rowOf(view.container, "tracker").textContent ?? "", /Up to date/);
-    assert.ok(updateButton("weather"));
+    assert.equal(updateButton("weather")?.disabled, false);
     await view.unmount();
   } finally {
     globalThis.fetch = originalFetch;
@@ -271,39 +275,42 @@ test("an update shows its skill updated at once, in the collapsed header too, an
   }
 });
 
-test("two updates in flight each keep their own optimistic row until their own answer lands", async () => {
+const updateAllButtons = (container: HTMLElement) =>
+  Array.from(container.querySelectorAll("button")).filter((b) => b.textContent?.trim() === "Update all");
+
+test("update all takes a group's updates, or every update, in one request; meanwhile every update button waits", async () => {
   const restore = installDom();
   const originalFetch = globalThis.fetch;
   const requests: string[] = [];
-  const answers = new Map<string, (response: Response) => void>();
-  globalThis.fetch = serve(() => twoUpdates, (name) => new Promise<Response>((resolve) => answers.set(name, resolve)), requests);
+  const list = { ...twoUpdates, skills: [...twoUpdates.skills, { ...checked.skills[0], name: "zebra", source: { label: "gitlab.com/x/y", url: null } }] };
+  const answers: ((response: Response) => void)[] = [];
+  globalThis.fetch = serve(() => list, () => new Promise<Response>((resolve) => answers.push(resolve)), requests);
   try {
     const view = await renderPanel();
-    await click(header(view.container, "tracker"));
-    await click(header(view.container, "weather"));
-    const updateButton = (name: string) =>
-      Array.from(rowOf(view.container, name).querySelectorAll("button")).find((b) => b.textContent?.trim() === "Update");
-    await click(updateButton("tracker")!);
-    await click(updateButton("weather")!);
+    await click(header(view.container, "zebra"));
+    // The global button first, then one per group with an update.
+    assert.equal(updateAllButtons(view.container).length, 3);
+
+    await click(updateAllButtons(view.container)[1]);
+    assert.deepEqual(requests.at(-1), "POST /api/knowledge/skills/update tracker,weather");
     for (const name of ["tracker", "weather"]) {
-      assert.match(rowOf(view.container, name).textContent ?? "", /Up to date/);
-      assert.match(rowOf(view.container, name).textContent ?? "", /bbbbbbb/);
+      assert.equal(header(view.container, name).querySelector('[role="img"][aria-label="Update available"]'), null);
     }
+    // The group's button is gone with its updates; the global one, zebra's group and row wait.
+    assert.equal(updateAllButtons(view.container).length, 2);
+    assert.ok(updateAllButtons(view.container).every((button) => button.disabled));
+    const zebraUpdate = () => Array.from(rowOf(view.container, "zebra").querySelectorAll("button")).find((b) => b.textContent?.trim() === "Update");
+    assert.equal(zebraUpdate()?.disabled, true);
 
-    // tracker's answer still lists weather's update; weather stays updated until its own answer.
-    answers.get("tracker")!(Response.json(updated(twoUpdates, "tracker")));
+    answers[0](Response.json(updated(updated(list, "tracker"), "weather")));
     await settle();
-    assert.match(rowOf(view.container, "weather").textContent ?? "", /Up to date/);
-    assert.equal(updateButton("weather"), undefined);
+    assert.ok(updateAllButtons(view.container).every((button) => !button.disabled));
+    assert.equal(zebraUpdate()?.disabled, false);
 
-    answers.get("weather")!(Response.json(updated(updated(twoUpdates, "tracker"), "weather")));
-    await settle();
-    assert.deepEqual(requests, [
-      "GET /api/knowledge/skills",
-      "POST /api/knowledge/skills/tracker/update",
-      "POST /api/knowledge/skills/weather/update",
-    ]);
-    for (const name of ["tracker", "weather"]) assert.match(rowOf(view.container, name).textContent ?? "", /Up to date/);
+    await click(updateAllButtons(view.container)[0]);
+    // Every update that is left, which is zebra's alone now.
+    assert.deepEqual(requests.at(-1), "POST /api/knowledge/skills/update zebra");
+    assert.equal(updateAllButtons(view.container).length, 0);
     await view.unmount();
   } finally {
     globalThis.fetch = originalFetch;
@@ -329,7 +336,7 @@ test("a refused update puts its row back as it was and shows the server's reason
     await click(updates[0]);
     await settle();
 
-    assert.deepEqual(requests, ["GET /api/knowledge/skills", "POST /api/knowledge/skills/tracker/update"]);
+    assert.deepEqual(requests, ["GET /api/knowledge/skills", "POST /api/knowledge/skills/update tracker"]);
     assert.match(view.container.textContent ?? "", /changed in the meantime/);
     const tracker = rowOf(view.container, "tracker");
     assert.match(tracker.textContent ?? "", /Update availablebbbbbbb/);

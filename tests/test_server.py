@@ -16,6 +16,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from urllib.parse import parse_qs, urlsplit
 
+import httpx
 import pytest
 import yaml
 from fastapi import HTTPException
@@ -5872,9 +5873,12 @@ def test_a_skill_update_is_committed_as_the_user_and_pushed(
     monkeypatch.setattr(srv, "_after_push", after_push)
     git_store = srv._knowledge_repo_registry.get_for_user("thies").git_store
 
-    response = client.post("/api/knowledge/skills/tracker/update", headers=auth_headers)
+    response = client.post("/api/knowledge/skills/update", json={"names": ["tracker"]}, headers=auth_headers)
 
     assert response.status_code == 200
+    builds.updates.pending_update.assert_awaited_once_with(
+        srv._knowledge_repo_registry.get_for_user("thies").knowledge_dir.resolve(), ["tracker"]
+    )
     git_store.commit_replacing.assert_awaited_once_with(
         "skills/flake.lock",
         "{}\n",
@@ -5893,9 +5897,46 @@ def test_a_skill_update_that_cannot_be_applied_is_a_conflict(
     refused = UpdateRefusedError("skills/ changed since the last check; check for updates again.")
     monkeypatch.setattr(builds.updates, "pending_update", AsyncMock(side_effect=refused))
 
-    response = client.post("/api/knowledge/skills/tracker/update", headers=auth_headers)
+    response = client.post("/api/knowledge/skills/update", json={"names": ["tracker"]}, headers=auth_headers)
 
     assert (response.status_code, response.json()["detail"]) == (409, str(refused))
+
+
+def test_a_skill_update_while_another_runs_is_a_conflict_at_once(
+    client: TestClient, auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    builds = SkillBuilds(None, no_fetch_credentials)
+    monkeypatch.setattr(srv, "_skill_builds", builds, raising=False)
+    monkeypatch.setattr(srv, "_after_push", AsyncMock())
+    pending = PendingUpdate(base_tree="f" * 40, lock_text="{}\n", message="⬆️ skills: update tracker")
+
+    async def run() -> tuple[httpx.Response, httpx.Response]:
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def slow_pending_update(_repo_dir: Path, _names: list[str]) -> PendingUpdate:
+            started.set()
+            await release.wait()
+            return pending
+
+        monkeypatch.setattr(builds.updates, "pending_update", slow_pending_update)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=srv.app), base_url="http://test") as http:
+            body = {"names": ["tracker"]}
+            first = asyncio.create_task(http.post("/api/knowledge/skills/update", json=body, headers=auth_headers))
+            await started.wait()
+            # No queueing: the second request is answered while the first still holds the repo.
+            second = await asyncio.wait_for(
+                http.post("/api/knowledge/skills/update", json={"names": ["weather"]}, headers=auth_headers), 5
+            )
+            release.set()
+            return await first, second
+
+    first, second = asyncio.run(run())
+
+    assert first.status_code == 200
+    assert (second.status_code, second.json()["detail"]) == (
+        409,
+        "Another skill update is running; try again when it is done.",
+    )
 
 
 def test_a_commit_author_cannot_smuggle_angle_brackets() -> None:

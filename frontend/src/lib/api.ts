@@ -2141,10 +2141,17 @@ export async function saveSkillConfig(server: string, name: string, change: Skil
   return (await res.json()) as KnowledgeSkillsConfig;
 }
 
-/** Commit and push the update the last check found for skill *name*; it then builds like any push. */
-export async function applySkillUpdate(server: string, name: string): Promise<KnowledgeSkillSources> {
-  const res = await fetch(`${server}/api/knowledge/skills/${encodeURIComponent(name)}/update`, { method: "POST" });
-  if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to update the skill"));
+/**
+ * Commit and push the updates the last check found for the skills *names* in one commit; they then build like any push.
+ * The server answers 409 while another update of the repo runs.
+ */
+export async function applySkillUpdates(server: string, names: string[]): Promise<KnowledgeSkillSources> {
+  const res = await fetch(`${server}/api/knowledge/skills/update`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ names }),
+  });
+  if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to update the skills"));
   return (await res.json()) as KnowledgeSkillSources;
 }
 
