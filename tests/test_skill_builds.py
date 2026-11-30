@@ -15,6 +15,8 @@ import httpx
 import pytest
 
 import carapace.server as srv
+import carapace.server.knowledge as knowledge_routes
+from carapace.auth import UserIdentity
 from carapace.builder import skill_builds, skills_head
 from carapace.builder.client import BuilderClient
 from carapace.builder.models import BuildResult, FetchCredential, SettingDeclaration, SkillDeclarations, UpdatedLocks
@@ -737,6 +739,29 @@ async def test_after_a_restart_the_refresh_waits_for_what_the_builder_already_ha
     assert {info.name: info.description for info in builds.catalog(repo)} == {
         "notes": "Current weather",
         "weather": "Current weather",
+    }
+    assert builder.built == []
+
+
+@pytest.mark.anyio
+async def test_the_first_skill_list_after_a_restart_has_what_the_builder_built(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    builder = FakeBuilder()
+    answer = _answer_with({"weather": "Current weather", "notes": "Notes"}, icon="lucide:cloud-sun")
+    for name in ("weather", "notes"):
+        builder.stored[_key(repo, name)] = answer(_key(repo, name), name)
+    registry = MagicMock()
+    registry.get_for_user.return_value.knowledge_dir = repo
+    builds = SkillBuilds(cast(BuilderClient, builder), no_fetch_credentials)
+    monkeypatch.setattr(srv, "_skill_builds", builds, raising=False)
+    monkeypatch.setattr(srv, "_knowledge_repo_registry", registry, raising=False)
+
+    listed = await knowledge_routes.list_skill_sources(UserIdentity(username="thies"))
+
+    assert {skill.name: (skill.description, skill.icon) for skill in listed.skills} == {
+        "notes": ("Notes", "lucide:cloud-sun"),
+        "weather": ("Current weather", "lucide:cloud-sun"),
     }
     assert builder.built == []
 
