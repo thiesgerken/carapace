@@ -1,6 +1,16 @@
 # CHANGELOG
 
 
+## v0.210.1 (2026-11-30)
+
+### 🐛 Fix a bug
+
+- fix: an attended turn may end without an answer
+
+### 📝 Add or update documentation
+
+- docs: done.content may be empty for an attended turn
+
 ## v0.210.0 (2026-11-30)
 
 ### ✨ Introduce new features
