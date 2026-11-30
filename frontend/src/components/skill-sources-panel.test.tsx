@@ -303,7 +303,11 @@ test("a skill missing a setting or a binding says so, and saving commits only wh
       puts.push({ path, body: JSON.parse(String(init.body)) });
       return Response.json({ ...config, base: "d".repeat(40) });
     }
-    if (path.endsWith("/credentials")) return Response.json([{ vault_path: "personal/weather", name: "Weather", description: "" }]);
+    if (path.endsWith("/credentials")) {
+      return Response.json([
+        { vault_path: "personal/weather", name: "Weather", description: "", backend: "personal", type: "login", username: null, host: null, folder: null },
+      ]);
+    }
     return Response.json(path.endsWith("/config") ? config : checked);
   }) as typeof fetch;
 
@@ -327,11 +331,16 @@ test("a skill missing a setting or a binding says so, and saving commits only wh
     assert.ok(days);
     await setInputValue(days, "3");
     await flushReact();
-    // The datalist offers the user's entries by vault path.
-    assert.ok(view.container.querySelector('datalist option[value="personal/weather"]'));
+    // The slot's picker searches the user's entries as one types.
     const apiKey = view.container.querySelector<HTMLInputElement>("#skill-credential-API_KEY");
     assert.ok(apiKey);
-    await setInputValue(apiKey, "personal/weather");
+    await runInAct(() => apiKey.focus());
+    await setInputValue(apiKey, "weather");
+    await runInAct(() => new Promise((resolve) => setTimeout(resolve, 300)));
+    const hit = view.container.querySelector('[role="option"]');
+    assert.ok(hit);
+    assert.match(hit.textContent ?? "", /Weather/);
+    await click(hit);
     const save = Array.from(view.container.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Save");
     assert.ok(save);
     await click(save);

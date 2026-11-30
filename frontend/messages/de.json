@@ -136,6 +136,26 @@
             "reset": "Zurück zum Standard",
             "save": "Speichern",
             "saving": "Speichere…"
+        },
+        "credentialPicker": {
+            "placeholder": "Passwortmanager durchsuchen…",
+            "results": "Einträge im Passwortmanager",
+            "typeMore": "Mindestens 2 Zeichen eingeben.",
+            "searching": "Suche…",
+            "noMatches": "Keine passenden Einträge.",
+            "usePath": "Diesen Vault-Pfad verknüpfen",
+            "notFound": "Nicht im Passwortmanager gefunden. Die Verknüpfung bleibt, wie sie ist.",
+            "lookupFailed": "Eintrag konnte nicht nachgeschlagen werden: {error}. Die Verknüpfung bleibt, wie sie ist.",
+            "username": "Benutzername",
+            "host": "Website",
+            "folder": "Ordner",
+            "types": {
+                "login": "Login",
+                "secure_note": "Sichere Notiz",
+                "card": "Karte",
+                "identity": "Identität",
+                "ssh_key": "SSH-Schlüssel"
+            }
         }
     },
     "memory": {

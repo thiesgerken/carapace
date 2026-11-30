@@ -31,7 +31,7 @@ from ..builder.skills_head import SkillsFlakeAtHead, object_id, skills_flake_at_
 from ..credentials import CredentialBackendError
 from ..git.store import ConcurrentChangeError, GitStore
 from ..knowledge import contained_target
-from ..models.credentials import CredentialMetadata
+from ..models.credentials import CredentialEntry, CredentialEntryType
 from ..models.git import FileCommit
 from ..session.manager import SessionManager
 from ..session.sent_files import INLINE_MIME_TYPES, guess_mime
@@ -717,19 +717,50 @@ async def put_skill_config(
     return await skills_config(builds, root)
 
 
+# A shorter query matches most of the vault, and the browser is never handed the whole vault.
+MIN_CREDENTIAL_QUERY = 2
+MAX_CREDENTIAL_HITS = 20
+# An OAuth slot binds the secure note that holds the OAuth state, a secret slot mostly a login's password.
+_SLOT_PREFERRED_TYPE: dict[str, CredentialEntryType] = {"oauth": "secure_note", "secret": "login"}
+
+
 @router.get("/knowledge/credentials")
 async def search_credentials(
     user: Annotated[UserIdentity, Depends(require_browser_session)],
+    slot: Literal["secret", "oauth"],
     q: str = "",
-) -> list[CredentialMetadata]:
+) -> list[CredentialEntry]:
     """The user's password-manager entries matching *q*, to bind a skill's credential slot: metadata, no values.
 
-    No sentinel review, unlike the sandbox's listing, since the user asks about their own vault; so a browser
-    session only, never an API key that may sit in a sandbox.
+    Entries of the type *slot* usually binds come first; none is left out for its type. No sentinel review, unlike
+    the sandbox's listing, since the user asks about their own vault; so a browser session only, never an API key
+    that may sit in a sandbox.
     """
+    query = q.strip()
+    if len(query) < MIN_CREDENTIAL_QUERY:
+        return []
     registry = await server._credential_registry_for_user(user.username)
     try:
-        return await registry.search(q)
+        entries = await registry.search_entries(query)
+    except CredentialBackendError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    preferred = _SLOT_PREFERRED_TYPE[slot]
+    # Untyped entries (a secrets file's) rank with the preferred ones: they may be either, and would otherwise drop
+    # out under the cap. A stable sort, so within each group the backends' own order stays.
+    return sorted(entries, key=lambda entry: entry.type not in (preferred, None))[:MAX_CREDENTIAL_HITS]
+
+
+@router.get("/knowledge/credentials/{vault_path:path}")
+async def get_credential(
+    vault_path: str,
+    user: Annotated[UserIdentity, Depends(require_browser_session)],
+) -> CredentialEntry:
+    """The entry a credential slot binds, so the form shows its name; a browser session only, as the search."""
+    registry = await server._credential_registry_for_user(user.username)
+    try:
+        return await registry.fetch_entry(vault_path)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=f"No credential {vault_path} in your backends") from exc
     except CredentialBackendError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 

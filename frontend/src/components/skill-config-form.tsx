@@ -1,10 +1,12 @@
 "use client";
 
 import { Loader2, RotateCcw } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { useId, useState } from "react";
 import { useTranslations } from "next-intl";
 
-import { searchCredentials, type CredentialEntry, type KnowledgeSkillConfig, type KnowledgeSkillSetting, type SkillConfigValue } from "@/lib/api";
+import type { KnowledgeSkillConfig, KnowledgeSkillSetting, SkillConfigValue } from "@/lib/api";
+
+import { CredentialPicker } from "./credential-picker";
 
 type Draft = Record<string, SkillConfigValue | null>;
 
@@ -94,24 +96,11 @@ export function SkillConfigForm({
   const [bindings, setBindings] = useState<Record<string, string | null>>(() =>
     Object.fromEntries(slots.map((slot) => [slot.name, slot.binding])),
   );
-  const [entries, setEntries] = useState<CredentialEntry[]>([]);
-  const [entriesError, setEntriesError] = useState<string | null>(null);
   const changed = changedSettings(settings, draft);
   const changedBindings = Object.fromEntries(
     slots.filter((slot) => (bindings[slot.name] ?? null) !== slot.binding).map((slot) => [slot.name, bindings[slot.name] ?? null]),
   );
 
-  // All of the user's entries once: the datalist filters them as one types, without a request per key.
-  useEffect(() => {
-    if (slots.length === 0) return;
-    let cancelled = false;
-    searchCredentials(server)
-      .then((next) => !cancelled && setEntries(next))
-      .catch((err) => !cancelled && setEntriesError(err instanceof Error ? err.message : String(err)));
-    return () => {
-      cancelled = true;
-    };
-  }, [server, slots.length]);
   const invalid = settings.some((setting) => setting.type === "int" && draft[setting.name] != null && !Number.isInteger(draft[setting.name]));
   const dirty = enabled !== skill.enabled || Object.keys(changed).length > 0 || Object.keys(changedBindings).length > 0;
 
@@ -180,14 +169,6 @@ export function SkillConfigForm({
       {slots.length > 0 ? (
         <div className="space-y-2">
           <h3 className="text-xs font-medium text-muted-foreground">{t("credentials")}</h3>
-          {entriesError ? <p className="text-xs text-destructive">{entriesError}</p> : null}
-          <datalist id={`credential-entries-${skill.name}`}>
-            {entries.map((entry) => (
-              <option key={entry.vault_path} value={entry.vault_path}>
-                {entry.name}
-              </option>
-            ))}
-          </datalist>
           {slots.map((slot) => (
             <div key={slot.name} className="grid gap-1 sm:grid-cols-[12rem_1fr_auto] sm:items-center sm:gap-3">
               <label htmlFor={`skill-credential-${slot.name}`} className="min-w-0">
@@ -195,14 +176,12 @@ export function SkillConfigForm({
                 {bindings[slot.name] == null ? <span className="ml-2 text-warning">{t("unbound")}</span> : null}
                 {slot.description ? <span className="block text-muted-foreground">{slot.description}</span> : null}
               </label>
-              <input
+              <CredentialPicker
                 id={`skill-credential-${slot.name}`}
-                type="text"
-                list={`credential-entries-${skill.name}`}
-                value={bindings[slot.name] ?? ""}
-                placeholder="<backend>/<id>"
-                onChange={(event) => setBindings((current) => ({ ...current, [slot.name]: event.target.value || null }))}
-                className="w-full rounded-md border border-border bg-background px-2 py-1 font-mono text-xs"
+                server={server}
+                slotType={slot.type}
+                value={bindings[slot.name] ?? null}
+                onChange={(vaultPath) => setBindings((current) => ({ ...current, [slot.name]: vaultPath }))}
               />
               <button
                 type="button"

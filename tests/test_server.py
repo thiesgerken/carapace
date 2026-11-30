@@ -39,7 +39,7 @@ from carapace.builder.skill_builds import RetryRefusedError, SkillBuild, SkillBu
 from carapace.builder.skill_updates import PendingUpdate, UpdateRefusedError, no_fetch_credentials
 from carapace.codex_auth import CodexAccounts, CodexCredentialStore
 from carapace.config import build_config, resolve_user_knowledge_dir
-from carapace.credentials import CredentialBackendError, CredentialRegistry
+from carapace.credentials import BitwardenBackend, CredentialBackendError, CredentialRegistry, UnknownBackendError
 from carapace.credentials.protocol import UnsupportedCredentialValueKindError
 from carapace.database.models import ArtifactRow
 from carapace.git.store import GitStore
@@ -50,6 +50,8 @@ from carapace.models.config import AgentConfig, AvailableModelEntry, SandboxConf
 from carapace.models.credentials import (
     BasicAuthConfig,
     BitwardenCredentialBackendConfig,
+    CredentialEntry,
+    CredentialEntryType,
     CredentialMetadata,
     FileCredentialBackendConfig,
 )
@@ -77,6 +79,7 @@ from carapace.session import SessionEngine, SessionManager, sent_files
 from carapace.session.archive import SessionArchiveResult, SessionArchiveService
 from carapace.spans import TurnTrace
 from carapace.usage import CostSplit, LlmRequestLog, LlmRequestRecord, LlmRequestState
+from tests.fake_bitwarden import FakeBitwardenClient, FakeResponse
 from tests.skills_flake import write_skills_flake
 
 _TEST_TOKEN = "test-bearer-token-for-server-tests"
@@ -6044,20 +6047,192 @@ def test_a_skill_config_change_that_changes_nothing_makes_no_commit(
     git_store.commit_replacing.assert_not_awaited()
 
 
+def _entry(name: str, type: CredentialEntryType | None) -> CredentialEntry:
+    return CredentialEntry(vault_path=f"personal/{name}", name=name, backend="personal", type=type)
+
+
+def _registry_for_user(monkeypatch: pytest.MonkeyPatch, **methods: AsyncMock) -> MagicMock:
+    registry = MagicMock(**methods)
+    monkeypatch.setattr(srv, "_credential_registry_for_user", AsyncMock(return_value=registry))
+    return registry
+
+
 def test_credential_search_lists_the_users_entries_without_values(
     client: TestClient, auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    registry = MagicMock()
-    registry.search = AsyncMock(
-        return_value=[CredentialMetadata(vault_path="personal/weather", name="Weather API", description="")]
+    entry = CredentialEntry(
+        vault_path="personal/weather",
+        name="Weather API",
+        backend="personal",
+        type="login",
+        username="alice",
+        host="weather.example",
+        folder="Work",
     )
+    registry = _registry_for_user(monkeypatch, search_entries=AsyncMock(return_value=[entry]))
+
+    response = client.get("/api/knowledge/credentials?q=weath&slot=secret", headers=auth_headers)
+
+    assert response.json() == [entry.model_dump()]
+    registry.search_entries.assert_awaited_once_with("weath")
+    srv._credential_registry_for_user.assert_awaited_once_with("thies")
+
+
+@pytest.mark.parametrize("query", ["", "w", " w "])
+def test_a_credential_search_shorter_than_two_characters_lists_nothing(
+    client: TestClient, auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch, query: str
+) -> None:
+    registry = _registry_for_user(monkeypatch, search_entries=AsyncMock(return_value=[_entry("weather", "login")]))
+
+    response = client.get("/api/knowledge/credentials", params={"q": query, "slot": "secret"}, headers=auth_headers)
+
+    assert response.json() == []
+    registry.search_entries.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("slot", "expected"),
+    [
+        ("secret", ["login-a", "login-b", "untyped", "note-a", "card", "note-b"]),
+        ("oauth", ["note-a", "note-b", "untyped", "login-a", "card", "login-b"]),
+    ],
+)
+def test_a_credential_search_ranks_the_type_the_slot_binds_first(
+    client: TestClient, auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch, slot: str, expected: list[str]
+) -> None:
+    entries = [
+        _entry("note-a", "secure_note"),
+        _entry("login-a", "login"),
+        _entry("card", "card"),
+        _entry("note-b", "secure_note"),
+        _entry("login-b", "login"),
+        _entry("untyped", None),
+    ]
+    _registry_for_user(monkeypatch, search_entries=AsyncMock(return_value=entries))
+
+    response = client.get(f"/api/knowledge/credentials?q=go&slot={slot}", headers=auth_headers)
+
+    assert [entry["name"] for entry in response.json()] == expected
+
+
+def test_a_credential_search_returns_at_most_twenty_entries_after_ranking(
+    client: TestClient, auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entries = [_entry(f"note-{i}", "secure_note") for i in range(25)] + [_entry("login", "login")]
+    entries += [_entry("file-secret", None)]
+    _registry_for_user(monkeypatch, search_entries=AsyncMock(return_value=entries))
+
+    response = client.get("/api/knowledge/credentials?q=go&slot=secret", headers=auth_headers)
+
+    names = [entry["name"] for entry in response.json()]
+    # An untyped entry (the secrets file's) ranks with the logins, so the cap does not drop it either.
+    assert len(names) == 20 and names[:2] == ["login", "file-secret"]
+
+
+def test_a_credential_lookup_resolves_a_vault_path_to_its_entry(
+    client: TestClient, auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entry = _entry("weather", "login")
+    registry = _registry_for_user(monkeypatch, fetch_entry=AsyncMock(return_value=entry))
+
+    response = client.get("/api/knowledge/credentials/personal/weather", headers=auth_headers)
+
+    assert response.json() == entry.model_dump()
+    registry.fetch_entry.assert_awaited_once_with("personal/weather")
+
+
+@pytest.mark.parametrize(
+    ("error", "status"),
+    [
+        (KeyError("Credential 'gone' not found in backend 'personal'"), 404),
+        (UnknownBackendError("Unknown credential backend: 'other'"), 404),
+        (CredentialBackendError("Bitwarden backend unavailable"), 503),
+    ],
+)
+def test_a_credential_lookup_that_does_not_resolve_says_so(
+    client: TestClient,
+    auth_headers: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
+    status: int,
+) -> None:
+    _registry_for_user(monkeypatch, fetch_entry=AsyncMock(side_effect=error))
+
+    response = client.get("/api/knowledge/credentials/personal/gone", headers=auth_headers)
+
+    assert response.status_code == status
+
+
+_HIDDEN_ITEM_ID = "00000008-0000-4000-8000-000000000008"
+
+
+def _registry_hiding_an_item() -> tuple[CredentialRegistry, FakeBitwardenClient]:
+    cfg = BitwardenCredentialBackendConfig(hide=[_HIDDEN_ITEM_ID])
+    backend = BitwardenBackend(name="bw", base_url="http://bitwarden.local", cfg=cfg)
+    fake_client = FakeBitwardenClient({})
+    backend._client = fake_client  # type: ignore[assignment]
+    registry = CredentialRegistry()
+    registry.register("bw", backend)
+    return registry, fake_client
+
+
+def test_a_credential_lookup_cannot_reach_a_hidden_entry_through_dot_segments(
+    client: TestClient, auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    registry, fake_client = _registry_hiding_an_item()
     monkeypatch.setattr(srv, "_credential_registry_for_user", AsyncMock(return_value=registry))
 
-    response = client.get("/api/knowledge/credentials?q=weath", headers=auth_headers)
+    response = client.get(f"/api/knowledge/credentials/bw/%2E%2E/item/{_HIDDEN_ITEM_ID}", headers=auth_headers)
 
-    assert response.json() == [{"vault_path": "personal/weather", "name": "Weather API", "description": ""}]
-    registry.search.assert_awaited_once_with("weath")
-    srv._credential_registry_for_user.assert_awaited_once_with("thies")
+    assert response.status_code == 404
+    assert fake_client.calls == []
+
+
+def test_a_sandbox_credential_fetch_cannot_reach_a_hidden_entry_through_dot_segments(
+    client: TestClient, auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sid = client.post("/api/sessions", headers=auth_headers).json()["session_id"]
+    registry, fake_client = _registry_hiding_an_item()
+    monkeypatch.setattr(srv, "_credential_registry_for_session", AsyncMock(return_value=registry))
+    vault_path = f"bw/../password/{_HIDDEN_ITEM_ID}"
+    _running_exec("ccred get", approved={(vault_path, "password")})
+
+    response = TestClient(sandbox_app).get(
+        f"/credentials/bw/%2E%2E/password/{_HIDDEN_ITEM_ID}", headers=_sandbox_basic_auth(sid)
+    )
+
+    assert response.status_code == 404
+    assert fake_client.calls == []
+
+
+def test_the_sandbox_listing_keeps_to_credential_metadata(
+    client: TestClient, auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The picker's usernames, hosts and folders never reach the agent or the sentinel through `ccred list`."""
+    sid = client.post("/api/sessions", headers=auth_headers).json()["session_id"]
+    backend = BitwardenBackend(name="bw", base_url="http://bitwarden.local", cfg=BitwardenCredentialBackendConfig())
+    item = {
+        "id": "id-1",
+        "name": "Google",
+        "type": 1,
+        "folderId": "f-1",
+        "login": {"username": "alice", "uris": [{"uri": "https://accounts.google.com"}]},
+    }
+    backend._client = FakeBitwardenClient(  # type: ignore[assignment]
+        {
+            "/list/object/items?search=goo": FakeResponse(status_code=200, payload={"data": {"data": [item]}}),
+            "/list/object/folders": FakeResponse(status_code=200, payload={"data": {"data": []}}),
+        }
+    )
+    registry = CredentialRegistry()
+    registry.register("bw", backend)
+    monkeypatch.setattr(srv, "_credential_registry_for_session", AsyncMock(return_value=registry))
+    _running_exec("ccred search goo", approved={("<list>", None)})
+
+    response = TestClient(sandbox_app).get("/credentials?q=goo", headers=_sandbox_basic_auth(sid))
+
+    assert set(CredentialMetadata.model_fields) == {"vault_path", "name", "description"}
+    assert response.json() == [{"vault_path": "bw/id-1", "name": "Google", "description": ""}]
 
 
 _KNOWLEDGE_KEY = [
@@ -6075,7 +6250,8 @@ def test_an_api_key_cannot_list_vault_entries_or_bind_a_slot(
     headers = _api_key_headers("thies", _KNOWLEDGE_KEY)
     git_store = srv._knowledge_repo_registry.get_for_user("thies").git_store
 
-    listing = client.get("/api/knowledge/credentials", headers=headers)
+    listing = client.get("/api/knowledge/credentials?q=weather&slot=secret", headers=headers)
+    lookup = client.get("/api/knowledge/credentials/personal/weather", headers=headers)
     binding = client.put(
         "/api/knowledge/skills/weather/config",
         headers=headers,
@@ -6087,7 +6263,7 @@ def test_an_api_key_cannot_list_vault_entries_or_bind_a_slot(
         json={"base": blob, "enable": True, "settings": {"DAYS": 3}},
     )
 
-    assert (listing.status_code, binding.status_code, setting.status_code) == (403, 403, 200)
+    assert (listing.status_code, lookup.status_code, binding.status_code, setting.status_code) == (403, 403, 403, 200)
     git_store.commit_replacing.assert_awaited_once()
     assert '"DAYS": 3' in git_store.commit_replacing.await_args.args[1]
 

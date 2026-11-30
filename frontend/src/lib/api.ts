@@ -2040,9 +2040,11 @@ export interface KnowledgeSkillSetting {
   missing: boolean;
 }
 
+export type CredentialSlotType = "secret" | "oauth";
+
 export interface KnowledgeSkillCredential {
   name: string;
-  type: string;
+  type: CredentialSlotType;
   description: string;
   /** The vault path config.json binds it to; null while unbound, which refuses the commands that need it. */
   binding: string | null;
@@ -2074,17 +2076,38 @@ export interface SkillConfigChange {
   credentials: Record<string, string | null>;
 }
 
+export type CredentialEntryType = "login" | "secure_note" | "card" | "identity" | "ssh_key";
+
+/** A vault entry as the credential picker shows it: metadata, never values; null where its backend has no such field. */
 export interface CredentialEntry {
   vault_path: string;
   name: string;
   description: string;
+  backend: string;
+  type: CredentialEntryType | null;
+  username: string | null;
+  host: string | null;
+  folder: string | null;
 }
 
-/** The user's password-manager entries matching *q*, to bind a credential slot: metadata, never values. */
-export async function searchCredentials(server: string, q = ""): Promise<CredentialEntry[]> {
-  const res = await fetch(`${server}/api/knowledge/credentials?q=${encodeURIComponent(q)}`);
-  if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to list credentials"));
+/**
+ * The user's password-manager entries matching *q*, to bind a credential slot, those of the type *slot* usually binds
+ * first. The server answers a query of fewer than 2 characters with no entries, and at most 20 otherwise.
+ */
+export async function searchCredentials(server: string, q: string, slot: CredentialSlotType, signal?: AbortSignal): Promise<CredentialEntry[]> {
+  const params = new URLSearchParams({ q, slot });
+  const res = await fetch(`${server}/api/knowledge/credentials?${params}`, { signal });
+  if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to search the password manager"));
   return (await res.json()) as CredentialEntry[];
+}
+
+/** The entry *vaultPath* names; null when none of the user's backends has it, or it is hidden. */
+export async function fetchCredential(server: string, vaultPath: string): Promise<CredentialEntry | null> {
+  const path = vaultPath.split("/").map(encodeURIComponent).join("/");
+  const res = await fetch(`${server}/api/knowledge/credentials/${path}`);
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to look up the credential"));
+  return (await res.json()) as CredentialEntry;
 }
 
 export async function fetchSkillsConfig(server: string): Promise<KnowledgeSkillsConfig> {

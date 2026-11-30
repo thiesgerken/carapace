@@ -136,6 +136,26 @@
             "reset": "Back to the default",
             "save": "Save",
             "saving": "Saving…"
+        },
+        "credentialPicker": {
+            "placeholder": "Search your password manager…",
+            "results": "Password manager entries",
+            "typeMore": "Type at least 2 characters.",
+            "searching": "Searching…",
+            "noMatches": "No matching entries.",
+            "usePath": "Bind this vault path",
+            "notFound": "Not found in your password manager. The binding stays as it is.",
+            "lookupFailed": "Could not look up this entry: {error}. The binding stays as it is.",
+            "username": "Username",
+            "host": "Website",
+            "folder": "Folder",
+            "types": {
+                "login": "Login",
+                "secure_note": "Secure note",
+                "card": "Card",
+                "identity": "Identity",
+                "ssh_key": "SSH key"
+            }
         }
     },
     "memory": {
