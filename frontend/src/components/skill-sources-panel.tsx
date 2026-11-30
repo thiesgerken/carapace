@@ -140,7 +140,10 @@ export function SkillSourcesPanel({ server }: { server: string }) {
           className="flex w-full min-w-0 items-center gap-2 rounded-lg px-2 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <ChevronRight className={cn("h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform", expanded && "rotate-90")} />
-          <SkillIcon icon={skill.icon} className="h-4 w-4 text-center text-sm text-muted-foreground" />
+          {/* The slot stays without an icon too, so every row's name starts in the same place. */}
+          <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center">
+            <SkillIcon icon={skill.icon} className="h-4 w-4 text-sm text-muted-foreground" />
+          </span>
           <span className="shrink-0 font-medium">{skill.name}</span>
           <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{skill.description}</span>
           <SkillStatus config={skillConfig} update={skill.update} />

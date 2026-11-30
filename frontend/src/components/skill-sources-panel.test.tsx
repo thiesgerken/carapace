@@ -118,6 +118,8 @@ test("a collapsed row is the name, the description and its state as icons; openi
     // The skill's icon before its name; a skill without one shows nothing in its place.
     assert.equal(rowOf(view.container, "notes").querySelector('button span[aria-hidden="true"]')?.textContent, "📝");
     assert.equal(rowOf(view.container, "archive").querySelector('button span[aria-hidden="true"]'), null);
+    // An empty slot keeps the names in line.
+    assert.equal(rowOf(view.container, "archive").querySelector("button .font-medium")?.previousElementSibling?.className.includes("w-4"), true);
 
     // Several rows open at once.
     await click(header(view.container, "tracker"));
