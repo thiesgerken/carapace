@@ -1,6 +1,13 @@
 # CHANGELOG
 
 
+## v0.212.1 (2026-11-30)
+
+### 🐛 Fix a bug
+
+- fix: a build cancelled before its first step no longer stays "building"
+- fix: cap the builder's concurrent builds and stop superseded ones
+
 ## v0.212.0 (2026-11-30)
 
 ### ✨ Introduce new features
