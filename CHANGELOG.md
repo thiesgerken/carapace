@@ -1,6 +1,16 @@
 # CHANGELOG
 
 
+## v0.212.0 (2026-11-30)
+
+### ✨ Introduce new features
+
+- feat: update all skills of a group, or all of them, in one commit
+
+### 💄 Add or update the UI and style files
+
+- style: quiet "Update all" in group headings, filled only globally
+
 ## v0.211.0 (2026-11-30)
 
 ### ✨ Introduce new features
