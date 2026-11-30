@@ -168,10 +168,7 @@ def flake_ref(attributes: dict[str, Any]) -> str:
             # A self-hosted forge: without it the reference would resolve to the public one.
             query = {key: attributes[key] for key in ("host",) if key in attributes} | query
         case "git":
-            url = urlsplit(attributes["url"])
-            if url.hostname is not None:
-                url = url._replace(netloc=_host_and_port(url))
-            base = f"git+{urlunsplit(url)}"
+            base = f"git+{_without_userinfo(attributes['url'])}"
             query = {key: attributes[key] for key in ("ref", "rev") if key in attributes} | query
         case "path":
             base = f"path:{attributes['path']}"
@@ -179,8 +176,13 @@ def flake_ref(attributes: dict[str, Any]) -> str:
             base = attributes["id"]
         case _:
             # tarball, file, mercurial: their URL says it.
-            base = attributes.get("url", kind)
+            base = _without_userinfo(attributes["url"]) if "url" in attributes else kind
     return f"{base}?{urlencode(query, safe='/')}" if query else base
+
+
+def _without_userinfo(url: str) -> str:
+    parts = urlsplit(url)
+    return urlunsplit(parts._replace(netloc=_host_and_port(parts))) if parts.hostname is not None else url
 
 
 def _refuse_builder_local(node_id: str, node: dict[str, Any]) -> None:

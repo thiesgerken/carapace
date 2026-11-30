@@ -180,6 +180,7 @@ def test_a_listed_skill_says_where_it_comes_from_and_what_is_locked() -> None:
         ({"type": "path", "path": "/srv/skills/x"}, "path:/srv/skills/x"),
         ({"type": "indirect", "id": "flake-utils"}, "flake-utils"),
         ({"type": "tarball", "url": "https://example.com/x.tar.gz"}, "https://example.com/x.tar.gz"),
+        ({"type": "tarball", "url": "https://user:token@example.com/x.tar.gz"}, "https://example.com/x.tar.gz"),
     ],
 )
 def test_flake_references_read_as_written(attributes: dict[str, str], ref: str) -> None:
