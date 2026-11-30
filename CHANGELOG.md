@@ -1,6 +1,12 @@
 # CHANGELOG
 
 
+## v0.212.2 (2026-11-30)
+
+### 🐛 Fix a bug
+
+- fix: show skill icons and descriptions on the first list after a restart
+
 ## v0.212.1 (2026-11-30)
 
 ### 🐛 Fix a bug
