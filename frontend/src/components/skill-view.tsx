@@ -15,6 +15,7 @@ import { SkillBuildPanel } from "./skill-build-panel";
 import { SkillConfigForm } from "./skill-config-form";
 import { SkillIcon } from "./skill-icon";
 import { SkillOrigin } from "./skill-origin";
+import { SkillUninstallButton } from "./skill-uninstall";
 import { Rev, UpdateVerdict } from "./skill-update";
 
 const POLL_MS = 3000;
@@ -23,8 +24,11 @@ function message(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-/** One skill skills/flake.nix lists, addressed by its name: the same page for local, shared and overridden skills. */
-export function SkillView({ server, name }: { server: string; name: string }) {
+/**
+ * One skill skills/flake.nix lists, addressed by its name: the same page for local, shared and overridden skills.
+ * *onUninstalled* leaves the page of a skill that is gone.
+ */
+export function SkillView({ server, name, onUninstalled }: { server: string; name: string; onUninstalled: () => void }) {
   const t = useTranslations("skills");
   const tList = useTranslations("skills.list");
   const [loaded, setLoaded] = useState<KnowledgeSkillDetail | null>(null);
@@ -105,15 +109,18 @@ export function SkillView({ server, name }: { server: string; name: string }) {
                 )}
                 <h1 className="min-w-0 break-all font-mono text-lg font-semibold">{skill.name}</h1>
                 <SkillBadges overridden={skill.build.overridden} config={skillConfig} />
-                {skill.path ? (
-                  <Link
-                    href={knowledgeBrowseHref(skill.path)}
-                    className="ml-auto inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                  >
-                    <FolderOpen className="h-3.5 w-3.5" />
-                    {t("files")}
-                  </Link>
-                ) : null}
+                <div className="ml-auto flex items-center gap-1">
+                  {skill.path ? (
+                    <Link
+                      href={knowledgeBrowseHref(skill.path)}
+                      className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                    >
+                      <FolderOpen className="h-3.5 w-3.5" />
+                      {t("files")}
+                    </Link>
+                  ) : null}
+                  {skill.local ? null : <SkillUninstallButton server={server} name={name} onUninstalled={onUninstalled} />}
+                </div>
               </div>
               {skill.build.description ? <p className="mt-1.5 text-sm text-muted-foreground">{skill.build.description}</p> : null}
             </section>

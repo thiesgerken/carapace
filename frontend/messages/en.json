@@ -162,6 +162,46 @@
                 "identity": "Identity",
                 "ssh_key": "SSH key"
             }
+        },
+        "install": {
+            "open": "Install skill",
+            "title": "Install a skill",
+            "ref": "Flake reference or repository URL",
+            "refHint": "For example github:owner/repo?dir=skills/weather, or the URL of a repository or folder on GitHub, GitLab, Gitea or Forgejo.",
+            "converted": "Installs <code>{ref}</code>",
+            "name": "Name",
+            "nameHint": "What skills/flake.nix, the catalog and skills/config.json call it.",
+            "preview": "Preview",
+            "previewing": "Fetching and evaluating…",
+            "cancel": "Cancel",
+            "back": "Back",
+            "install": "Install",
+            "installing": "Installing…",
+            "review": "Its instructions reach the agent and its commands run in your sandboxes: read both before installing.",
+            "installedOff": "It is installed turned off until {settings} has a value. Its settings open after installing.",
+            "commands": "Commands",
+            "noCommands": "Instructions only, no commands.",
+            "reaches": "reaches {domains}",
+            "uses": "uses {slots}",
+            "dependsOn": "what it reaches depends on {settings}",
+            "credentials": "Credential slots",
+            "credentialsHint": "Bind them in its settings once installed. A command that needs an unbound slot is refused.",
+            "settings": "Settings",
+            "default": "default {value}",
+            "required": "required",
+            "noSkillMd": "This skill has no SKILL.md."
+        },
+        "uninstall": {
+            "open": "Uninstall",
+            "title": "Uninstall <code>{name}</code>?",
+            "checking": "Checking what goes…",
+            "removes": "One commit removes:",
+            "input": "its input in skills/flake.nix and skills/flake.lock",
+            "configEntry": "its entry in skills/config.json",
+            "directory": "{path}/, its override's files",
+            "cancel": "Cancel",
+            "confirm": "Uninstall",
+            "uninstalling": "Uninstalling…"
         }
     },
     "memory": {

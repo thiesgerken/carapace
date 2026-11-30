@@ -13,6 +13,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
+from typing import cast
 from unittest.mock import AsyncMock, MagicMock
 from urllib.parse import parse_qs, urlsplit
 
@@ -35,15 +36,25 @@ from carapace.api_keys import Access, ApiKeyGrant, ApiKeyStore, Scope
 from carapace.artifact_shares import ArtifactShareStore
 from carapace.auth import AuthStore, UserIdentity
 from carapace.bootstrap import ensure_data_dir
-from carapace.builder.models import CredentialSlotDeclaration, FetchCredential, SettingDeclaration, SkillDeclarations
+from carapace.builder.client import BuilderClient
+from carapace.builder.models import (
+    CredentialSlotDeclaration,
+    FetchCredential,
+    InstallPreview,
+    SettingDeclaration,
+    SkillDeclarations,
+    SkillInstall,
+    SkillUninstall,
+)
 from carapace.builder.skill_builds import RetryRefusedError, SkillBuild, SkillBuilds, SkillCommand, SkillNeeds
+from carapace.builder.skill_installs import SkillInstalls
 from carapace.builder.skill_updates import PendingUpdate, UpdateRefusedError, no_fetch_credentials
 from carapace.codex_auth import CodexAccounts, CodexCredentialStore
 from carapace.config import build_config, resolve_user_knowledge_dir
 from carapace.credentials import BitwardenBackend, CredentialBackendError, CredentialRegistry, UnknownBackendError
 from carapace.credentials.protocol import UnsupportedCredentialValueKindError
 from carapace.database.models import ArtifactRow
-from carapace.git.store import GitStore
+from carapace.git.store import ConcurrentChangeError, GitStore
 from carapace.jobs import JobsScheduler, JobsStore
 from carapace.knowledge import KnowledgeRepoRegistry
 from carapace.memory.prompt_block import MemoryBlock
@@ -82,6 +93,8 @@ from carapace.spans import TurnTrace
 from carapace.usage import CostSplit, LlmRequestLog, LlmRequestRecord, LlmRequestState
 from tests.fake_bitwarden import FakeBitwardenClient, FakeResponse
 from tests.skills_flake import write_skills_flake
+from tests.test_skill_installs import FakeBuilder as FakeInstallBuilder
+from tests.test_skill_installs import preview_skill, with_input, without_input
 
 _TEST_TOKEN = "test-bearer-token-for-server-tests"
 
@@ -5674,6 +5687,7 @@ def test_a_local_skills_page_has_its_directory_build_and_skill_md(
         "locked_rev": None,
         "locked_at": None,
         "update": None,
+        "local": True,
         "path": "skills/weather",
         "build": {
             "state": "succeeded",
@@ -5882,8 +5896,7 @@ def test_a_skill_update_is_committed_as_the_user_and_pushed(
         srv._knowledge_repo_registry.get_for_user("thies").knowledge_dir.resolve(), ["tracker"]
     )
     git_store.commit_replacing.assert_awaited_once_with(
-        "skills/flake.lock",
-        "{}\n",
+        {"skills/flake.lock": "{}\n"},
         unchanged={"skills": "f" * 40},
         message="⬆️ skills: update tracker",
         author="Thies <thies@carapace>",
@@ -6045,9 +6058,10 @@ def test_a_skill_config_change_is_committed_sorted_as_the_user(
 
     assert response.status_code == 200
     git_store.commit_replacing.assert_awaited_once_with(
-        "skills/config.json",
-        '{\n  "weather": {\n    "credentials": {\n      "API_KEY": "personal/weather"\n    },\n'
-        '    "settings": {\n      "DAYS": 3\n    }\n  }\n}\n',
+        {
+            "skills/config.json": '{\n  "weather": {\n    "credentials": {\n'
+            '      "API_KEY": "personal/weather"\n    },\n    "settings": {\n      "DAYS": 3\n    }\n  }\n}\n'
+        },
         unchanged={"skills/config.json": blob},
         message="🔧 skills: configure weather",
         author="Thies <thies@carapace>",
@@ -6315,7 +6329,121 @@ def test_an_api_key_cannot_list_vault_entries_or_bind_a_slot(
 
     assert (listing.status_code, lookup.status_code, binding.status_code, setting.status_code) == (403, 403, 403, 200)
     git_store.commit_replacing.assert_awaited_once()
-    assert '"DAYS": 3' in git_store.commit_replacing.await_args.args[1]
+    assert '"DAYS": 3' in git_store.commit_replacing.await_args.args[0]["skills/config.json"]
+
+
+def test_installing_or_uninstalling_a_skill_takes_a_browser_session(client: TestClient) -> None:
+    """An API key with knowledge:write, such as the agent's carapace-cli, must not list a skill past the sentinel."""
+    headers = _api_key_headers("thies", _KNOWLEDGE_KEY)
+
+    install = client.post(
+        "/api/knowledge/skills/install/preview",
+        headers=headers,
+        json={"ref": "github:alice/weather", "name": "weather"},
+    )
+    uninstall = client.post("/api/knowledge/skills/tracker/uninstall/preview", headers=headers)
+    commit = client.post("/api/knowledge/skills/previews/some-id/commit", headers=headers)
+
+    assert (install.status_code, uninstall.status_code, commit.status_code) == (403, 403, 403)
+
+
+def _installs_answering(monkeypatch: pytest.MonkeyPatch, builder: FakeInstallBuilder) -> None:
+    monkeypatch.setattr(srv, "_skill_installs", SkillInstalls(cast(BuilderClient, builder), no_fetch_credentials))
+    monkeypatch.setattr(srv, "_skill_builds", SkillBuilds(None, no_fetch_credentials), raising=False)
+
+
+def test_an_install_preview_is_committed_once_as_the_user_and_pushed(
+    client: TestClient, auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _committed_skills(["notes"], ["tracker"], [])
+    edit = with_input(root, "weather")
+    preview = InstallPreview(edit=edit, skill=preview_skill(), skill_md="# Weather")
+    _installs_answering(monkeypatch, FakeInstallBuilder(SkillInstall(preview=preview)))
+    after_push = AsyncMock()
+    monkeypatch.setattr(srv, "_after_push", after_push)
+    git_store = srv._knowledge_repo_registry.get_for_user("thies").git_store
+    tree = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD:skills"], capture_output=True, text=True).stdout
+
+    previewed = client.post(
+        "/api/knowledge/skills/install/preview",
+        headers=auth_headers,
+        json={"ref": "github:alice/weather", "name": "weather"},
+    )
+    committed = client.post(f"/api/knowledge/skills/previews/{previewed.json()['id']}/commit", headers=auth_headers)
+    again = client.post(f"/api/knowledge/skills/previews/{previewed.json()['id']}/commit", headers=auth_headers)
+
+    assert previewed.status_code == 200
+    assert previewed.json()["skill"]["description"] == "Weather"
+    assert previewed.json()["skill_md"] == "# Weather"
+    assert committed.status_code == 200
+    git_store.commit_replacing.assert_awaited_once_with(
+        {"skills/flake.nix": edit.flake, "skills/flake.lock": edit.lock},
+        unchanged={"skills": tree.strip()},
+        message="✨ skills: install weather",
+        author="Thies <thies@carapace>",
+    )
+    after_push.assert_awaited_once_with("thies")
+    assert again.status_code == 409
+
+
+def test_a_failed_install_dry_run_answers_with_the_builders_log(
+    client: TestClient, auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _committed_skills(["notes"], ["tracker"], [])
+    _installs_answering(monkeypatch, FakeInstallBuilder(SkillInstall(log_tail="error: cannot fetch the flake")))
+
+    response = client.post(
+        "/api/knowledge/skills/install/preview",
+        headers=auth_headers,
+        json={"ref": "github:alice/weather", "name": "weather"},
+    )
+    taken = client.post(
+        "/api/knowledge/skills/install/preview", headers=auth_headers, json={"ref": "github:a/b", "name": "tracker"}
+    )
+
+    assert (response.status_code, response.json()["detail"]) == (422, "error: cannot fetch the flake")
+    assert taken.status_code == 409
+
+
+def test_only_a_skill_from_elsewhere_can_be_uninstalled(
+    client: TestClient, auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _committed_skills(["notes"], ["tracker"], [])
+    _installs_answering(monkeypatch, FakeInstallBuilder())
+
+    local = client.post("/api/knowledge/skills/notes/uninstall/preview", headers=auth_headers)
+    unlisted = client.post("/api/knowledge/skills/nobody/uninstall/preview", headers=auth_headers)
+
+    assert (local.status_code, unlisted.status_code) == (409, 404)
+    assert "local skill" in local.json()["detail"]
+
+
+def test_a_preview_whose_skills_changed_meanwhile_is_a_conflict(
+    client: TestClient, auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _committed_skills(["notes"], ["tracker"], [])
+    _installs_answering(monkeypatch, FakeInstallBuilder(uninstall=SkillUninstall(edit=without_input(root, "tracker"))))
+    git_store = srv._knowledge_repo_registry.get_for_user("thies").git_store
+    git_store.commit_replacing.side_effect = ConcurrentChangeError(
+        "skills changed in the meantime; nothing was committed"
+    )
+    after_push = AsyncMock()
+    monkeypatch.setattr(srv, "_after_push", after_push)
+
+    previewed = client.post("/api/knowledge/skills/tracker/uninstall/preview", headers=auth_headers)
+    committed = client.post(f"/api/knowledge/skills/previews/{previewed.json()['id']}/commit", headers=auth_headers)
+
+    assert previewed.json() == {
+        "id": previewed.json()["id"],
+        "name": "tracker",
+        "config_entry": False,
+        "directory": None,
+    }
+    assert (committed.status_code, committed.json()["detail"]) == (
+        409,
+        "skills changed in the meantime; nothing was committed",
+    )
+    after_push.assert_not_awaited()
 
 
 def test_a_save_that_changes_nothing_commits_no_empty_config(

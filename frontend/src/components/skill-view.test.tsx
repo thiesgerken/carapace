@@ -28,6 +28,7 @@ const weather: KnowledgeSkillDetail = {
   locked_rev: null,
   locked_at: null,
   update: null,
+  local: true,
   path: "skills/weather",
   build: built,
   skill_md: "# Weather\n\nRun `forecast <city>`.\n",
@@ -41,6 +42,7 @@ const tracker: KnowledgeSkillDetail = {
   locked_rev: "a".repeat(40),
   locked_at: "2026-11-01T00:00:00Z",
   update: { state: "available", available_rev: "b".repeat(40), available_at: "2026-11-20T00:00:00Z", detail: "" },
+  local: false,
   path: null,
   build: { ...built, commands: {}, description: "Track parcels." },
   skill_md: "# Tracker\n\nShared instructions.\n",
@@ -72,7 +74,7 @@ function serve(skills: Record<string, KnowledgeSkillDetail>, config: KnowledgeSk
 async function renderSkill(name: string) {
   const view = await renderReact(
     <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
-      <SkillView server={SERVER} name={name} />
+      <SkillView server={SERVER} name={name} onUninstalled={() => {}} />
     </NextIntlClientProvider>,
   );
   await flushReact();
@@ -98,6 +100,8 @@ test("a local skill's page shows its card, build, settings, SKILL.md and a link 
     assert.ok(button(view.container, "Save"), "the settings form");
     assert.match(text, /Run forecast <city>\./);
     assert.equal(view.container.querySelector('a[href="/knowledge?path=skills%2Fweather"]')?.textContent, "Files");
+    // A local skill is a directory of the repo: no Uninstall.
+    assert.equal(button(view.container, "Uninstall"), undefined);
     await view.unmount();
   } finally {
     globalThis.fetch = originalFetch;
@@ -199,11 +203,62 @@ test("a name the flake does not list says so", async () => {
     globalThis.fetch = (async () => new Promise<Response>(() => {})) as typeof fetch;
     await view.rerender(
       <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
-        <SkillView server={SERVER} name="weather" />
+        <SkillView server={SERVER} name="weather" onUninstalled={() => {}} />
       </NextIntlClientProvider>,
     );
     assert.equal(view.container.querySelector('[role="alert"]'), null);
     assert.match(view.container.textContent ?? "", /Loading/);
+    await view.unmount();
+  } finally {
+    globalThis.fetch = originalFetch;
+    restore();
+  }
+});
+
+test("a shared skill's page uninstalls it after the confirmation and leaves", async () => {
+  const restore = installDom();
+  window.HTMLDialogElement.prototype.showModal = function showModal(this: HTMLDialogElement) {
+    this.open = true;
+  };
+  window.HTMLDialogElement.prototype.close = function close(this: HTMLDialogElement) {
+    this.open = false;
+    this.dispatchEvent(new window.Event("close"));
+  };
+  const originalFetch = globalThis.fetch;
+  const requests: string[] = [];
+  const page = serve({ tracker }, configOf({ name: "tracker" }), requests);
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = new URL(String(input)).pathname;
+    if (path.endsWith("/uninstall/preview")) {
+      requests.push(`POST ${path}`);
+      return Response.json({ id: "preview-1", name: "tracker", config_entry: false, directory: null });
+    }
+    if (path.endsWith("/commit")) {
+      requests.push(`POST ${path}`);
+      return Response.json({ checked_at: null, checking: false, check_error: null, config_error: null, skills_error: null, skills: [] });
+    }
+    return page(input, init);
+  }) as typeof fetch;
+  let left = false;
+  try {
+    const view = await renderReact(
+      <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
+        <SkillView server={SERVER} name="tracker" onUninstalled={() => (left = true)} />
+      </NextIntlClientProvider>,
+    );
+    await flushReact();
+    await click(button(view.container, "Uninstall")!);
+    await runInAct(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    const dialog = view.container.querySelector("dialog")!;
+    assert.match(dialog.textContent ?? "", /its input in skills\/flake\.nix/);
+    await click(button(dialog, "Uninstall")!);
+    await runInAct(() => new Promise((resolve) => setTimeout(resolve, 0)));
+
+    assert.deepEqual(requests.slice(1), [
+      "POST /api/knowledge/skills/tracker/uninstall/preview",
+      "POST /api/knowledge/skills/previews/preview-1/commit",
+    ]);
+    assert.equal(left, true);
     await view.unmount();
   } finally {
     globalThis.fetch = originalFetch;

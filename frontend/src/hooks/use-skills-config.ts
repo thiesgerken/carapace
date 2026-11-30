@@ -17,6 +17,8 @@ export interface SkillsConfig {
     settings: Record<string, SkillConfigValue | null>,
     credentials: Record<string, string | null>,
   ) => Promise<void>;
+  /** Read it again, after a commit that changed skills/flake.nix or config.json elsewhere (an install). */
+  reload: () => Promise<void>;
 }
 
 /** skills/config.json with what every skill declares, and saving one skill's entry, as the settings forms need it. */
@@ -66,5 +68,13 @@ export function useSkillsConfig(server: string): SkillsConfig {
     }
   }
 
-  return { config, error, saving, save };
+  async function reload() {
+    try {
+      setConfig(await fetchSkillsConfig(server));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  return { config, error, saving, save, reload };
 }

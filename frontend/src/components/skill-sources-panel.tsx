@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUpCircle, ChevronRight, CircleAlert, CircleCheck, CircleX, CloudOff, Folder, FolderGit2, Loader2, PowerOff, RefreshCw, TriangleAlert } from "lucide-react";
+import { ArrowUpCircle, ChevronRight, CircleAlert, CircleCheck, CircleX, CloudOff, Folder, FolderGit2, Loader2, Plus, PowerOff, RefreshCw, TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
 import { useLocale, useTranslations } from "next-intl";
@@ -23,7 +23,9 @@ import { cn } from "@/lib/utils";
 import { SkillBadges, skillSetupGaps } from "./skill-badges";
 import { SkillConfigForm } from "./skill-config-form";
 import { SkillIcon } from "./skill-icon";
+import { SkillInstallDialog } from "./skill-install-dialog";
 import { SkillOrigin } from "./skill-origin";
+import { SkillUninstallButton } from "./skill-uninstall";
 import { Rev, UpdateVerdict } from "./skill-update";
 
 const POLL_MS = 2000;
@@ -69,6 +71,7 @@ export function groupSkills(skills: KnowledgeSkillSource[]): SkillGroup[] {
 /** Every skill skills/flake.nix lists, grouped by where it comes from, one row each: what it does and how it stands, the rest when opened. */
 export function SkillSourcesPanel({ server }: { server: string }) {
   const t = useTranslations("skills.list");
+  const tInstall = useTranslations("skills.install");
   const locale = useLocale();
   const [sources, setSources] = useState<KnowledgeSkillSources | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -76,7 +79,8 @@ export function SkillSourcesPanel({ server }: { server: string }) {
   const [overrides, setOverrides] = useState<Record<string, UpdateOverride>>({});
   const updating = Object.keys(overrides).length > 0;
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
-  const { config, error: configError, saving, save } = useSkillsConfig(server);
+  const [installing, setInstalling] = useState(false);
+  const { config, error: configError, saving, save, reload: reloadConfig } = useSkillsConfig(server);
 
   useEffect(() => {
     let cancelled = false;
@@ -132,6 +136,13 @@ export function SkillSourcesPanel({ server }: { server: string }) {
     }
   }
 
+  /** The list after an install or uninstall; a skill installed off opens on its settings form. */
+  function changed(next: KnowledgeSkillSources, openOn?: string) {
+    setSources(next);
+    void reloadConfig();
+    if (openOn) setOpen((current) => new Set(current).add(openOn));
+  }
+
   function renderRow(listed: KnowledgeSkillSource) {
     const override = overrides[listed.name];
     const skill = override ? { ...listed, ...override } : listed;
@@ -185,9 +196,13 @@ export function SkillSourcesPanel({ server }: { server: string }) {
                 onSave={(enable, settings, credentials) => save(skill.name, enable, settings, credentials)}
               />
             ) : null}
-            <Link href={skillHref(skill.name)} className="inline-block font-medium text-primary underline-offset-2 hover:underline">
-              {t("details")} →
-            </Link>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <Link href={skillHref(skill.name)} className="inline-block font-medium text-primary underline-offset-2 hover:underline">
+                {t("details")} →
+              </Link>
+              {/* A local skill is a directory of the repo: removing it is a change to make there. */}
+              {skill.path === null ? <SkillUninstallButton server={server} name={skill.name} onUninstalled={(next) => changed(next)} /> : null}
+            </div>
           </div>
         ) : null}
       </li>
@@ -210,9 +225,17 @@ export function SkillSourcesPanel({ server }: { server: string }) {
         </span>
         <button
           type="button"
+          onClick={() => setInstalling(true)}
+          className="ml-auto inline-flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1 text-xs font-medium transition-colors hover:bg-muted"
+        >
+          <Plus className="h-3.5 w-3.5" />
+          {tInstall("open")}
+        </button>
+        <button
+          type="button"
           onClick={check}
           disabled={sources.checking}
-          className="ml-auto inline-flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1 text-xs font-medium transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
+          className="inline-flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1 text-xs font-medium transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
         >
           {sources.checking ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
           {sources.checking ? t("checking") : t("check")}
@@ -221,6 +244,13 @@ export function SkillSourcesPanel({ server }: { server: string }) {
           <UpdateAllButton variant="primary" disabled={updating} onClick={() => void apply(sources.skills)} />
         ) : null}
       </div>
+      {installing ? (
+        <SkillInstallDialog
+          server={server}
+          onClose={() => setInstalling(false)}
+          onInstalled={(next, preview) => changed(next, preview.missing_settings.length ? preview.name : undefined)}
+        />
+      ) : null}
       {sources.config_error ? <p className="mt-2 text-xs text-destructive">{sources.config_error}</p> : null}
       {sources.check_error ? <p className="mt-2 text-xs text-destructive">{sources.check_error}</p> : null}
       {error ? <p className="mt-2 text-xs text-destructive">{error}</p> : null}

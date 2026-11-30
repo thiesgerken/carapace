@@ -4,7 +4,7 @@ A skill is a flake in a directory, so any repository can hold one and any knowle
 
 ## Consuming a skill
 
-Say Alice keeps a `weather` skill in her knowledge repo `github.com/alice/knowledge`, under `skills/weather`. To use it, list it in your `skills/flake.nix` like the bundled skills:
+Say Alice keeps a `weather` skill in her knowledge repo `github.com/alice/knowledge`, under `skills/weather`. The quickest way to use it is "Install skill" on the skill list in the web UI: paste `https://github.com/alice/knowledge/tree/main/skills/weather` (or `github:alice/knowledge?dir=skills/weather`), review what it declares and its `SKILL.md`, and install. That writes the input below, locks it and commits both, as you ([skills.md](skills.md#installing-and-uninstalling)). By hand, list it in your `skills/flake.nix` like the bundled skills:
 
 ```nix
 inputs = {
@@ -75,7 +75,7 @@ The builder fetches your skill inputs with the token of your [knowledge remote](
 - **Write the input for your knowledge remote's host, over HTTPS:** `git+https://git.example.org/alice/knowledge?dir=skills/weather` works on any forge, `github:alice/knowledge?dir=skills/weather` when the host is `github.com`. For `gitlab:` and `sourcehut:` references the builder does not use the token; write those as `git+https://`. Inputs from other hosts are fetched without credentials, so they must be public.
 - **Sharing goes through the forge:** Alice gives Bob read access to her repository (as a collaborator, or through a team or organization), and Bob's token can read it from then on. Carapace has no setting for it.
 - **A forge in your LAN,** a self-hosted Gitea for example, is blocked by the builder's egress policy on Kubernetes. List its address in `builder.egress.allowedCidrs` ([egress](builder.md#egress-on-kubernetes)).
-- **Lock where you can read the repository.** Sandboxes have no token, so `nix flake lock` fails there for a private input. On your machine git's own credentials cover `git+https` inputs, and `github:` inputs need `access-tokens = github.com=<token>` in your `nix.conf`. Carapace's update check and its "Update" button run on the builder, with your token.
+- **Lock where you can read the repository.** Sandboxes have no token, so `nix flake lock` fails there for a private input. On your machine git's own credentials cover `git+https` inputs, and `github:` inputs need `access-tokens = github.com=<token>` in your `nix.conf`. Carapace's update check, its "Update" button and "Install skill" run on the builder, with your token.
 
 How the builder hands the token to Nix, and that it never lands in a result, is in [builder.md](builder.md#fetch-credentials).
 

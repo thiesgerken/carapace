@@ -2013,6 +2013,8 @@ export interface KnowledgeSkillDetail {
   locked_rev: string | null;
   locked_at: string | null;
   update: KnowledgeSkillUpdate | null;
+  /** A `path:` input of skills/flake.nix: it cannot be uninstalled from here. */
+  local: boolean;
   /** The skill's directory in the repo: a local skill's own, or skills/<name>/ with an override's files. */
   path: string | null;
   build: KnowledgeSkillBuild;
@@ -2152,6 +2154,76 @@ export async function applySkillUpdates(server: string, names: string[]): Promis
     body: JSON.stringify({ names }),
   });
   if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to update the skills"));
+  return (await res.json()) as KnowledgeSkillSources;
+}
+
+/** What a command of a skill to install needs for its settings' defaults: slot names, not bindings. */
+export interface SkillCommandNeedsPreview {
+  domains: string[];
+  credentials: string[];
+  oauth: string[];
+  tunnels: string[];
+}
+
+export interface SkillCommandPreview {
+  description: string;
+  mcp: boolean;
+  /** Null when the needs depend on a setting without a default; depends_on names those. */
+  needs: SkillCommandNeedsPreview | null;
+  depends_on: string[];
+}
+
+/** What a skill to install declares, as its flake says (`passthru.carapace`). */
+export interface SkillPreview {
+  description: string;
+  icon: string | null;
+  settings: Record<string, { type: "str" | "int" | "bool"; description: string; default: SkillConfigValue | null }>;
+  credentials: Record<string, { type: string; description: string }>;
+  commands: Record<string, SkillCommandPreview>;
+}
+
+/** An install dry run, to review and then commit by its id. */
+export interface SkillInstallPreview {
+  id: string;
+  name: string;
+  skill: SkillPreview;
+  skill_md: string | null;
+  /** Settings without a default: the skill is installed off until they are set. */
+  missing_settings: string[];
+}
+
+/** An uninstall dry run: what goes besides the input, to confirm and then commit by its id. */
+export interface SkillUninstallPreview {
+  id: string;
+  name: string;
+  /** Whether skills/config.json has an entry for it. */
+  config_entry: boolean;
+  /** skills/<name>/ with an override's files; null without one. */
+  directory: string | null;
+}
+
+/** A dry run of listing the flake *ref* as skill *name*; a failed one throws the end of the builder's log. */
+export async function previewSkillInstall(server: string, ref: string, name: string): Promise<SkillInstallPreview> {
+  const res = await fetch(`${server}/api/knowledge/skills/install/preview`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ref, name }),
+  });
+  if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to preview the install"));
+  return (await res.json()) as SkillInstallPreview;
+}
+
+/** A dry run of removing skill *name*; refused for a local skill. */
+export async function previewSkillUninstall(server: string, name: string): Promise<SkillUninstallPreview> {
+  const res = await fetch(`${server}/api/knowledge/skills/${encodeURIComponent(name)}/uninstall/preview`, { method: "POST" });
+  if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to preview the uninstall"));
+  return (await res.json()) as SkillUninstallPreview;
+}
+
+/** Commit what an install or uninstall preview prepared; answers the skill list after it. */
+export async function commitSkillPreview(server: string, id: string): Promise<KnowledgeSkillSources> {
+  const res = await fetch(`${server}/api/knowledge/skills/previews/${encodeURIComponent(id)}/commit`, { method: "POST" });
+  if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to commit the change"));
   return (await res.json()) as KnowledgeSkillSources;
 }
 

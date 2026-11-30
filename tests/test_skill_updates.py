@@ -345,8 +345,7 @@ async def test_applying_an_update_commits_only_that_skill_as_the_user(repo: Path
 
     pending = await updates.pending_update(repo, ["tracker"])
     await GitStore(repo).commit_replacing(
-        "skills/flake.lock",
-        pending.lock_text,
+        {"skills/flake.lock": pending.lock_text},
         unchanged={"skills": pending.base_tree},
         message=pending.message,
         author="Demo User <demo@example.com>",
@@ -406,8 +405,7 @@ async def test_a_lock_that_changed_after_the_check_is_not_overwritten(repo: Path
 
     with pytest.raises(ConcurrentChangeError):
         await GitStore(repo).commit_replacing(
-            "skills/flake.lock",
-            pending.lock_text,
+            {"skills/flake.lock": pending.lock_text},
             unchanged={"skills": pending.base_tree},
             message=pending.message,
             author="Demo User <demo@example.com>",
@@ -438,8 +436,7 @@ async def test_a_push_of_anything_under_skills_makes_the_update_stale(repo: Path
 
     with pytest.raises(ConcurrentChangeError, match="skills changed"):
         await GitStore(repo).commit_replacing(
-            "skills/flake.lock",
-            pending.lock_text,
+            {"skills/flake.lock": pending.lock_text},
             unchanged={"skills": pending.base_tree},
             message=pending.message,
             author="Demo User <demo@example.com>",
@@ -456,15 +453,14 @@ async def test_a_failed_commit_leaves_the_checkout_clean(repo: Path) -> None:
     # Not "Name <email>": git refuses the commit after the file is written and staged.
     with pytest.raises(RuntimeError, match="git commit failed"):
         await GitStore(repo).commit_replacing(
-            "skills/flake.lock",
-            pending.lock_text,
+            {"skills/flake.lock": pending.lock_text},
             unchanged={"skills": pending.base_tree},
             message=pending.message,
             author="nobody-matches-this",
         )
     with pytest.raises(RuntimeError, match="git commit failed"):
         await GitStore(repo).commit_replacing(
-            "skills/new.json", "{}\n", unchanged={}, message="new file", author="nobody-matches-this"
+            {"skills/new.json": "{}\n"}, unchanged={}, message="new file", author="nobody-matches-this"
         )
 
     assert _git(repo, "status", "--porcelain") == ""
