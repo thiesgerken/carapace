@@ -71,26 +71,27 @@ def test_turns_waiting_outside_model_requests_do_not_block_other_sessions(tmp_pa
             response = await deps.agent_model.request(_PROMPT, None, ModelRequestParameters())
             return [], response.parts[0].content, "", None
 
-        subscribers: dict[str, _FakeSubscriber] = {}
-        for prompt in ("waiting for approval", "running a long tool", "answer me"):
-            sid = engine.session_mgr.create_session(user="thies").session_id
-            engine.get_or_activate(sid).agent_model = TestModel(custom_output_text="ok")
-            subscribers[prompt] = _FakeSubscriber()
-            engine.subscribe(sid, subscribers[prompt])
-            with patch("carapace.session.engine.run_agent_turn", new=_fake_run_agent_turn):
+        # The turns start in background tasks, so the patch has to outlive the submit loop.
+        with patch("carapace.session.engine.run_agent_turn", new=_fake_run_agent_turn):
+            subscribers: dict[str, _FakeSubscriber] = {}
+            for prompt in ("waiting for approval", "running a long tool", "answer me"):
+                sid = engine.session_mgr.create_session(user="thies").session_id
+                engine.get_or_activate(sid).agent_model = TestModel(custom_output_text="ok")
+                subscribers[prompt] = _FakeSubscriber()
+                engine.subscribe(sid, subscribers[prompt])
                 await engine.submit_message(sid, prompt)
                 await asyncio.sleep(0.05)
 
-        try:
-            # A turn start looks at the skills at head first (a few git calls), so give it time under load.
-            for _ in range(100):
-                if subscribers["answer me"].done_messages:
-                    break
+            try:
+                # A turn start looks at the skills at head first (a few git calls), so give it time under load.
+                for _ in range(100):
+                    if subscribers["answer me"].done_messages:
+                        break
+                    await asyncio.sleep(0.05)
+                assert [content for content, _usage in subscribers["answer me"].done_messages] == ["ok"]
+            finally:
+                parked.set()
                 await asyncio.sleep(0.05)
-            assert [content for content, _usage in subscribers["answer me"].done_messages] == ["ok"]
-        finally:
-            parked.set()
-            await asyncio.sleep(0.05)
 
     with _patch_sentinel():
         asyncio.run(_run())
