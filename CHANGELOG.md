@@ -1,6 +1,16 @@
 # CHANGELOG
 
 
+## v0.212.4 (2026-11-30)
+
+### 🐛 Fix a bug
+
+- fix: empty a resumed sandbox's older profile at start
+
+### ⚡️ Improve performance
+
+- perf: read_skill installs only the skill it reads
+
 ## v0.212.3 (2026-11-30)
 
 ### ⚡️ Improve performance

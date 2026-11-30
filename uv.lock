@@ -402,7 +402,7 @@ wheels = [
 
 [[package]]
 name = "carapace"
-version = "0.212.3"
+version = "0.212.4"
 source = { editable = "." }
 dependencies = [
     { name = "httpx" },
