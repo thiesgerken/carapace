@@ -294,6 +294,9 @@ assert pkgs.lib.assertMsg (fails
   })).passthru.carapace.skillDir
 ) "mkSkill accepted an empty description";
 assert pkgs.lib.assertMsg (
+  notes.meta.description == notes.passthru.carapace.description
+) "mkSkill did not set meta.description, which nix search shows";
+assert pkgs.lib.assertMsg (
   urlHosts == [
     "api.example.com"
     "api.example.com"
