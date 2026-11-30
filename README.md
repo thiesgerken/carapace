@@ -49,7 +49,10 @@ Who doesn't want a personal assistant? OpenClaw showed that this is achievable w
 ## Screenshots
 
 <p align="center">
-  <img src="docs/assets/screenshots/sandbox_info.png" width="1000">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/sandbox_info-dark.png">
+    <img src="docs/assets/screenshots/sandbox_info.png" width="1000">
+  </picture>
 </p>
 
 <p align="center"><em>The web UI surfaces sandbox state, knowledge-repo status, and sentinel-reviewed actions in one place.</em></p>
@@ -57,7 +60,10 @@ Who doesn't want a personal assistant? OpenClaw showed that this is achievable w
 <br>
 
 <p align="center">
-  <img src="docs/assets/screenshots/pancake_web.png" width="1000">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/pancake_web-dark.png">
+    <img src="docs/assets/screenshots/pancake_web.png" width="1000">
+  </picture>
 </p>
 
 <p align="center"><em>A web search skill is bundled: bind its Brave Search API key and turn it on in <code>skills/config.json</code>. Tool calls and any outbound access is monitored by another agent. Credentials are provided on-demand only.</em></p>
@@ -65,7 +71,10 @@ Who doesn't want a personal assistant? OpenClaw showed that this is achievable w
 <br>
 
 <p align="center">
-  <img src="docs/assets/screenshots/pancake_skill.png" width="1000">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/pancake_skill-dark.png">
+    <img src="docs/assets/screenshots/pancake_skill.png" width="1000">
+  </picture>
 </p>
 
 <p align="center"><em>The agent can improve itself and submit changes to its config via git. Git pushes are proxied + guarded as well.</em></p>
@@ -73,7 +82,10 @@ Who doesn't want a personal assistant? OpenClaw showed that this is achievable w
 <br>
 
 <p align="center">
-  <img src="docs/assets/screenshots/pancake_git.png" width="1000">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/pancake_git-dark.png">
+    <img src="docs/assets/screenshots/pancake_git.png" width="1000">
+  </picture>
 </p>
 
 <p align="center"><em>The agent has a local copy of the repository in its sandbox. Conversation histories are automatically committed.</em></p>
@@ -81,7 +93,10 @@ Who doesn't want a personal assistant? OpenClaw showed that this is achievable w
 <br>
 
 <p align="center">
-  <img src="docs/assets/screenshots/pancake_tree.png" width="1000">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/pancake_tree-dark.png">
+    <img src="docs/assets/screenshots/pancake_tree.png" width="1000">
+  </picture>
 </p>
 
 <p align="center"><em>One user's knowledge repo in the web UI: persona, security policy and skills, next to archived sessions and artifacts, all versioned in git.</em></p>
@@ -89,13 +104,19 @@ Who doesn't want a personal assistant? OpenClaw showed that this is achievable w
 <br>
 
 <p align="center">
-  <img src="docs/assets/screenshots/skill_updates.png" width="1000">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/skill_updates-dark.png">
+    <img src="docs/assets/screenshots/skill_updates.png" width="1000">
+  </picture>
 </p>
 
 <p align="center"><em>Skills are Nix flakes listed in the knowledge repo. The skill list shows where each one comes from and which version is locked, checks for updates and applies one with a click.</em></p>
 
 <p align="center">
-  <img src="docs/assets/screenshots/post_readonly.png" width="1000">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/post_readonly-dark.png">
+    <img src="docs/assets/screenshots/post_readonly.png" width="1000">
+  </picture>
 </p>
 
 <p align="center"><em>Example of a request that was blocked by the sentinel due to security policy.</em></p>
