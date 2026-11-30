@@ -74,10 +74,13 @@ async function render(initial: string | null, slotType: CredentialSlotType = "se
   return { view, input, changes, text: () => view.container.textContent ?? "" };
 }
 
-async function press(input: HTMLInputElement, key: string): Promise<void> {
+/** Presses *key* in *input*; false when the picker prevented the browser's own handling. */
+async function press(input: HTMLInputElement, key: string): Promise<boolean> {
+  let notPrevented = true;
   await runInAct(() => {
-    input.dispatchEvent(new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+    notPrevented = input.dispatchEvent(new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
   });
+  return notPrevented;
 }
 
 async function type(input: HTMLInputElement, text: string): Promise<void> {
@@ -130,15 +133,21 @@ test("the picker searches the server from two characters on and binds a hit by k
   }
 });
 
-test("escape closes the list and keeps the binding", async () => {
+test("escape closes the list and keeps the binding, also against the search input's own clearing", async () => {
   const restore = installDom();
   const server = fakeServer([login], [login]);
   try {
     const { view, input, changes } = await render("personal/login-id");
+    // A search input, which password managers do not take for a login field.
+    assert.equal(input.type, "search");
+    assert.equal(input.getAttribute("role"), "combobox");
 
     await type(input, "goo");
     await press(input, "ArrowDown");
-    await press(input, "Escape");
+    assert.equal(await press(input, "Escape"), false);
+    assert.equal(input.getAttribute("aria-expanded"), "false");
+    // A second Escape, with the list closed, must not let the browser clear the field and reopen it.
+    assert.equal(await press(input, "Escape"), false);
 
     assert.equal(view.container.querySelector('[role="listbox"]'), null);
     assert.deepEqual(changes, []);
