@@ -288,7 +288,7 @@ async def test_notification_router_filters_by_session_owner(db_factory) -> None:
     sender.send_batch.assert_awaited_once()
 
 
-async def test_notification_router_job_outcome_links_past_invocation_prompt(db_factory) -> None:
+async def test_notification_router_job_outcome_links_to_its_terminal_event(db_factory) -> None:
     store = NotificationStore(db_factory)
     subscription = store.upsert_subscription(
         user="thies",
@@ -318,7 +318,7 @@ async def test_notification_router_job_outcome_links_past_invocation_prompt(db_f
         body="Budget exceeded",
     )
 
-    assert sender.send_batch.await_args.args[1].event_index == 2
+    assert sender.send_batch.await_args.args[1].event_index == 3
 
 
 async def test_notification_router_dispatch_test_targets_single_subscription(db_factory) -> None:

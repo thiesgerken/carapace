@@ -1927,8 +1927,8 @@ export function ChatView({
 
   // Deep link (?event=<seq>) from memory fact sources and push notifications. Not every event
   // renders (approvals, collapsed tool groups), so land on the nearest rendered anchor at or
-  // before the seq. Align it to the top: a notification points at the start of a turn (a job's at
-  // its first agent event, past the invocation prompt), read downward.
+  // before the seq. Align it to the top: a notification points at where to start reading (an
+  // attended turn's user message, a job's final answer), read downward.
   useEffect(() => {
     if (targetEvent === null || loadingHistory || targetEvent === scrolledToEventRef.current) return;
     const target = Number(targetEvent);
