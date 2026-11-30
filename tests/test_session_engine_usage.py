@@ -13,7 +13,7 @@ from pydantic_ai.providers.openai_codex import CredentialsRefreshError
 from pydantic_ai.usage import RunUsage
 
 import carapace.usage as usage_mod
-from carapace.builder.skill_builds import SkillBuilds
+from carapace.builder.skill_builds import SkillBuild, SkillBuilds
 from carapace.codex_auth import CODEX_RECONNECT_MESSAGE, CodexNotConnectedError
 from carapace.knowledge import KnowledgeRepoRegistry
 from carapace.models.session import SessionBudget
@@ -347,6 +347,13 @@ def test_handle_slash_command_skills_stays_owner_scoped_for_two_users(tmp_path: 
         skill_builds.catalog = MagicMock(
             side_effect=lambda repo_dir: catalogs[repo_dir] if repo_dir in refreshed else []
         )
+        # The icon comes from the build, never from the catalog in the prompt.
+        icons = {"alpha": "🧭", "beta": None}
+        skill_builds.readable = MagicMock(
+            side_effect=lambda _repo_dir, name: SkillBuild(
+                skill=name, key="k" * 64, state="succeeded", store_paths=[], commands={}, detail="", icon=icons[name]
+            )
+        )
 
         engine = None
 
@@ -374,8 +381,8 @@ def test_handle_slash_command_skills_stays_owner_scoped_for_two_users(tmp_path: 
 
             assert thies_result is not None
             assert ada_result is not None
-            assert thies_result["data"] == [{"name": "alpha", "description": "Owner skill"}]
-            assert ada_result["data"] == [{"name": "beta", "description": "Other skill"}]
+            assert thies_result["data"] == [{"name": "alpha", "description": "Owner skill", "icon": "🧭"}]
+            assert ada_result["data"] == [{"name": "beta", "description": "Other skill", "icon": None}]
 
         asyncio.run(_run())
         assert engine._knowledge_dir_for_session(thies_sid) != engine._knowledge_dir_for_session(ada_sid)

@@ -1873,6 +1873,8 @@ export interface KnowledgeSkillBuild {
   log_tail: string;
   /** The catalog line from the manifest; null while building or when the manifest does not evaluate. */
   description: string | null;
+  /** mkSkill's icon: one emoji or `lucide:<name>` (SkillIcon); null without one. */
+  icon: string | null;
   /** Whether skills/flake.nix adjusts the skill with an override. */
   overridden: boolean;
 }
@@ -1988,6 +1990,8 @@ export interface KnowledgeSkillSource {
   overridden: boolean;
   /** The catalog line its last readable build read; null before one and for a skill that is off. */
   description: string | null;
+  /** mkSkill's icon from the same build: one emoji or `lucide:<name>` (SkillIcon). */
+  icon: string | null;
 }
 
 export interface KnowledgeSkillSources {

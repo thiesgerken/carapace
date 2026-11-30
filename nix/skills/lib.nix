@@ -183,6 +183,7 @@ let
       needs ? { },
       settings ? { },
       credentials ? { },
+      icon ? null,
     }:
     let
       where = "skill ${name}";
@@ -281,6 +282,12 @@ let
           # What the skills flake (`skillsFlake`) and the builder read, as JSON.
           carapace = {
             inherit name description;
+            # Its form (one emoji, or lucide:<name>) is checked by the server: Nix cannot count graphemes.
+            icon =
+              assert lib.assertMsg (
+                icon == null || builtins.isString icon
+              ) "${where}: mkSkill's icon is a string: one emoji, or lucide:<name>";
+              icon;
             skillDir = "${skillDir}";
             settings = declaredSettings;
             # Forcing it checks the skill-wide needs too, which no command checks in a skill without commands.
@@ -328,7 +335,8 @@ in
   # are typed values from skills/config.json; a command sees each as an environment variable, and `needs`
   # (skill-wide or per command) may be a function of them.
   #
-  # `description` is the skill's line in the agent's catalog. `instructions` become SKILL.md in the skill
+  # `description` is the skill's line in the agent's catalog. `icon`, optional, is one emoji ("🧭") or a lucide
+  # icon ("lucide:compass") for the web UI; it stays out of the catalog. `instructions` become SKILL.md in the skill
   # directory; by default they are src/SKILL.md, which holds only the instructions. `extraFiles` adds files
   # next to src's. Every argument, defaults included, can be changed with the standard `.override`:
   #
@@ -339,6 +347,7 @@ in
   #   mkSkill {
   #     name = "weather";
   #     description = "Current weather and forecasts";
+  #     icon = "lucide:cloud-sun";
   #     src = ./.;
   #     settings.CITY = { type = "str"; description = "City to report on"; default = "Berlin"; };
   #     credentials.WEATHER_TOKEN = { type = "secret"; description = "A weather API token"; };

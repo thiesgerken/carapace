@@ -289,6 +289,8 @@ export interface HistoryMessage {
   /** On a tool_result: a finished exec's streams; results saved before these fields have none. */
   streams?: ExecStreams;
   duration_ms?: number;
+  /** On a read_skill result: the skill's icon for its card. */
+  skill_icon?: string | null;
   command?: string;
   data?: unknown;
   request_id?: string;
@@ -439,6 +441,8 @@ export interface ToolResultInfo {
   /** Only on an exec whose command finished; `result` stays the text the agent read. */
   streams?: ExecStreams;
   duration_ms?: number;
+  /** Only on a read_skill that read the skill: its icon (SkillIcon). */
+  skill_icon?: string | null;
 }
 
 /** The model started a tool call; its args follow as `tool_call_delta`s. */
@@ -741,6 +745,8 @@ export type ChatMessage =
       exitCode?: number;
       streams?: ExecStreams;
       durationMs?: number;
+      /** A read_skill card's skill icon, once its result says it. */
+      skillIcon?: string | null;
       loading?: boolean;
       toolId?: string;
       parentToolId?: string;

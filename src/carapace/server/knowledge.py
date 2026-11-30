@@ -127,6 +127,8 @@ class KnowledgeSkillBuild(BaseModel):
     log_tail: str
     # The catalog line from the manifest; None while building or when the manifest does not evaluate.
     description: str | None
+    # mkSkill's icon: one emoji or `lucide:<name>`; None without one, and when description is None.
+    icon: str | None
     # Whether skills/flake.nix adjusts the skill with an override.
     overridden: bool
 
@@ -172,6 +174,8 @@ class KnowledgeSkillSource(BaseModel):
     overridden: bool
     # The catalog line its last readable build read; None before one, and for a skill that is off.
     description: str | None
+    # mkSkill's icon from the same build: one emoji or `lucide:<name>`.
+    icon: str | None
 
 
 class KnowledgeSkillDetail(BaseModel):
@@ -409,6 +413,7 @@ def build_view(build: SkillBuild) -> KnowledgeSkillBuild:
         commands=build.commands,
         log_tail=build.detail,
         description=build.description,
+        icon=build.icon,
         overridden=build.overridden,
     )
 
@@ -456,6 +461,7 @@ async def skill_sources(builds: SkillBuilds, repo_dir: Path) -> KnowledgeSkillSo
             # As known now: listing the sources starts no build.
             overridden=(build := builds.readable(repo_dir, skill.name)) is not None and build.overridden,
             description=build.description if build is not None else None,
+            icon=build.icon if build is not None else None,
         )
         for skill in (head.skills if head is not None else [])
     ]

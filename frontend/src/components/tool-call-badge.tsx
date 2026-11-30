@@ -35,6 +35,7 @@ import { CodeBlockShell } from "./markdown-code-pre";
 import { FilePreview } from "./file-preview";
 import { ArtifactPreview } from "./artifact-preview";
 import { BrailleSpinner } from "./braille-spinner";
+import { SkillIcon } from "./skill-icon";
 import { ActivityCounter, Elapsed } from "./waiting-indicator";
 import {
   fencedCodeBlock,
@@ -68,6 +69,8 @@ interface ToolCallBadgeProps {
   /** A finished exec's streams; results saved before them and unfinished commands show `result`. */
   streams?: ExecStreams;
   durationMs?: number;
+  /** A read_skill's skill icon: it takes the place of the tool's own. */
+  skillIcon?: string | null;
   loading?: boolean;
   compaction?: CompactionAnnotation;
   childCalls?: ToolCallBadgeProps[];
@@ -670,6 +673,7 @@ export function ToolCallBadge({
   exitCode,
   streams,
   durationMs,
+  skillIcon,
   loading,
   compaction,
   childCalls,
@@ -903,10 +907,10 @@ export function ToolCallBadge({
             )}
           />
           {(() => {
+            const iconClass = "h-3 w-3 shrink-0 text-foreground/65 dark:text-foreground/70";
+            if (skillIcon) return <SkillIcon icon={skillIcon} className={cn(iconClass, "text-[11px]")} />;
             const ToolIcon = artifactSlug !== null ? ArtifactIcon : TOOL_ICONS[tool];
-            return ToolIcon ? (
-              <ToolIcon className="h-3 w-3 shrink-0 text-foreground/65 dark:text-foreground/70" />
-            ) : null;
+            return ToolIcon ? <ToolIcon className={iconClass} /> : null;
           })()}
           <span
             className={cn(

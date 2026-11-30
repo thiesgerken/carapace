@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Literal
 
 import httpx
+import regex
 from loguru import logger
 from pydantic import BaseModel, ValidationError
 
@@ -50,6 +51,19 @@ class SkillCommand(BaseModel):
 type SettingValue = str | int | bool
 
 
+# `\X` is one extended grapheme cluster, so an emoji built from several code points (a flag, a family, a skin
+# tone) counts as one. Nix sees only bytes, so this is checked here and not in mkSkill.
+_ICON = regex.compile(r"lucide:[a-z0-9-]+|(?!\s)\X")
+
+
+def is_skill_icon(icon: str) -> bool:
+    """Whether *icon* has a form mkSkill's `icon` takes: one emoji (a grapheme), or `lucide:<name>`.
+
+    Whether a lucide name exists only the frontend knows, which shows nothing for an unknown one.
+    """
+    return _ICON.fullmatch(icon) is not None
+
+
 class SkillManifest(BaseModel):
     """`manifests.<system>.<skill>` of skills/flake.nix, as `skillsFlake` writes it (docs/skill-flakes.md).
 
@@ -61,6 +75,8 @@ class SkillManifest(BaseModel):
     description: str | None = None
     # Whether skills/flake.nix adjusts the skill with an override.
     overridden: bool = False
+    # mkSkill's `icon`; None without one, and from helpers older than it.
+    icon: str | None = None
     settings: dict[str, SettingValue] = {}
     commands: dict[str, SkillCommand] = {}
 
@@ -85,6 +101,7 @@ class _Outcome:
     declarations: SkillDeclarations | None = None
     # From the manifest, which a build that failed later has too.
     description: str | None = None
+    icon: str | None = None
     overridden: bool = False
 
 
@@ -108,6 +125,8 @@ class SkillBuild:
     declarations: SkillDeclarations | None = None
     # The catalog line, from the manifest; None while building or when the manifest did not evaluate.
     description: str | None = None
+    # mkSkill's `icon` (is_skill_icon), for the UI only: it stays out of the catalog, which is in the cached prompt.
+    icon: str | None = None
     # Whether skills/flake.nix adjusts the skill with an override.
     overridden: bool = False
 
@@ -417,6 +436,7 @@ def _read_result(result: BuildResult) -> _Outcome:
     if result.state == "failed":
         metadata = result.metadata if isinstance(result.metadata, dict) else {}
         description = metadata.get("description")
+        icon = metadata.get("icon")
         # Old helpers write a manifest without a description, and their package has no skillDir to build:
         # that failure needs the update, not Nix's "attribute missing".
         outdated = metadata.get("enable") is True and "description" not in metadata
@@ -428,6 +448,7 @@ def _read_result(result: BuildResult) -> _Outcome:
             skill_files=result.skill_files,
             declarations=declarations,
             description=description if isinstance(description, str) else None,
+            icon=icon if isinstance(icon, str) and is_skill_icon(icon) else None,
             overridden=metadata.get("overridden") is True,
         )
     try:
@@ -443,9 +464,12 @@ def _read_result(result: BuildResult) -> _Outcome:
         return _Outcome(state="failed", detail=_NO_SKILL_DIR, declarations=declarations)
     if manifest.description is None:
         return _Outcome(state="failed", detail=_NO_DESCRIPTION, declarations=declarations)
+    if manifest.icon is not None and not is_skill_icon(manifest.icon):
+        return _Outcome(state="failed", detail=_bad_icon(manifest.icon), declarations=declarations)
     return _Outcome(
         declarations=declarations,
         description=manifest.description,
+        icon=manifest.icon,
         overridden=manifest.overridden,
         state="succeeded",
         store_paths=result.store_paths,
@@ -479,6 +503,13 @@ _NO_DESCRIPTION = (
 )
 
 
+def _bad_icon(icon: str) -> str:
+    return (
+        f"mkSkill's icon {icon!r} is neither one emoji nor lucide:<name> (lowercase letters, digits and dashes), "
+        'e.g. icon = "🧭"; or icon = "lucide:compass"; (docs/skill-flakes.md)'
+    )
+
+
 def _build(skill: _HeadSkill, outcome: _Outcome) -> SkillBuild:
     return SkillBuild(
         skill=skill.name,
@@ -494,6 +525,7 @@ def _build(skill: _HeadSkill, outcome: _Outcome) -> SkillBuild:
         settings=outcome.settings,
         declarations=outcome.declarations,
         description=outcome.description,
+        icon=outcome.icon,
         overridden=outcome.overridden,
     )
 

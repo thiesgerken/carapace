@@ -99,6 +99,8 @@ class HistoryMessage(BaseModel):
     # before these fields have neither.
     streams: ExecStreams | None = None
     duration_ms: int | None = None
+    # On a read_skill result: the skill's icon for its card.
+    skill_icon: str | None = None
     # Compaction annotation: {folded_into: node_id} on folded events, or
     # {orig_tokens, summary_tokens} on a compacted tool_result.
     compaction: dict[str, Any] | None = None

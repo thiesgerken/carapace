@@ -516,11 +516,11 @@ function updateToolCallMessageById(
   return { messages: found ? updated : messages, found };
 }
 
-type ToolOutcome = Pick<ToolCallMessage, "result" | "files" | "exitCode" | "streams" | "durationMs">;
+type ToolOutcome = Pick<ToolCallMessage, "result" | "files" | "exitCode" | "streams" | "durationMs" | "skillIcon">;
 
 /** What a tool_result, live or saved, puts on its card. */
 function toolOutcome(
-  entry: Pick<ToolResultInfo, "files" | "exit_code" | "streams" | "duration_ms"> & { result?: string },
+  entry: Pick<ToolResultInfo, "files" | "exit_code" | "streams" | "duration_ms" | "skill_icon"> & { result?: string },
 ): ToolOutcome {
   return {
     result: entry.result ?? "",
@@ -528,6 +528,7 @@ function toolOutcome(
     exitCode: entry.exit_code,
     streams: entry.streams,
     durationMs: entry.duration_ms,
+    skillIcon: entry.skill_icon,
   };
 }
 

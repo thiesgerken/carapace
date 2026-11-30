@@ -32,6 +32,7 @@ const checked: KnowledgeSkillSources = {
       locked_at: "2026-11-01T00:00:00Z",
       update: { state: "available", available_rev: "b".repeat(40), available_at: "2026-11-20T00:00:00Z", detail: "" },
       overridden: true,
+      icon: "lucide:list-checks",
       description: "Track parcels.",
     },
     {
@@ -49,6 +50,7 @@ const checked: KnowledgeSkillSources = {
         detail: "Its inputs changed: run `nix flake update notes --flake ./skills` and commit skills/flake.lock.",
       },
       overridden: false,
+      icon: "📝",
       description: "Take notes.",
     },
     {
@@ -61,6 +63,7 @@ const checked: KnowledgeSkillSources = {
       locked_at: "2026-11-02T00:00:00Z",
       update: { state: "current", available_rev: null, available_at: null, detail: "" },
       overridden: false,
+      icon: null,
       description: null,
     },
   ],
@@ -112,6 +115,11 @@ test("a collapsed row is the name, the description and its state as icons; openi
     assert.doesNotMatch(tracker.textContent ?? "", /github/);
     // The name is no link: Details is.
     assert.equal(view.container.querySelector('a[href^="/skills"]'), null);
+    // The skill's icon before its name; a skill without one shows nothing in its place.
+    assert.equal(rowOf(view.container, "notes").querySelector('button span[aria-hidden="true"]')?.textContent, "📝");
+    assert.equal(rowOf(view.container, "archive").querySelector('button span[aria-hidden="true"]'), null);
+    // An empty slot keeps the names in line.
+    assert.equal(rowOf(view.container, "archive").querySelector("button .font-medium")?.previousElementSibling?.className.includes("w-4"), true);
 
     // Several rows open at once.
     await click(header(view.container, "tracker"));

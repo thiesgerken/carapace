@@ -5657,7 +5657,9 @@ def test_a_local_skills_page_has_its_directory_build_and_skill_md(
     client: TestClient, auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _committed_skills(["weather"], [], [])
-    weather = _built("weather", description="Forecasts.", skill_md="# Weather\n", skill_files=["SKILL.md"])
+    weather = _built(
+        "weather", description="Forecasts.", icon="lucide:cloud-sun", skill_md="# Weather\n", skill_files=["SKILL.md"]
+    )
     monkeypatch.setattr(srv, "_skill_builds", _builds_of(weather), raising=False)
 
     response = client.get("/api/knowledge/skills/weather", headers=auth_headers)
@@ -5677,6 +5679,7 @@ def test_a_local_skills_page_has_its_directory_build_and_skill_md(
             "commands": {},
             "log_tail": "",
             "description": "Forecasts.",
+            "icon": "lucide:cloud-sun",
             "overridden": False,
         },
         "skill_md": "# Weather\n",
@@ -5828,19 +5831,19 @@ def test_the_skill_list_shows_origins_and_an_update_check_on_request(
     assert "CARAPACE_BUILDER_URL" in checked["check_error"]
 
 
-def test_the_skill_list_carries_the_description_its_builds_already_read(
+def test_the_skill_list_carries_the_description_and_icon_its_builds_already_read(
     client: TestClient, auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _committed_skills(["weather"], ["tracker"], [])
     # Only weather was ever read; listing builds nothing, so tracker has no description yet.
-    builds = _builds_of(_built("weather", description="Forecasts."))
+    builds = _builds_of(_built("weather", description="Forecasts.", icon="🌦️"))
     monkeypatch.setattr(srv, "_skill_builds", builds, raising=False)
 
     listed = client.get("/api/knowledge/skills", headers=auth_headers).json()
 
-    assert [(skill["name"], skill["description"]) for skill in listed["skills"]] == [
-        ("tracker", None),
-        ("weather", "Forecasts."),
+    assert [(skill["name"], skill["description"], skill["icon"]) for skill in listed["skills"]] == [
+        ("tracker", None, None),
+        ("weather", "Forecasts.", "🌦️"),
     ]
     builds.ensure_built.assert_not_called()
 

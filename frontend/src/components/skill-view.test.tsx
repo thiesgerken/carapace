@@ -17,6 +17,7 @@ const built: KnowledgeSkillBuild = {
   commands: { forecast: { description: "Print the forecast", needs: { domains: ["api.weather.example"], credentials: {}, tunnels: [], oauth: {} } } },
   log_tail: "",
   description: "Weather forecasts for a city.",
+  icon: "🌦️",
   overridden: false,
 };
 
@@ -89,6 +90,8 @@ test("a local skill's page shows its card, build, settings, SKILL.md and a link 
     const view = await renderSkill("weather");
     const text = view.container.textContent ?? "";
     assert.equal(view.container.querySelector("h1")?.textContent, "weather");
+    // The skill's icon heads its card.
+    assert.equal(view.container.querySelector("h1")?.previousElementSibling?.textContent, "🌦️");
     assert.match(text, /Weather forecasts for a city\./);
     assert.match(text, /Built/);
     assert.match(text, /reaches api\.weather\.example/);

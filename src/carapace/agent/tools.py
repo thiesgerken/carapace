@@ -136,6 +136,7 @@ def _notify_result(
     exit_code: int = 0,
     files: tuple[SentFileInfo, ...] = (),
     streams: ExecStreams | None = None,
+    skill_icon: str | None = None,
 ) -> None:
     if ctx.deps.tool_result_callback:
         ctx.deps.tool_result_callback(
@@ -146,6 +147,7 @@ def _notify_result(
                 model_tool_call_id=ctx.tool_call_id,
                 files=files,
                 streams=streams,
+                skill_icon=skill_icon,
             )
         )
 
@@ -229,15 +231,16 @@ def _emit_tool_result(
     files: tuple[SentFileInfo, ...] = (),
     streams: ExecStreams | None = None,
     footer: str | None = None,
+    skill_icon: str | None = None,
 ) -> str:
     """Apply configured output limit, notify subscribers, and return the string passed to the model.
 
-    *footer* goes below the cut output, so the limit never drops it.
+    *footer* goes below the cut output, so the limit never drops it. *skill_icon* goes to the UI only.
     """
     limited = truncate_tool_output(result, ctx.deps.config.agent.tool_output_max_chars)
     if footer is not None:
         limited += f"\n{footer}"
-    _notify_result(ctx, tool_name, limited, exit_code, files, streams)
+    _notify_result(ctx, tool_name, limited, exit_code, files, streams, skill_icon)
     return limited
 
 
@@ -613,7 +616,7 @@ def create_agent(deps: Deps) -> Agent[Deps, str | TaskDone | TaskFailed | Deferr
         sources, config_error = await _skills_at_head(ctx)
         parts = (instructions.rstrip(), sources.get(skill_name, ""), commands, config_error)
         text = "\n\n".join(part for part in parts if part)
-        return _emit_tool_result(ctx, "read_skill", text)
+        return _emit_tool_result(ctx, "read_skill", text, skill_icon=build.icon)
 
     # --- Filesystem (sandboxed — runs inside the sandbox container) ---
 

@@ -161,6 +161,8 @@ When in doubt, bias toward concrete routing language:
 
 For example, `Read, search, summarize, and move private Zoho mailbox messages` routes better than `Email helper`.
 
+An optional `icon` shows next to the skill in the web UI (never in the catalog): one emoji, `icon = "📬";`, or a lucide icon by name, `icon = "lucide:mail";`. Anything else fails the build. Prefer an emoji for a skill others may use: a lucide name that a later lucide version drops just disappears.
+
 ## Progressive Disclosure
 
 carapace loads skills in three tiers:
