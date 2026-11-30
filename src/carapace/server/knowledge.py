@@ -35,7 +35,7 @@ from ..models.credentials import CredentialMetadata
 from ..models.git import FileCommit
 from ..session.manager import SessionManager
 from ..session.sent_files import INLINE_MIME_TYPES, guess_mime
-from ..skills import ListedSkill, SkillsFlakeError, read_skills_flake
+from ..skills import ListedSkill, OriginLink, SkillsFlakeError, read_skills_flake
 from .artifact_rendering import artifact_headers
 from .auth import AuthContext, current_auth_context, require, require_browser_session
 from .state import server_module
@@ -138,6 +138,15 @@ class KnowledgeSkillUpdate(BaseModel):
     detail: str
 
 
+class KnowledgeSkillOriginLink(BaseModel):
+    """Where a browser shows a skill's source, with the short label the UI links (see skills.OriginLink)."""
+
+    url: str
+    label: str
+    dir: str | None
+    ref: str | None
+
+
 class KnowledgeSkillSource(BaseModel):
     """A skill skills/flake.nix lists at HEAD: where it comes from, and the last update check's verdict."""
 
@@ -145,12 +154,15 @@ class KnowledgeSkillSource(BaseModel):
     # The skill's directory in the repo, for a local skill.
     path: str | None
     origin: str
+    origin_link: KnowledgeSkillOriginLink | None
     locked_rev: str | None
     locked_at: datetime | None
     # None until a check covered it.
     update: KnowledgeSkillUpdate | None
     # Whether skills/flake.nix adjusts the skill with an override, as its last build says.
     overridden: bool
+    # The catalog line its last readable build read; None before one, and for a skill that is off.
+    description: str | None
 
 
 class KnowledgeSkillDetail(BaseModel):
@@ -158,6 +170,7 @@ class KnowledgeSkillDetail(BaseModel):
 
     name: str
     origin: str
+    origin_link: KnowledgeSkillOriginLink | None
     locked_rev: str | None
     locked_at: datetime | None
     update: KnowledgeSkillUpdate | None
@@ -406,6 +419,10 @@ async def retry_skill_build(
     return build_view(build)
 
 
+def origin_link_view(link: OriginLink | None) -> KnowledgeSkillOriginLink | None:
+    return KnowledgeSkillOriginLink(**asdict(link)) if link is not None else None
+
+
 def last_update(builds: SkillBuilds, repo_dir: Path, name: str) -> KnowledgeSkillUpdate | None:
     """The last update check's verdict on skill *name*; None until a check covered it."""
     check = builds.updates.latest(repo_dir)
@@ -422,11 +439,13 @@ async def skill_sources(builds: SkillBuilds, repo_dir: Path) -> KnowledgeSkillSo
             name=skill.name,
             path=f"skills/{skill.directory}" if skill.directory is not None else None,
             origin=skill.origin,
+            origin_link=origin_link_view(skill.origin_link),
             locked_rev=skill.locked_rev,
             locked_at=skill.locked_at,
             update=last_update(builds, repo_dir, skill.name),
             # As known now: listing the sources starts no build.
             overridden=(build := builds.readable(repo_dir, skill.name)) is not None and build.overridden,
+            description=build.description if build is not None else None,
         )
         for skill in (head.skills if head is not None else [])
     ]
@@ -619,6 +638,7 @@ async def skill_detail(builds: SkillBuilds, repo_dir: Path, name: str) -> Knowle
     return KnowledgeSkillDetail(
         name=name,
         origin=listed.origin,
+        origin_link=origin_link_view(listed.origin_link),
         locked_rev=listed.locked_rev,
         locked_at=listed.locked_at,
         update=last_update(builds, repo_dir, name),

@@ -5663,6 +5663,7 @@ def test_a_local_skills_page_has_its_directory_build_and_skill_md(
     assert response.json() == {
         "name": "weather",
         "origin": "./weather",
+        "origin_link": None,
         "locked_rev": None,
         "locked_at": None,
         "update": None,
@@ -5805,12 +5806,36 @@ def test_the_skill_list_shows_origins_and_an_update_check_on_request(
         ("weather", "skills/weather", "./weather"),
     ]
     assert listed["skills"][0]["locked_rev"] == "2" * 40
+    assert listed["skills"][0]["origin_link"] == {
+        "url": f"https://github.com/someone/tracker/tree/{'2' * 40}",
+        "label": "github.com/someone/tracker",
+        "dir": None,
+        "ref": None,
+    }
+    assert [skill["description"] for skill in listed["skills"]] == [None, None]
     assert listed["config_error"].startswith("skills/config.json has entries for gone,")
     assert listed["skills_error"] is None
     assert (listed["checked_at"], listed["checking"]) == (None, False)
     assert (response.status_code, started) == (200, [root.resolve()])
     assert checked["checked_at"] is not None
     assert "CARAPACE_BUILDER_URL" in checked["check_error"]
+
+
+def test_the_skill_list_carries_the_description_its_builds_already_read(
+    client: TestClient, auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _committed_skills(["weather"], ["tracker"], [])
+    # Only weather was ever read; listing builds nothing, so tracker has no description yet.
+    builds = _builds_of(_built("weather", description="Forecasts."))
+    monkeypatch.setattr(srv, "_skill_builds", builds, raising=False)
+
+    listed = client.get("/api/knowledge/skills", headers=auth_headers).json()
+
+    assert [(skill["name"], skill["description"]) for skill in listed["skills"]] == [
+        ("tracker", None),
+        ("weather", "Forecasts."),
+    ]
+    builds.ensure_built.assert_not_called()
 
 
 def test_the_skill_list_says_why_a_repo_has_no_skills(

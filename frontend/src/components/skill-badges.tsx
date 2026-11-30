@@ -3,14 +3,21 @@ import { useTranslations } from "next-intl";
 
 import type { KnowledgeSkillConfig } from "@/lib/api";
 
+/** What an enabled skill lacks before all of it works: a required setting, a credential binding. */
+export function skillSetupGaps(config: KnowledgeSkillConfig | undefined): { needsConfig: boolean; unbound: boolean } {
+  // A skill that is off needs neither: Nix asks it for no values, and nothing runs its commands.
+  const active = config?.enabled ?? false;
+  return {
+    needsConfig: active && (config?.settings?.some((setting) => setting.missing) ?? false),
+    // Every declared slot is needed by some command, so an unbound one refuses part of the skill.
+    unbound: active && (config?.credentials?.some((slot) => slot.binding === null) ?? false),
+  };
+}
+
 /** How a skill is set up and what it lacks, on the skill list and the skill's page. */
 export function SkillBadges({ overridden, config }: { overridden: boolean; config: KnowledgeSkillConfig | undefined }) {
   const t = useTranslations("skills.badges");
-  // A skill that is off needs neither: Nix asks it for no values, and nothing runs its commands.
-  const active = config?.enabled ?? false;
-  const needsConfig = active && (config?.settings?.some((setting) => setting.missing) ?? false);
-  // Every declared slot is needed by some command, so an unbound one refuses part of the skill.
-  const unbound = active && (config?.credentials?.some((slot) => slot.binding === null) ?? false);
+  const { needsConfig, unbound } = skillSetupGaps(config);
   return (
     <>
       {config && !config.enabled ? (

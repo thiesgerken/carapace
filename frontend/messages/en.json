@@ -72,6 +72,11 @@
         "files": "Files",
         "settings": "Settings",
         "origin": "Origin",
+        "originLink": {
+            "ref": "Branch or tag",
+            "copy": "Copy flake reference {origin}",
+            "copied": "Copied"
+        },
         "noSkillMd": "SKILL.md shows once the build has read it.",
         "badges": {
             "off": "off",
@@ -100,18 +105,14 @@
             }
         },
         "list": {
-            "configure": "Settings",
             "check": "Check for updates",
             "checking": "Checking…",
             "checkedAt": "Checked {date}",
             "neverChecked": "Not checked yet",
             "local": "local",
-            "columns": {
-                "skill": "Skill",
-                "origin": "Origin",
-                "locked": "Locked",
-                "update": "Update"
-            },
+            "locked": "Locked",
+            "details": "Details",
+            "off": "Turned off",
             "update": {
                 "apply": "Update",
                 "applying": "Updating…",

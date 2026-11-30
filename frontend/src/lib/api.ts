@@ -1952,18 +1952,32 @@ export interface KnowledgeSkillUpdate {
   detail: string;
 }
 
+/** Where a browser shows a skill's source, as the server derives it from the lock. */
+export interface KnowledgeSkillOriginLink {
+  url: string;
+  /** host/owner/repo */
+  label: string;
+  dir: string | null;
+  /** The branch or tag the flake reference names; null for the default branch. */
+  ref: string | null;
+}
+
 /** A skill skills/flake.nix lists at HEAD: where it comes from, and the last update check's verdict. */
 export interface KnowledgeSkillSource {
   name: string;
   /** The skill's directory in the repo; null for a skill from another flake. */
   path: string | null;
   origin: string;
+  /** Null for a local skill and for sources without a known browser URL. */
+  origin_link: KnowledgeSkillOriginLink | null;
   locked_rev: string | null;
   locked_at: string | null;
   /** Null until a check covered it. */
   update: KnowledgeSkillUpdate | null;
   /** Whether skills/flake.nix adjusts the skill with an override, as its last build says. */
   overridden: boolean;
+  /** The catalog line its last readable build read; null before one and for a skill that is off. */
+  description: string | null;
 }
 
 export interface KnowledgeSkillSources {
@@ -1981,6 +1995,7 @@ export interface KnowledgeSkillSources {
 export interface KnowledgeSkillDetail {
   name: string;
   origin: string;
+  origin_link: KnowledgeSkillOriginLink | null;
   locked_rev: string | null;
   locked_at: string | null;
   update: KnowledgeSkillUpdate | null;

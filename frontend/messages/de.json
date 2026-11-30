@@ -72,6 +72,11 @@
         "files": "Dateien",
         "settings": "Einstellungen",
         "origin": "Herkunft",
+        "originLink": {
+            "ref": "Branch oder Tag",
+            "copy": "Flake-Referenz {origin} kopieren",
+            "copied": "Kopiert"
+        },
         "noSkillMd": "SKILL.md erscheint, sobald der Build sie gelesen hat.",
         "badges": {
             "off": "aus",
@@ -100,18 +105,14 @@
             }
         },
         "list": {
-            "configure": "Einstellungen",
             "check": "Nach Updates suchen",
             "checking": "Wird geprüft…",
             "checkedAt": "Geprüft {date}",
             "neverChecked": "Noch nicht geprüft",
             "local": "lokal",
-            "columns": {
-                "skill": "Skill",
-                "origin": "Herkunft",
-                "locked": "Gepinnt",
-                "update": "Update"
-            },
+            "locked": "Gepinnt",
+            "details": "Details",
+            "off": "Ausgeschaltet",
             "update": {
                 "apply": "Aktualisieren",
                 "applying": "Aktualisiere…",

@@ -13,6 +13,7 @@ import { knowledgeBrowseHref } from "@/lib/knowledge-links";
 import { SkillBadges } from "./skill-badges";
 import { SkillBuildPanel } from "./skill-build-panel";
 import { SkillConfigForm } from "./skill-config-form";
+import { SkillOrigin } from "./skill-origin";
 import { Rev, UpdateVerdict } from "./skill-update";
 
 const POLL_MS = 3000;
@@ -140,9 +141,9 @@ export function SkillView({ server, name }: { server: string; name: string }) {
                 {t("origin")}
               </h2>
               <div className="text-xs">
-                <code className="block break-all font-mono">{skill.origin}</code>
+                <SkillOrigin origin={skill.origin} link={skill.origin_link} />
                 <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1">
-                  <span className="text-muted-foreground" title={tList("columns.locked")}>
+                  <span className="text-muted-foreground" title={tList("locked")}>
                     {skill.locked_rev || skill.locked_at ? <Rev rev={skill.locked_rev} at={skill.locked_at} /> : tList("local")}
                   </span>
                   <span aria-hidden="true" className="text-muted-foreground">·</span>
