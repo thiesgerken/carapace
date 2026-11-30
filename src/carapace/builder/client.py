@@ -90,8 +90,10 @@ class BuilderClient:
             [
                 f"substituters = http://{CACHE_HOST}",
                 f"trusted-public-keys = {' '.join(info.cache_public_keys)}",
-                # Fastest and smallest on a sandbox's single CPU (#548).
-                "max-substitution-jobs = 1",
+                # Serial substitution waits on every path's round trip and on the builder reading it from
+                # disk; parallel jobs overlap that with unpacking. 8 is as fast as 16 on one CPU and peaks
+                # around 150 MiB of anonymous memory, well under even a 512Mi sandbox limit (#750).
+                "max-substitution-jobs = 8",
                 # Nix otherwise remembers a missing path for an hour, past the build that adds it.
                 "narinfo-cache-negative-ttl = 30",
             ]
