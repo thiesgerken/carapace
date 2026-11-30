@@ -102,6 +102,7 @@ def _deps(tmp_path: Path, builds: list[SkillBuild]) -> Deps:
         autonomy=AutonomyStreak(),
         credential_registry=CredentialRegistry(),
         load_session_events=list,
+        save_session_state=lambda: None,
     )
 
 
@@ -243,11 +244,30 @@ async def test_a_failed_build_shows_its_log_tail(tmp_path: Path) -> None:
 
 
 @pytest.mark.anyio
+async def test_reading_a_skill_activates_it_for_the_session_once(tmp_path: Path) -> None:
+    deps = _deps(
+        tmp_path,
+        [_build("weather", "succeeded", weather=_WEATHER), _build("storms", "succeeded", weather=_PLAIN)],
+    )
+    saves: list[list[str]] = []
+    deps.save_session_state = lambda: saves.append(list(deps.session_state.activated_skills))
+
+    await _read_skill(deps, "weather")
+    result = await _read_skill(deps, "weather")
+
+    # storms shares the command, but it is not activated, so it does not keep weather off PATH.
+    assert result.endswith("The commands are on PATH.")
+    assert saves == [["weather"]]
+    assert _sync(deps).await_count == 2
+
+
+@pytest.mark.anyio
 async def test_a_command_collision_keeps_the_commands_off_path_and_says_why(tmp_path: Path) -> None:
     deps = _deps(
         tmp_path,
         [_build("weather", "succeeded", weather=_WEATHER), _build("storms", "succeeded", weather=_PLAIN)],
     )
+    deps.session_state.activated_skills = ["storms"]
 
     result = await _read_skill(deps, "weather")
 
@@ -372,6 +392,7 @@ async def test_list_skills_says_each_skills_build_state_and_why(tmp_path: Path) 
     off = dataclasses.replace(_build("off", "succeeded"), enabled=False)
     sync_a, sync_b = _build("sync-a", "succeeded", sync=_PLAIN), _build("sync-b", "succeeded", sync=_PLAIN)
     deps = _deps(tmp_path, [])
+    deps.session_state.activated_skills = ["mail", "sync-a", "sync-b", "weather"]
     skill_builds = cast(Any, deps.skill_builds)
     skill_builds.ensure_built = AsyncMock(return_value=[weather, mail, notes, off, sync_a, sync_b])
     skill_builds.installable = AsyncMock(return_value=[weather, mail_before, notes, sync_a, sync_b])
@@ -380,7 +401,7 @@ async def test_list_skills_says_each_skills_build_state_and_why(tmp_path: Path) 
     result = await create_agent(deps)._function_toolset.tools["list_skills"].function(ctx)
 
     assert result.splitlines()[1:] == [
-        "- weather: demo [not at HEAD] (built)",
+        "- weather: demo [not at HEAD] (built, activated)",
         "- mail: demo [not at HEAD] (failed: error: attribute 'packages' missing; read_skill shows the build log; "
         "the commands of its last build are on PATH)",
         "- notes: demo [not at HEAD] (building)",

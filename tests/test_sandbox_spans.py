@@ -138,6 +138,7 @@ def _deps(tmp_path: Path, sandbox: SandboxManager) -> Deps:
         autonomy=AutonomyStreak(),
         credential_registry=CredentialRegistry(),
         load_session_events=list,
+        save_session_state=lambda: None,
     )
 
 

@@ -488,6 +488,7 @@ class SessionEngine(
             tool_result_callback=tool_result_callback,
             append_session_events=_append_session_events,
             load_session_events=_load_session_events,
+            save_session_state=lambda: self._session_mgr.save_state(active.state),
             usage_tracker=active.usage_tracker,
             autonomy=active.autonomy,
             compact_history=compact_history,

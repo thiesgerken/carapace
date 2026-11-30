@@ -70,6 +70,7 @@ def _deps(tmp_path: Path, exec_result: ExecResult, results: list[ToolResult], *,
         autonomy=AutonomyStreak(),
         credential_registry=CredentialRegistry(),
         load_session_events=list,
+        save_session_state=lambda: None,
         tool_result_callback=results.append,
     )
 

@@ -121,6 +121,8 @@ class SessionState(BaseModel):
     memory: MemorySnapshot | None = None
     # The skill catalog of the agent's prompt, frozen like the memory block and refreshed with it.
     skill_catalog: list[SkillInfo] | None = None
+    # The skills read_skill read in this session: only their commands are in the sandbox's skill profile.
+    activated_skills: Annotated[list[str], Field(default_factory=list)]
     # Provider timestamp of the newest measured agent response when the history was last compacted:
     # input-token measurements up to it describe the history before that compaction. The provider's own
     # clock on both sides, so clock skew cannot make a fresh measurement look stale.

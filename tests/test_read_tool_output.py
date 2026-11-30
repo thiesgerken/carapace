@@ -45,6 +45,7 @@ def _deps(tmp_path: Path) -> Deps:
         autonomy=AutonomyStreak(),
         credential_registry=CredentialRegistry(),
         load_session_events=lambda: _EVENTS,
+        save_session_state=lambda: None,
     )
 
 

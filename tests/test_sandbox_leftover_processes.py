@@ -80,6 +80,7 @@ def _deps(tmp_path: Path, db_factory, processes: _ProcessTable) -> Deps:
         autonomy=AutonomyStreak(),
         credential_registry=CredentialRegistry(),
         load_session_events=list,
+        save_session_state=lambda: None,
     )
 
 

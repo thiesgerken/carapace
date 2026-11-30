@@ -357,7 +357,7 @@ This map describes the Python modules under `src/carapace/`. It is meant as a na
 | `sandbox/proxy.py`             | HTTP/HTTPS forward proxy that lets through only domains approved for the running exec.     |
 | `sandbox/runtime.py`           | Abstract runtime protocol and shared sandbox runtime types.                                |
 | `sandbox/session_lifecycle.py` | Container lifecycle state and ensure/cleanup/reload operations.                            |
-| `sandbox/skill_profile.py`     | Keeps each sandbox's skill profile (the skill commands on `PATH`) at its owner's head.     |
+| `sandbox/skill_profile.py`     | Keeps each sandbox's skill profile (the skill commands on `PATH`) at its activated skills. |
 | `sandbox/snapshot.py`          | The persisted sandbox snapshot model.                                                      |
 | `sandbox/state.py`             | Load/save of the sandbox snapshot on the session row, and per-user sandbox counts.         |
 
@@ -372,7 +372,7 @@ This map describes the Python modules under `src/carapace/`. It is meant as a na
 | `builder/models.py`       | Wire format between the server and the builder.                                        |
 | `builder/client.py`       | The server's side of the builder API.                                                  |
 | `builder/skill_builds.py` | Server side: which skills are built, building or failed (per build key), and their commands. |
-| `builder/profile.py`      | What a sandbox's skill profile should hold: built skills minus colliding command names. |
+| `builder/profile.py`      | What a skill profile should hold: activated skills minus colliding command names.      |
 | `builder/skill_config.py` | `skills/config.json` as the skill pages edit it, one skill's entry at a time.      |
 | `builder/skill_dir.py`    | A built skill's directory in the store: its `SKILL.md`, file list and single files.    |
 | `builder/skill_updates.py` | Whether a skill has something newer than `skills/flake.lock` pins.                   |
@@ -488,7 +488,7 @@ sequenceDiagram
     Agent->>Security: record_tool_call(read_skill, "web")
     Security-->>Agent: logged for the sentinel, not reviewed
 
-    Note over Agent: Skill read, its commands are on PATH
+    Note over Agent: Skill read and activated, its commands are on PATH
 
     Agent->>Sandbox: exec("web_search 'python 3.14 release notes'")
     Sandbox->>Sentinel: cgate request --command web_search: domain api.search.brave.com, credential bound to BRAVE_API_KEY

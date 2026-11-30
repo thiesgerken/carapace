@@ -171,6 +171,7 @@ def test_agent_announces_the_system_tag_from_the_first_request(tmp_path: Path) -
         autonomy=AutonomyStreak(),
         credential_registry=CredentialRegistry(),
         load_session_events=list,
+        save_session_state=lambda: None,
     )
 
     settings = create_agent(deps).model_settings

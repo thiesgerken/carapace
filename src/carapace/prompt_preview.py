@@ -139,6 +139,7 @@ async def _agent(inputs: PreviewInputs) -> PromptPreview:
         autonomy=AutonomyStreak(),
         credential_registry=CredentialRegistry(),
         load_session_events=list,
+        save_session_state=lambda: None,
     )
     request = await _record(create_agent(deps), deps=deps)
     sections = [
