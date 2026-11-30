@@ -1,6 +1,20 @@
 # CHANGELOG
 
 
+## v0.209.1 (2026-11-30)
+
+### ⬆️ Upgrade dependencies
+
+- chore: Lock file maintenance
+
+### 🐛 Fix a bug
+
+- fix: open job notifications at the final answer
+
+### ✅ Add, update, or pass tests
+
+- test: keep run_agent_turn patched until the slot test finishes
+
 ## v0.209.0 (2026-11-30)
 
 ### ✨ Introduce new features
