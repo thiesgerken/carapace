@@ -119,7 +119,7 @@ export function SkillView({ server, name, onUninstalled }: { server: string; nam
                       {t("files")}
                     </Link>
                   ) : null}
-                  {skill.local ? null : <SkillUninstallButton server={server} name={name} onUninstalled={onUninstalled} />}
+                  {skill.local ? null : <SkillUninstallButton server={server} name={name} overridden={skill.build.overridden} onUninstalled={onUninstalled} />}
                 </div>
               </div>
               {skill.build.description ? <p className="mt-1.5 text-sm text-muted-foreground">{skill.build.description}</p> : null}

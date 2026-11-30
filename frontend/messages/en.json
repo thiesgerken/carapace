@@ -201,7 +201,9 @@
             "directory": "{path}/, its override's files",
             "cancel": "Cancel",
             "confirm": "Uninstall",
-            "uninstalling": "Uninstalling…"
+            "uninstalling": "Uninstalling…",
+            "overridden": "skills/flake.nix has an override for this skill, which uninstalling would leave without its input. Remove <code>overrides.{name}</code> there first, then uninstall.",
+            "close": "Close"
         }
     },
     "memory": {

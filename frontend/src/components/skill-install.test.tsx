@@ -226,3 +226,27 @@ test("a skill from elsewhere is uninstalled after confirming what goes; a local 
     restore();
   }
 });
+
+test("an overridden skill's Uninstall says to remove the override first, without a dry run", async () => {
+  const restore = installDom();
+  withDialogs();
+  const originalFetch = globalThis.fetch;
+  const requests: string[] = [];
+  globalThis.fetch = serve(() => listOf(source("tracker", { overridden: true })), {}, requests);
+  try {
+    const view = await renderPanel();
+    await click(rowOf(view.container, "tracker")!.querySelector("button[aria-expanded]")!);
+    await click(buttonIn(rowOf(view.container, "tracker")!, "Uninstall")!);
+    await settle();
+    const dialog = view.container.querySelector("dialog")!;
+
+    assert.match(dialog.textContent ?? "", /Remove overrides\.tracker there first, then uninstall\./);
+    assert.equal(buttonIn(dialog, "Uninstall"), undefined);
+    assert.ok(buttonIn(dialog, "Close"));
+    assert.deepEqual(requests.filter((request) => request.startsWith("POST")), []);
+    await view.unmount();
+  } finally {
+    globalThis.fetch = originalFetch;
+    restore();
+  }
+});

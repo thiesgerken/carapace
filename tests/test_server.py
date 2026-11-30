@@ -6348,7 +6348,9 @@ def test_installing_or_uninstalling_a_skill_takes_a_browser_session(client: Test
 
 
 def _installs_answering(monkeypatch: pytest.MonkeyPatch, builder: FakeInstallBuilder) -> None:
-    monkeypatch.setattr(srv, "_skill_installs", SkillInstalls(cast(BuilderClient, builder), no_fetch_credentials))
+    monkeypatch.setattr(
+        srv, "_skill_installs", SkillInstalls(cast(BuilderClient, builder), no_fetch_credentials), raising=False
+    )
     monkeypatch.setattr(srv, "_skill_builds", SkillBuilds(None, no_fetch_credentials), raising=False)
 
 
@@ -6416,6 +6418,23 @@ def test_only_a_skill_from_elsewhere_can_be_uninstalled(
 
     assert (local.status_code, unlisted.status_code) == (409, 404)
     assert "local skill" in local.json()["detail"]
+
+
+def test_an_overridden_skill_cannot_be_uninstalled_until_its_override_is_gone(
+    client: TestClient, auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _committed_skills(["notes"], ["tracker"], ["tracker"])
+    builder = FakeInstallBuilder()
+    _installs_answering(monkeypatch, builder)
+    monkeypatch.setattr(srv, "_skill_builds", _builds_of(_built("tracker", overridden=True)), raising=False)
+
+    response = client.post("/api/knowledge/skills/tracker/uninstall/preview", headers=auth_headers)
+
+    assert (response.status_code, response.json()["detail"]) == (
+        409,
+        "tracker has an override in skills/flake.nix; remove overrides.tracker there first, then uninstall.",
+    )
+    assert builder.asked == []
 
 
 def test_a_preview_whose_skills_changed_meanwhile_is_a_conflict(

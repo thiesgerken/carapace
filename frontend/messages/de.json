@@ -201,7 +201,9 @@
             "directory": "{path}/, die Dateien seines Overrides",
             "cancel": "Abbrechen",
             "confirm": "Deinstallieren",
-            "uninstalling": "Deinstalliere…"
+            "uninstalling": "Deinstalliere…",
+            "overridden": "skills/flake.nix hat einen Override für diesen Skill, der nach dem Deinstallieren ohne seinen Eintrag dastünde. Entferne dort zuerst <code>overrides.{name}</code> und deinstalliere dann.",
+            "close": "Schließen"
         }
     },
     "memory": {

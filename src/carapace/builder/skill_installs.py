@@ -21,7 +21,7 @@ from .models import SkillPreview
 from .skill_builds import is_skill_icon
 from .skill_config import config_at_head, config_text, skill_entry
 from .skill_updates import FetchCredentials
-from .skills_head import SkillsFlakeAtHead, _git, archive_skills, object_id, skills_flake_at_head
+from .skills_head import SkillsFlakeAtHead, archive_skills, is_directory, skills_flake_at_head
 
 
 class InstallRefusedError(Exception):
@@ -105,10 +105,13 @@ class SkillInstalls:
             missing_settings=missing,
         )
 
-    async def preview_uninstall(self, repo_dir: Path, name: str) -> PreviewedUninstall:
+    async def preview_uninstall(self, repo_dir: Path, name: str, *, overridden: bool) -> PreviewedUninstall:
         """A dry run of removing skill *name*, its entry in skills/config.json and its override's directory.
 
-        A local skill is refused: its directory is the skill, and deleting it is a change to make in the repo.
+        A local skill is refused: its directory is the skill, and deleting it is a change to make in the repo. So is
+        one its last build says is *overridden*: flake-edit edits inputs, not the Nix expression of `overrides`, and
+        an override left without its input fails every skill. The dry run's evaluation catches that too, for a skill
+        whose build is not known yet.
         """
         head = await _head(repo_dir)
         listed = next((skill for skill in head.skills if skill.name == name), None)
@@ -116,6 +119,10 @@ class SkillInstalls:
             raise SkillNotListedError(f"skills/flake.nix lists no skill {name}")
         if listed.directory is not None:
             raise InstallRefusedError(f"{name} is a local skill in skills/{listed.directory}; remove it in the repo.")
+        if overridden:
+            raise InstallRefusedError(
+                f"{name} has an override in skills/flake.nix; remove overrides.{name} there first, then uninstall."
+            )
         try:
             result = await self._required_builder().uninstall(
                 await archive_skills(repo_dir, head.tree), name, self._fetch_credentials(repo_dir)
@@ -184,6 +191,4 @@ async def _override_directory(repo_dir: Path, head: SkillsFlakeAtHead, name: str
     local = [str(skill.directory) for skill in head.skills if skill.directory is not None]
     if any(directory == name or directory.startswith(f"{name}/") for directory in local):
         return None
-    entry = await object_id(repo_dir, f"{head.tree}:{name}")
-    is_directory = bool(entry) and (await _git(repo_dir, "cat-file", "-t", entry)).decode().strip() == "tree"
-    return f"skills/{name}" if is_directory else None
+    return f"skills/{name}" if await is_directory(repo_dir, head.tree, name) else None

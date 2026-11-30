@@ -12,14 +12,19 @@ function message(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-/** "Uninstall" for a skill from elsewhere: a confirmation that lists what goes, then one commit. */
+/**
+ * "Uninstall" for a skill from elsewhere: a confirmation that lists what goes, then one commit. An *overridden* skill
+ * gets what to do first instead: the override is Nix code in skills/flake.nix, which the dry run does not edit.
+ */
 export function SkillUninstallButton({
   server,
   name,
+  overridden,
   onUninstalled,
 }: {
   server: string;
   name: string;
+  overridden: boolean;
   onUninstalled: (sources: KnowledgeSkillSources) => void;
 }) {
   const t = useTranslations("skills.uninstall");
@@ -34,7 +39,9 @@ export function SkillUninstallButton({
         <Trash2 className="h-3.5 w-3.5" />
         {t("open")}
       </button>
-      {open ? <SkillUninstallDialog server={server} name={name} onClose={() => setOpen(false)} onUninstalled={onUninstalled} /> : null}
+      {open ? (
+        <SkillUninstallDialog server={server} name={name} overridden={overridden} onClose={() => setOpen(false)} onUninstalled={onUninstalled} />
+      ) : null}
     </>
   );
 }
@@ -42,11 +49,13 @@ export function SkillUninstallButton({
 function SkillUninstallDialog({
   server,
   name,
+  overridden,
   onClose,
   onUninstalled,
 }: {
   server: string;
   name: string;
+  overridden: boolean;
   onClose: () => void;
   onUninstalled: (sources: KnowledgeSkillSources) => void;
 }) {
@@ -58,6 +67,7 @@ function SkillUninstallDialog({
 
   useEffect(() => {
     dialogRef.current?.showModal();
+    if (overridden) return;
     let cancelled = false;
     previewSkillUninstall(server, name)
       .then((next) => !cancelled && setPreview(next))
@@ -65,7 +75,7 @@ function SkillUninstallDialog({
     return () => {
       cancelled = true;
     };
-  }, [server, name]);
+  }, [server, name, overridden]);
 
   async function confirm() {
     if (!preview) return;
@@ -92,7 +102,11 @@ function SkillUninstallDialog({
         <h2 id="skill-uninstall-title" className="text-lg font-semibold tracking-tight">
           {t.rich("title", { name, code: (chunks) => <code className="font-mono">{chunks}</code> })}
         </h2>
-        {preview ? (
+        {overridden ? (
+          <p className="text-muted-foreground">
+            {t.rich("overridden", { name, code: (chunks) => <code className="font-mono text-foreground">{chunks}</code> })}
+          </p>
+        ) : preview ? (
           <div className="space-y-1.5">
             <p>{t("removes")}</p>
             <ul className="list-disc space-y-0.5 pl-5 text-muted-foreground">
@@ -115,17 +129,19 @@ function SkillUninstallDialog({
             disabled={committing}
             className="rounded-lg px-4 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
           >
-            {t("cancel")}
+            {overridden ? t("close") : t("cancel")}
           </button>
-          <button
-            type="button"
-            onClick={() => void confirm()}
-            disabled={!preview || committing}
-            className="inline-flex items-center gap-2 rounded-lg bg-destructive px-4 py-2 text-sm font-medium text-destructive-foreground transition-colors hover:bg-destructive/90 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {committing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
-            {committing ? t("uninstalling") : t("confirm")}
-          </button>
+          {overridden ? null : (
+            <button
+              type="button"
+              onClick={() => void confirm()}
+              disabled={!preview || committing}
+              className="inline-flex items-center gap-2 rounded-lg bg-destructive px-4 py-2 text-sm font-medium text-destructive-foreground transition-colors hover:bg-destructive/90 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {committing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
+              {committing ? t("uninstalling") : t("confirm")}
+            </button>
+          )}
         </div>
       </div>
     </dialog>

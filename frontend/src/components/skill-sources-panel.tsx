@@ -201,7 +201,7 @@ export function SkillSourcesPanel({ server }: { server: string }) {
                 {t("details")} →
               </Link>
               {/* A local skill is a directory of the repo: removing it is a change to make there. */}
-              {skill.path === null ? <SkillUninstallButton server={server} name={skill.name} onUninstalled={(next) => changed(next)} /> : null}
+              {skill.path === null ? <SkillUninstallButton server={server} name={skill.name} overridden={skill.overridden} onUninstalled={(next) => changed(next)} /> : null}
             </div>
           </div>
         ) : null}

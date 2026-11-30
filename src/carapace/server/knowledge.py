@@ -564,29 +564,17 @@ class SkillInstallRequest(BaseModel):
     name: SkillName
 
 
-type _InstallError = (
-    SkillNotListedError | InstallRefusedError | DryRunFailedError | BuilderUnavailableError | ConfigRefusedError
-)
-_INSTALL_ERRORS = (
-    SkillNotListedError,
-    InstallRefusedError,
-    DryRunFailedError,
-    BuilderUnavailableError,
-    ConfigRefusedError,
-)
+_INSTALL_ERROR_STATUS: dict[type[Exception], int] = {
+    SkillNotListedError: 404,
+    InstallRefusedError: 409,
+    ConfigRefusedError: 409,
+    DryRunFailedError: 422,
+    BuilderUnavailableError: 503,
+}
 
 
-def _install_error(exc: _InstallError) -> HTTPException:
-    match exc:
-        case SkillNotListedError():
-            status = 404
-        case DryRunFailedError():
-            status = 422
-        case BuilderUnavailableError():
-            status = 503
-        case InstallRefusedError() | ConfigRefusedError():
-            status = 409
-    return HTTPException(status_code=status, detail=str(exc))
+def _install_error(exc: Exception) -> HTTPException:
+    return HTTPException(status_code=_INSTALL_ERROR_STATUS[type(exc)], detail=str(exc))
 
 
 # Install and uninstall take a browser session: an API key with knowledge:write, such as carapace-cli's in a
@@ -603,7 +591,7 @@ async def preview_skill_install(
     root = server._knowledge_repo_registry.get_for_user(user.username).knowledge_dir.resolve()
     try:
         return await server._skill_installs.preview_install(root, request.name, request.ref)
-    except _INSTALL_ERRORS as exc:
+    except tuple(_INSTALL_ERROR_STATUS) as exc:
         raise _install_error(exc) from exc
 
 
@@ -612,11 +600,17 @@ async def preview_skill_uninstall(
     name: str,
     user: Annotated[UserIdentity, Depends(require_browser_session)],
 ) -> PreviewedUninstall:
-    """A dry run of removing skill *name*: what goes with it, to commit by the preview's id. A local skill is 409."""
+    """A dry run of removing skill *name*: what goes with it, to commit by the preview's id. A local or overridden
+    skill is 409."""
     root = server._knowledge_repo_registry.get_for_user(user.username).knowledge_dir.resolve()
+    # Looking at the head first, so `readable` knows the skill even before the list or its page was opened.
+    await server._skill_builds.ensure_built(root)
+    build = server._skill_builds.readable(root, name)
     try:
-        return await server._skill_installs.preview_uninstall(root, name)
-    except _INSTALL_ERRORS as exc:
+        return await server._skill_installs.preview_uninstall(
+            root, name, overridden=build is not None and build.overridden
+        )
+    except tuple(_INSTALL_ERROR_STATUS) as exc:
         raise _install_error(exc) from exc
 
 
