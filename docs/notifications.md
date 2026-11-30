@@ -23,6 +23,8 @@ The backend currently emits notifications for:
 - `unattended_turn_failed`
 - `notification_clear`
 
+An attended turn that ends without an answer (the model had nothing to say) sends no `attended_turn_completed`.
+
 ## Subscription model
 
 Push subscriptions are stored in the `notification_subscriptions` database table, one row per subscription, unique per user and endpoint.

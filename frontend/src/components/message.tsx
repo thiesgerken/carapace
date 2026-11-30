@@ -734,7 +734,11 @@ export function Message({
       return (
         <div className="group max-w-full text-sm md:max-w-[85%]">
           <div className="chat-copy-serif min-w-0 flex-1">
-            <MarkdownContent content={message.content} />
+            {message.content.trim() ? (
+              <MarkdownContent content={message.content} />
+            ) : (
+              <p className="text-muted-foreground italic">{t("noAnswer")}</p>
+            )}
             {message.finalStatus ? <FinalStatusNotice status={message.finalStatus} /> : null}
           </div>
           <MessageActions

@@ -748,7 +748,9 @@ class SessionTurnMixin(SessionTurnHost):
         self._session_mgr.append_events(session_id, [assistant_event])
         assistant_event_index = len(self._session_mgr.load_events(session_id)) - 1
 
-        if self._notification_router is not None:
+        # An attended turn that ends without an answer has nothing to tell the user.
+        no_answer = not output.strip() and not active.state.attributes.unattended
+        if self._notification_router is not None and not no_answer:
             notification_kind = (
                 "unattended_turn_completed" if active.state.attributes.unattended else "attended_turn_completed"
             )

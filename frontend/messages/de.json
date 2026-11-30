@@ -1557,6 +1557,7 @@
             "reset": "Unterhaltung zu diesem Turn zurücksetzen",
             "timeline": "Zeitleiste dieses Turns zeigen"
         },
+        "noAnswer": "Keine Antwort vom Agenten",
         "finalStatus": {
             "status": {
                 "success": "Erfolg",

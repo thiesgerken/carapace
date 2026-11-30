@@ -521,6 +521,11 @@ async def _render_approval_request(data: dict[str, Any]) -> tuple[bool, str | No
 # --- WebSocket chat loop ---
 
 
+def _print_answer(content: str) -> None:
+    console.print()
+    console.print(Markdown(content) if content.strip() else "[dim]No answer from the agent.[/dim]")
+
+
 async def _read_until_done(ws: websockets.asyncio.client.ClientConnection) -> None:
     """Drain server messages until a terminal response (done/cancelled/error) arrives."""
     while True:
@@ -531,8 +536,7 @@ async def _read_until_done(ws: websockets.asyncio.client.ClientConnection) -> No
             if msg_type == "cancelled":
                 console.print(f"[yellow]{msg.get('detail', 'Agent cancelled.')}[/yellow]")
             elif msg_type == "done":
-                console.print()
-                console.print(Markdown(msg["content"]))
+                _print_answer(msg["content"])
             elif msg_type == "error":
                 console.print(f"[red]Error: {msg['detail']}[/red]")
             return
@@ -638,8 +642,7 @@ async def _read_server_responses(
             match msg_type:
                 case "done":
                     _stop_live()
-                    console.print()
-                    console.print(Markdown(msg["content"]))
+                    _print_answer(msg["content"])
                     return
 
                 case "cancelled":
