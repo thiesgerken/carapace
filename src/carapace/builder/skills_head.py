@@ -89,6 +89,11 @@ async def object_id(repo_dir: Path, spec: str) -> str:
     return stdout.decode().strip() if process.returncode == 0 else ""
 
 
+async def read_blob(repo_dir: Path, blob: str) -> bytes:
+    """The content of the Git blob *blob*."""
+    return await _git(repo_dir, "cat-file", "blob", blob)
+
+
 async def is_directory(repo_dir: Path, tree: str, path: str) -> bool:
     """Whether *path* is a directory in the Git tree *tree*."""
     entry = await object_id(repo_dir, f"{tree}:{path}")

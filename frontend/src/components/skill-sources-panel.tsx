@@ -68,8 +68,11 @@ export function groupSkills(skills: KnowledgeSkillSource[]): SkillGroup[] {
     .map((group) => ({ ...group, skills: group.skills.toSorted((a, b) => a.name.localeCompare(b.name)) }));
 }
 
-/** Every skill skills/flake.nix lists, grouped by where it comes from, one row each: what it does and how it stands, the rest when opened. */
-export function SkillSourcesPanel({ server }: { server: string }) {
+/**
+ * Every skill skills/flake.nix lists, grouped by where it comes from, one row each: what it does and how it stands, the
+ * rest when opened. *initiallyOpen* opens a row, such as that of a skill just installed off.
+ */
+export function SkillSourcesPanel({ server, initiallyOpen }: { server: string; initiallyOpen?: string }) {
   const t = useTranslations("skills.list");
   const tInstall = useTranslations("skills.install");
   const locale = useLocale();
@@ -78,7 +81,7 @@ export function SkillSourcesPanel({ server }: { server: string }) {
   // The skills of the update in flight, at most one at a time: the server refuses a second one per repo.
   const [overrides, setOverrides] = useState<Record<string, UpdateOverride>>({});
   const updating = Object.keys(overrides).length > 0;
-  const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
+  const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set(initiallyOpen ? [initiallyOpen] : []));
   const [installing, setInstalling] = useState(false);
   const { config, error: configError, saving, save, reload: reloadConfig } = useSkillsConfig(server);
 

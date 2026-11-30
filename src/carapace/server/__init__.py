@@ -42,6 +42,7 @@ from ..builder.client import BuilderClient, knowledge_remote_credential
 from ..builder.models import FetchCredential
 from ..builder.profile import ProfilePlan, profile_plan
 from ..builder.skill_builds import SkillBuilds, unbound_slot_hint
+from ..builder.skill_catalogs import SkillCatalogs
 from ..builder.skill_installs import SkillInstalls
 from ..cache import SessionListCache
 from ..codex_auth import CodexAccounts, CodexCredentialStore
@@ -112,6 +113,7 @@ from .prompts import router as prompts_router
 from .runtime import KnowledgeGitConfig, KnowledgeGitRuntime, MatrixChannelHandle, MatrixChannelManager
 from .session_sandbox import router as session_sandbox_router
 from .sessions import router as sessions_router
+from .skill_catalogs import router as skill_catalogs_router
 from .user_settings import router as user_settings_router
 from .websocket import ServerMeta as ServerMeta
 from .websocket import VapidPublicKeyResponse as VapidPublicKeyResponse
@@ -152,6 +154,7 @@ _memory_service: MemoryService
 _builder: BuilderClient | None
 _skill_builds: SkillBuilds
 _skill_installs: SkillInstalls
+_skill_catalogs: SkillCatalogs
 
 
 def _enabled_user_git_configs(auth_store: AuthStore) -> dict[str, KnowledgeGitConfig]:
@@ -496,6 +499,7 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
         _builder, \
         _skill_builds, \
         _skill_installs, \
+        _skill_catalogs, \
         _destinations
 
     # 1. Build config from env (CARAPACE_DATA_DIR + CARAPACE_* subsections; no config file)
@@ -556,6 +560,7 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
     _builder = await _connect_builder(_config.builder)
     _skill_builds = SkillBuilds(_builder, _fetch_credentials)
     _skill_installs = SkillInstalls(_builder, _fetch_credentials)
+    _skill_catalogs = SkillCatalogs(_builder, _fetch_credentials)
 
     sandbox_network = _config.sandbox.network_name
     if _config.sandbox.runtime == "docker":
@@ -808,6 +813,13 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
         name="skill updates",
     )
     updates_task.add_done_callback(_log_loop_crash)
+    catalogs_task = asyncio.create_task(
+        _skill_catalogs.refresh_every(
+            timedelta(days=1), lambda: [repo.knowledge_dir for repo in _knowledge_repo_registry.existing()]
+        ),
+        name="skill catalogs",
+    )
+    catalogs_task.add_done_callback(_log_loop_crash)
 
     def matrix_channel_factory(username: str, user_config: UserConfig) -> MatrixChannelHandle:
         from ..channels.matrix import MatrixChannel
@@ -848,6 +860,7 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
     memory_task.cancel()
     roots_task.cancel()
     updates_task.cancel()
+    catalogs_task.cancel()
     await _matrix_channel_manager.stop_all()
     sandbox_server.should_exit = True
     internal_server.should_exit = True
@@ -1048,6 +1061,7 @@ async def evaluate_push(req: PushEvalRequest) -> dict[str, str]:
 router.include_router(sessions_router)
 router.include_router(history_router)
 router.include_router(jobs_router)
+router.include_router(skill_catalogs_router)
 router.include_router(knowledge_router)
 router.include_router(artifacts_router)
 router.include_router(memory_router)

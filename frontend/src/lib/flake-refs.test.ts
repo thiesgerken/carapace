@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { defaultSkillName, toFlakeRef } from "./flake-refs";
+import { defaultSkillName, toCatalogRef, toFlakeRef } from "./flake-refs";
 
 test("toFlakeRef turns GitHub repository and tree URLs into github: references", () => {
   assert.equal(toFlakeRef("https://github.com/alice/knowledge"), "github:alice/knowledge");
@@ -48,4 +48,12 @@ test("defaultSkillName takes the last segment of dir, else the repository's name
   assert.equal(defaultSkillName("sourcehut:~alice/my.skill"), "my-skill");
   assert.equal(defaultSkillName("github:alice/1password"), null);
   assert.equal(defaultSkillName(""), null);
+});
+
+test("toCatalogRef points a repository without a directory at its skills/", () => {
+  assert.equal(toCatalogRef("https://github.com/alice/knowledge"), "github:alice/knowledge?dir=skills");
+  assert.equal(toCatalogRef("github:alice/knowledge/dev"), "github:alice/knowledge/dev?dir=skills");
+  assert.equal(toCatalogRef("https://gitea.example.org/alice/knowledge/src/branch/dev/shared"), "git+https://gitea.example.org/alice/knowledge?ref=dev&dir=shared");
+  assert.equal(toCatalogRef("git+https://gitea.example.org/alice/knowledge?ref=dev"), "git+https://gitea.example.org/alice/knowledge?ref=dev&dir=skills");
+  assert.equal(toCatalogRef(""), "");
 });

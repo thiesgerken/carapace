@@ -204,6 +204,28 @@
             "uninstalling": "Uninstalling…",
             "overridden": "skills/flake.nix has an override for this skill, which uninstalling would leave without its input. Remove <code>overrides.{name}</code> there first, then uninstall.",
             "close": "Close"
+        },
+        "tabs": {
+            "installed": "Installed",
+            "discover": "Discover"
+        },
+        "discover": {
+            "filter": "Filter by name or description",
+            "refresh": "Refresh",
+            "refreshing": "Reading…",
+            "addPlaceholder": "Add a catalog: github:owner/repo?dir=skills or a repository URL",
+            "add": "Add",
+            "converted": "Adds <code>{ref}</code>",
+            "skills": "{count, plural, one {# skill} other {# skills}}",
+            "checkedAt": "read {date}",
+            "builtin": "built in",
+            "remove": "Remove",
+            "reading": "Reading the catalog…",
+            "from": "from {source}",
+            "broken": "Does not evaluate",
+            "installed": "Installed",
+            "installedAs": "Installed as {name}",
+            "install": "Install"
         }
     },
     "memory": {

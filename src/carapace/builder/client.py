@@ -12,6 +12,7 @@ from .models import (
     CACHE_HOST,
     BuilderInfo,
     BuildResult,
+    CatalogResult,
     FetchCredential,
     Roots,
     SkillInstall,
@@ -171,6 +172,15 @@ class BuilderClient:
         )
         response.raise_for_status()
         return SkillUninstall.model_validate(response.json())
+
+    async def catalog(self, ref: str, known: str | None, credential: FetchCredential | None) -> CatalogResult:
+        """The skills of the catalog *ref*; evaluated unless *known* is still its locked URL. Fetches, so it takes as
+        long as its host does."""
+        await self._ensure_system()
+        params = {"ref": ref} | ({"known": known} if known else {})
+        response = await self._client.post("/catalog", params=params, data=_credential_form(credential))
+        response.raise_for_status()
+        return CatalogResult.model_validate(response.json())
 
     async def skill_file(self, key: str, path: str) -> bytes | None:
         """A file of the skill directory of *key*'s build; None when it has no such file.

@@ -19,9 +19,12 @@ from pathlib import Path
 from loguru import logger
 from pydantic import ValidationError
 
-from ..skills import SkillsFlakeError, parse_skills_lock
+from ..skills import SkillsFlakeError, parse_skills_lock, reads_local_disk
 from .models import (
     BuildResult,
+    CatalogListing,
+    CatalogResult,
+    CatalogSkill,
     FetchCredential,
     InputUpdate,
     InstallPreview,
@@ -564,3 +567,85 @@ async def uninstall_skill(
     if code != 0:
         return SkillUninstall(log_tail=_tail(f"{log}\n{eval_log}"))
     return SkillUninstall(edit=edit, log_tail=_tail(log))
+
+
+# What a catalog's skill says of itself, from `passthru.carapace` alone: no configuration, and `or null` for helpers
+# older than mkSkill's description or icon. `tryEval` keeps one throwing skill from hiding the others.
+_CATALOG_SKILL = """
+package:
+let
+  c = package.passthru.carapace or { };
+  summary = { description = c.description or null; icon = c.icon or null; };
+  tried = builtins.tryEval (builtins.deepSeq summary summary);
+in
+if tried.success then tried.value else { error = "Its package does not evaluate."; }
+"""
+_CATALOG_SKILLS = f"builtins.mapAttrs (_name: {_CATALOG_SKILL})"
+# A skill's error is a tooltip, not a build log.
+_SKILL_ERROR_CHARS = 2000
+
+
+async def read_catalog(
+    ref: str, system: str, store: Path, known: str | None, credential: FetchCredential | None
+) -> CatalogResult:
+    """The skills the catalog *ref* lists (a flake written with `skillsFlake`), and what each says of itself.
+
+    `nix flake metadata` resolves *ref* in the throwaway *store* with a fetcher cache of its own, for the reasons
+    `update_input` gives: a catalog follows a branch, and a shared cache would hand the head of a private repository
+    to anyone who names it. With the locked URL that fetch proved readable, the skills evaluate in the daemon's store,
+    as a build of a locked input does; not at all when *known* already names that URL. One evaluation for all, and a
+    skill each only when that fails: `tryEval` catches a throw but not a failed fetch or a missing attribute.
+    """
+    if reads_local_disk(ref):
+        return CatalogResult(log_tail=f"{ref} names a path on the builder's disk; a catalog is a remote flake.")
+    code, stdout, log = await _run_in(
+        store, "nix", "flake", "metadata", "--json", "--no-update-lock-file", ref, credential=credential
+    )
+    if code != 0:
+        return CatalogResult(log_tail=_tail(log))
+    metadata = json.loads(stdout)
+    if "locks" not in metadata:
+        return CatalogResult(log_tail=f"{ref} has no flake.lock; a catalog is a skills flake with its lock committed.")
+    lock = json.dumps(metadata["locks"])
+    try:
+        # Before anything evaluates it: a path on the builder's own disk would read the builder.
+        listed = parse_skills_lock(lock)
+    except SkillsFlakeError as exc:
+        return CatalogResult(log_tail=str(exc))
+    url = metadata["url"]
+    listing = CatalogListing(
+        locked_url=url, locked=metadata["locked"], original=metadata["original"], lock=lock, skills=None
+    )
+    if url == known:
+        return CatalogResult(listing=listing)
+    packages = f"{url}#packages.{system}"
+    code, stdout, _ = await _run(
+        "nix", "eval", "--json", "--no-update-lock-file", packages, "--apply", _CATALOG_SKILLS, credential=credential
+    )
+    if code == 0:
+        # The lock names the skills; a flake that is no skills flake has packages that are none (`default`).
+        evaluated = json.loads(stdout)
+        missing = CatalogSkill(error=f"The catalog has no packages.{system}.<name> for it; is it a skillsFlake?")
+        skills = {
+            skill.name: CatalogSkill.model_validate(evaluated[skill.name]) if skill.name in evaluated else missing
+            for skill in listed
+        }
+    else:
+        skills = {skill.name: await _catalog_skill(packages, skill.name, credential) for skill in listed}
+    return CatalogResult(listing=listing.model_copy(update={"skills": skills}))
+
+
+async def _catalog_skill(packages: str, name: str, credential: FetchCredential | None) -> CatalogSkill:
+    code, stdout, log = await _run(
+        "nix",
+        "eval",
+        "--json",
+        "--no-update-lock-file",
+        f"{packages}.{name}",
+        "--apply",
+        _CATALOG_SKILL,
+        credential=credential,
+    )
+    if code != 0:
+        return CatalogSkill(error=log.strip()[-_SKILL_ERROR_CHARS:])
+    return CatalogSkill.model_validate_json(stdout)

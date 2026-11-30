@@ -166,6 +166,7 @@ def _listed(name: str, *, local: bool) -> ListedSkill:
             locked_at=None,
             origin_link=None,
             source=None,
+            subdir=None,
         )
     at = datetime(2026, 11, 1, tzinfo=UTC)
     return ListedSkill(
@@ -176,6 +177,7 @@ def _listed(name: str, *, local: bool) -> ListedSkill:
         locked_at=at,
         origin_link=None,
         source=SkillRepo(label=f"github.com/someone/{name}", url=f"https://github.com/someone/{name}"),
+        subdir=None,
     )
 
 

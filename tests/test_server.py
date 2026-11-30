@@ -47,6 +47,7 @@ from carapace.builder.models import (
     SkillUninstall,
 )
 from carapace.builder.skill_builds import RetryRefusedError, SkillBuild, SkillBuilds, SkillCommand, SkillNeeds
+from carapace.builder.skill_catalogs import CARAPACE_CATALOG, SkillCatalogs
 from carapace.builder.skill_installs import SkillInstalls
 from carapace.builder.skill_updates import PendingUpdate, UpdateRefusedError, no_fetch_credentials
 from carapace.codex_auth import CodexAccounts, CodexCredentialStore
@@ -5957,7 +5958,7 @@ def test_a_skill_update_while_another_runs_is_a_conflict_at_once(
 def test_a_commit_author_cannot_smuggle_angle_brackets() -> None:
     user = UserIdentity(username="eve", display_name="Eve <x@y>", email="e<v>e@example.com")
 
-    assert knowledge_routes._commit_author(user) == "Eve x@y <eve@example.com>"
+    assert knowledge_routes.commit_author(user) == "Eve x@y <eve@example.com>"
 
 
 def _configured_repo(config: str) -> tuple[Path, str]:
@@ -6463,6 +6464,79 @@ def test_a_preview_whose_skills_changed_meanwhile_is_a_conflict(
         "skills changed in the meantime; nothing was committed",
     )
     after_push.assert_not_awaited()
+
+
+def _catalogs(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(srv, "_skill_catalogs", SkillCatalogs(None, no_fetch_credentials), raising=False)
+    monkeypatch.setattr(srv, "_after_push", AsyncMock())
+
+
+def test_managing_catalogs_takes_a_browser_session_and_reading_them_does_not(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _committed_skills(["notes"], [], [])
+    _catalogs(monkeypatch)
+    headers = _api_key_headers("thies", _KNOWLEDGE_KEY)
+    body = {"ref": "github:alice/knowledge?dir=skills"}
+
+    listed = client.get("/api/knowledge/skills/catalogs", headers=headers)
+    added = client.post("/api/knowledge/skills/catalogs", headers=headers, json=body)
+    removed = client.post("/api/knowledge/skills/catalogs/remove", headers=headers, json=body)
+
+    assert (listed.status_code, added.status_code, removed.status_code) == (200, 403, 403)
+    assert [catalog["ref"] for catalog in listed.json()["catalogs"]] == [CARAPACE_CATALOG]
+
+
+def test_adding_a_catalog_commits_catalogs_json_as_the_user(
+    client: TestClient, auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _committed_skills(["notes"], [], [])
+    (root / "skills" / "catalogs.json").write_text('["github:bob/knowledge?dir=skills"]\n')
+    git = ["git", "-C", str(root), "-c", "user.name=T", "-c", "user.email=t@example.com"]
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-qm", "catalogs"], check=True)
+    blob = subprocess.run([*git, "rev-parse", "HEAD:skills/catalogs.json"], capture_output=True, text=True).stdout
+    _catalogs(monkeypatch)
+    git_store = srv._knowledge_repo_registry.get_for_user("thies").git_store
+
+    response = client.post(
+        "/api/knowledge/skills/catalogs", headers=auth_headers, json={"ref": "github:alice/knowledge?dir=skills"}
+    )
+
+    assert response.status_code == 200
+    git_store.commit_replacing.assert_awaited_once_with(
+        {"skills/catalogs.json": '[\n  "github:bob/knowledge?dir=skills",\n  "github:alice/knowledge?dir=skills"\n]\n'},
+        unchanged={"skills/catalogs.json": blob.strip()},
+        message="🔧 skills: add catalog github:alice/knowledge?dir=skills",
+        author="Thies <thies@carapace>",
+    )
+    srv._after_push.assert_awaited_once_with("thies")
+
+
+@pytest.mark.parametrize(
+    ("path", "ref", "detail"),
+    [
+        ("/api/knowledge/skills/catalogs", CARAPACE_CATALOG, "already a catalog"),
+        ("/api/knowledge/skills/catalogs/remove", CARAPACE_CATALOG, "built in"),
+        ("/api/knowledge/skills/catalogs/remove", "github:alice/knowledge?dir=skills", "not in skills/catalogs.json"),
+    ],
+)
+def test_a_catalog_change_that_cannot_be_made_is_a_conflict(
+    client: TestClient,
+    auth_headers: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+    ref: str,
+    detail: str,
+) -> None:
+    _committed_skills(["notes"], [], [])
+    _catalogs(monkeypatch)
+    git_store = srv._knowledge_repo_registry.get_for_user("thies").git_store
+
+    response = client.post(path, headers=auth_headers, json={"ref": ref})
+
+    assert response.status_code == 409 and detail in response.json()["detail"]
+    git_store.commit_replacing.assert_not_awaited()
 
 
 def test_a_save_that_changes_nothing_commits_no_empty_config(
