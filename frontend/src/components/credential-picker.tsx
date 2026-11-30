@@ -131,7 +131,7 @@ export function CredentialPicker({
         if (active >= 0) pick(options[active]);
         return;
       case "Escape":
-        if (!open) return;
+        // Also while closed: a search input would otherwise clear itself and reopen the list.
         event.preventDefault();
         close();
         return;
@@ -149,9 +149,9 @@ export function CredentialPicker({
       <div className="relative">
         <input
           id={id}
-          type="text"
+          // A search input: honest for a search box, and the one thing that keeps Bitwarden from offering logins here.
+          type="search"
           role="combobox"
-          autoComplete="off"
           aria-expanded={open}
           aria-controls={listId}
           aria-autocomplete="list"
@@ -168,7 +168,7 @@ export function CredentialPicker({
             setOpen(true);
           }}
           onKeyDown={onKeyDown}
-          className="w-full rounded-md border border-border bg-background py-1 pl-2 pr-7 text-xs"
+          className="w-full rounded-md border border-border bg-background py-1 pl-2 pr-7 text-xs [&::-webkit-search-cancel-button]:appearance-none"
         />
         {loading ? <Loader2 className="absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 animate-spin text-muted-foreground" /> : null}
       </div>
