@@ -187,6 +187,12 @@ test("skills group by repository, the local ones first, then by label; skills by
     const repo = view.container.querySelector<HTMLAnchorElement>("h3 a");
     assert.equal(repo?.href, "https://github.com/someone/tools");
     assert.equal(view.container.querySelectorAll("h3 a").length, 1);
+    // A folder for the local skills, a git folder for every repository, both decorative.
+    const icons = Array.from(view.container.querySelectorAll('h3 > svg[aria-hidden="true"]'));
+    assert.deepEqual(
+      icons.map((icon) => icon.classList.contains("lucide-folder-git-2")),
+      [false, true, true],
+    );
     await view.unmount();
   } finally {
     globalThis.fetch = originalFetch;

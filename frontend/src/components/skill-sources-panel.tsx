@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronRight, CircleAlert, CircleCheck, CircleX, CloudOff, Loader2, PowerOff, RefreshCw, TriangleAlert } from "lucide-react";
+import { ChevronRight, CircleAlert, CircleCheck, CircleX, CloudOff, Folder, FolderGit2, Loader2, PowerOff, RefreshCw, TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
 import { useLocale, useTranslations } from "next-intl";
@@ -230,8 +230,10 @@ export function SkillSourcesPanel({ server }: { server: string }) {
 function SkillGroupHeading({ source, count, updates }: { source: KnowledgeSkillRepo | null; count: number; updates: number }) {
   const t = useTranslations("skills.list.group");
   const labelClass = "break-all font-mono font-medium text-foreground";
+  const Icon = source === null ? Folder : FolderGit2;
   return (
     <h3 className="flex flex-wrap items-baseline gap-x-2 px-2 text-xs">
+      <Icon aria-hidden="true" className="h-3.5 w-3.5 shrink-0 self-center text-muted-foreground" />
       {source === null ? (
         <span className="font-medium text-foreground">{t("local")}</span>
       ) : source.url ? (
