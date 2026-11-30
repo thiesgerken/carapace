@@ -1552,6 +1552,7 @@
             "reset": "Reset conversation to after this turn",
             "timeline": "Show this turn's timeline"
         },
+        "noAnswer": "No answer from the agent",
         "finalStatus": {
             "status": {
                 "success": "success",

@@ -160,16 +160,19 @@ class MatrixSubscriber:
         thinking: str | None = None,
         final_status: str | None = None,
     ) -> None:
-        if self._stream_event_id is not None:
+        if not content.strip():
+            # A turn may end without an answer; neither blank a streamed message nor post an empty one.
+            await self._channel._send_notice(self._room_id, "No answer from the agent.")
+        elif self._stream_event_id is not None:
             await self._channel._edit_message(
                 self._room_id,
                 self._stream_event_id,
                 content,
                 msgtype="m.text",
             )
-            self._stream_event_id = None
         else:
             await self._channel._send_text(self._room_id, content)
+        self._stream_event_id = None
         self._stream_buffer = ""
         self._stream_last_len = 0
         self._stop_typing()

@@ -791,6 +791,25 @@ def test_finalize_successful_turn_dispatches_attended_notification(tmp_path: Pat
         asyncio.run(_run())
 
 
+def test_finalize_successful_turn_without_answer_sends_no_notification(tmp_path: Path, db_factory):
+    async def _run() -> None:
+        engine = _make_engine(tmp_path, session_factory=db_factory)
+        engine._notification_router = AsyncMock()
+        sid = engine.session_mgr.create_session(user="thies").session_id
+        active = engine.get_or_activate(sid)
+        engine.session_mgr.append_events(sid, [{"role": "user", "content": "hello"}])
+
+        await engine._finalize_successful_turn(active, sid, [], "", "", turn_id="t1", turn_event_start=0)
+
+        engine._notification_router.dispatch_turn_outcome.assert_not_awaited()
+        last_event = engine.session_mgr.load_events(sid)[-1]
+        assert (last_event["role"], last_event["content"]) == ("assistant", "")
+        await _drain_background_tasks(active)
+
+    with _patch_sentinel():
+        asyncio.run(_run())
+
+
 def test_retry_latest_turn_preserves_attachments(tmp_path: Path, db_factory):
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)

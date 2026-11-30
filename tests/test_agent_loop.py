@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -16,7 +17,7 @@ from pydantic_ai.messages import (
     ToolReturnPart,
 )
 from pydantic_ai.models import Model
-from pydantic_ai.models.function import AgentInfo, FunctionModel
+from pydantic_ai.models.function import AgentInfo, DeltaThinkingCalls, DeltaThinkingPart, FunctionModel
 from pydantic_ai.usage import RunUsage
 
 from carapace.agent.autonomy import AutonomyStreak
@@ -154,6 +155,37 @@ async def test_run_agent_turn_flushes_intermediate_text_before_tool_calls(tmp_pa
         "Let me check the file. ",
         "All done.",
     ]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("chunk", ["", {0: DeltaThinkingPart(content="X exists already, nothing to do.")}])
+async def test_attended_turn_may_end_without_an_answer(tmp_path: Path, chunk: str | DeltaThinkingCalls) -> None:
+    """An empty or thinking-only response ends an attended turn with an empty answer, not with retries."""
+    deps = _make_deps(tmp_path, unattended=False)
+    requests: list[AgentInfo] = []
+
+    async def _stream(_messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str | DeltaThinkingCalls]:
+        requests.append(info)
+        yield chunk
+
+    deps.agent_model = FunctionModel(stream_function=_stream)
+
+    async def _send_approval_request(_req: Any) -> None:
+        raise AssertionError("approval loop should not run")
+
+    async def _collect_approvals(_pending: set[str]) -> dict[str, bool]:
+        raise AssertionError("approval loop should not run")
+
+    _messages, output_text, _thinking, final_status = await run_agent_turn(
+        "do it unless X exists", deps, [], _send_approval_request, _collect_approvals
+    )
+
+    assert output_text == ""
+    assert final_status is None
+    [info] = requests
+    # Allowing `None` adds no output tool, so the tool definitions (and the prompt cache) stay as they were.
+    assert info.output_tools == []
+    assert not any(isinstance(entry, AgentResponseEntry) for entry in deps.security.action_log)
 
 
 @pytest.mark.anyio

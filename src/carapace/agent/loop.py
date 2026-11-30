@@ -195,7 +195,9 @@ async def run_agent_turn(
 
     output_text: str | None = None
     final_status: FinalStatus | None = None
-    if isinstance(result.output, str):
+    if result.output is None:
+        output_text = ""
+    elif isinstance(result.output, str):
         output_text = result.output
     elif isinstance(result.output, TaskDone):
         output_text = result.output.result

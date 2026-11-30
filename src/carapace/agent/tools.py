@@ -505,7 +505,7 @@ TASK_DONE_TOOL = "task_done"
 TASK_FAILED_TOOL = "task_failed"
 
 
-def create_agent(deps: Deps) -> Agent[Deps, str | TaskDone | TaskFailed | DeferredToolRequests]:
+def create_agent(deps: Deps) -> Agent[Deps, str | TaskDone | TaskFailed | DeferredToolRequests | None]:
     system_prompt = build_system_prompt(deps)
     supports_vision = model_supports_vision(deps.config, deps.agent_model_id)
 
@@ -517,9 +517,11 @@ def create_agent(deps: Deps) -> Agent[Deps, str | TaskDone | TaskFailed | Deferr
             DeferredToolRequests,
         ]
     else:
-        output_type = [str, DeferredToolRequests]
+        # `None` lets the model end a turn with nothing to say (an empty or thinking-only response)
+        # instead of being re-prompted until it runs out of output retries.
+        output_type = [str, None, DeferredToolRequests]
 
-    agent: Agent[Deps, str | TaskDone | TaskFailed | DeferredToolRequests] = Agent(
+    agent: Agent[Deps, str | TaskDone | TaskFailed | DeferredToolRequests | None] = Agent(
         deps.agent_model,
         deps_type=Deps,
         output_type=output_type,
