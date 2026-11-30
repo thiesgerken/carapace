@@ -1,6 +1,12 @@
 # CHANGELOG
 
 
+## v0.209.2 (2026-11-30)
+
+### 🐛 Fix a bug
+
+- fix: credential picker is a search input, so Bitwarden stops offering logins
+
 ## v0.209.1 (2026-11-30)
 
 ### ⬆️ Upgrade dependencies
