@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import os
@@ -9,6 +10,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from carapace.builder import app as builder_app
@@ -59,7 +61,13 @@ def builds(monkeypatch: pytest.MonkeyPatch) -> list[set[str]]:
 @pytest.fixture
 def api(tmp_path: Path) -> TestClient:
     store = SkillStore(tmp_path, GRACE)
-    return TestClient(builder_app.create_app(TOKEN, store, "x86_64-linux", ["carapace-builder-1:AAAA"]))
+    return TestClient(_app(store))
+
+
+def _app(store: SkillStore, max_builds: int = 2, build_timeout: timedelta = timedelta(minutes=30)) -> FastAPI:
+    return builder_app.create_app(
+        TOKEN, store, "x86_64-linux", ["carapace-builder-1:AAAA"], max_builds=max_builds, build_timeout=build_timeout
+    )
 
 
 def test_requires_the_token(api: TestClient) -> None:
@@ -489,3 +497,90 @@ async def test_an_unmoved_or_local_input_needs_no_skill_directory_comparison(
 
     assert update == InputUpdate(lock=out.read_text(), log_tail="updated", skill_dir_changed=changed)
     assert len(fake.runs) == 1
+
+
+def _upload(key: str, skill: str = "weather") -> dict[str, object]:
+    return {
+        "url": f"/builds/{key}?skill={skill}",
+        "headers": AUTH,
+        "files": {"archive": archive({"flake.nix": b"{}"})},
+    }
+
+
+@pytest.mark.anyio
+async def test_builds_beyond_the_cap_wait_for_a_slot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    running: list[str] = []
+    release = asyncio.Event()
+
+    async def held_build(
+        source: Path, key: str, skill: str, system: str, roots: Path, credential: FetchCredential | None
+    ) -> BuildResult:
+        running.append(key)
+        await release.wait()
+        return BuildResult(key=key, skill=skill, state="succeeded")
+
+    monkeypatch.setattr(nix, "build_skill", held_build)
+    transport = httpx.ASGITransport(app=_app(SkillStore(tmp_path, GRACE), max_builds=1))
+    async with httpx.AsyncClient(transport=transport, base_url="http://builder") as client:
+        first = asyncio.create_task(client.put(**_upload(KEY)))
+        second = asyncio.create_task(client.put(**_upload(OTHER_KEY)))
+        while not running:
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.1)
+        # One slot: the second build has not started while the first runs.
+        assert len(running) == 1
+        release.set()
+        responses = await asyncio.gather(first, second)
+
+    assert [response.json()["state"] for response in responses] == ["succeeded", "succeeded"]
+    assert sorted(running) == sorted([KEY, OTHER_KEY])
+
+
+@pytest.mark.anyio
+async def test_a_queued_build_whose_client_left_is_dropped(monkeypatch: pytest.MonkeyPatch) -> None:
+    class LeftRequest:
+        async def is_disconnected(self) -> bool:
+            return True
+
+    monkeypatch.setattr(builder_app, "_DISCONNECT_POLL_SECONDS", 0.01)
+    slots = asyncio.Semaphore(1)
+    await slots.acquire()
+
+    started = await builder_app._slot_unless_abandoned(slots, LeftRequest())  # type: ignore[arg-type]
+
+    assert started is False
+    # It took no slot: once the running build ends, the next request gets one at once.
+    slots.release()
+    assert await asyncio.wait_for(slots.acquire(), timeout=1) is True
+
+
+def test_a_build_that_runs_too_long_is_stopped_and_can_be_retried(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def hanging_build(
+        source: Path, key: str, skill: str, system: str, roots: Path, credential: FetchCredential | None
+    ) -> BuildResult:
+        await asyncio.sleep(60)
+        raise AssertionError("not reached")
+
+    monkeypatch.setattr(nix, "build_skill", hanging_build)
+    api = TestClient(_app(SkillStore(tmp_path, GRACE), build_timeout=timedelta(milliseconds=50)))
+
+    result = api.put(**_upload(KEY)).json()  # type: ignore[arg-type]
+
+    assert result["state"] == "failed"
+    assert "ran longer than 0.000833333 minutes" in result["log_tail"]
+    assert "Retry builds it again" in result["log_tail"]
+    assert api.get(f"/builds/{KEY}", headers=AUTH).json()["state"] == "failed"
+
+
+@pytest.mark.anyio
+async def test_a_nix_run_that_is_cancelled_kills_its_process(tmp_path: Path) -> None:
+    pid_file = tmp_path / "pid"
+    with pytest.raises(TimeoutError):
+        async with asyncio.timeout(0.5):
+            await nix._run("sh", "-c", f"echo $$ > {pid_file}; exec sleep 30")
+
+    pid = int(pid_file.read_text())
+    with pytest.raises(ProcessLookupError):
+        os.kill(pid, 0)

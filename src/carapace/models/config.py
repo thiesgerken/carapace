@@ -420,7 +420,8 @@ class BuilderConfig(BaseSettings):
     token: SecretStr | None = None
     # The builder's binary cache listener, which the session proxy forwards sandboxes to.
     cache_url: str | None = None
-    # A build blocks its request until it ends, and a cold uv skill takes minutes.
+    # For the builder's other calls, and for connecting and sending a build; a build's answer waits without a
+    # deadline, since it queues behind the builder's capped builds, which time themselves out.
     timeout_seconds: float = Field(default=1800, gt=0)
 
     @model_validator(mode="after")

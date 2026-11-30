@@ -286,8 +286,12 @@ class SkillBuilds:
             build = next((build for build in builds if build.skill == skill), None)
             if build is None or build.state != "building":
                 return build
+            task = self._running[build.key]
             with span("skill", SKILL_BUILD_WAIT_SPAN, skill=skill):
-                await asyncio.shield(self._running[build.key])
+                # Not shield: a build cancelled for a newer head ends this wait, and the loop takes the new key.
+                await asyncio.wait({task})
+            if not task.cancelled():
+                task.result()
 
     async def sync_roots(self, repo_dirs: Iterable[Path]) -> None:
         """Tell the builder which build keys the heads of *repo_dirs* have; it may collect the others.
@@ -330,7 +334,19 @@ class SkillBuilds:
             # Without a commit there is nothing to list.
             self._heads[repo_dir] = await _skills_at_head(repo_dir) if commit else []
             self._head_commits[repo_dir] = commit
+            self._drop_superseded()
         return self._heads[repo_dir]
+
+    def _drop_superseded(self) -> None:
+        """Stop the builds of keys that no repo's head has any more; the builder drops those not started yet.
+
+        A key is shared by every repo with the same skill, so only one that no head lists is superseded. A lock
+        change re-keys every skill, and quick pushes would otherwise keep one rebuild wave per commit going.
+        """
+        wanted = {skill.key for skills in self._heads.values() for skill in skills}
+        for key, task in self._running.items():
+            if key not in wanted:
+                task.cancel()
 
     def _remember_succeeded(self, repo_dir: Path, builds: list[SkillBuild]) -> None:
         listed = {build.skill for build in builds}
@@ -350,10 +366,17 @@ class SkillBuilds:
         return self._last_succeeded.get((repo_dir, build.skill), build)
 
     def _start(self, builder: BuilderClient, repo_dir: Path, skill: _HeadSkill, *, retry: bool = False) -> None:
-        self._looked_up[skill.key] = asyncio.Event()
-        task = asyncio.create_task(self._build(builder, repo_dir, skill, retry=retry))
-        task.add_done_callback(lambda done: _log_crash(done, skill))
+        looked_up = asyncio.Event()
+        self._looked_up[skill.key] = looked_up
+        task = asyncio.create_task(self._build(builder, repo_dir, skill, looked_up, retry=retry))
         self._running[skill.key] = task
+        task.add_done_callback(lambda done: self._finished(skill, done))
+
+    def _finished(self, skill: _HeadSkill, task: asyncio.Task[None]) -> None:
+        # A done callback, not a finally in _build: a task cancelled before its first step never runs that.
+        self._looked_up.pop(skill.key).set()
+        del self._running[skill.key]
+        _log_crash(task, skill)
 
     def _outcome(self, repo_dir: Path, skill: _HeadSkill) -> _Outcome:
         result = self._known(skill)
@@ -367,17 +390,11 @@ class SkillBuilds:
             return _NO_BUILDER
         return self._results.get(skill.key) or _BUILDING
 
-    async def _build(self, builder: BuilderClient, repo_dir: Path, skill: _HeadSkill, *, retry: bool) -> None:
-        looked_up = self._looked_up[skill.key]
-        try:
-            credential = self._fetch_credentials(repo_dir)
-            self._results[skill.key] = await _build_outcome(
-                builder, repo_dir, skill, credential, looked_up, retry=retry
-            )
-        finally:
-            looked_up.set()
-            del self._looked_up[skill.key]
-            del self._running[skill.key]
+    async def _build(
+        self, builder: BuilderClient, repo_dir: Path, skill: _HeadSkill, looked_up: asyncio.Event, *, retry: bool
+    ) -> None:
+        credential = self._fetch_credentials(repo_dir)
+        self._results[skill.key] = await _build_outcome(builder, repo_dir, skill, credential, looked_up, retry=retry)
 
 
 async def _build_outcome(

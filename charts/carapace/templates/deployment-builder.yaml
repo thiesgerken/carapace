@@ -61,6 +61,10 @@ spec:
                 secretKeyRef:
                   name: {{ include "carapace.builder.secretName" . }}
                   key: token
+            - name: CARAPACE_BUILDER_MAX_BUILDS
+              value: {{ .Values.builder.maxBuilds | quote }}
+            - name: CARAPACE_BUILDER_BUILD_TIMEOUT_MINUTES
+              value: {{ .Values.builder.buildTimeoutMinutes | quote }}
             {{- with .Values.builder.upstreamCaches }}
             - name: CARAPACE_BUILDER_UPSTREAM_CACHES
               value: {{ toJson . | quote }}

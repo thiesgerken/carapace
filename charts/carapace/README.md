@@ -297,6 +297,8 @@ The Bitwarden CLI binds to the fixed localhost-only internal port `8088` inside 
 | `builder.createNamespace`                              | `true`                           | Create that namespace with Pod Security `privileged`                |
 | `builder.externalUrl` / `builder.externalCacheUrl`     | `""`                             | A builder outside the cluster, with `builder.enabled: false`        |
 | `builder.auth.existingSecret`                          | `""` (generated)                 | Secret with the builder token under `token`, in both namespaces; set it under GitOps |
+| `builder.maxBuilds`                                    | `2`                              | Skill builds that run at once; more wait their turn                 |
+| `builder.buildTimeoutMinutes`                          | `30`                             | Minutes one build may run, from its start, before it fails          |
 | `builder.persistence.size`                             | `20Gi`                           | The builder's Nix store                                             |
 | `builder.upstreamCaches`                               | `[]` (cache.nixos.org)           | Binary caches the builder substitutes from                          |
 | `builder.egress.allowedCidrs`                          | `[]`                             | Private CIDRs the builder may reach, e.g. a substituter in your network |

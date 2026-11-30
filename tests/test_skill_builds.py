@@ -144,7 +144,8 @@ def repo(tmp_path: Path) -> Path:
 
 async def _settled(builds: SkillBuilds, repo: Path) -> dict[str, str]:
     while running := list(builds._running.values()):
-        await asyncio.gather(*running)
+        # Not gather: a build of a superseded key ends cancelled, which is no failure here.
+        await asyncio.wait(running)
     return {build.skill: build.state for build in await builds.ensure_built(repo)}
 
 
@@ -1020,3 +1021,112 @@ async def test_an_icon_of_the_wrong_form_fails_the_build(repo: Path) -> None:
 
     assert weather.state == "failed" and weather.icon is None
     assert "icon 'compass' is neither one emoji nor lucide:<name>" in weather.detail
+
+
+def _cancellations(builder: FakeBuilder) -> tuple[asyncio.Event, set[str], list[str]]:
+    """Hold every build until the event is set; record the keys sent to build and those cancelled meanwhile."""
+    release = _held(builder)
+    held = builder.build
+    sent: set[str] = set()
+    cancelled: list[str] = []
+
+    async def build(
+        key: str, skill: str, archive: bytes, credential: FetchCredential | None, *, retry: bool = False
+    ) -> BuildResult:
+        sent.add(key)
+        try:
+            return await held(key, skill, archive, credential, retry=retry)
+        except asyncio.CancelledError:
+            cancelled.append(key)
+            raise
+
+    builder.build = build  # type: ignore[method-assign]
+    return release, sent, cancelled
+
+
+async def _sent(sent: set[str], keys: set[str]) -> None:
+    while not keys <= sent:
+        await asyncio.sleep(0.01)
+
+
+@pytest.mark.anyio
+async def test_a_new_head_stops_the_builds_of_the_keys_it_superseded(repo: Path) -> None:
+    builder = FakeBuilder()
+    release, sent, cancelled = _cancellations(builder)
+    builds = SkillBuilds(cast(BuilderClient, builder), no_fetch_credentials)
+    await builds.ensure_built(repo)
+    old = {_key(repo, "weather"), _key(repo, "notes")}
+    await _sent(sent, old)
+
+    # A change to skills/flake.nix re-keys every skill, as a lock change does.
+    _write_skills_flake(repo, ["weather", "notes"], external=("tracker",))
+    _commit(repo, "add tracker")
+    await builds.ensure_built(repo)
+    await asyncio.sleep(0)
+    release.set()
+    await _settled(builds, repo)
+
+    assert set(cancelled) == old
+    assert old.isdisjoint(builder.stored)
+    assert {build.state for build in await builds.ensure_built(repo)} == {"succeeded"}
+
+
+@pytest.mark.anyio
+async def test_a_key_another_repos_head_still_lists_keeps_building(repo: Path, tmp_path: Path) -> None:
+    other = tmp_path / "other"
+    subprocess.run(["git", "clone", "-q", str(repo), str(other)], check=True)
+    builder = FakeBuilder()
+    release, sent, cancelled = _cancellations(builder)
+    builds = SkillBuilds(cast(BuilderClient, builder), no_fetch_credentials)
+    await builds.ensure_built(repo)
+    await builds.ensure_built(other)
+    await _sent(sent, {_key(repo, "weather"), _key(repo, "notes")})
+
+    _write_skills_flake(repo, ["weather", "notes"], external=("tracker",))
+    _commit(repo, "add tracker")
+    await builds.ensure_built(repo)
+    await asyncio.sleep(0)
+    release.set()
+    await _settled(builds, repo)
+
+    # The other repo's head has the same keys, so its builds go on.
+    assert cancelled == []
+
+
+@pytest.mark.anyio
+async def test_a_read_skill_waiting_on_a_superseded_key_gets_the_new_heads_build(repo: Path) -> None:
+    builder = FakeBuilder()
+    release, sent, cancelled = _cancellations(builder)
+    builds = SkillBuilds(cast(BuilderClient, builder), no_fetch_credentials)
+    waiting = asyncio.create_task(builds.wait_built(repo, "weather"))
+    old = _key(repo, "weather")
+    await _sent(sent, {old})
+
+    _write_skills_flake(repo, ["weather", "notes"], external=("tracker",))
+    _commit(repo, "add tracker")
+    await builds.ensure_built(repo)
+    release.set()
+    weather = await asyncio.wait_for(waiting, timeout=5)
+
+    assert old in cancelled
+    assert weather is not None and weather.state == "succeeded" and weather.key == _key(repo, "weather")
+
+
+@pytest.mark.anyio
+async def test_a_build_cancelled_before_its_first_step_leaves_nothing_behind(repo: Path) -> None:
+    builder = FakeBuilder()
+    builds = SkillBuilds(cast(BuilderClient, builder), no_fetch_credentials)
+    weather = next(skill for skill in await skill_builds._skills_at_head(repo) if skill.name == "weather")
+
+    # What a newer head does to a build that was only just scheduled.
+    builds._start(cast(BuilderClient, builder), repo, weather)
+    task = builds._running[weather.key]
+    task.cancel()
+    await asyncio.wait({task})
+    # Done callbacks run one step after the task ended.
+    await asyncio.sleep(0)
+
+    assert weather.key not in builds._running and weather.key not in builds._looked_up
+    # Nothing keeps it "building": the next request builds it.
+    built = await asyncio.wait_for(builds.wait_built(repo, "weather"), timeout=5)
+    assert built is not None and built.state == "succeeded"

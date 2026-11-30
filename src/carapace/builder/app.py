@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Annotated
 
 import uvicorn
-from fastapi import Depends, FastAPI, Form, HTTPException, Query, Response, UploadFile, status
+from fastapi import Depends, FastAPI, Form, HTTPException, Query, Request, Response, UploadFile, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from loguru import logger
 from pydantic import TypeAdapter, ValidationError
@@ -75,7 +75,63 @@ def _credential(fetch_credential: str | None) -> FetchCredential | None:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"Invalid fetch credential: {exc}") from exc
 
 
-def create_app(token: str, store: SkillStore, system: str, cache_public_keys: list[str]) -> FastAPI:
+# How often a request queued for a build slot checks whether its client is still there.
+_DISCONNECT_POLL_SECONDS = 1.0
+# Not a standard status: the client is gone, so nobody reads it; it only names the case in the access log.
+_CLIENT_GONE = 499
+
+
+async def _until_disconnected(request: Request) -> None:
+    while not await request.is_disconnected():
+        await asyncio.sleep(_DISCONNECT_POLL_SECONDS)
+
+
+async def _slot_unless_abandoned(slots: asyncio.Semaphore, request: Request) -> bool:
+    """Wait for a build slot; False, holding none, once the client gave up waiting.
+
+    uvicorn does not cancel a handler whose client left, so a queued build of a key the server no longer
+    wants would otherwise still run when its turn comes.
+    """
+    acquire = asyncio.ensure_future(slots.acquire())
+    watch = asyncio.ensure_future(_until_disconnected(request))
+    try:
+        await asyncio.wait({acquire, watch}, return_when=asyncio.FIRST_COMPLETED)
+    except asyncio.CancelledError:
+        # A handler cancelled itself (shutdown) must not keep a slot it got meanwhile.
+        if not acquire.cancel() and not acquire.cancelled():
+            slots.release()
+        raise
+    finally:
+        watch.cancel()
+    if acquire.done():
+        return True
+    acquire.cancel()
+    return False
+
+
+def _timed_out(key: str, skill: str, timeout: timedelta) -> BuildResult:
+    minutes = timeout.total_seconds() / 60
+    return BuildResult(
+        key=key,
+        skill=skill,
+        state="failed",
+        log_tail=f"The build ran longer than {minutes:g} minutes (CARAPACE_BUILDER_BUILD_TIMEOUT_MINUTES) and was "
+        "stopped. Retry builds it again.",
+    )
+
+
+def create_app(
+    token: str,
+    store: SkillStore,
+    system: str,
+    cache_public_keys: list[str],
+    *,
+    max_builds: int,
+    build_timeout: timedelta,
+) -> FastAPI:
+    # Every lock change re-keys every skill, so a few quick pushes start several full rebuild waves at once.
+    build_slots = asyncio.Semaphore(max_builds)
+
     def authorize(credentials: Annotated[HTTPAuthorizationCredentials, Depends(_bearer)]) -> None:
         if not secrets.compare_digest(credentials.credentials.encode(), token.encode()):
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid builder token")
@@ -114,6 +170,7 @@ def create_app(token: str, store: SkillStore, system: str, cache_public_keys: li
 
     @app.put("/builds/{key}", dependencies=authorized)
     async def build(
+        request: Request,
         key: BuildKey,
         skill: SkillName,
         archive: UploadFile,
@@ -122,20 +179,31 @@ def create_app(token: str, store: SkillStore, system: str, cache_public_keys: li
     ) -> BuildResult:
         """Build *skill* of the skills directory *archive* (tar, optionally compressed).
 
-        Blocks until the build finished. A key that has a result is answered from it without
-        building, unless the result is a failure and *retry* is set.
+        Blocks until the build finished, queued behind the running ones while all build slots are taken. A
+        key that has a result is answered from it without building, unless the result is a failure and
+        *retry* is set. A queued build whose client left is dropped; a running one finishes.
         """
         # A second request for the same key waits for the first and gets its result.
         async with store.locked(key):
             if (result := store.result(key)) is not None and not (retry and result.state == "failed"):
                 return result
             content = await _read_archive(archive)
-            with tempfile.TemporaryDirectory(dir=store.work) as source:
-                _extract(content, Path(source))
-                logger.info(f"Building skill {skill} ({key})")
-                result = await nix.build_skill(
-                    Path(source), key, skill, system, store.roots, _credential(fetch_credential)
-                )
+            if not await _slot_unless_abandoned(build_slots, request):
+                logger.info(f"Dropped the queued build of skill {skill} ({key}): its client left")
+                raise HTTPException(_CLIENT_GONE, "The client left before the build started")
+            try:
+                with tempfile.TemporaryDirectory(dir=store.work) as source:
+                    _extract(content, Path(source))
+                    logger.info(f"Building skill {skill} ({key})")
+                    try:
+                        async with asyncio.timeout(build_timeout.total_seconds()):
+                            result = await nix.build_skill(
+                                Path(source), key, skill, system, store.roots, _credential(fetch_credential)
+                            )
+                    except TimeoutError:
+                        result = _timed_out(key, skill, build_timeout)
+            finally:
+                build_slots.release()
             logger.info(f"Skill {skill} ({key}): {result.state}")
             store.save(result)
             return result
@@ -185,12 +253,20 @@ async def _start_checks() -> str:
     return system
 
 
-async def _serve(token: str, upstreams: list[UpstreamCache], gc_grace: timedelta, gc_interval: timedelta) -> None:
+async def _serve(
+    token: str,
+    upstreams: list[UpstreamCache],
+    gc_grace: timedelta,
+    gc_interval: timedelta,
+    max_builds: int,
+    build_timeout: timedelta,
+) -> None:
     system = await _start_checks()
     keys = [CACHE_PUBLIC_KEY.read_text().strip(), *(upstream.public_key for upstream in upstreams)]
     store = SkillStore(STATE_DIR, gc_grace)
+    app = create_app(token, store, system, keys, max_builds=max_builds, build_timeout=build_timeout)
     # The build API and the cache are separate listeners: the session proxy forwards to the cache only.
-    api = uvicorn.Server(uvicorn.Config(create_app(token, store, system, keys), host="0.0.0.0", port=PORT))
+    api = uvicorn.Server(uvicorn.Config(app, host="0.0.0.0", port=PORT))
     cache = uvicorn.Server(uvicorn.Config(create_cache_app(upstreams), host="0.0.0.0", port=CACHE_PORT))
     # A failed GC run stops the builder rather than letting the store grow unnoticed.
     await asyncio.gather(api.serve(), cache.serve(), store.collect_garbage_every(gc_interval))
@@ -208,4 +284,11 @@ def main() -> None:
     upstreams = TypeAdapter(list[UpstreamCache]).validate_json(os.environ["CARAPACE_BUILDER_UPSTREAM_CACHES"])
     grace = _hours("CARAPACE_BUILDER_GC_GRACE_HOURS", 24)
     interval = _hours("CARAPACE_BUILDER_GC_INTERVAL_HOURS", 24)
-    asyncio.run(_serve(token, upstreams, grace, interval))
+    max_builds = int(os.environ.get("CARAPACE_BUILDER_MAX_BUILDS", 2))
+    if max_builds < 1:
+        raise SystemExit("CARAPACE_BUILDER_MAX_BUILDS must be at least 1")
+    # Counted from the start of the build, not the time it queued; a cold uv skill takes minutes.
+    build_timeout = timedelta(minutes=float(os.environ.get("CARAPACE_BUILDER_BUILD_TIMEOUT_MINUTES", 30)))
+    if build_timeout <= timedelta():
+        raise SystemExit("CARAPACE_BUILDER_BUILD_TIMEOUT_MINUTES must be more than 0")
+    asyncio.run(_serve(token, upstreams, grace, interval, max_builds, build_timeout))

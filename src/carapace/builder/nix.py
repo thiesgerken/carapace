@@ -106,7 +106,13 @@ async def _run(
         stderr=asyncio.subprocess.PIPE,
         env={**os.environ, **added} if added else None,
     )
-    stdout, stderr = await process.communicate()
+    try:
+        stdout, stderr = await process.communicate()
+    except asyncio.CancelledError:
+        # A build that timed out: asyncio leaves the process running, and the daemon builds on for it.
+        process.kill()
+        await process.wait()
+        raise
     assert process.returncode is not None
     return process.returncode, stdout.decode(errors="replace"), _redacted(stderr.decode(errors="replace"), credential)
 
