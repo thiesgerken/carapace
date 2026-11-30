@@ -1,6 +1,25 @@
 # CHANGELOG
 
 
+## v0.211.0 (2026-11-30)
+
+### ✨ Introduce new features
+
+- feat: skill icons, an emoji or lucide: reference in mkSkill
+
+### 💄 Add or update the UI and style files
+
+- ui: skill rows keep an icon slot, so names line up without one
+- ui: lucide icons for the bundled skills, locked to helpers that take them
+
+### 📌 Pin dependencies to specific versions
+
+- chore: lock the seeded skills to the bundled skills with icons
+
+### 📸 Add or update snapshots
+
+- chore: the demo's read_skill cards carry their skill's icon
+
 ## v0.210.1 (2026-11-30)
 
 ### 🐛 Fix a bug
