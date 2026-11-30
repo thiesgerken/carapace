@@ -1,6 +1,16 @@
 # CHANGELOG
 
 
+## v0.212.3 (2026-11-30)
+
+### ⚡️ Improve performance
+
+- perf: sandboxes substitute skill paths eight at a time
+
+### 📝 Add or update documentation
+
+- docs: point the substitution-jobs comment at its measurements
+
 ## v0.212.2 (2026-11-30)
 
 ### 🐛 Fix a bug
