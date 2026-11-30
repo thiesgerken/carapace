@@ -5637,6 +5637,7 @@ def _committed_skills(local: list[str], external: list[str], override_dirs: list
 def _builds_of(*builds: SkillBuild) -> MagicMock:
     fake = MagicMock()
     fake.ensure_built = AsyncMock(return_value=list(builds))
+    fake.refresh = AsyncMock()
     fake.readable = lambda _repo, name: next((build for build in builds if build.skill == name), None)
     fake.updates.latest.return_value = None
     return fake
@@ -5827,7 +5828,8 @@ def test_the_skill_list_shows_origins_and_an_update_check_on_request(
     assert listed["config_error"].startswith("skills/config.json has entries for gone,")
     assert listed["skills_error"] is None
     assert (listed["checked_at"], listed["checking"]) == (None, False)
-    assert (response.status_code, started) == (200, [root.resolve()])
+    # The list refreshes the builds, which checks a skills/ tree no check covered yet; the button checks again.
+    assert (response.status_code, started) == (200, [root.resolve(), root.resolve()])
     assert checked["checked_at"] is not None
     assert "CARAPACE_BUILDER_URL" in checked["check_error"]
 
@@ -5836,7 +5838,7 @@ def test_the_skill_list_carries_the_description_and_icon_its_builds_already_read
     client: TestClient, auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _committed_skills(["weather"], ["tracker"], [])
-    # Only weather was ever read; listing builds nothing, so tracker has no description yet.
+    # Only weather was ever read, so tracker has no description yet.
     builds = _builds_of(_built("weather", description="Forecasts.", icon="🌦️"))
     monkeypatch.setattr(srv, "_skill_builds", builds, raising=False)
 
@@ -5846,7 +5848,7 @@ def test_the_skill_list_carries_the_description_and_icon_its_builds_already_read
         ("tracker", None, None),
         ("weather", "Forecasts.", "🌦️"),
     ]
-    builds.ensure_built.assert_not_called()
+    builds.refresh.assert_awaited_once_with(srv._knowledge_repo_registry.get_for_user("thies").knowledge_dir.resolve())
 
 
 def test_the_skill_list_says_why_a_repo_has_no_skills(

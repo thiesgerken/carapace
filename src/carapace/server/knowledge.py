@@ -460,7 +460,7 @@ async def skill_sources(builds: SkillBuilds, repo_dir: Path) -> KnowledgeSkillSo
             locked_rev=skill.locked_rev,
             locked_at=skill.locked_at,
             update=last_update(builds, repo_dir, skill.name),
-            # As known now: listing the sources starts no build.
+            # As known now; GET /knowledge/skills refreshes it first.
             overridden=(build := builds.readable(repo_dir, skill.name)) is not None and build.overridden,
             description=build.description if build is not None else None,
             icon=build.icon if build is not None else None,
@@ -484,6 +484,9 @@ async def list_skill_sources(
     user: Annotated[UserIdentity, Depends(require(Scope.knowledge, Access.read))],
 ) -> KnowledgeSkillSources:
     root = server._knowledge_repo_registry.get_for_user(user.username).knowledge_dir.resolve()
+    # After a restart nothing is known of the builds: without the refresh, the first list after it would show
+    # no descriptions or icons. A slow builder only leaves them out.
+    await server._skill_builds.refresh(root)
     return await skill_sources(server._skill_builds, root)
 
 
