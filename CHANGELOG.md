@@ -1,6 +1,33 @@
 # CHANGELOG
 
 
+## v0.209.0 (2026-11-30)
+
+### ✨ Introduce new features
+
+- feat: credential slots get a searched combobox instead of a datalist
+- feat: server-side credential search and per-path lookup for skill slots
+- feat: skill origins link to their source, the skill list carries descriptions
+
+### 💄 Add or update the UI and style files
+
+- ui: an updated skill row looks done at once, also collapsed
+- ui: an opened skill row stands out from the panel, its badges on their own line
+- ui: skill list as expandable rows, origin links to its repo
+
+### 🔒️ Fix security or privacy issues
+
+- fix: Bitwarden takes only item ids, so dot segments can't get past hide
+- fix: flake references keep a forge's host and drop a git URL's credentials
+
+### 🍱 Add or update assets
+
+- docs: show the README screenshots in the reader's theme
+
+### 🐛 Fix a bug
+
+- fix: untyped credential entries rank with the slot's preferred type
+
 ## v0.208.4 (2026-11-29)
 
 ### ⏪️ Revert changes
