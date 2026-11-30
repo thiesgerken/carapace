@@ -1,6 +1,20 @@
 # CHANGELOG
 
 
+## v0.210.0 (2026-11-30)
+
+### ✨ Introduce new features
+
+- feat: group the skill list by the repository the skills come from
+
+### 💄 Add or update the UI and style files
+
+- style: a folder icon in front of each skill group heading
+
+### 🔒️ Fix security or privacy issues
+
+- fix: strip userinfo from tarball, file and mercurial flake references
+
 ## v0.209.2 (2026-11-30)
 
 ### 🐛 Fix a bug
