@@ -236,6 +236,19 @@ async def test_a_fresh_sandbox_of_a_session_that_activated_nothing_runs_no_sync(
 
 
 @pytest.mark.anyio
+async def test_a_resumed_sandbox_with_an_older_profile_is_emptied_at_start() -> None:
+    stub = SandboxStub(ProfilePlan(store_paths=(), excluded={}))
+    old = ProfilePlan(store_paths=(_path("a-skill"),), excluded={})
+    stub.profile, stub.marker = old.store_paths, old.digest
+    _, sync = _coordinator(stub)
+
+    sync.start(_SC, marker=None)
+    await _idle_tasks(sync)
+
+    assert (stub.profile, stub.marker, stub.syncs) == ((), stub.plan.digest, 1)
+
+
+@pytest.mark.anyio
 async def test_a_started_sandbox_syncs_activated_skills_unasked(tmp_path: Path, db_factory: Any) -> None:
     stub = SandboxStub(ProfilePlan(store_paths=(_path("a-skill"),), excluded={}))
     runtime = make_runtime_mock()

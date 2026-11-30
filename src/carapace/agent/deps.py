@@ -55,7 +55,7 @@ class Deps(BaseModel):
     tool_result_callback: Callable[[ToolResult], None] | None = None
     append_session_events: Callable[[list[dict[str, Any]]], None] | None = None
     load_session_events: Callable[[], list[dict[str, Any]]]
-    # Persists session_state right away, for changes the sandbox reads before the turn ends.
+    # Persists session_state right away, for changes that must survive a failed turn (which saves no state).
     save_session_state: Callable[[], None]
     usage_tracker: UsageTracker
     autonomy: AutonomyStreak

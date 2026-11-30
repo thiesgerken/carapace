@@ -102,8 +102,7 @@ class SkillProfileSync:
         if (running := self._tasks.get(sc.session_id)) is not None:
             # Its plan may predate a build that just finished: let it end, then compare again.
             await asyncio.wait({running})
-        marker = await self._runtime.exec(sc.container_id, ["/bin/sh", "-c", KILLER_MARKER], timeout=30)
-        self.start(sc, marker=marker.stdout.strip())
+        self.start(sc, marker=await self._read_marker(sc))
         task = self._tasks[sc.session_id]
         await asyncio.wait({task})
         if task.cancelled():
@@ -133,14 +132,24 @@ class SkillProfileSync:
         """Tell the agent the exec ran before the start's sync was done, so a missing command is not a mystery."""
         return result.model_copy(update={"notes": [*result.notes, _NOT_INSTALLED_YET]})
 
+    async def _read_marker(self, sc: SessionContainer) -> str:
+        """What the sandbox last finished syncing to; empty when it never synced."""
+        result = await self._runtime.exec(sc.container_id, ["/bin/sh", "-c", KILLER_MARKER], timeout=30)
+        return result.stdout.strip()
+
     async def _sync(self, sc: SessionContainer, marker: str | None) -> str | None:
         """Why the sync failed, or None when the profile holds the plan."""
         session_id = sc.session_id
         if self._plan_for_session is None:
             return None
         plan = await self._plan_for_session(session_id)
-        # Nothing to install and no marker known: a fresh sandbox's profile is empty already. A resumed one
-        # with an older profile reports its marker to the next exec's killer, and the sync after it empties it.
+        if marker is None and not plan.store_paths:
+            # Every start passes None. A resumed sandbox may hold an older profile that has to go; only one that
+            # never synced (no marker file) is empty already and needs no `nix-env`.
+            try:
+                marker = await self._read_marker(sc)
+            except ContainerGoneError:
+                return "The sandbox went away during the skill profile sync."
         if plan.digest == marker or (not plan.store_paths and not marker):
             return None
         script = f"echo $$ > {SYNC_PID_FILE}\n{sync_script(plan)}rm -f {SYNC_PID_FILE}\n"

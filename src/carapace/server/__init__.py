@@ -601,7 +601,7 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
     async def skill_profile_plan(session_id: str) -> ProfilePlan:
         # Also what starts building a tree nobody asked for yet: content that arrived without a push.
         installable = await _skill_builds.installable(knowledge_repo_for_session(session_id).knowledge_dir)
-        # A running turn's state is ahead of the stored one until the turn ends.
+        # A loaded session's in-memory state is the current one.
         state = active.state if (active := _engine.get_active(session_id)) else session_mgr.load_state(session_id)
         return profile_plan(installable, state.activated_skills if state else [])
 

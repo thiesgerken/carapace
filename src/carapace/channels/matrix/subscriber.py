@@ -135,7 +135,7 @@ class MatrixSubscriber:
         pass
 
     async def on_span(self, notice: SpanNotice) -> None:
-        # Only `read_skill` waits for a build. Profile syncs also run on every sandbox start, where
+        # Only `read_skill` waits for a build. Profile syncs also run on sandbox starts, where
         # nothing waits for them, so they are not announced.
         build_wait = (notice.kind, notice.name, notice.status) == ("skill", SKILL_BUILD_WAIT_SPAN, "running")
         if build_wait and self._channel._verbose.get(self._room_id, True):

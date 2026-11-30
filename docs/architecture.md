@@ -154,7 +154,7 @@ The main agent, built on [Pydantic AI](https://ai.pydantic.dev/). It receives me
 | Tool          | Description                                                               |
 | ------------- | ------------------------------------------------------------------------- |
 | `list_skills` | List skills with descriptions and build state                             |
-| `read_skill`  | Read a skill: its instructions, its commands and whether they are on `PATH` |
+| `read_skill`  | Read and activate a skill: instructions, commands, whether on `PATH`      |
 | `read`        | Read a file or list a directory inside the sandbox                        |
 | `write`       | Write content to a file in the sandbox                                    |
 | `str_replace` | Search-and-replace edit of a file in the sandbox                          |
