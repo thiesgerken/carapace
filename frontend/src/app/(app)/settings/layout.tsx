@@ -25,7 +25,9 @@ export default function SettingsLayout({ children }: { children: ReactNode }) {
         ? t("navigation.models")
         : activeTab === "platform-users"
           ? t("navigation.users")
-          : t("navigation.settings");
+          : activeTab === "platform-sandboxes"
+            ? t("navigation.sandboxes")
+            : t("navigation.settings");
     document.title = `${viewTitle} • ${brand}`;
   }, [activeTab, brand, t]);
 
@@ -83,6 +85,7 @@ export default function SettingsLayout({ children }: { children: ReactNode }) {
                 </span>
                 {tab("platform-models", t("navigation.models"))}
                 {tab("platform-users", t("navigation.users"))}
+                {tab("platform-sandboxes", t("navigation.sandboxes"))}
               </div>
             ) : null}
           </div>

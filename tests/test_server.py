@@ -13,7 +13,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
-from typing import cast
+from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock
 from urllib.parse import parse_qs, urlsplit
 
@@ -82,6 +82,7 @@ from carapace.sandbox.egress_check import EgressCheckError, EgressProbeError
 from carapace.sandbox.exec_flow import EXEC_ENDED_REJECTION, ORPHANED_REQUEST_REJECTION
 from carapace.sandbox.exec_scope import CredentialGrant, RunningExec
 from carapace.sandbox.manager import SandboxLimitError, SandboxManager
+from carapace.sandbox.overview import SandboxOverviewEntry
 from carapace.sandbox.state import SessionSandboxSnapshot
 from carapace.sandbox.stats import SandboxStats, StatsSample
 from carapace.sandbox.tunnels import ExecEndedError, Tunnel
@@ -6577,3 +6578,40 @@ def test_a_malformed_entry_is_refused_not_a_crash(
 
     assert (listed.status_code, saved.status_code) == (409, 422)
     assert "entry of weather in skills/config.json is malformed" in saved.json()["detail"]
+
+
+def test_admin_sandboxes_lists_every_sandbox_with_its_session_and_user(auth_headers, admin_auth_headers):
+    sid = _create_session(auth_headers)
+    srv._engine.session_mgr.save_state(srv._engine.session_mgr.load_state(sid).model_copy(update={"title": "Demo"}))
+    entries = [
+        SandboxOverviewEntry(
+            sandbox_id=sid,
+            name=f"carapace-sandbox-{sid}",
+            kind="assigned",
+            status="running",
+            session_id=sid,
+            image="sandbox:2",
+            stale=False,
+            created_at=None,
+        ),
+        SandboxOverviewEntry(
+            sandbox_id="pool-1",
+            name="carapace-sandbox-pool-1",
+            kind="warm",
+            status="running",
+            session_id=None,
+            image="sandbox:2",
+            stale=False,
+            created_at=None,
+        ),
+    ]
+    cast(Any, srv._engine.sandbox_mgr).overview = AsyncMock(return_value=entries)
+    client = TestClient(app)
+
+    assert client.get("/api/admin/sandboxes", headers=auth_headers).status_code == 403
+    body = client.get("/api/admin/sandboxes", headers=admin_auth_headers).json()
+
+    assert [(e["name"], e["user"], e["session_title"]) for e in body] == [
+        (f"carapace-sandbox-{sid}", "thies", "Demo"),
+        ("carapace-sandbox-pool-1", None, None),
+    ]

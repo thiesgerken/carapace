@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -7,7 +8,7 @@ import pytest
 from docker.errors import NotFound
 
 from carapace.sandbox.docker import DockerRuntime
-from carapace.sandbox.runtime import SandboxConfig
+from carapace.sandbox.runtime import SandboxConfig, SandboxListing
 
 
 def _make_runtime(data_dir: Path | None) -> DockerRuntime:
@@ -127,6 +128,48 @@ async def test_exec_keeps_protocol_stdout_separate_from_diagnostics(tmp_path: Pa
 
     assert result.stdout == "protocol\n"
     assert result.output == "protocol\n\n[stderr] diagnostics\n"
+
+
+@pytest.mark.asyncio
+async def test_list_inventory_lists_containers_and_suspended_workspaces(tmp_path: Path) -> None:
+    runtime = _make_runtime(tmp_path)
+    running = MagicMock()
+    running.id = "container-1"
+    running.status = "running"
+    running.labels = {"carapace.session": "sess-1", "carapace.sandbox": "sess-1", "carapace.managed": "true"}
+    running.attrs = {
+        "Name": "/carapace-sandbox-sess-1",
+        "Config": {"Image": "carapace-sandbox:local"},
+        "Created": "2026-12-01T08:00:00.123456789Z",
+    }
+    probe = MagicMock()
+    probe.labels = {"carapace.sandbox": "egress-check-aa", "carapace.egress-check": "true"}
+    runtime._client.containers.list.return_value = [running, probe]
+    for session_id in ("sess-1", "sess-2"):
+        (tmp_path / "sessions" / session_id / "workspace").mkdir(parents=True)
+
+    listings = await runtime.list_inventory()
+
+    assert listings == [
+        SandboxListing(
+            sandbox_id="sess-1",
+            name="carapace-sandbox-sess-1",
+            session_id="sess-1",
+            pool=False,
+            status="running",
+            image="carapace-sandbox:local",
+            created_at=datetime(2026, 12, 1, 8, 0, 0, 123456, tzinfo=UTC),
+        ),
+        SandboxListing(
+            sandbox_id="sess-2",
+            name="sessions/sess-2/workspace",
+            session_id="sess-2",
+            pool=False,
+            status="scaled_down",
+            image=None,
+            created_at=None,
+        ),
+    ]
 
 
 @pytest.mark.asyncio

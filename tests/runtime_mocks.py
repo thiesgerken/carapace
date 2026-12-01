@@ -31,6 +31,7 @@ def make_runtime_mock() -> MagicMock:
     runtime.retained_sandbox_session_ids = AsyncMock(return_value=set())
     runtime.list_pool_sandboxes = AsyncMock(return_value={})
     runtime.list_egress_probes = AsyncMock(return_value={})
+    runtime.list_inventory = AsyncMock(return_value=[])
     runtime.claim_warm_sandbox = AsyncMock(return_value=False)
     runtime.sandbox_hostname = MagicMock(side_effect=lambda container_id: container_id)
     runtime.inspect_sandbox = AsyncMock(

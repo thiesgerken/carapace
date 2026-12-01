@@ -6,6 +6,7 @@ import re
 import shlex
 import socket
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Literal, cast
 
@@ -27,6 +28,8 @@ from .runtime import (
     PoolSandbox,
     SandboxConfig,
     SandboxInspection,
+    SandboxListing,
+    SandboxListingStatus,
 )
 
 # kr8s defaults plural to kind.lower() + "s" → "sandboxess" for kind Sandboxes; CRD plural is "sandboxes".
@@ -618,6 +621,37 @@ class KubernetesRuntime(ContainerRuntime):
             session_id = sts.labels.get("carapace.session")
             if session_id:
                 result.setdefault(session_id, []).append(f"{sts.name}-0")
+        return result
+
+    async def list_inventory(self) -> list[SandboxListing]:
+        api = await self._ensure_api()
+        result: list[SandboxListing] = []
+        async for sts in StatefulSet.list(
+            namespace=self._namespace,
+            label_selector=self._own_sandboxes_selector,
+            api=api,
+        ):
+            sts = cast(StatefulSet, sts)
+            sandbox_id = sts.labels.get("carapace.sandbox") or sts.labels.get("carapace.session")
+            if _is_terminating(sts) or sts.labels.get(EGRESS_PROBE_LABEL) == "true" or not sandbox_id:
+                continue
+            pool = sts.labels.get("carapace.pool") == "true"
+            if sts.raw.get("spec", {}).get("replicas", 1) == 0:
+                status: SandboxListingStatus = "scaled_down"
+            else:
+                status = "running" if sts.raw.get("status", {}).get("readyReplicas") else "starting"
+            created = sts.raw["metadata"].get("creationTimestamp")
+            result.append(
+                SandboxListing(
+                    sandbox_id=sandbox_id,
+                    name=sts.name,
+                    session_id=None if pool else sts.labels.get("carapace.session"),
+                    pool=pool,
+                    status=status,
+                    image=_sandbox_image(sts),
+                    created_at=datetime.fromisoformat(created) if created else None,
+                )
+            )
         return result
 
     async def list_egress_probes(self) -> dict[str, str]:

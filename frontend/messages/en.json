@@ -13,6 +13,7 @@
         "platform": "Admin",
         "models": "Models",
         "users": "Users",
+        "sandboxes": "Sandboxes",
         "disconnect": "Disconnect",
         "github": "thiesgerken/carapace",
         "apiKeys": "API Keys",
@@ -921,6 +922,38 @@
             "updated": "Updated {timestamp}",
             "lastLogin": "Last login {timestamp}",
             "never": "never"
+        },
+        "sandboxes": {
+            "description": "Every sandbox of this instance: the warm pool and the sessions' sandboxes. Refreshes every 10 seconds.",
+            "loading": "Loading sandboxes…",
+            "empty": "No sandboxes",
+            "error": "Could not load the sandboxes",
+            "kind": "Kind",
+            "user": "User",
+            "session": "Session",
+            "state": "State",
+            "age": "Age",
+            "image": "Image",
+            "cpu": "CPU",
+            "memory": "Memory",
+            "stale": "stale",
+            "staleHint": "Runs another image than the configured one",
+            "notSampled": "Not sampled",
+            "justNow": "just now",
+            "untitled": "Untitled session",
+            "copyName": "Copy {name}",
+            "copied": "Copied",
+            "kinds": {
+                "warm": "Warm",
+                "assigned": "Assigned",
+                "scaled_down": "Scaled down"
+            },
+            "statuses": {
+                "running": "Running",
+                "starting": "Starting",
+                "stopped": "Stopped",
+                "scaled_down": "Scaled down"
+            }
         }
     },
     "preferences": {

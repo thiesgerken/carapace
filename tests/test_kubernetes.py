@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import socket
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -19,7 +20,7 @@ from carapace.sandbox.kubernetes import (
     _sanitize_pod_name,
     _standard_labels,
 )
-from carapace.sandbox.runtime import ContainerConfig, ExecResult, Mount, PoolSandbox, SandboxConfig
+from carapace.sandbox.runtime import ContainerConfig, ExecResult, Mount, PoolSandbox, SandboxConfig, SandboxListing
 from carapace.server import _create_sandbox_runtime
 
 # --- Helpers ---
@@ -590,14 +591,19 @@ def _statefulset(
     *,
     deleting: bool = False,
     image: str = "sandbox:latest",
+    replicas: int = 1,
+    ready: int = 1,
 ) -> MagicMock:
     sts = MagicMock()
     sts.name = name
     sts.labels = labels
-    metadata: dict[str, str] = {"deletionTimestamp": "2026-10-03T18:57:00Z"} if deleting else {}
+    metadata: dict[str, str] = {"creationTimestamp": "2026-12-01T08:00:00Z"}
+    if deleting:
+        metadata["deletionTimestamp"] = "2026-10-03T18:57:00Z"
     sts.raw = {
         "metadata": metadata,
-        "spec": {"template": {"spec": {"containers": [{"name": "sandbox", "image": image}]}}},
+        "spec": {"replicas": replicas, "template": {"spec": {"containers": [{"name": "sandbox", "image": image}]}}},
+        "status": {"readyReplicas": ready},
     }
     return sts
 
@@ -708,6 +714,63 @@ async def test_list_sandboxes_returns_every_live_statefulset_of_a_session() -> N
     )
 
     assert sandboxes == {"sess-1": ["carapace-sandbox-sess-1-0", "carapace-sandbox-warm-1-0"]}
+
+
+@pytest.mark.asyncio
+async def test_list_inventory_lists_pool_session_and_scaled_down_sandboxes() -> None:
+    rt = _make_runtime()
+    rt._ensure_api = AsyncMock(return_value=object())
+
+    async def _statefulsets():
+        yield _statefulset("carapace-sandbox-pool-aa", {"carapace.sandbox": "pool-aa", "carapace.pool": "true"})
+        yield _statefulset(
+            "carapace-sandbox-pool-bb", {"carapace.sandbox": "pool-bb", "carapace.session": "sess-1"}, ready=0
+        )
+        yield _statefulset(
+            "carapace-sandbox-sess-2", {"carapace.sandbox": "sess-2", "carapace.session": "sess-2"}, replicas=0, ready=0
+        )
+        yield _statefulset(
+            "carapace-sandbox-sess-3", {"carapace.sandbox": "sess-3", "carapace.session": "sess-3"}, deleting=True
+        )
+        yield _statefulset(
+            "carapace-sandbox-egress-check-cc", {"carapace.sandbox": "egress-check-cc", "carapace.egress-check": "true"}
+        )
+
+    with patch("carapace.sandbox.kubernetes.StatefulSet.list", return_value=_statefulsets()) as list_sts:
+        listings = await rt.list_inventory()
+
+    created = datetime(2026, 12, 1, 8, tzinfo=UTC)
+    assert listings == [
+        SandboxListing(
+            sandbox_id="pool-aa",
+            name="carapace-sandbox-pool-aa",
+            session_id=None,
+            pool=True,
+            status="running",
+            image="sandbox:latest",
+            created_at=created,
+        ),
+        SandboxListing(
+            sandbox_id="pool-bb",
+            name="carapace-sandbox-pool-bb",
+            session_id="sess-1",
+            pool=False,
+            status="starting",
+            image="sandbox:latest",
+            created_at=created,
+        ),
+        SandboxListing(
+            sandbox_id="sess-2",
+            name="carapace-sandbox-sess-2",
+            session_id="sess-2",
+            pool=False,
+            status="scaled_down",
+            image="sandbox:latest",
+            created_at=created,
+        ),
+    ]
+    selector = list_sts.call_args.kwargs["label_selector"].split(",")
+    assert selector == ["app.kubernetes.io/managed-by=carapace-server", "carapace.instance=default"]
 
 
 @pytest.mark.asyncio

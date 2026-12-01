@@ -67,6 +67,24 @@ export interface SandboxUsage {
 
 export type SandboxStatsWindow = "10m" | "1h" | "24h";
 
+/** One sandbox in the admin overview (`GET /api/admin/sandboxes`). */
+export interface AdminSandbox {
+  sandbox_id: string;
+  name: string;
+  kind: "warm" | "assigned" | "scaled_down";
+  status: "running" | "starting" | "stopped" | "scaled_down";
+  session_id: string | null;
+  session_title: string | null;
+  user: string | null;
+  image: string | null;
+  stale: boolean;
+  created_at: string | null;
+  cpu_percent: number | null;
+  cpu_cores: number | null;
+  memory_bytes: number | null;
+  memory_limit_bytes: number | null;
+}
+
 export interface SandboxStatsSample {
   t: string;
   /** Share of the sandbox's CPU allowance (`cpu_cores`) in use; 100 means all of it. */

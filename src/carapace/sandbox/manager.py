@@ -21,6 +21,7 @@ from . import file_ops
 from .exec_flow import SandboxExecCoordinator, SandboxExecState
 from .exec_scope import RunningExec
 from .file_ops import SandboxFileOps
+from .overview import SandboxOverviewEntry, sandbox_overview
 from .runtime import ContainerRuntime, ExecResult, SandboxStatus
 from .session_lifecycle import (
     SandboxSessionLifecycle,
@@ -680,6 +681,11 @@ class SandboxManager:
             return stats
         snapshot = load_sandbox_snapshot(self._session_factory, session_id)
         return stats.model_copy(update={"disk_limit_bytes": snapshot.provisioned_bytes if snapshot else None})
+
+    async def overview(self) -> list[SandboxOverviewEntry]:
+        """Every sandbox of this instance, for admins."""
+        listings = await self._runtime.list_inventory()
+        return sandbox_overview(listings, self._stats.history, self._base_image, datetime.now(tz=UTC))
 
     async def cleanup_idle(self) -> None:
         await self._session_lifecycle.cleanup_idle(self.cleanup_session)

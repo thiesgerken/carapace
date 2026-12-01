@@ -355,12 +355,13 @@ This map describes the Python modules under `src/carapace/`. It is meant as a na
 | `sandbox/k8s_exec_v5.py`       | Pod exec with stdin over the `v5.channel.k8s.io` websocket subprotocol.                    |
 | `sandbox/kubernetes.py`        | Kubernetes StatefulSet/PVC runtime implementation.                                         |
 | `sandbox/manager.py`           | High-level sandbox session manager used by tools and server routes.                        |
+| `sandbox/overview.py`          | Every sandbox of the instance for the admin overview, with its newest stats sample.        |
 | `sandbox/proxy.py`             | HTTP/HTTPS forward proxy that lets through only domains approved for the running exec.     |
 | `sandbox/runtime.py`           | Abstract runtime protocol and shared sandbox runtime types.                                |
 | `sandbox/session_lifecycle.py` | Container lifecycle state and ensure/cleanup/reload operations.                            |
 | `sandbox/skill_profile.py`     | Keeps each sandbox's skill profile (the skill commands on `PATH`) at its activated skills. |
 | `sandbox/snapshot.py`          | The persisted sandbox snapshot model.                                                      |
-| `sandbox/state.py`             | Load/save of the sandbox snapshot on the session row, and per-user sandbox counts.         |
+| `sandbox/state.py`             | Load/save of the sandbox snapshot on the session row, per-user counts, owner/title joins.  |
 
 ### Builder package
 
@@ -392,6 +393,7 @@ This map describes the Python modules under `src/carapace/`. It is meant as a na
 | Module                    | Responsibility                                                                                                                        |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | `server/__init__.py`      | FastAPI app facade, startup/shutdown lifecycle, shared state, REST routes not yet split out, internal API, sandbox API, and `main()`. |
+| `server/admin_sandboxes.py` | Admin sandbox overview route (`/api/admin/sandboxes`).                                                                              |
 | `server/api_keys.py`      | API key create, list, and revoke routes.                                                                                              |
 | `server/artifact_rendering.py` | CSP sandbox headers for artifact pages.                                                                                          |
 | `server/artifacts.py`     | Artifact share controls and the anonymous public artifact route.                                                                      |
