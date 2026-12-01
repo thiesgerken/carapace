@@ -91,6 +91,7 @@ class GitStore:
         self.author_template = author
         self._index_lock = asyncio.Lock()
         self._remote_configured = False
+        self._packed_refs: str | None = None
 
     @property
     def remote_configured(self) -> bool:
@@ -256,6 +257,25 @@ class GitStore:
 
         logger.info(f"Knowledge commit: {message}")
         return True
+
+    async def repack(self) -> None:
+        """Pack the repo into one pack with a reachability bitmap, unless its refs are where the last repack left them.
+
+        Every sandbox clone runs pack-objects over the whole history. From a bitmapped pack it sends the stored
+        deltas and only walks what came after the bitmap; from loose objects and several packs it redoes that work.
+        The repack rewrites the whole pack, so it runs from a periodic sweep rather than after every commit.
+        """
+        async with self._index_lock:
+            _, refs = await self._run("for-each-ref", "--format=%(objectname) %(refname)")
+            if refs == self._packed_refs:
+                return
+            # -A keeps unreachable objects (loose, for git's own gc to expire) instead of dropping them right away.
+            code, out = await self._run("repack", "-A", "-d", "-b", "-q")
+            if code != 0:
+                # Nothing is lost: the old packs stay until a new one is complete. Clones only get slower.
+                logger.error(f"git repack failed in {self.repo_dir}: {out}")
+                return
+            self._packed_refs = refs
 
     # ------------------------------------------------------------------
     # Optional external remote management

@@ -75,7 +75,7 @@ Every session gets its own sandbox container with a clone of the owning user's r
 Sandbox /workspace  <->  carapace /git/<owner>  <->  owner's upstream remote
 ```
 
-1. Clone on creation. When a sandbox starts, `git clone $GIT_REPO_URL /workspace` pulls the latest state for the session owner from the server.
+1. Clone on creation. When a sandbox starts, `git clone $GIT_REPO_URL /workspace` pulls the latest state for the session owner from the server. The server keeps each repo in a single pack with a reachability bitmap (repacked at startup and, when its refs moved, every 15 minutes), so a clone sends stored deltas instead of computing them anew.
 2. Agent commits and pushes. The agent can run `git add`, `git commit`, and `git push` inside the sandbox. Pushes go to the server's Git HTTP backend.
 3. Owner validation. The Git HTTP backend validates that the session token may only access the repo for that session's owner and rejects cross-user paths.
 4. Security gate. Every push from a sandbox triggers a pre-receive hook that sends the full diff to the sentinel agent for evaluation, together with both sides of every `flake.lock` it changes. The server renders those as one line per changed flake input for the sentinel (see [security.md](security.md#git-push-evaluation)). The hook has to send the contents itself: the incoming objects are only visible inside the hook until the push is accepted.

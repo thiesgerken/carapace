@@ -326,6 +326,7 @@ async def test_bootstrap_user_knowledge_repo_pulls_remote_before_seeding(tmp_pat
         call_order.append("push")
 
     git_store.ensure_repo = AsyncMock(side_effect=ensure_repo)
+    git_store.repack = AsyncMock(side_effect=lambda: call_order.append("repack"))
     git_store.add_remote = AsyncMock(side_effect=add_remote)
     git_store.pull_from_remote = AsyncMock(side_effect=pull_from_remote)
     git_store.commit = AsyncMock(side_effect=commit)
@@ -349,7 +350,7 @@ async def test_bootstrap_user_knowledge_repo_pulls_remote_before_seeding(tmp_pat
 
     await srv._bootstrap_user_knowledge_repo(registry, "thies", config)
 
-    assert call_order == ["ensure_repo", "add_remote", "pull", "seed", "commit", "push"]
+    assert call_order == ["ensure_repo", "repack", "add_remote", "pull", "seed", "commit", "push"]
     assert git_store.remote_branch == "prod"
     assert git_store.author_template == "Thies <thies@example.test>"
     git_store.remove_remote.assert_not_awaited()

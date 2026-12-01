@@ -189,6 +189,8 @@ async def _bootstrap_user_knowledge_repo(
     git_store.remote_branch = config.branch
     git_store.author_template = config.author
     await git_store.ensure_repo()
+    # Packs what the repo collected while the server was down or before it kept the repo packed.
+    await git_store.repack()
 
     if config.remote:
         logger.info(f"Using knowledge Git remote from user {username}")
@@ -430,13 +432,16 @@ async def _warm_pool_loop(sandbox_mgr: SandboxManager, target_size: int) -> None
 
 
 async def _session_archive_loop() -> None:
-    """Periodically archive inactive sessions into the knowledge repo."""
+    """Periodically archive inactive sessions into the knowledge repo, then repack the repos."""
     while True:
         await asyncio.sleep(_SESSION_COMMIT_SWEEP_SECONDS)
         try:
             await _autosave_inactive_sessions()
         except Exception as exc:
             logger.warning(f"Session archive autosave loop error: {exc}")
+        # Packs what this sweep archived and what pushes, other commits and upstream pulls added since the last one.
+        for repo in _knowledge_repo_registry.existing():
+            await repo.git_store.repack()
 
 
 async def _autosave_inactive_sessions() -> None:
