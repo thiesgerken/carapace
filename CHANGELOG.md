@@ -1,6 +1,16 @@
 # CHANGELOG
 
 
+## v0.218.0 (2026-12-01)
+
+### ✨ Introduce new features
+
+- feat: hot sandboxes prefetch their user's recently used skills
+
+### 🐛 Fix a bug
+
+- fix: prefetch retries failed skills and ends nix-store in the pod
+
 ## v0.217.0 (2026-12-01)
 
 ### ✨ Introduce new features
