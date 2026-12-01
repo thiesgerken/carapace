@@ -89,6 +89,12 @@ async def object_id(repo_dir: Path, spec: str) -> str:
     return stdout.decode().strip() if process.returncode == 0 else ""
 
 
+async def is_directory(repo_dir: Path, tree: str, path: str) -> bool:
+    """Whether *path* is a directory in the Git tree *tree*."""
+    entry = await object_id(repo_dir, f"{tree}:{path}")
+    return bool(entry) and (await _git(repo_dir, "cat-file", "-t", entry)).decode().strip() == "tree"
+
+
 async def _git(repo_dir: Path, *args: str) -> bytes:
     process = await asyncio.create_subprocess_exec(
         "git", "-C", str(repo_dir), *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE

@@ -1,4 +1,5 @@
-"""The builder's HTTP API: the skills directory as an archive in; builds, and which inputs have updates, out."""
+"""The builder's HTTP API: the skills directory as an archive in; builds, which inputs have updates, and install and
+uninstall dry runs out."""
 
 from __future__ import annotations
 
@@ -25,9 +26,12 @@ from .models import (
     BuildKey,
     BuildResult,
     FetchCredential,
+    FlakeRef,
     GcResult,
     Roots,
+    SkillInstall,
     SkillName,
+    SkillUninstall,
     UpdatedLocks,
     UpstreamCache,
 )
@@ -234,6 +238,41 @@ def create_app(
                     for name in inputs
                 }
             )
+
+    @app.post("/install", dependencies=authorized)
+    async def install(
+        archive: UploadFile,
+        skill: SkillName,
+        ref: FlakeRef,
+        fetch_credential: _FetchCredential = None,
+    ) -> SkillInstall:
+        """A dry run of listing the flake *ref* as *skill* in the skills directory *archive*: the edited flake.nix
+        and lock, and what the skill declares. Stores nothing, and never waits for a build slot: the skill
+        directory only copies files."""
+        content = await _read_archive(archive)
+        with tempfile.TemporaryDirectory(dir=store.work) as work:
+            source = Path(work) / "skills"
+            source.mkdir()
+            _extract(content, source)
+            logger.info(f"Dry run of installing {ref} as skill {skill}")
+            return await nix.install_skill(
+                source, skill, ref, system, Path(work) / "store", _credential(fetch_credential)
+            )
+
+    @app.post("/uninstall", dependencies=authorized)
+    async def uninstall(
+        archive: UploadFile,
+        skill: SkillName,
+        fetch_credential: _FetchCredential = None,
+    ) -> SkillUninstall:
+        """A dry run of removing *skill* from the skills directory *archive*: the edited flake.nix and lock."""
+        content = await _read_archive(archive)
+        with tempfile.TemporaryDirectory(dir=store.work) as work:
+            source = Path(work) / "skills"
+            source.mkdir()
+            _extract(content, source)
+            logger.info(f"Dry run of uninstalling skill {skill}")
+            return await nix.uninstall_skill(source, skill, system, Path(work) / "store", _credential(fetch_credential))
 
     @app.put("/roots", status_code=status.HTTP_204_NO_CONTENT, dependencies=authorized)
     async def put_roots(roots: Roots) -> None:

@@ -162,6 +162,48 @@
                 "identity": "Identität",
                 "ssh_key": "SSH-Schlüssel"
             }
+        },
+        "install": {
+            "open": "Skill installieren",
+            "title": "Skill installieren",
+            "ref": "Flake-Referenz oder Repository-URL",
+            "refHint": "Zum Beispiel github:owner/repo?dir=skills/weather, oder die URL eines Repositorys oder Ordners auf GitHub, GitLab, Gitea oder Forgejo.",
+            "converted": "Installiert <code>{ref}</code>",
+            "name": "Name",
+            "nameHint": "So heißt er in skills/flake.nix, im Katalog und in skills/config.json.",
+            "preview": "Vorschau",
+            "previewing": "Wird geladen und ausgewertet…",
+            "cancel": "Abbrechen",
+            "back": "Zurück",
+            "install": "Installieren",
+            "installing": "Installiere…",
+            "review": "Seine Anweisungen erreichen den Agenten und seine Befehle laufen in deinen Sandboxes: lies beides vor dem Installieren.",
+            "installedOff": "Er wird ausgeschaltet installiert, bis {settings} einen Wert hat. Seine Einstellungen öffnen sich nach dem Installieren.",
+            "commands": "Befehle",
+            "noCommands": "Nur Anweisungen, keine Befehle.",
+            "reaches": "erreicht {domains}",
+            "uses": "nutzt {slots}",
+            "dependsOn": "was er erreicht, hängt von {settings} ab",
+            "credentials": "Zugangsdaten-Slots",
+            "credentialsHint": "Verknüpfe sie nach dem Installieren in seinen Einstellungen. Ein Befehl, der einen unverknüpften Slot braucht, wird abgelehnt.",
+            "settings": "Einstellungen",
+            "default": "Standard {value}",
+            "required": "erforderlich",
+            "noSkillMd": "Dieser Skill hat keine SKILL.md."
+        },
+        "uninstall": {
+            "open": "Deinstallieren",
+            "title": "<code>{name}</code> deinstallieren?",
+            "checking": "Wird geprüft, was entfernt wird…",
+            "removes": "Ein Commit entfernt:",
+            "input": "seinen Eintrag in skills/flake.nix und skills/flake.lock",
+            "configEntry": "seinen Eintrag in skills/config.json",
+            "directory": "{path}/, die Dateien seines Overrides",
+            "cancel": "Abbrechen",
+            "confirm": "Deinstallieren",
+            "uninstalling": "Deinstalliere…",
+            "overridden": "skills/flake.nix hat einen Override für diesen Skill, der nach dem Deinstallieren ohne seinen Eintrag dastünde. Entferne dort zuerst <code>overrides.{name}</code> und deinstalliere dann.",
+            "close": "Schließen"
         }
     },
     "memory": {

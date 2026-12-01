@@ -42,6 +42,7 @@ from ..builder.client import BuilderClient, knowledge_remote_credential
 from ..builder.models import FetchCredential
 from ..builder.profile import ProfilePlan, profile_plan
 from ..builder.skill_builds import SkillBuilds, unbound_slot_hint
+from ..builder.skill_installs import SkillInstalls
 from ..cache import SessionListCache
 from ..codex_auth import CodexAccounts, CodexCredentialStore
 from ..config import build_config
@@ -150,6 +151,7 @@ _codex_accounts: CodexAccounts
 _memory_service: MemoryService
 _builder: BuilderClient | None
 _skill_builds: SkillBuilds
+_skill_installs: SkillInstalls
 
 
 def _enabled_user_git_configs(auth_store: AuthStore) -> dict[str, KnowledgeGitConfig]:
@@ -493,6 +495,7 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
         _memory_service, \
         _builder, \
         _skill_builds, \
+        _skill_installs, \
         _destinations
 
     # 1. Build config from env (CARAPACE_DATA_DIR + CARAPACE_* subsections; no config file)
@@ -552,6 +555,7 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
 
     _builder = await _connect_builder(_config.builder)
     _skill_builds = SkillBuilds(_builder, _fetch_credentials)
+    _skill_installs = SkillInstalls(_builder, _fetch_credentials)
 
     sandbox_network = _config.sandbox.network_name
     if _config.sandbox.runtime == "docker":

@@ -14,7 +14,7 @@ class SkillsFlakeError(ValueError):
 
 
 # The inputs of skills/flake.nix that every skill follows; all other inputs are skills.
-_SHARED_INPUTS = frozenset({"nixpkgs", "carapace"})
+SHARED_INPUTS = frozenset({"nixpkgs", "carapace"})
 _FIX = "List the skills in skills/flake.nix and run `nix flake lock ./skills` (docs/skill-flakes.md)."
 
 
@@ -73,7 +73,7 @@ def parse_skills_lock(text: str) -> list[ListedSkill]:
                 _refuse_builder_local(node_id, node)
                 _refuse_without_nar_hash(node_id, node)
         skills = [
-            _listed_skill(name, nodes[node]) for name, node in sorted(inputs.items()) if name not in _SHARED_INPUTS
+            _listed_skill(name, nodes[node]) for name, node in sorted(inputs.items()) if name not in SHARED_INPUTS
         ]
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
         raise SkillsFlakeError(f"skills/flake.lock is not a flake lock file ({exc}). {_FIX}") from exc

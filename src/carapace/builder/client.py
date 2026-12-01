@@ -8,7 +8,16 @@ from urllib.parse import quote, urlsplit
 import httpx
 
 from ..models.user import UserGitConfig
-from .models import CACHE_HOST, BuilderInfo, BuildResult, FetchCredential, Roots, UpdatedLocks
+from .models import (
+    CACHE_HOST,
+    BuilderInfo,
+    BuildResult,
+    FetchCredential,
+    Roots,
+    SkillInstall,
+    SkillUninstall,
+    UpdatedLocks,
+)
 from .skill_dir import relative_parts
 
 
@@ -140,6 +149,28 @@ class BuilderClient:
         )
         response.raise_for_status()
         return UpdatedLocks.model_validate(response.json())
+
+    async def install(self, archive: bytes, skill: str, ref: str, credential: FetchCredential | None) -> SkillInstall:
+        """A dry run of listing the flake *ref* as *skill* in a skills directory archive; fetches it, so it takes as
+        long as its host does."""
+        await self._ensure_system()
+        response = await self._client.post(
+            "/install",
+            params={"skill": skill, "ref": ref},
+            files={"archive": archive},
+            data=_credential_form(credential),
+        )
+        response.raise_for_status()
+        return SkillInstall.model_validate(response.json())
+
+    async def uninstall(self, archive: bytes, skill: str, credential: FetchCredential | None) -> SkillUninstall:
+        """A dry run of removing *skill* from a skills directory archive."""
+        await self._ensure_system()
+        response = await self._client.post(
+            "/uninstall", params={"skill": skill}, files={"archive": archive}, data=_credential_form(credential)
+        )
+        response.raise_for_status()
+        return SkillUninstall.model_validate(response.json())
 
     async def skill_file(self, key: str, path: str) -> bytes | None:
         """A file of the skill directory of *key*'s build; None when it has no such file.

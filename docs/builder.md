@@ -14,6 +14,8 @@ The build API listens on port 8330. Every route except `/healthz` requires `Auth
 | `GET /builds/{key}/files/{path}` | A file of that build's skill directory, as raw bytes. 404 for a missing file or a result without a skill directory, 400 for a path out of the directory, a symlink, a directory or a file over 1 MiB |
 | `PUT /builds/{key}?skill=<name>` | Multipart body: `archive`, the `skills/` directory as a tar archive (gzip or plain), e.g. `git archive HEAD:skills`, and optionally `fetch_credential` ([fetch credentials](#fetch-credentials)). Builds skill `<name>`, stores and returns the result. `&retry=true` builds a key again whose stored result failed |
 | `POST /updates?input=<name>&input=…` | Multipart body as for builds. Runs `nix flake update <name> --output-lock-file <tmp>` for each input on its own and returns `{"inputs": {"<name>": {"lock": "…", "log_tail": "…"}}}`: the lock that update would write, or `null` with the log when it failed. Stores nothing ([update checks](skills.md#updates)) |
+| `POST /install?skill=<name>&ref=<flake ref>` | Multipart body as for builds. A dry run of listing the flake as skill `<name>`: returns `{"preview": {"edit": {"flake": "…", "lock": "…"}, "skill": {…}, "skill_md": "…"}, "log_tail": "…"}`, or `"preview": null` with the log when it failed. Stores nothing ([dry runs](#install-and-uninstall-dry-runs)) |
+| `POST /uninstall?skill=<name>` | Multipart body as for builds. A dry run of removing skill `<name>`: `{"edit": {"flake": "…", "lock": "…"}, "log_tail": "…"}`, or `"edit": null` with the log. Stores nothing |
 | `PUT /roots` | Body: `{"keys": [...]}`, the build keys of the skills at the current heads (see [garbage collection](#garbage-collection)). 204 |
 | `POST /gc` | Runs garbage collection now and returns `{"dropped": [keys], "log_tail": "…"}` |
 
@@ -21,7 +23,7 @@ The build API listens on port 8330. Every route except `/healthz` requires `Auth
 
 `PUT` blocks until the build ends, which takes seconds for a small change and a few minutes for a cold uv skill. Requests for the same key wait for each other. Different keys build in parallel, at most `CARAPACE_BUILDER_MAX_BUILDS` (default 2) at once, since every change to `skills/flake.lock` re-keys every skill and a few quick pushes would otherwise start several full rebuild waves together. The rest wait for a slot, and a key that already has a result never waits. A waiting request whose client leaves is dropped before its build starts; uvicorn does not cancel a handler on its own, so the builder checks every second. A build that has started runs to its end and stores its result. It may run for `CARAPACE_BUILDER_BUILD_TIMEOUT_MINUTES` (default 30), counted from its start, not from when it queued. After that the builder kills its `nix` process and stores a failure that says so, which the skill page's Retry builds again. Callers must not hold up a push or a session on a build.
 
-`POST /updates` only fetches and writes lock files, so it never waits for a build slot.
+`POST /updates`, `/install` and `/uninstall` only fetch, write lock files and evaluate (`/install` also builds the skill directory, which only copies files), so they never wait for a build slot.
 
 A result:
 
@@ -59,6 +61,14 @@ For skill `<name>` of a `skills/` directory with `flake.nix` and `flake.lock`, o
 - **Evaluation:** import-from-derivation is off, and a flake's `nixConfig` is ignored.
 
 An update check (`POST /updates`) fetches each input's upstream with `nix flake update <name>`, which evaluates the inputs' `flake.nix` but builds nothing. Only that input moves, so `nixpkgs` and `carapace` stay as locked, and one input that cannot be fetched does not hide the others. It fetches into a throwaway store under the work directory, not the daemon's: an update locks whatever a local skill's `flake.nix` names, an unlocked `path:/…` input included, and the daemon's store is what the [binary cache](#binary-cache) serves to every sandbox. Builds don't need this, since `--no-update-lock-file` never fetches an input the lock lacks.
+
+### Install and uninstall dry runs
+
+Installing and uninstalling a skill from the web UI ([skills.md](skills.md#installing-and-uninstalling)) start with a dry run on a copy of the archive, like an update check. [flake-edit](https://github.com/a-kenji/flake-edit) (in the image) edits `flake.nix` with `--no-lock`, and the builder locks itself:
+
+- **Install:** `flake-edit add -- <name> <ref>` (the `--` keeps a reference that starts with a dash from reading as an option), `add-follow <name>.nixpkgs nixpkgs` and `add-follow <name>.carapace carapace`, then `nix flake lock`. Nix accepts a follows for an input the skill does not have, with a warning. The lock fetches into a throwaway store with a fetcher cache of its own, for the reasons an update check does. A lock that names an absolute `path:`, `file:` or `git+file:` input is refused before anything evaluates it. Then `nix eval --no-update-lock-file path:<dir>#packages.<system>.<name>` with an `--apply` that returns its `passthru.carapace` with each command's needs for the settings' defaults; a command whose needs read a setting without a default names those settings instead. Last, it builds `packages.<system>.<name>.skillDir` and reads `SKILL.md` from it, as a build does. Evaluation and the skill directory use the daemon's store, as a build of the locked input would.
+- **Uninstall:** `flake-edit remove -- <name>`, then `nix flake lock` in a throwaway store, then `nix eval path:<dir>#manifests.<system> --apply builtins.attrNames`. That evaluates `skillsFlake` without any skill, which fails when `flake.nix` still has an `overrides.<name>`: flake-edit removes only the input.
+- Any step that fails ends the dry run with the end of its log, like a failed build. The token of the request reaches its Nix processes as for an update check; flake-edit fetches nothing.
 
 ### Architecture
 

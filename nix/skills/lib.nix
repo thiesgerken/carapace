@@ -278,6 +278,8 @@ let
     in
     pkgs.runCommand "skill-${name}"
       {
+        # For `nix search` on a skills flake; Carapace itself reads `passthru.carapace`.
+        meta = { inherit description; };
         passthru = {
           # What the skills flake (`skillsFlake`) and the builder read, as JSON.
           carapace = {

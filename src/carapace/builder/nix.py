@@ -19,7 +19,18 @@ from pathlib import Path
 from loguru import logger
 from pydantic import ValidationError
 
-from .models import BuildResult, FetchCredential, InputUpdate, SkillDeclarations
+from ..skills import SkillsFlakeError, parse_skills_lock
+from .models import (
+    BuildResult,
+    FetchCredential,
+    InputUpdate,
+    InstallPreview,
+    SkillDeclarations,
+    SkillInstall,
+    SkillPreview,
+    SkillsFlakeEdit,
+    SkillUninstall,
+)
 from .skill_dir import SkillFileError, checked_skill_dir, list_files, read_file
 
 LOG_TAIL_CHARS = 16_000
@@ -406,3 +417,150 @@ def _locked(lock_text: str, name: str) -> dict[str, object]:
     lock = json.loads(lock_text)
     nodes = lock["nodes"]
     return nodes[nodes[lock["root"]]["inputs"][name]]["locked"]
+
+
+# What a skill to install declares and what each of its commands needs, for the settings' defaults. A setting without
+# a default throws when a command's needs read it; those commands name such settings instead of needs. `tryEval` only
+# in that case, so any other mistake fails the evaluation with Nix's message.
+_INSTALL_PREVIEW = """
+package:
+let
+  c = package.passthru.carapace;
+  missing = builtins.filter (setting: !(c.settings.${setting} ? default)) (builtins.attrNames c.settings);
+  values = builtins.mapAttrs (setting: declared: declared.default or (throw "no default for ${setting}")) c.settings;
+  needs = package.passthru.carapaceNeeds values;
+  resolved =
+    cmd:
+    if missing == [ ] then
+      { needs = needs.${cmd}; }
+    else
+      let
+        tried = builtins.tryEval (builtins.deepSeq needs.${cmd} needs.${cmd});
+      in
+      if tried.success then { needs = tried.value; } else { depends_on = missing; };
+in
+{
+  skillDir = c.skillDir or null;
+  skill = {
+    inherit (c) description settings credentials;
+    icon = c.icon or null;
+    commands = builtins.mapAttrs (cmd: command: command // resolved cmd) c.commands;
+  };
+}
+"""
+
+
+async def _flake_edit(source: Path, *args: str) -> tuple[int, str]:
+    """flake-edit on the skills flake in *source*: it only edits flake.nix, `_edit_and_lock` locks."""
+    code, stdout, stderr = await _run(
+        "flake-edit",
+        "--flake",
+        str(source / "flake.nix"),
+        "--lock-file",
+        str(source / "flake.lock"),
+        "--non-interactive",
+        "--no-cache",
+        "--no-lock",
+        *args,
+        env={"NO_COLOR": "1"},
+    )
+    return code, stdout + stderr
+
+
+async def _edit_and_lock(
+    source: Path, edits: list[list[str]], store: Path, credential: FetchCredential | None
+) -> tuple[SkillsFlakeEdit | None, str]:
+    """*source*'s flake.nix and lock after the flake-edit commands *edits* and `nix flake lock`, with the log.
+
+    The lock fetches into the throwaway *store*, for the reasons `update_input` gives: the new input is whatever the
+    user named, and Nix's fetcher cache would hand one user the head of a private repository another user fetched.
+    """
+    log = ""
+    for edit in edits:
+        code, output = await _flake_edit(source, *edit)
+        log += output
+        if code != 0:
+            return None, log
+    code, _, lock_log = await _run_in(store, "nix", "flake", "lock", f"path:{source}", credential=credential)
+    log += lock_log
+    if code != 0:
+        return None, log
+    return SkillsFlakeEdit(flake=(source / "flake.nix").read_text(), lock=(source / "flake.lock").read_text()), log
+
+
+async def install_skill(
+    source: Path, name: str, ref: str, system: str, store: Path, credential: FetchCredential | None
+) -> SkillInstall:
+    """A dry run of listing the flake *ref* as skill *name* in the skills flake in *source*, which it edits.
+
+    flake-edit adds the input with both follows, Nix locks it (`_edit_and_lock`), and the new skill's package is
+    evaluated and its skill directory built (it only copies files), as a build would, for the preview.
+    """
+    edit, log = await _edit_and_lock(
+        source,
+        [
+            ["add", "--", name, ref],
+            ["add-follow", f"{name}.nixpkgs", "nixpkgs"],
+            ["add-follow", f"{name}.carapace", "carapace"],
+        ],
+        store,
+        credential,
+    )
+    if edit is None:
+        return SkillInstall(log_tail=_tail(log))
+    try:
+        # Before anything evaluates it: a path on the builder's own disk would read the builder and land in the
+        # store the binary cache serves.
+        parse_skills_lock(edit.lock)
+    except SkillsFlakeError as exc:
+        return SkillInstall(log_tail=_tail(f"{log}\n{exc}"))
+    package = f"path:{source}#packages.{system}.{name}"
+    code, stdout, eval_log = await _run(
+        "nix", "eval", "--json", "--no-update-lock-file", package, "--apply", _INSTALL_PREVIEW, credential=credential
+    )
+    if code != 0:
+        return SkillInstall(log_tail=_failure_log(f"{log}\n{eval_log}"))
+    evaluated = json.loads(stdout)
+    try:
+        skill = SkillPreview.model_validate(evaluated["skill"])
+    except ValidationError as exc:
+        return SkillInstall(log_tail=_tail(f"The skill declares what this builder cannot read: {exc}"))
+    skill_md = None
+    if evaluated["skillDir"] is not None:
+        code, _, dir_log = await _run(
+            "nix", "build", "--no-update-lock-file", "--no-link", f"{package}.skillDir", credential=credential
+        )
+        if code != 0:
+            return SkillInstall(log_tail=_failure_log(f"{log}\n{dir_log}"))
+        try:
+            skill_md = _skill_docs({"skillDir": evaluated["skillDir"]}).skill_md
+        except (SkillFileError, OSError, UnicodeDecodeError) as exc:
+            return SkillInstall(log_tail=f"Cannot read the skill directory: {exc}")
+    return SkillInstall(preview=InstallPreview(edit=edit, skill=skill, skill_md=skill_md), log_tail=_tail(log))
+
+
+async def uninstall_skill(
+    source: Path, name: str, system: str, store: Path, credential: FetchCredential | None
+) -> SkillUninstall:
+    """A dry run of removing skill *name* from the skills flake in *source*, which it edits.
+
+    flake-edit removes the input but leaves an override of it in the outputs, and `skillsFlake` fails every skill
+    over an override of an attribute that is no input. The names of the manifests evaluate the flake that far,
+    without any skill.
+    """
+    edit, log = await _edit_and_lock(source, [["remove", "--", name]], store, credential)
+    if edit is None:
+        return SkillUninstall(log_tail=_tail(log))
+    code, _, eval_log = await _run(
+        "nix",
+        "eval",
+        "--json",
+        "--no-update-lock-file",
+        f"path:{source}#manifests.{system}",
+        "--apply",
+        "builtins.attrNames",
+        credential=credential,
+    )
+    if code != 0:
+        return SkillUninstall(log_tail=_tail(f"{log}\n{eval_log}"))
+    return SkillUninstall(edit=edit, log_tail=_tail(log))

@@ -19,6 +19,8 @@ from pydantic import BaseModel, Field
 from ..api_keys import Access, Scope
 from ..artifacts import artifact_index, artifact_title, is_artifact_slug
 from ..auth import UserIdentity
+from ..builder.client import BuilderUnavailableError
+from ..builder.models import FlakeRef, SkillName
 from ..builder.skill_builds import BuildState, RetryRefusedError, SkillBuild, SkillBuilds, SkillCommand
 from ..builder.skill_config import (
     ConfigRefusedError,
@@ -27,6 +29,13 @@ from ..builder.skill_config import (
     config_text,
     skill_entry,
     with_skill_entry,
+)
+from ..builder.skill_installs import (
+    DryRunFailedError,
+    InstallRefusedError,
+    PreviewedInstall,
+    PreviewedUninstall,
+    SkillNotListedError,
 )
 from ..builder.skill_updates import UpdateRefusedError, UpdateState
 from ..builder.skills_head import SkillsFlakeAtHead, object_id, skills_flake_at_head
@@ -189,6 +198,8 @@ class KnowledgeSkillDetail(BaseModel):
     locked_rev: str | None
     locked_at: datetime | None
     update: KnowledgeSkillUpdate | None
+    # A `path:` input of skills/flake.nix, which uninstalling refuses.
+    local: bool
     # The skill's directory in the repo: a local skill's own, or skills/<name>/ with an override's files.
     path: str | None
     build: KnowledgeSkillBuild
@@ -511,7 +522,8 @@ class KnowledgeSkillUpdateRequest(BaseModel):
     names: list[str] = Field(min_length=1)
 
 
-# One update at a time per knowledge repo: a second one would only find skills/ changed under it and fail late.
+# One skill change (update, install, uninstall) at a time per knowledge repo: a second one would only find skills/
+# changed under it and fail late.
 _update_locks: defaultdict[Path, asyncio.Lock] = defaultdict(asyncio.Lock)
 
 
@@ -534,8 +546,7 @@ async def update_skills(
         try:
             pending = await server._skill_builds.updates.pending_update(root, request.names)
             await handle.git_store.commit_replacing(
-                "skills/flake.lock",
-                pending.lock_text,
+                {"skills/flake.lock": pending.lock_text},
                 unchanged={"skills": pending.base_tree},
                 message=pending.message,
                 author=_commit_author(user),
@@ -543,6 +554,90 @@ async def update_skills(
         except (UpdateRefusedError, ConcurrentChangeError) as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         # Builds start in the background: the lock covers the commit and the push, not the builds.
+        await server._after_push(user.username)
+    return await skill_sources(server._skill_builds, root)
+
+
+class SkillInstallRequest(BaseModel):
+    ref: FlakeRef
+    # The attribute in skills/flake.nix, which names the skill everywhere.
+    name: SkillName
+
+
+_INSTALL_ERROR_STATUS: dict[type[Exception], int] = {
+    SkillNotListedError: 404,
+    InstallRefusedError: 409,
+    ConfigRefusedError: 409,
+    DryRunFailedError: 422,
+    BuilderUnavailableError: 503,
+}
+
+
+def _install_error(exc: Exception) -> HTTPException:
+    return HTTPException(status_code=_INSTALL_ERROR_STATUS[type(exc)], detail=str(exc))
+
+
+# Install and uninstall take a browser session: an API key with knowledge:write, such as carapace-cli's in a
+# sandbox, would otherwise let the agent list a skill past the sentinel.
+@router.post("/knowledge/skills/install/preview")
+async def preview_skill_install(
+    request: SkillInstallRequest,
+    user: Annotated[UserIdentity, Depends(require_browser_session)],
+) -> PreviewedInstall:
+    """A dry run of listing the flake *ref* as skill *name*: what the skill declares, to commit by the preview's id.
+
+    A failed dry run (fetch, lock, evaluation) answers 422 with the end of the builder's log.
+    """
+    root = server._knowledge_repo_registry.get_for_user(user.username).knowledge_dir.resolve()
+    try:
+        return await server._skill_installs.preview_install(root, request.name, request.ref)
+    except tuple(_INSTALL_ERROR_STATUS) as exc:
+        raise _install_error(exc) from exc
+
+
+@router.post("/knowledge/skills/{name}/uninstall/preview")
+async def preview_skill_uninstall(
+    name: str,
+    user: Annotated[UserIdentity, Depends(require_browser_session)],
+) -> PreviewedUninstall:
+    """A dry run of removing skill *name*: what goes with it, to commit by the preview's id. A local or overridden
+    skill is 409."""
+    root = server._knowledge_repo_registry.get_for_user(user.username).knowledge_dir.resolve()
+    # Looking at the head first, so `readable` knows the skill even before the list or its page was opened.
+    await server._skill_builds.ensure_built(root)
+    build = server._skill_builds.readable(root, name)
+    try:
+        return await server._skill_installs.preview_uninstall(
+            root, name, overridden=build is not None and build.overridden
+        )
+    except tuple(_INSTALL_ERROR_STATUS) as exc:
+        raise _install_error(exc) from exc
+
+
+@router.post("/knowledge/skills/previews/{preview_id}/commit")
+async def commit_skill_preview(
+    preview_id: str,
+    user: Annotated[UserIdentity, Depends(require_browser_session)],
+) -> KnowledgeSkillSources:
+    """Commit what an install or uninstall preview prepared, as the user and past the sentinel, then push and build
+    as after a sandbox push. Refused if skills/ changed since the preview, and while a skill update runs.
+    """
+    handle = server._knowledge_repo_registry.get_for_user(user.username)
+    root = handle.knowledge_dir.resolve()
+    lock = _update_locks[root]
+    if lock.locked():
+        raise HTTPException(status_code=409, detail="Another skill change is running; try again when it is done.")
+    async with lock:
+        try:
+            change = server._skill_installs.take(root, preview_id)
+            await handle.git_store.commit_replacing(
+                change.files,
+                unchanged={"skills": change.base_tree},
+                message=change.message,
+                author=_commit_author(user),
+            )
+        except (InstallRefusedError, ConcurrentChangeError) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         await server._after_push(user.username)
     return await skill_sources(server._skill_builds, root)
 
@@ -677,6 +772,7 @@ async def skill_detail(builds: SkillBuilds, repo_dir: Path, name: str) -> Knowle
         locked_rev=listed.locked_rev,
         locked_at=listed.locked_at,
         update=last_update(builds, repo_dir, name),
+        local=listed.directory is not None,
         path=await skill_directory(repo_dir, head, listed),
         build=build_view(build),
         skill_md=build.skill_md,
@@ -737,8 +833,7 @@ async def put_skill_config(
         changed = config != head.values
         if changed:
             await handle.git_store.commit_replacing(
-                "skills/config.json",
-                config_text(config),
+                {"skills/config.json": config_text(config)},
                 unchanged={"skills/config.json": head.blob},
                 message=f"🔧 skills: configure {name}",
                 author=_commit_author(user),

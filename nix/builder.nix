@@ -71,6 +71,8 @@ let
     paths = [
       pkgs.bash
       pkgs.coreutils
+      # Edits skills/flake.nix for the install and uninstall dry runs.
+      pkgs.flake-edit
       pkgs.gitMinimal
       pkgs.nix
       start

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
 
 import { useAppShell } from "@/components/app-shell-context";
@@ -15,10 +15,11 @@ export default function SkillsPage() {
   const { server } = useAppShell();
   const { name: brand } = useBrand();
   const name = useSearchParams().get("name");
+  const router = useRouter();
 
   useEffect(() => {
     document.title = `${name ?? t("title")} • ${brand}`;
   }, [name, t, brand]);
 
-  return name ? <SkillView server={server} name={name} /> : <SkillsView server={server} />;
+  return name ? <SkillView server={server} name={name} onUninstalled={() => router.push("/skills")} /> : <SkillsView server={server} />;
 }

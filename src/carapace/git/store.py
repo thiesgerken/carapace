@@ -179,31 +179,38 @@ class GitStore:
             return await self.head_sha()
 
     async def commit_replacing(
-        self, relative_path: str, content: str, *, unchanged: dict[str, str], message: str, author: str
+        self, files: dict[str, str | None], *, unchanged: dict[str, str], message: str, author: str
     ) -> str:
-        """Commit *content* as *relative_path* by *author* ("Name <email>"), if every path in *unchanged* still
-        has that object id at HEAD ("" for absent); raises ConcurrentChangeError otherwise.
+        """Commit *files* (relative path to its new content; None removes the file or directory) by *author*
+        ("Name <email>"), if every path in *unchanged* still has that object id at HEAD ("" for absent); raises
+        ConcurrentChangeError otherwise.
 
-        On any failure the file and the index are put back, so the checkout stays clean for pushes. Returns
-        the new commit's sha.
+        On any failure the paths and the index are put back, so the checkout stays clean for pushes. Returns the
+        new commit's sha.
         """
+        paths = list(files)
         async with self._index_lock:
             try:
-                (self.repo_dir / relative_path).write_text(content, encoding="utf-8")
-                code, out = await self._run("add", "--", relative_path)
-                if code != 0:
-                    raise RuntimeError(f"git add failed: {out}")
+                for path, content in files.items():
+                    if content is None:
+                        code, out = await self._run("rm", "-r", "-q", "--", path)
+                    else:
+                        (self.repo_dir / path).write_text(content, encoding="utf-8")
+                        code, out = await self._run("add", "--", path)
+                    if code != 0:
+                        raise RuntimeError(f"git {'rm' if content is None else 'add'} failed: {out}")
                 # Checked once staged: with the index ahead of HEAD, receive.denyCurrentBranch=updateInstead
                 # refuses sandbox pushes, so only one that landed before can have changed these.
                 for path, expected in unchanged.items():
                     _, current = await self._run("rev-parse", "--verify", "--quiet", f"HEAD:{path}")
                     if current != expected:
                         raise ConcurrentChangeError(f"{path} changed in the meantime; nothing was committed")
-                code, out = await self._run("commit", "-m", message, "--author", author, "--", relative_path)
+                code, out = await self._run("commit", "-m", message, "--author", author, "--", *paths)
                 if code != 0:
                     raise RuntimeError(f"git commit failed: {out}")
             except BaseException:
-                await self._restore(relative_path)
+                for path in paths:
+                    await self._restore(path)
                 raise
             logger.info(f"Knowledge commit: {message}")
             sha = await self.head_sha()

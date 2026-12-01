@@ -13,6 +13,10 @@ BuildKey = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 SKILL_NAME_PATTERN = r"[A-Za-z_][A-Za-z0-9_'-]*"
 SkillName = Annotated[str, StringConstraints(pattern=f"^{SKILL_NAME_PATTERN}$")]
 
+# A flake reference to install a skill from, passed to flake-edit as an argument: no whitespace, and no leading `-`,
+# which would read as an option.
+FlakeRef = Annotated[str, StringConstraints(pattern=r"^[^\s-]\S*$")]
+
 # Sandboxes reach the builder's binary cache under this name through their session proxy, which
 # maps it to the cache listener (`.internal` is reserved for private use, so it never collides).
 CACHE_HOST = "cache.carapace.internal"
@@ -106,6 +110,59 @@ class InputUpdate(BaseModel):
 class UpdatedLocks(BaseModel):
     # Per input of skills/flake.nix that was asked about.
     inputs: dict[SkillName, InputUpdate]
+
+
+class SkillsFlakeEdit(BaseModel):
+    """skills/flake.nix and flake.lock as an install or uninstall dry run left them."""
+
+    flake: str
+    lock: str
+
+
+class CommandNeedsPreview(BaseModel):
+    """What a command needs for the settings' defaults, with slot names where the manifest has bindings."""
+
+    domains: list[str]
+    credentials: list[str]
+    oauth: list[str]
+    tunnels: list[str]
+
+
+class CommandPreview(BaseModel):
+    description: str
+    mcp: bool = False
+    # None when the needs depend on a setting without a default; *depends_on* then names those settings.
+    needs: CommandNeedsPreview | None = None
+    depends_on: list[str] = []
+
+
+class SkillPreview(BaseModel):
+    """`passthru.carapace` of a skill to install, resolved for its settings' defaults: what it would do once listed."""
+
+    description: str
+    icon: str | None = None
+    settings: dict[str, SettingDeclaration]
+    credentials: dict[str, CredentialSlotDeclaration]
+    commands: dict[str, CommandPreview]
+
+
+class InstallPreview(BaseModel):
+    edit: SkillsFlakeEdit
+    skill: SkillPreview
+    # The SKILL.md of its skill directory; None for helpers without one.
+    skill_md: str | None
+
+
+class SkillInstall(BaseModel):
+    # None when the dry run failed (fetching, locking or evaluating); log_tail says why.
+    preview: InstallPreview | None = None
+    log_tail: str = ""
+
+
+class SkillUninstall(BaseModel):
+    # None when the dry run failed; log_tail says why.
+    edit: SkillsFlakeEdit | None = None
+    log_tail: str = ""
 
 
 class Roots(BaseModel):
