@@ -47,6 +47,19 @@ def session_owner(session_factory: SessionFactory, session_id: str) -> str:
     return user
 
 
+def session_owners_and_titles(
+    session_factory: SessionFactory, session_ids: set[str]
+) -> dict[str, tuple[str, str | None]]:
+    """Owner and title of each of *session_ids* that has a session row."""
+    if not session_ids:
+        return {}
+    stmt = select(SessionRow.session_id, SessionRow.user, SessionRow.title).where(
+        SessionRow.session_id.in_(session_ids)
+    )
+    with session_factory() as db:
+        return {session_id: (user, title) for session_id, user, title in db.execute(stmt)}
+
+
 def count_owned_sessions(session_factory: SessionFactory, user: str, session_ids: set[str]) -> int:
     """Count how many of *session_ids* belong to *user*; ids without a session row are ignored."""
     if not session_ids:

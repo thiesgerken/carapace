@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useAppShell } from "@/components/app-shell-context";
+import { AdminSandboxesView } from "@/components/admin-sandboxes-view";
 import { AdminUsersPage } from "@/components/admin-users-page";
 import { ApiKeysView } from "@/components/api-keys-view";
 import { JobsView } from "@/components/jobs-view";
@@ -82,6 +83,12 @@ export function SettingsTabPanel({ tab }: { tab: SettingsTab }) {
       return (
         <div id="settings-panel-platform-users" role="tabpanel" aria-labelledby="settings-tab-platform-users" className={panelClassName}>
           <AdminUsersPage key={shell.server} embedded server={shell.server} currentUsername={shell.currentUser?.username ?? null} />
+        </div>
+      );
+    case "platform-sandboxes":
+      return (
+        <div id="settings-panel-platform-sandboxes" role="tabpanel" aria-labelledby="settings-tab-platform-sandboxes" className={panelClassName}>
+          <AdminSandboxesView server={shell.server} />
         </div>
       );
     default:

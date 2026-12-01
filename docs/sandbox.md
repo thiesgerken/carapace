@@ -259,6 +259,19 @@ The exec goes to the runtime directly, not through the agent's exec path: sampli
 
 The history is kept in memory and lost on a server restart: 10 s samples for an hour, and one-minute buckets for a day (CPU averaged, RAM and disk at their peak, so short spikes survive). It outlives a scale-down, so the graphs show the gap, and is dropped a day after the session's newest sample or when the session is deleted or archived.
 
+### Admin overview
+
+Admins see every sandbox of the instance under Settings → Admin → Sandboxes (`GET /api/admin/sandboxes`, admin scope, read-only). The page polls every 10 s. One row per sandbox:
+
+- **Kind**: `warm` (an unclaimed warm-pool member), `assigned` (a session's sandbox that is up) or `scaled down` (a session's sandbox that kept only its storage: a StatefulSet at 0 replicas on Kubernetes, a workspace directory without a container on Docker).
+- **User and session**: the session's owner and title, joined from the session table. Pool members have neither.
+- **State**: `running`, `starting` (a StatefulSet whose pod is not ready yet), `stopped` (a Docker container that is not running) or `scaled down`.
+- **Age**: when the StatefulSet or container was created. A suspended Docker sandbox has none.
+- **Image**, marked `stale` when it is not the configured `CARAPACE_SANDBOX_BASE_IMAGE` (see [Image changes](#container-lifecycle)).
+- **CPU and memory**: the newest sample of the [resource stats](#resource-stats) above, so only for a session's running sandbox this server has sampled. Pool members and scaled-down sandboxes show none.
+
+The list comes from the runtime (StatefulSets or containers labelled with this instance), so it also shows sandboxes no session row knows anymore; egress self-test probes are left out. The Docker runtime has no warm pool, so there it lists session sandboxes only.
+
 ## Runtimes
 
 carapace supports two sandbox runtimes, configured via `CARAPACE_SANDBOX_RUNTIME`:

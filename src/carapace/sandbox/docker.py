@@ -5,6 +5,7 @@ import os
 import shlex
 import shutil
 import socket
+from datetime import datetime
 from pathlib import Path
 from typing import cast
 
@@ -26,6 +27,7 @@ from .runtime import (
     PoolSandbox,
     SandboxConfig,
     SandboxInspection,
+    SandboxListing,
 )
 
 _FALLBACK_SOCKETS = (Path.home() / ".docker/run/docker.sock",)
@@ -313,16 +315,54 @@ class DockerRuntime(ContainerRuntime):
         deleted or reset.
         """
 
-        def _sessions_with_workspace() -> set[str]:
-            if self._data_dir is None:
-                return set()
-            sessions_dir = self._data_dir / "sessions"
-            if not sessions_dir.is_dir():
-                return set()
-            return {entry.name for entry in sessions_dir.iterdir() if (entry / "workspace").is_dir()}
-
         with_container = set(await self.list_sandboxes())
-        return with_container | await asyncio.to_thread(_sessions_with_workspace)
+        return with_container | await asyncio.to_thread(self._sessions_with_workspace)
+
+    def _sessions_with_workspace(self) -> set[str]:
+        if self._data_dir is None:
+            return set()
+        sessions_dir = self._data_dir / "sessions"
+        if not sessions_dir.is_dir():
+            return set()
+        return {entry.name for entry in sessions_dir.iterdir() if (entry / "workspace").is_dir()}
+
+    async def list_inventory(self) -> list[SandboxListing]:
+        """Containers of this instance, and suspended sandboxes, which are only their workspace."""
+
+        def _list() -> list[SandboxListing]:
+            containers = self._client.containers.list(
+                all=True,
+                filters={"label": ["carapace.managed=true", f"{INSTANCE_LABEL}={self._instance}"]},
+            )
+            listings = [
+                SandboxListing(
+                    sandbox_id=c.labels.get("carapace.sandbox") or c.labels["carapace.session"],
+                    session_id=None if c.labels.get("carapace.pool") == "true" else c.labels["carapace.session"],
+                    pool=c.labels.get("carapace.pool") == "true",
+                    status="running" if c.status == "running" else "stopped",
+                    container_id=c.id,
+                    image=c.attrs["Config"]["Image"],
+                    created_at=datetime.fromisoformat(c.attrs["Created"]),
+                )
+                for c in containers
+                if "carapace.session" in c.labels and c.labels.get(EGRESS_PROBE_LABEL) != "true"
+            ]
+            with_container = {listing.session_id for listing in listings}
+            suspended = sorted(self._sessions_with_workspace() - with_container)
+            return listings + [
+                SandboxListing(
+                    sandbox_id=session_id,
+                    session_id=session_id,
+                    pool=False,
+                    status="scaled_down",
+                    container_id=None,
+                    image=None,
+                    created_at=None,
+                )
+                for session_id in suspended
+            ]
+
+        return await asyncio.to_thread(_list)
 
     async def list_pool_sandboxes(self) -> dict[str, PoolSandbox]:
         """Docker does not participate in warm-pool inventory."""

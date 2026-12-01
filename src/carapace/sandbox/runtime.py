@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Literal, Protocol
 
 from pydantic import BaseModel
@@ -103,6 +104,24 @@ class PoolSandbox(BaseModel):
     image: str
 
 
+SandboxListingStatus = Literal["running", "starting", "stopped", "scaled_down"]
+
+
+class SandboxListing(BaseModel):
+    """One sandbox of this instance as the runtime sees it: a warm-pool member or a session's."""
+
+    sandbox_id: str
+    # None for an unclaimed warm-pool member.
+    session_id: str | None
+    pool: bool
+    status: SandboxListingStatus
+    # None while scaled down: no container or pod is left.
+    container_id: str | None
+    # None when no container is left to tell (a suspended Docker sandbox is only its workspace).
+    image: str | None
+    created_at: datetime | None
+
+
 class ContainerRuntime(Protocol):
     runtime_kind: SandboxRuntimeKind
 
@@ -143,6 +162,10 @@ class ContainerRuntime(Protocol):
 
     async def list_pool_sandboxes(self) -> dict[str, PoolSandbox]:
         """Return ``{sandbox_id: PoolSandbox}`` for unattached warm-pool sandboxes."""
+        ...
+
+    async def list_inventory(self) -> list[SandboxListing]:
+        """Every sandbox of this instance, pool members and scaled-down ones included; egress probes left out."""
         ...
 
     async def list_egress_probes(self) -> dict[str, str]:

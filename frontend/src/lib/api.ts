@@ -33,6 +33,7 @@ import type {
   PromptRole,
   SandboxStats,
   SandboxStatsWindow,
+  AdminSandbox,
   SandboxUsage,
   SessionArchiveCommitResponse,
   SessionAttributesPatch,
@@ -608,6 +609,12 @@ export async function fetchSandboxStats(
     headers: headers(token),
   });
   if (!res.ok) throw new Error(`Failed to fetch sandbox stats: ${res.status}`);
+  return res.json();
+}
+
+export async function listAdminSandboxes(server: string): Promise<AdminSandbox[]> {
+  const res = await fetch(`${server}/api/admin/sandboxes`, { headers: headers("") });
+  if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to list sandboxes"));
   return res.json();
 }
 

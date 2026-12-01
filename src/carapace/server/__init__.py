@@ -95,6 +95,7 @@ from ..session import SessionEngine, SessionManager
 from ..session.archive import SessionArchiveService
 from ..session.types import ActiveSession
 from ..usage import SessionBudgetExceededError
+from .admin_sandboxes import router as admin_sandboxes_router
 from .api_keys import router as api_keys_router
 from .artifacts import router as artifacts_router
 from .auth import router as auth_router
@@ -1073,6 +1074,7 @@ router.include_router(memory_router)
 router.include_router(prompts_router)
 router.include_router(home_router)
 router.include_router(session_sandbox_router)
+router.include_router(admin_sandboxes_router)
 router.include_router(notifications_router)
 router.include_router(platform_settings_router)
 router.include_router(user_settings_router)
