@@ -1,6 +1,20 @@
 # CHANGELOG
 
 
+## v0.217.0 (2026-12-01)
+
+### ✨ Introduce new features
+
+- feat: hot sandboxes, pre-assigned to active users with their repo cloned
+
+### 🐛 Fix a bug
+
+- fix: hot member preparation survives vanished pods and revokes stray tokens
+
+### 🔧 Add or update configuration files
+
+- chore(chart): enable hot sandboxes by default
+
 ## v0.216.0 (2026-12-01)
 
 ### ✨ Introduce new features
