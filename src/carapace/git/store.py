@@ -213,6 +213,7 @@ class GitStore:
                     await self._restore(path)
                 raise
             logger.info(f"Knowledge commit: {message}")
+            await self._repack()
             sha = await self.head_sha()
             assert sha is not None
             return sha
@@ -255,7 +256,24 @@ class GitStore:
             raise RuntimeError(f"git commit failed: {out}")
 
         logger.info(f"Knowledge commit: {message}")
+        await self._repack()
         return True
+
+    async def repack(self) -> None:
+        """Pack the repo into one pack with a reachability bitmap, the shape sandbox clones are cheap from."""
+        async with self._index_lock:
+            await self._repack()
+
+    async def _repack(self) -> None:
+        # Every sandbox clone runs pack-objects over the whole history. From one bitmapped pack it sends the
+        # stored deltas and skips the history walk; loose objects and several packs make it redo that work.
+        # -A rather than -a: unreachable objects turn loose instead of being dropped, so the objects of a push
+        # whose ref update is still pending survive. Readers keep the packs -d deletes open, and one that misses
+        # an object rescans the pack directory.
+        code, out = await self._run("repack", "-A", "-d", "-b", "-q")
+        if code != 0:
+            # Nothing is lost: the old packs stay until a new one is complete. Clones only get slower.
+            logger.error(f"git repack failed in {self.repo_dir}: {out}")
 
     # ------------------------------------------------------------------
     # Optional external remote management

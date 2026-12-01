@@ -186,6 +186,8 @@ async def _bootstrap_user_knowledge_repo(
     git_store.remote_branch = config.branch
     git_store.author_template = config.author
     await git_store.ensure_repo()
+    # Packs what the repo collected while the server was down or before it kept the repo packed.
+    await git_store.repack()
 
     if config.remote:
         logger.info(f"Using knowledge Git remote from user {username}")
@@ -237,11 +239,13 @@ async def _connect_builder(config: BuilderConfig) -> BuilderClient | None:
 
 
 async def _after_push(owner: str) -> None:
-    """A sandbox push was accepted: build the skills it changed ahead of use, then mirror it upstream."""
+    """A sandbox push was accepted: pack it, build the skills it changed ahead of use, then mirror it upstream."""
+    repo = _knowledge_repo_registry.get_for_user(owner)
     try:
-        await _skill_builds.ensure_built(_knowledge_repo_registry.get_for_user(owner).knowledge_dir)
+        await repo.git_store.repack()
+        await _skill_builds.ensure_built(repo.knowledge_dir)
         # The replaced trees start their grace period now rather than at the next hourly sync.
-        await _skill_builds.sync_roots(repo.knowledge_dir for repo in _knowledge_repo_registry.existing())
+        await _skill_builds.sync_roots(handle.knowledge_dir for handle in _knowledge_repo_registry.existing())
     finally:
         await _knowledge_git_runtime.push_if_configured(owner)
 
@@ -405,7 +409,7 @@ async def _builder_roots_loop() -> None:
     """
     while True:
         try:
-            await _skill_builds.sync_roots(repo.knowledge_dir for repo in _knowledge_repo_registry.existing())
+            await _skill_builds.sync_roots(handle.knowledge_dir for handle in _knowledge_repo_registry.existing())
         except httpx.HTTPError as exc:
             # The builder may be down or not up yet; its grace period covers the gap.
             logger.warning(f"Cannot send GC roots to the skill builder ({exc}); retrying in an hour")

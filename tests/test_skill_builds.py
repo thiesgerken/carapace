@@ -370,12 +370,14 @@ async def test_a_push_syncs_the_builder_roots(monkeypatch: pytest.MonkeyPatch) -
     builds = AsyncMock()
     registry = MagicMock()
     registry.existing.return_value = [MagicMock(knowledge_dir=Path("/repos/thies"))]
+    registry.get_for_user.return_value.git_store = AsyncMock()
     monkeypatch.setattr(srv, "_skill_builds", builds, raising=False)
     monkeypatch.setattr(srv, "_knowledge_git_runtime", AsyncMock(), raising=False)
     monkeypatch.setattr(srv, "_knowledge_repo_registry", registry, raising=False)
 
     await srv._after_push("thies")
 
+    registry.get_for_user.return_value.git_store.repack.assert_awaited_once()
     builds.sync_roots.assert_awaited_once()
     assert list(builds.sync_roots.await_args.args[0]) == [Path("/repos/thies")]
 
@@ -386,6 +388,7 @@ async def test_a_push_is_mirrored_even_when_its_builds_cannot_start(monkeypatch:
     builds.ensure_built.side_effect = RuntimeError("git ls-tree failed")
     runtime = AsyncMock()
     registry = MagicMock()
+    registry.get_for_user.return_value.git_store = AsyncMock()
     monkeypatch.setattr(srv, "_skill_builds", builds, raising=False)
     monkeypatch.setattr(srv, "_knowledge_git_runtime", runtime, raising=False)
     monkeypatch.setattr(srv, "_knowledge_repo_registry", registry, raising=False)
