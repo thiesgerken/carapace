@@ -265,6 +265,7 @@ Admins see every sandbox of the instance under Settings → Admin → Sandboxes 
 
 - **Kind**: `warm` (an unclaimed warm-pool member), `assigned` (a session's sandbox that has a container or pod) or `scaled down` (a session's sandbox that kept only its storage: a StatefulSet at 0 replicas on Kubernetes, a workspace directory without a container on Docker).
 - **User and session**: the session's owner and title, joined from the session table, as plain text: session pages are their owner's only, admins included. Pool members have neither.
+- **Name**: the runtime's name for the sandbox, the handle for `kubectl` or `docker`, under the session; a click copies it. On Kubernetes it is the StatefulSet, which a claimed pool member keeps (`carapace-sandbox-pool-…`), so it can't be derived from the session. On Docker it is the container, or `sessions/<id>/workspace` for a suspended sandbox.
 - **State**: `running`, `starting` (a StatefulSet whose pod is not ready yet), `stopped` (a Docker container that is not running) or `scaled down`.
 - **Age**: when the StatefulSet or container was created. A suspended Docker sandbox has none.
 - **Image**, marked `stale` when it is not the configured `CARAPACE_SANDBOX_BASE_IMAGE` (see [Image changes](#container-lifecycle)).

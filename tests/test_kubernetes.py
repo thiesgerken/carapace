@@ -743,6 +743,7 @@ async def test_list_inventory_lists_pool_session_and_scaled_down_sandboxes() -> 
     assert listings == [
         SandboxListing(
             sandbox_id="pool-aa",
+            name="carapace-sandbox-pool-aa",
             session_id=None,
             pool=True,
             status="running",
@@ -751,6 +752,7 @@ async def test_list_inventory_lists_pool_session_and_scaled_down_sandboxes() -> 
         ),
         SandboxListing(
             sandbox_id="pool-bb",
+            name="carapace-sandbox-pool-bb",
             session_id="sess-1",
             pool=False,
             status="starting",
@@ -759,6 +761,7 @@ async def test_list_inventory_lists_pool_session_and_scaled_down_sandboxes() -> 
         ),
         SandboxListing(
             sandbox_id="sess-2",
+            name="carapace-sandbox-sess-2",
             session_id="sess-2",
             pool=False,
             status="scaled_down",

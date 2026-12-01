@@ -644,6 +644,7 @@ class KubernetesRuntime(ContainerRuntime):
             result.append(
                 SandboxListing(
                     sandbox_id=sandbox_id,
+                    name=sts.name,
                     session_id=None if pool else sts.labels.get("carapace.session"),
                     pool=pool,
                     status=status,

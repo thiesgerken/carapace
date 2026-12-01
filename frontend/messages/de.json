@@ -941,6 +941,8 @@
             "notSampled": "Nicht gemessen",
             "justNow": "gerade eben",
             "untitled": "Sitzung ohne Titel",
+            "copyName": "{name} kopieren",
+            "copied": "Kopiert",
             "kinds": {
                 "warm": "Warm",
                 "assigned": "Zugewiesen",

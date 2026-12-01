@@ -137,7 +137,11 @@ async def test_list_inventory_lists_containers_and_suspended_workspaces(tmp_path
     running.id = "container-1"
     running.status = "running"
     running.labels = {"carapace.session": "sess-1", "carapace.sandbox": "sess-1", "carapace.managed": "true"}
-    running.attrs = {"Config": {"Image": "carapace-sandbox:local"}, "Created": "2026-12-01T08:00:00.123456789Z"}
+    running.attrs = {
+        "Name": "/carapace-sandbox-sess-1",
+        "Config": {"Image": "carapace-sandbox:local"},
+        "Created": "2026-12-01T08:00:00.123456789Z",
+    }
     probe = MagicMock()
     probe.labels = {"carapace.sandbox": "egress-check-aa", "carapace.egress-check": "true"}
     runtime._client.containers.list.return_value = [running, probe]
@@ -149,6 +153,7 @@ async def test_list_inventory_lists_containers_and_suspended_workspaces(tmp_path
     assert listings == [
         SandboxListing(
             sandbox_id="sess-1",
+            name="carapace-sandbox-sess-1",
             session_id="sess-1",
             pool=False,
             status="running",
@@ -157,6 +162,7 @@ async def test_list_inventory_lists_containers_and_suspended_workspaces(tmp_path
         ),
         SandboxListing(
             sandbox_id="sess-2",
+            name="sessions/sess-2/workspace",
             session_id="sess-2",
             pool=False,
             status="scaled_down",

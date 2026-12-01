@@ -111,6 +111,9 @@ class SandboxListing(BaseModel):
     """One sandbox of this instance as the runtime sees it: a warm-pool member or a session's."""
 
     sandbox_id: str
+    # The runtime's own handle: the StatefulSet or container name, or the workspace directory of a suspended
+    # Docker sandbox. A claimed pool member keeps its pool name, so it can't be derived from the session.
+    name: str
     # None for an unclaimed warm-pool member.
     session_id: str | None
     pool: bool

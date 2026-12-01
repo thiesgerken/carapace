@@ -6584,6 +6584,7 @@ def test_admin_sandboxes_lists_every_sandbox_with_its_session_and_user(auth_head
     entries = [
         SandboxOverviewEntry(
             sandbox_id=sid,
+            name=f"carapace-sandbox-{sid}",
             kind="assigned",
             status="running",
             session_id=sid,
@@ -6593,6 +6594,7 @@ def test_admin_sandboxes_lists_every_sandbox_with_its_session_and_user(auth_head
         ),
         SandboxOverviewEntry(
             sandbox_id="pool-1",
+            name="carapace-sandbox-pool-1",
             kind="warm",
             status="running",
             session_id=None,
@@ -6607,7 +6609,7 @@ def test_admin_sandboxes_lists_every_sandbox_with_its_session_and_user(auth_head
     assert client.get("/api/admin/sandboxes", headers=auth_headers).status_code == 403
     body = client.get("/api/admin/sandboxes", headers=admin_auth_headers).json()
 
-    assert [(e["sandbox_id"], e["user"], e["session_title"]) for e in body] == [
-        (sid, "thies", "Demo"),
-        ("pool-1", None, None),
+    assert [(e["name"], e["user"], e["session_title"]) for e in body] == [
+        (f"carapace-sandbox-{sid}", "thies", "Demo"),
+        ("carapace-sandbox-pool-1", None, None),
     ]

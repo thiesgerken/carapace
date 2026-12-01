@@ -941,6 +941,8 @@
             "notSampled": "Not sampled",
             "justNow": "just now",
             "untitled": "Untitled session",
+            "copyName": "Copy {name}",
+            "copied": "Copied",
             "kinds": {
                 "warm": "Warm",
                 "assigned": "Assigned",
