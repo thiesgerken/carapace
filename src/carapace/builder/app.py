@@ -1,5 +1,5 @@
-"""The builder's HTTP API: the skills directory as an archive in; builds, which inputs have updates, and install and
-uninstall dry runs out."""
+"""The builder's HTTP API: the skills directory as an archive in; builds, which inputs have updates, install and
+uninstall dry runs, and the skills of a catalog out."""
 
 from __future__ import annotations
 
@@ -25,6 +25,7 @@ from .models import (
     BuilderInfo,
     BuildKey,
     BuildResult,
+    CatalogResult,
     FetchCredential,
     FlakeRef,
     GcResult,
@@ -273,6 +274,16 @@ def create_app(
             _extract(content, source)
             logger.info(f"Dry run of uninstalling skill {skill}")
             return await nix.uninstall_skill(source, skill, system, Path(work) / "store", _credential(fetch_credential))
+
+    @app.post("/catalog", dependencies=authorized)
+    async def catalog(
+        ref: FlakeRef, known: str | None = None, fetch_credential: _FetchCredential = None
+    ) -> CatalogResult:
+        """The skills of the catalog *ref* with their descriptions and icons, evaluated unless *known* is already its
+        locked URL. Stores nothing: a catalog follows a branch, so every call asks again."""
+        with tempfile.TemporaryDirectory(dir=store.work) as work:
+            logger.info(f"Reading skill catalog {ref}")
+            return await nix.read_catalog(ref, system, Path(work) / "store", known, _credential(fetch_credential))
 
     @app.put("/roots", status_code=status.HTTP_204_NO_CONTENT, dependencies=authorized)
     async def put_roots(roots: Roots) -> None:

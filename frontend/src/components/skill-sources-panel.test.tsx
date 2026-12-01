@@ -119,9 +119,10 @@ test("a collapsed row is the name, the description and its state as icons; openi
     assert.doesNotMatch(tracker.textContent ?? "", /github/);
     // The name is no link: Details is.
     assert.equal(view.container.querySelector('a[href^="/skills"]'), null);
-    // The skill's icon before its name; a skill without one shows nothing in its place.
+    // The skill's icon before its name; a skill without one shows the skill page's puzzle.
     assert.equal(rowOf(view.container, "notes").querySelector('button span[aria-hidden="true"]')?.textContent, "📝");
     assert.equal(rowOf(view.container, "archive").querySelector('button span[aria-hidden="true"]'), null);
+    assert.ok(rowOf(view.container, "archive").querySelector("button svg.lucide-puzzle"), "the skill page's puzzle in its place");
     // An empty slot keeps the names in line.
     assert.equal(rowOf(view.container, "archive").querySelector("button .font-medium")?.previousElementSibling?.className.includes("w-4"), true);
 
@@ -162,7 +163,9 @@ test("a collapsed row is the name, the description and its state as icons; openi
   }
 });
 
-const headings = (container: HTMLElement) => Array.from(container.querySelectorAll("h3")).map((heading) => heading.textContent);
+// The label line, then the facts line under it.
+const headings = (container: HTMLElement) =>
+  Array.from(container.querySelectorAll("h3")).map((heading) => `${heading.textContent} | ${heading.nextElementSibling?.textContent}`);
 
 test("skills group by repository, the local ones first, then by label; skills by name within", async () => {
   const skill = checked.skills[0];
@@ -191,16 +194,16 @@ test("skills group by repository, the local ones first, then by label; skills by
   try {
     const view = await renderPanel();
     assert.deepEqual(headings(view.container), [
-      "Local1 skill",
-      "github.com/someone/tools1 skill1 update",
-      "https://example.com/archive.tar.gz1 skill",
+      "Local | 1 skill",
+      "github.com/someone/tools | 1 skill·1 update",
+      "https://example.com/archive.tar.gz | 1 skill",
     ]);
     // A repository with a known page links its root; one without stays plain text.
     const repo = view.container.querySelector<HTMLAnchorElement>("h3 a");
     assert.equal(repo?.href, "https://github.com/someone/tools");
     assert.equal(view.container.querySelectorAll("h3 a").length, 1);
     // A folder for the local skills, a git folder for every repository, both decorative.
-    const icons = Array.from(view.container.querySelectorAll('h3 > svg[aria-hidden="true"]'));
+    const icons = Array.from(view.container.querySelectorAll('h3 svg[aria-hidden="true"]'));
     assert.deepEqual(
       icons.map((icon) => icon.classList.contains("lucide-folder-git-2")),
       [false, true, true],
@@ -247,10 +250,10 @@ test("an update shows its skill updated at once, in the collapsed header too, an
     await click(header(view.container, "weather"));
     const updateButton = (name: string) =>
       Array.from(rowOf(view.container, name).querySelectorAll("button")).find((b) => b.textContent?.trim() === "Update");
-    assert.deepEqual(headings(view.container), ["github.com/someone/tools2 skills2 updates"]);
+    assert.deepEqual(headings(view.container), ["github.com/someone/tools | 2 skills·2 updates"]);
     await click(updateButton("tracker")!);
     // The group's count follows the optimistic row.
-    assert.deepEqual(headings(view.container), ["github.com/someone/tools2 skills1 update"]);
+    assert.deepEqual(headings(view.container), ["github.com/someone/tools | 2 skills·1 update"]);
 
     // Optimistic: current, locked at the commit it updates to, while the request is still out.
     const tracker = rowOf(view.container, "tracker");

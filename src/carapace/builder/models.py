@@ -165,6 +165,35 @@ class SkillUninstall(BaseModel):
     log_tail: str = ""
 
 
+class CatalogSkill(BaseModel):
+    """What a catalog says of one of its skills, from `passthru.carapace`: none of this instance's configuration."""
+
+    # None from helpers older than mkSkill's description and icon.
+    description: str | None = None
+    icon: str | None = None
+    # Why its package does not evaluate; empty when it does.
+    error: str = ""
+
+
+class CatalogListing(BaseModel):
+    # `nix flake metadata`'s locked URL of the catalog: the version this listing describes.
+    locked_url: str
+    # Its locked attributes (type, owner, repo, dir, rev, …), and those of the reference as written (with its branch
+    # or tag).
+    locked: dict[str, Any]
+    original: dict[str, Any]
+    # The catalog's flake.lock, which lists its skills and where each comes from.
+    lock: str
+    # Per skill; None when the request named this locked URL as known, so nothing was evaluated.
+    skills: dict[SkillName, CatalogSkill] | None
+
+
+class CatalogResult(BaseModel):
+    # None when the catalog could not be fetched, locked or read; log_tail says why.
+    listing: CatalogListing | None = None
+    log_tail: str = ""
+
+
 class Roots(BaseModel):
     # The build keys of the skills at the current heads of all knowledge repos.
     keys: list[BuildKey]

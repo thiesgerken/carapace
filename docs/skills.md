@@ -12,6 +12,7 @@ Every skill is a Nix flake that the Carapace builder builds; [skill-flakes.md](s
 skills/
   flake.nix              # lists the skills
   flake.lock             # what the builder builds; commit it with flake.nix
+  catalogs.json          # optional: other skills flakes to discover skills in (Discovering skills)
   my-skill/
     SKILL.md             # instructions only
     flake.nix            # name, description, commands (skill-flakes.md)
@@ -118,6 +119,18 @@ The skill list (`/skills`) has an "Install skill" button: a flake reference (or 
 - **A browser session only.** Previews and commits refuse API keys: one with `knowledge:write`, such as `carapace-cli`'s in a sandbox, would otherwise let the agent list a skill without the sentinel seeing it.
 
 The field also takes the URL of a repository or folder on a forge, converted in the browser (the API takes flake references only), and shows the flake reference it sends: GitHub `github.com/o/r[/tree/<ref>/<path>]` becomes `github:o/r[/<ref>]?dir=<path>`, GitLab `…/-/tree/<ref>/<path>` becomes `gitlab:` (with `?host=` for a self-hosted GitLab), Gitea and Forgejo `…/src/branch/<ref>/<path>` becomes `git+https://<host>/o/r?ref=<ref>&dir=<path>`. `main` and `master` are left out, so the skill follows the default branch, as for [origin links](#updates); a ref is taken to be one path segment. Anything else is sent as typed.
+
+## Discovering skills (catalogs)
+
+The skill list has a **Discover** tab next to the installed skills: the skills of catalogs, to install with one click. A catalog is a flake reference to a skills flake, a flake whose outputs come from `carapace.lib.skillsFlake` ([skill-flakes.md](skill-flakes.md#the-skills-flake)), so every knowledge repo's `skills/` is one. There is no catalog format and no extra flake output.
+
+- **Which catalogs.** Carapace's own, `github:thiesgerken/carapace?dir=src/carapace/assets/skills` on `main`, always: it is not in any file and cannot be removed. Then those `skills/catalogs.json` lists, a JSON array of flake references (`["github:alice/knowledge?dir=skills"]`). A file that is not such an array is reported on the tab, and only Carapace's catalog shows. The tab adds and removes catalogs with one commit each as the logged-in user (`POST /api/knowledge/skills/catalogs` and `POST /api/knowledge/skills/catalogs/remove` with `{"ref": "..."}`), from a browser session only, as for installs. Its field takes forge URLs like the install dialog ([Installing and uninstalling](#installing-and-uninstalling)); a repository without a directory becomes its `?dir=skills`. A reference to a local path is refused.
+- **What a catalog lists.** The builder resolves the catalog's reference with `nix flake metadata` in a throwaway store and reads its `flake.lock`: every root input except `nixpkgs` and `carapace` is a skill, as for your own `skills/`. Each skill's description and icon come from its package's `passthru.carapace` (`packages.<system>.<name>`), which needs none of your configuration and exists in every helper version ([builder.md](builder.md#catalogs)). A catalog that cannot be fetched, locked or read shows the reason in its heading. A skill whose package does not evaluate keeps its row with a warning, and Install stays available: the preview says whether it installs.
+- **What Install installs.** A skill in the catalog's own repository (a `path:./weather` input) installs from the catalog's reference with the skill's directory, so it follows the catalog's branch or tag: catalog `github:alice/knowledge/dev?dir=skills` gives `github:alice/knowledge/dev?dir=skills/weather`. A skill the catalog takes from elsewhere installs from the reference the catalog's lock has for it, and its row says "from" that repository. The catalog's overrides of a skill don't come along; they belong to the catalog's own repo. Install opens the install dialog with the reference and the name filled in, so the review and the commit are the same as for a pasted reference.
+- **Installed.** A row whose repository (host, owner and repository, ignoring case) and directory match a skill `skills/flake.nix` lists says "Installed", with that skill's name in the tooltip, whatever branch, tag or rev either names. Skills that two catalogs list show in both.
+- **Freshness.** The server keeps what it read of each catalog in memory, with the catalog's locked URL: reading a catalog again resolves it, and evaluates its skills only when it moved or one of them failed last time (a failed fetch may have been passing). Catalogs are read once a day, with the tab's Refresh button (`POST /api/knowledge/skills/catalogs/refresh`, then poll `GET /api/knowledge/skills/catalogs`), when a catalog is added, and after a restart when the tab is first opened.
+
+To share your skills, nothing else is needed: anyone who can read your knowledge repo adds `github:<you>/<repo>?dir=skills` (or its URL) as a catalog ([sharing-skills.md](sharing-skills.md#publishing-a-skill)).
 
 ## Reading a skill as a security event
 

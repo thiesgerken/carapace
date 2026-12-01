@@ -511,7 +511,7 @@ async def check_skill_updates(
     return await skill_sources(server._skill_builds, root)
 
 
-def _commit_author(user: UserIdentity) -> str:
+def commit_author(user: UserIdentity) -> str:
     """The user as a commit author. Without `<` and `>`, which would turn --author into a search pattern."""
     name = re.sub("[<>]", "", user.display_name or user.username)
     email = re.sub("[<>]", "", user.email or f"{user.username}@carapace")
@@ -549,7 +549,7 @@ async def update_skills(
                 {"skills/flake.lock": pending.lock_text},
                 unchanged={"skills": pending.base_tree},
                 message=pending.message,
-                author=_commit_author(user),
+                author=commit_author(user),
             )
         except (UpdateRefusedError, ConcurrentChangeError) as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -634,7 +634,7 @@ async def commit_skill_preview(
                 change.files,
                 unchanged={"skills": change.base_tree},
                 message=change.message,
-                author=_commit_author(user),
+                author=commit_author(user),
             )
         except (InstallRefusedError, ConcurrentChangeError) as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -836,7 +836,7 @@ async def put_skill_config(
                 {"skills/config.json": config_text(config)},
                 unchanged={"skills/config.json": head.blob},
                 message=f"🔧 skills: configure {name}",
-                author=_commit_author(user),
+                author=commit_author(user),
             )
     except ConfigRefusedError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

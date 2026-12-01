@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import posixpath
+import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
@@ -57,6 +58,8 @@ class ListedSkill:
     origin_link: OriginLink | None
     # None for a local skill.
     source: SkillRepo | None
+    # The flake's subdirectory in that repository (`?dir=`); None at its root and for a local skill.
+    subdir: str | None
 
 
 def parse_skills_lock(text: str) -> list[ListedSkill]:
@@ -70,7 +73,7 @@ def parse_skills_lock(text: str) -> list[ListedSkill]:
         inputs = nodes[lock["root"]].get("inputs", {})
         for node_id, node in nodes.items():
             if node_id != lock["root"]:
-                _refuse_builder_local(node_id, node)
+                refuse_builder_local(node_id, node)
                 _refuse_without_nar_hash(node_id, node)
         skills = [
             _listed_skill(name, nodes[node]) for name, node in sorted(inputs.items()) if name not in SHARED_INPUTS
@@ -93,6 +96,7 @@ def _listed_skill(name: str, node: dict[str, Any]) -> ListedSkill:
         locked_at=datetime.fromtimestamp(modified, UTC) if modified is not None else None,
         origin_link=origin_link(locked, original),
         source=skill_source(locked),
+        subdir=None if directory is not None else flake_subdir(locked, original),
     )
 
 
@@ -101,7 +105,7 @@ def origin_link(locked: dict[str, Any], original: dict[str, Any]) -> OriginLink 
 
     A plain `git+https` URL may be any forge, so it links the repository and never guesses a forge's tree URL.
     """
-    subdir = original.get("dir") or locked.get("dir")
+    subdir = flake_subdir(locked, original)
     # ponytail: the lock doesn't say which branch is a repo's default, so main and master count as the default and
     # get no badge; any other named branch or tag does.
     ref = original.get("ref")
@@ -115,6 +119,11 @@ def origin_link(locked: dict[str, Any], original: dict[str, Any]) -> OriginLink 
         tree = "tree" if locked["type"] == "github" else "-/tree"
         url = f"{url}/{tree}/{locked['rev']}" + (f"/{subdir}" if subdir else "")
     return OriginLink(url=url, label=label, dir=subdir, ref=ref)
+
+
+def flake_subdir(locked: dict[str, Any], original: dict[str, Any]) -> str | None:
+    """The flake's subdirectory in its repository, `?dir=` of its reference."""
+    return original.get("dir") or locked.get("dir")
 
 
 def skill_source(locked: dict[str, Any]) -> SkillRepo | None:
@@ -185,7 +194,7 @@ def _without_userinfo(url: str) -> str:
     return urlunsplit(parts._replace(netloc=_host_and_port(parts))) if parts.hostname is not None else url
 
 
-def _refuse_builder_local(node_id: str, node: dict[str, Any]) -> None:
+def refuse_builder_local(node_id: str, node: dict[str, Any]) -> None:
     """Any node, nested ones and nixpkgs included: a path on the builder's own disk would read the builder,
     not this repo, and land in the shared store the binary cache serves."""
     for attributes in (node["locked"], node.get("original") or {}):
@@ -218,6 +227,15 @@ def _local_directory(name: str, node: dict[str, Any]) -> PurePosixPath | None:
     if directory == "." or directory.startswith(".."):
         raise SkillsFlakeError(f"skill {name}: a local skill is a directory below skills/, not {locked['path']!r}")
     return PurePosixPath(directory)
+
+
+# References that read the disk of whoever fetches them: path:, file:, git+file:, tarball+file:, or a plain path.
+_LOCAL_REF = re.compile(r"^(path:|[a-z+]*file:|[./~])")
+
+
+def reads_local_disk(ref: str) -> bool:
+    """Whether the flake reference *ref* names something on the fetching machine's own disk, the builder's."""
+    return _LOCAL_REF.match(ref) is not None
 
 
 def read_skills_flake(skills_dir: Path) -> list[ListedSkill]:

@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUpCircle, ChevronRight, CircleAlert, CircleCheck, CircleX, CloudOff, Folder, FolderGit2, Loader2, Plus, PowerOff, RefreshCw, TriangleAlert } from "lucide-react";
+import { ArrowUpCircle, ChevronRight, CircleAlert, CircleCheck, CircleX, CloudOff, Loader2, Plus, PowerOff, RefreshCw, TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
 import { useLocale, useTranslations } from "next-intl";
@@ -22,8 +22,8 @@ import { cn } from "@/lib/utils";
 
 import { SkillBadges, skillSetupGaps } from "./skill-badges";
 import { SkillConfigForm } from "./skill-config-form";
-import { SkillIcon } from "./skill-icon";
 import { SkillInstallDialog } from "./skill-install-dialog";
+import { QUIET_BUTTON, SKILL_GROUPS, SKILL_ROW, SKILL_ROW_HOVER, SkillGroup, SkillGroupHeading, SkillRowSummary } from "./skill-list";
 import { SkillOrigin } from "./skill-origin";
 import { SkillUninstallButton } from "./skill-uninstall";
 import { Rev, UpdateVerdict } from "./skill-update";
@@ -68,8 +68,11 @@ export function groupSkills(skills: KnowledgeSkillSource[]): SkillGroup[] {
     .map((group) => ({ ...group, skills: group.skills.toSorted((a, b) => a.name.localeCompare(b.name)) }));
 }
 
-/** Every skill skills/flake.nix lists, grouped by where it comes from, one row each: what it does and how it stands, the rest when opened. */
-export function SkillSourcesPanel({ server }: { server: string }) {
+/**
+ * Every skill skills/flake.nix lists, grouped by where it comes from, one row each: what it does and how it stands, the
+ * rest when opened. *initiallyOpen* opens a row, such as that of a skill just installed off.
+ */
+export function SkillSourcesPanel({ server, initiallyOpen }: { server: string; initiallyOpen?: string }) {
   const t = useTranslations("skills.list");
   const tInstall = useTranslations("skills.install");
   const locale = useLocale();
@@ -78,7 +81,7 @@ export function SkillSourcesPanel({ server }: { server: string }) {
   // The skills of the update in flight, at most one at a time: the server refuses a second one per repo.
   const [overrides, setOverrides] = useState<Record<string, UpdateOverride>>({});
   const updating = Object.keys(overrides).length > 0;
-  const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
+  const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set(initiallyOpen ? [initiallyOpen] : []));
   const [installing, setInstalling] = useState(false);
   const { config, error: configError, saving, save, reload: reloadConfig } = useSkillsConfig(server);
 
@@ -149,20 +152,15 @@ export function SkillSourcesPanel({ server }: { server: string }) {
     const skillConfig = config?.skills.find((entry) => entry.name === skill.name);
     const expanded = open.has(skill.name);
     return (
-      <li key={skill.name} className={cn("rounded-lg transition-colors", expanded ? "bg-background" : "hover:bg-muted/60")}>
+      <li key={skill.name} className={cn("rounded-lg", expanded ? "bg-background" : SKILL_ROW_HOVER)}>
         <button
           type="button"
           aria-expanded={expanded}
           onClick={() => setOpen((current) => toggled(current, skill.name))}
-          className="flex w-full min-w-0 items-center gap-2 rounded-lg px-2 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className={cn(SKILL_ROW, "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring")}
         >
           <ChevronRight className={cn("h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform", expanded && "rotate-90")} />
-          {/* The slot stays without an icon too, so every row's name starts in the same place. */}
-          <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center">
-            <SkillIcon icon={skill.icon} className="h-4 w-4 text-sm text-muted-foreground" />
-          </span>
-          <span className="shrink-0 font-medium">{skill.name}</span>
-          <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{skill.description}</span>
+          <SkillRowSummary icon={skill.icon} name={skill.name} description={skill.description} />
           <SkillStatus config={skillConfig} update={skill.update} />
         </button>
         {expanded ? (
@@ -226,7 +224,7 @@ export function SkillSourcesPanel({ server }: { server: string }) {
         <button
           type="button"
           onClick={() => setInstalling(true)}
-          className="ml-auto inline-flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1 text-xs font-medium transition-colors hover:bg-muted"
+          className={cn(QUIET_BUTTON, "ml-auto")}
         >
           <Plus className="h-3.5 w-3.5" />
           {tInstall("open")}
@@ -235,7 +233,7 @@ export function SkillSourcesPanel({ server }: { server: string }) {
           type="button"
           onClick={check}
           disabled={sources.checking}
-          className="inline-flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1 text-xs font-medium transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
+          className={QUIET_BUTTON}
         >
           {sources.checking ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
           {sources.checking ? t("checking") : t("check")}
@@ -255,45 +253,36 @@ export function SkillSourcesPanel({ server }: { server: string }) {
       {sources.check_error ? <p className="mt-2 text-xs text-destructive">{sources.check_error}</p> : null}
       {error ? <p className="mt-2 text-xs text-destructive">{error}</p> : null}
       {configError ? <p className="mt-2 text-xs text-destructive">{configError}</p> : null}
-      <div className="-mx-2 mt-3 space-y-4">
+      <div className={SKILL_GROUPS}>
         {groupSkills(sources.skills).map((group) => (
-          <section key={group.source?.label ?? ""}>
-            {/* Wraps the button below a heading that doesn't fit beside it, rather than breaking the label. */}
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 pr-2">
-              <SkillGroupHeading source={group.source} count={group.skills.length} updates={withUpdates(group.skills).length} />
-              {withUpdates(group.skills).length > 0 ? (
+          <SkillGroup
+            key={group.source?.label ?? ""}
+            heading={
+              <SkillGroupHeading
+                label={group.source?.label ?? null}
+                url={group.source?.url ?? null}
+                count={group.skills.length}
+                details={[withUpdates(group.skills).length > 0 ? <PendingUpdates count={withUpdates(group.skills).length} /> : null]}
+              />
+            }
+            action={
+              withUpdates(group.skills).length > 0 ? (
                 <UpdateAllButton variant="quiet" disabled={updating} onClick={() => void apply(group.skills)} />
-              ) : null}
-            </div>
-            <ul className="mt-1 space-y-0.5">{group.skills.map(renderRow)}</ul>
-          </section>
+              ) : null
+            }
+          >
+            <ul className="space-y-0.5">{group.skills.map(renderRow)}</ul>
+          </SkillGroup>
         ))}
       </div>
     </section>
   );
 }
 
-/** A group's heading: its repository (linked where the server knows a URL) or "Local", its size and pending updates. */
-function SkillGroupHeading({ source, count, updates }: { source: KnowledgeSkillRepo | null; count: number; updates: number }) {
+/** A group's pending updates, on its heading; nothing when there are none. */
+function PendingUpdates({ count }: { count: number }) {
   const t = useTranslations("skills.list.group");
-  const labelClass = "break-all font-mono font-medium text-foreground";
-  const Icon = source === null ? Folder : FolderGit2;
-  return (
-    <h3 className="flex flex-wrap items-baseline gap-x-2 px-2 text-xs">
-      <Icon aria-hidden="true" className="h-3.5 w-3.5 shrink-0 self-center text-muted-foreground" />
-      {source === null ? (
-        <span className="font-medium text-foreground">{t("local")}</span>
-      ) : source.url ? (
-        <a href={source.url} target="_blank" rel="noreferrer" className={cn(labelClass, "underline-offset-2 hover:underline")}>
-          {source.label}
-        </a>
-      ) : (
-        <span className={labelClass}>{source.label}</span>
-      )}
-      <span className="text-muted-foreground">{t("skills", { count })}</span>
-      {updates > 0 ? <span className="text-primary">{t("updates", { count: updates })}</span> : null}
-    </h3>
-  );
+  return <span className="text-primary">{t("updates", { count })}</span>;
 }
 
 /** The list's one main action is the global button (*primary*); a group's (*quiet*) stays as light as its heading. */
@@ -308,7 +297,7 @@ function UpdateAllButton({ variant, disabled, onClick }: { variant: "primary" | 
         "inline-flex shrink-0 items-center gap-1.5 rounded-md text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50",
         variant === "primary"
           ? "bg-primary px-2.5 py-1 text-primary-foreground hover:bg-primary/90"
-          : "ml-auto px-1.5 py-0.5 text-primary hover:bg-primary/10",
+          : "px-1.5 py-0.5 text-primary hover:bg-primary/10",
       )}
     >
       <ArrowUpCircle className="h-3.5 w-3.5" />
@@ -367,7 +356,7 @@ function BuildIcon({ config }: { config: KnowledgeSkillConfig }) {
     case "succeeded":
       return (
         <StatusIcon label={label}>
-          <CircleCheck className="h-3.5 w-3.5 text-success" />
+          <CircleCheck className="h-3.5 w-3.5 text-muted-foreground" />
         </StatusIcon>
       );
     case "building":

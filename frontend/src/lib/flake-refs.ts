@@ -64,6 +64,18 @@ export function toFlakeRef(input: string): string {
   return trimmed;
 }
 
+/**
+ * A catalog's flake reference: as toFlakeRef, and a repository without a directory points at its `skills/`, where a
+ * knowledge repo keeps its skills flake.
+ */
+export function toCatalogRef(input: string): string {
+  const ref = toFlakeRef(input);
+  if (!ref) return ref;
+  const [, query = ""] = ref.split("?", 2);
+  if (new URLSearchParams(query).has("dir")) return ref;
+  return `${ref}${query ? "&" : "?"}dir=skills`;
+}
+
 function gitlabRef(host: string, project: string[], ref: string | undefined, dir: string | null): string {
   // A subgroup is written owner%2Fsubgroup in a gitlab: reference.
   const owner = project.slice(0, -1).join("%2F");

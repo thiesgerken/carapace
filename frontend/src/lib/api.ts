@@ -2227,6 +2227,66 @@ export async function commitSkillPreview(server: string, id: string): Promise<Kn
   return (await res.json()) as KnowledgeSkillSources;
 }
 
+/** A skill a catalog lists, with what installs it. */
+export interface CatalogEntry {
+  name: string;
+  description: string | null;
+  icon: string | null;
+  /** Why its package does not evaluate; empty when it does. The install preview decides whether that matters. */
+  error: string;
+  install_ref: string;
+  /** The repository it comes from, when that is not the catalog's own. */
+  source: string | null;
+  /** The attribute skills/flake.nix lists it under; null when it is not installed. */
+  installed_as: string | null;
+}
+
+export interface SkillCatalog {
+  ref: string;
+  /** host/owner/repo once read, the reference until then. */
+  label: string;
+  /** Where a browser shows it, with its directory and a branch or tag it names; null until read. */
+  link: KnowledgeSkillOriginLink | null;
+  /** Carapace's own catalog: not in skills/catalogs.json, cannot be removed. */
+  builtin: boolean;
+  checked_at: string | null;
+  /** Why it could not be read. */
+  error: string | null;
+  skills: CatalogEntry[];
+}
+
+export interface SkillCatalogs {
+  catalogs: SkillCatalog[];
+  refreshing: boolean;
+  /** What is wrong with skills/catalogs.json. */
+  catalogs_error: string | null;
+}
+
+/** Every catalog's skills as last read; poll while `refreshing`. */
+export async function fetchSkillCatalogs(server: string): Promise<SkillCatalogs> {
+  const res = await fetch(`${server}/api/knowledge/skills/catalogs`);
+  if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to load the skill catalogs"));
+  return (await res.json()) as SkillCatalogs;
+}
+
+/** Read every catalog again. */
+export async function refreshSkillCatalogs(server: string): Promise<SkillCatalogs> {
+  const res = await fetch(`${server}/api/knowledge/skills/catalogs/refresh`, { method: "POST" });
+  if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to refresh the skill catalogs"));
+  return (await res.json()) as SkillCatalogs;
+}
+
+/** Add (or remove) a catalog in skills/catalogs.json: one commit as the user. */
+export async function changeSkillCatalog(server: string, ref: string, change: "add" | "remove"): Promise<SkillCatalogs> {
+  const res = await fetch(`${server}/api/knowledge/skills/catalogs${change === "remove" ? "/remove" : ""}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ref }),
+  });
+  if (!res.ok) throw new Error(await readErrorMessage(res, `Failed to ${change} the catalog`));
+  return (await res.json()) as SkillCatalogs;
+}
+
 /** The artifact's current metadata, or null once it no longer exists (deleted or renamed). */
 export async function getArtifact(server: string, slug: string): Promise<KnowledgeArtifact | null> {
   const res = await fetch(`${server}${knowledgeBrowsePath(`artifacts/${slug}`)}`);

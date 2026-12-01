@@ -25,22 +25,27 @@ export function SkillChangeError({ error }: { error: string }) {
 
 /**
  * Installing a skill by flake reference: the reference (or a forge URL, converted as typed) and its name, then the
- * builder's dry run to review, then the commit. *onInstalled* gets the skill list after it.
+ * builder's dry run to review, then the commit. *onInstalled* gets the skill list after it. A catalog's row passes
+ * its reference and name as *initialRef* and *initialName*.
  */
 export function SkillInstallDialog({
   server,
+  initialRef = "",
+  initialName = null,
   onClose,
   onInstalled,
 }: {
   server: string;
+  initialRef?: string;
+  initialName?: string | null;
   onClose: () => void;
   onInstalled: (sources: KnowledgeSkillSources, preview: SkillInstallPreview) => void;
 }) {
   const t = useTranslations("skills.install");
   const dialogRef = useRef<HTMLDialogElement | null>(null);
-  const [input, setInput] = useState("");
+  const [input, setInput] = useState(initialRef);
   // Null follows the name the reference suggests, until the user types one.
-  const [typedName, setTypedName] = useState<string | null>(null);
+  const [typedName, setTypedName] = useState<string | null>(initialName);
   const [preview, setPreview] = useState<SkillInstallPreview | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
