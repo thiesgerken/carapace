@@ -119,9 +119,10 @@ test("a collapsed row is the name, the description and its state as icons; openi
     assert.doesNotMatch(tracker.textContent ?? "", /github/);
     // The name is no link: Details is.
     assert.equal(view.container.querySelector('a[href^="/skills"]'), null);
-    // The skill's icon before its name; a skill without one shows nothing in its place.
+    // The skill's icon before its name; a skill without one shows the skill page's puzzle.
     assert.equal(rowOf(view.container, "notes").querySelector('button span[aria-hidden="true"]')?.textContent, "📝");
     assert.equal(rowOf(view.container, "archive").querySelector('button span[aria-hidden="true"]'), null);
+    assert.ok(rowOf(view.container, "archive").querySelector("button svg.lucide-puzzle"), "the skill page's puzzle in its place");
     // An empty slot keeps the names in line.
     assert.equal(rowOf(view.container, "archive").querySelector("button .font-medium")?.previousElementSibling?.className.includes("w-4"), true);
 

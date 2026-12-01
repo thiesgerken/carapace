@@ -37,7 +37,7 @@ export function UpdateVerdict({
   const t = useTranslations("skills.list.update");
   const states: Record<string, { icon: ReactNode; cls: string; label: string }> = {
     unchecked: { icon: <CircleDashed className="h-3.5 w-3.5" />, cls: "text-muted-foreground", label: t("unchecked") },
-    current: { icon: <CircleCheck className="h-3.5 w-3.5" />, cls: "text-success", label: t("current") },
+    current: { icon: <CircleCheck className="h-3.5 w-3.5" />, cls: "text-muted-foreground", label: t("current") },
     available: { icon: <ArrowUpCircle className="h-3.5 w-3.5" />, cls: "text-primary", label: t("available") },
     outdated: { icon: <CircleAlert className="h-3.5 w-3.5" />, cls: "text-warning", label: t("outdated") },
     failed: { icon: <CircleAlert className="h-3.5 w-3.5" />, cls: "text-destructive", label: t("failed") },
@@ -59,7 +59,7 @@ export function UpdateVerdict({
             type="button"
             onClick={onApply}
             disabled={applying || disabled}
-            className="flex items-center gap-1.5 rounded-md bg-primary px-2 py-0.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
+            className="flex items-center gap-1.5 rounded-md bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {applying ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ArrowUpCircle className="h-3.5 w-3.5" />}
             {applying ? t("applying") : t("apply")}
