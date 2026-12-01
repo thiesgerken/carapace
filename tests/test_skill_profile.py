@@ -418,18 +418,22 @@ async def test_a_waited_sync_lets_a_running_one_finish_and_then_syncs_a_newer_pl
 
 
 @pytest.mark.anyio
-async def test_a_waited_sync_after_a_finished_one_reads_no_marker() -> None:
+async def test_a_waited_sync_reads_no_marker_after_one_in_flight_but_after_one_that_ended_earlier() -> None:
     stub = SandboxStub(ProfilePlan(store_paths=(_path("a-skill"),), excluded={}))
     coordinator, sync = _coordinator(stub)
+    stub.hold = asyncio.Event()
     sync.start(_SC, marker=None)
-    await _idle_tasks(sync)
+    while not stub.syncs:
+        await asyncio.sleep(0)
 
-    # The start's sync says where it left the profile; read_skill's wait needs no exec to know.
-    assert await coordinator.sync_skill_profile("s1", ensure_session=AsyncMock(return_value=_SC)) is None
+    # The start's sync, still running, says where it left the profile; read_skill's wait needs no exec to know.
+    waited = asyncio.create_task(coordinator.sync_skill_profile("s1", ensure_session=AsyncMock(return_value=_SC)))
+    await asyncio.sleep(0)
+    stub.hold.set()
+    assert await waited is None
     assert (stub.syncs, stub.marker_reads) == (1, 0)
 
-    # Without a sync to ask, the marker is read.
-    await coordinator.kill_leftover_processes(_SC)
+    # A sync that ended before the wait says nothing: the container may have restarted since.
     assert await coordinator.sync_skill_profile("s1", ensure_session=AsyncMock(return_value=_SC)) is None
     assert (stub.syncs, stub.marker_reads) == (1, 1)
 

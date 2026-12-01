@@ -101,12 +101,15 @@ class SkillProfileSync:
 
         The caller holds the session's exec lock, so no killer ends this sync halfway.
         """
-        if (running := self._tasks.get(sc.session_id)) is not None:
+        running = self._tasks.get(sc.session_id)
+        # A sync still in flight says where it left the profile once it ends, which saves an exec to read the
+        # marker: nothing else touches the profile in between under the exec lock the caller holds. One that ended
+        # earlier says nothing, since the container may have restarted in place since.
+        in_flight = running is not None and not running.done()
+        if running is not None:
             # Its plan may predate a build that just finished: let it end, then compare again.
             await asyncio.wait({running})
-        # A sync that just finished says where it left the profile, which saves an exec to read the marker. Only
-        # right after it, under the exec lock the caller holds: nothing else can have touched the profile since.
-        reached = self._reached.get(sc.session_id) if running is not None else None
+        reached = self._reached.get(sc.session_id) if in_flight else None
         self.start(sc, marker=reached if reached is not None else await self._read_marker(sc))
         task = self._tasks[sc.session_id]
         await asyncio.wait({task})
