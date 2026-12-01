@@ -159,7 +159,9 @@ env:
   - name: CARAPACE_SANDBOX_BASE_IMAGE
     value: ghcr.io/thiesgerken/carapace-sandbox:latest # pin this to a specific version!
   - name: CARAPACE_SANDBOX_WARM_POOL_SIZE
-    value: "1" # keep one generic warm sandbox ready for faster claims (Helm: sandbox.warmPoolSize)
+    value: "2" # keep two warm sandboxes ready for faster claims (Helm: sandbox.warmPoolSize)
+  - name: CARAPACE_SANDBOX_HOT_MAX_TOTAL
+    value: "1" # one of them may be pre-assigned to an active user (Helm: sandbox.hotMaxTotal)
   - name: CARAPACE_SANDBOX_MAX_PER_USER
     value: "100" # sandboxes (and session PVCs) one user may hold, 0 = unlimited (Helm: sandbox.maxPerUser)
   - name: CARAPACE_SANDBOX_WARN_PER_USER
