@@ -289,7 +289,9 @@ class SandboxManager:
             self._profile_sync.start(ensured_sc, marker=None)
         if needs_startup:
             try:
-                await self.refresh_sandbox_snapshot(session_id, container_id=ensured_sc.container_id)
+                # Inspects the sandbox and its storage for the web UI: on Kubernetes three API round trips.
+                with span("sandbox", "snapshot"):
+                    await self.refresh_sandbox_snapshot(session_id, container_id=ensured_sc.container_id)
             except Exception:
                 logger.exception(f"Failed to refresh sandbox snapshot after startup for session {session_id}")
         return ensured_sc
@@ -308,10 +310,14 @@ class SandboxManager:
         """
         if self._max_sandboxes_per_user == 0:
             return
-        retained = await self._runtime.retained_sandbox_session_ids()
-        if session_id in retained:
-            return
-        count = count_owned_sessions(self._session_factory, session_owner(self._session_factory, session_id), retained)
+        # Lists every sandbox: on Kubernetes an API round trip before each new sandbox.
+        with span("sandbox", "limit check"):
+            retained = await self._runtime.retained_sandbox_session_ids()
+            if session_id in retained:
+                return
+            count = count_owned_sessions(
+                self._session_factory, session_owner(self._session_factory, session_id), retained
+            )
         if count >= self._max_sandboxes_per_user:
             raise SandboxLimitError(
                 f"You have {count}/{self._max_sandboxes_per_user} sandboxes. Delete old sessions to start a new one."
