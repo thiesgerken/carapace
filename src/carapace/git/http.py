@@ -73,6 +73,7 @@ class GitHttpHandler:
         path: str,
         query_string: str,
         content_type: str | None,
+        content_encoding: str | None,
         body: bytes,
     ) -> tuple[int, dict[str, str], bytes]:
         """Handle a Git HTTP request and return ``(status_code, headers, body)``."""
@@ -107,6 +108,8 @@ class GitHttpHandler:
             "REQUEST_METHOD": method,
             "QUERY_STRING": query_string,
             "CONTENT_TYPE": content_type or "",
+            # git gzips upload-pack requests over 1 KiB, e.g. a fetch negotiating with many local commits
+            "HTTP_CONTENT_ENCODING": content_encoding or "",
             "CONTENT_LENGTH": str(len(body)) if body else "",
             "SERVER_PROTOCOL": "HTTP/1.1",
             "CARAPACE_SESSION_ID": session_id,
