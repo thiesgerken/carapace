@@ -340,7 +340,6 @@ class DockerRuntime(ContainerRuntime):
                     session_id=None if c.labels.get("carapace.pool") == "true" else c.labels["carapace.session"],
                     pool=c.labels.get("carapace.pool") == "true",
                     status="running" if c.status == "running" else "stopped",
-                    container_id=c.id,
                     image=c.attrs["Config"]["Image"],
                     created_at=datetime.fromisoformat(c.attrs["Created"]),
                 )
@@ -355,7 +354,6 @@ class DockerRuntime(ContainerRuntime):
                     session_id=session_id,
                     pool=False,
                     status="scaled_down",
-                    container_id=None,
                     image=None,
                     created_at=None,
                 )

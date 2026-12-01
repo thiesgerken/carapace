@@ -647,7 +647,6 @@ class KubernetesRuntime(ContainerRuntime):
                     session_id=None if pool else sts.labels.get("carapace.session"),
                     pool=pool,
                     status=status,
-                    container_id=None if status == "scaled_down" else f"{sts.name}-0",
                     image=_sandbox_image(sts),
                     created_at=datetime.fromisoformat(created) if created else None,
                 )

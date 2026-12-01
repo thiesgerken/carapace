@@ -263,12 +263,12 @@ The history is kept in memory and lost on a server restart: 10 s samples for an 
 
 Admins see every sandbox of the instance under Settings → Admin → Sandboxes (`GET /api/admin/sandboxes`, admin scope, read-only). The page polls every 10 s. One row per sandbox:
 
-- **Kind**: `warm` (an unclaimed warm-pool member), `assigned` (a session's sandbox that is up) or `scaled down` (a session's sandbox that kept only its storage: a StatefulSet at 0 replicas on Kubernetes, a workspace directory without a container on Docker).
-- **User and session**: the session's owner and title, joined from the session table. Pool members have neither.
+- **Kind**: `warm` (an unclaimed warm-pool member), `assigned` (a session's sandbox that has a container or pod) or `scaled down` (a session's sandbox that kept only its storage: a StatefulSet at 0 replicas on Kubernetes, a workspace directory without a container on Docker).
+- **User and session**: the session's owner and title, joined from the session table, as plain text: session pages are their owner's only, admins included. Pool members have neither.
 - **State**: `running`, `starting` (a StatefulSet whose pod is not ready yet), `stopped` (a Docker container that is not running) or `scaled down`.
 - **Age**: when the StatefulSet or container was created. A suspended Docker sandbox has none.
 - **Image**, marked `stale` when it is not the configured `CARAPACE_SANDBOX_BASE_IMAGE` (see [Image changes](#container-lifecycle)).
-- **CPU and memory**: the newest sample of the [resource stats](#resource-stats) above, so only for a session's running sandbox this server has sampled. Pool members and scaled-down sandboxes show none.
+- **CPU and memory**: the newest sample of the [resource stats](#resource-stats) above, only while the sandbox runs (the history outlives a stop or scale-down by a day), so only for a session's running sandbox this server has sampled. Pool members and sandboxes that are not running show none.
 
 The list comes from the runtime (StatefulSets or containers labelled with this instance), so it also shows sandboxes no session row knows anymore; egress self-test probes are left out. The Docker runtime has no warm pool, so there it lists session sandboxes only.
 

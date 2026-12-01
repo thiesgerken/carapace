@@ -115,8 +115,6 @@ class SandboxListing(BaseModel):
     session_id: str | None
     pool: bool
     status: SandboxListingStatus
-    # None while scaled down: no container or pod is left.
-    container_id: str | None
     # None when no container is left to tell (a suspended Docker sandbox is only its workspace).
     image: str | None
     created_at: datetime | None

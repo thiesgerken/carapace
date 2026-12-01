@@ -44,7 +44,7 @@ test("a session sandbox shows its session, user, usage and age; a stale pool mem
     { ...base, sandbox_id: "pool-aa", kind: "warm", session_id: null, session_title: null, user: null, stale: true, cpu_percent: null, memory_bytes: null },
   ]);
   assert.ok(html.includes("Pancake recipe"));
-  assert.ok(html.includes("/?session=demo-1"));
+  assert.ok(html.includes('title="demo-1"'));
   assert.ok(html.includes("12 %") || html.includes("13 %"));
   assert.ok(html.includes("300 MB"));
   assert.ok(html.includes("2 hours ago"));
