@@ -1116,6 +1116,7 @@ async def git_http_backend(request: Request, path: str) -> Response:
         path=full_path,
         query_string=query,
         content_type=request.headers.get("content-type"),
+        content_encoding=request.headers.get("content-encoding"),
         body=body,
     )
     return Response(content=response_body, status_code=status_code, headers=headers)

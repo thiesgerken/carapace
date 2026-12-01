@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import gzip
 import json
 import os
 import shutil
@@ -714,6 +715,7 @@ class TestGitHttpHandlerHandle:
             path="/git/etc/passwd",
             query_string="",
             content_type=None,
+            content_encoding=None,
             body=b"",
         )
         assert status == 403
@@ -729,6 +731,7 @@ class TestGitHttpHandlerHandle:
             path="/git/knowledge/info/refs",
             query_string="service=git-upload-pack",
             content_type=None,
+            content_encoding=None,
             body=b"",
         )
         assert status != 403
@@ -750,12 +753,50 @@ class TestGitHttpHandlerHandle:
                 path="/git/knowledge/info/refs",
                 query_string="service=git-upload-pack",
                 content_type=None,
+                content_encoding=None,
                 body=b"",
             )
 
         assert status == 200
         assert b"# service=git-upload-pack" in body
         assert spawn.await_args.kwargs["stdin"] == asyncio.subprocess.DEVNULL
+
+    @needs_git
+    async def test_gzipped_upload_pack_request_gets_a_pack(self, tmp_path: Path):
+        repo = tmp_path / "knowledge"
+
+        def git(*args: str) -> str:
+            return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True).stdout
+
+        repo.mkdir()
+        git("init", "-q", "-b", "main")
+        git("-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "server")
+        h = GitHttpHandler(
+            knowledge_root=tmp_path,
+            owner_for_session=lambda _session_id: "knowledge",
+            default_branch="main",
+        )
+
+        def pkt(line: str) -> bytes:
+            return f"{len(line) + 5:04x}{line}\n".encode()
+
+        # A fetch from a clone with local commits the server lacks: past ~16 haves the request exceeds
+        # 1 KiB and git gzips it.
+        haves = b"".join(pkt(f"have {os.urandom(20).hex()}") for _ in range(20))
+        negotiation = pkt(f"want {git('rev-parse', 'HEAD').strip()}") + b"0000" + haves + pkt("done")
+
+        status, _headers, body = await h.handle(
+            session_id="sess-1",
+            method="POST",
+            path="/git/knowledge/git-upload-pack",
+            query_string="",
+            content_type="application/x-git-upload-pack-request",
+            content_encoding="gzip",
+            body=gzip.compress(negotiation),
+        )
+
+        assert status == 200
+        assert b"PACK" in body
 
     async def test_path_traversal_returns_403(self):
         h = self._handler()
@@ -766,6 +807,7 @@ class TestGitHttpHandlerHandle:
             path="/git/knowledge/../otherrepo/info/refs",
             query_string="",
             content_type=None,
+            content_encoding=None,
             body=b"",
         )
         assert status == 403
@@ -779,6 +821,7 @@ class TestGitHttpHandlerHandle:
             path="/git/knowledge\\evil",
             query_string="",
             content_type=None,
+            content_encoding=None,
             body=b"",
         )
         assert status == 403
@@ -796,6 +839,7 @@ class TestGitHttpHandlerHandle:
             path="/git/ada/info/refs",
             query_string="service=git-upload-pack",
             content_type=None,
+            content_encoding=None,
             body=b"",
         )
 
