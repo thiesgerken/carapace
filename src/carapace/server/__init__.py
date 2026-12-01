@@ -409,7 +409,7 @@ async def _builder_roots_loop() -> None:
     """
     while True:
         try:
-            await _skill_builds.sync_roots(handle.knowledge_dir for handle in _knowledge_repo_registry.existing())
+            await _skill_builds.sync_roots(repo.knowledge_dir for repo in _knowledge_repo_registry.existing())
         except httpx.HTTPError as exc:
             # The builder may be down or not up yet; its grace period covers the gap.
             logger.warning(f"Cannot send GC roots to the skill builder ({exc}); retrying in an hour")
