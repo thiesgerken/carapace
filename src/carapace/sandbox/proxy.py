@@ -73,6 +73,7 @@ class ProxyServer:
     def __init__(
         self,
         verify_session_token: Callable[[str, str], bool],
+        verify_pre_session_token: Callable[[str, str], bool],
         get_allowed_domains: Callable[[str], set[str]],
         attach_sandbox_call: Callable[[str], contextlib.AbstractContextManager[None]],
         request_approval: Callable[[str, str], Awaitable[BoundaryEvaluation]] | None = None,
@@ -83,6 +84,8 @@ class ProxyServer:
         port: int = 3128,
     ) -> None:
         self._verify_session_token = verify_session_token
+        # A hot sandbox's token before any session exists (sandbox/hot.py): it reaches the builder cache only.
+        self._verify_pre_session_token = verify_pre_session_token
         self._get_domains = get_allowed_domains
         # The proxy serves the sandbox outside the turn's task, so its spans need the session's turn attached.
         self._attach_sandbox_call = attach_sandbox_call
@@ -147,12 +150,15 @@ class ProxyServer:
                     proxy_auth = self._extract_basic_credentials(hdr)
 
             session_id: str | None = None
+            pre_session = False
             if proxy_auth:
                 sid, token = proxy_auth
                 # verify_session_token may hit the DB (sync) on cache miss;
                 # run off-loop so a pool checkout can't stall the event loop.
                 if await asyncio.to_thread(self._verify_session_token, sid, token):
                     session_id = sid
+                elif self._verify_pre_session_token(sid, token):
+                    session_id, pre_session = sid, True
             if session_id is None:
                 if proxy_auth:
                     logger.warning(f"Proxy: invalid token from {client_ip}, rejecting")
@@ -166,7 +172,9 @@ class ProxyServer:
             method = parts[0].upper()
             url = parts[1]
 
-            if method == "CONNECT":
+            if pre_session:
+                await self._handle_pre_session(reader, writer, session_id, method, url, parts[2], raw_headers)
+            elif method == "CONNECT":
                 await self._handle_connect(reader, writer, session_id, client_ip, url)
             else:
                 await self._handle_http(
@@ -207,6 +215,30 @@ class ProxyServer:
             return username, password
         except Exception:
             return None
+
+    async def _handle_pre_session(
+        self,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+        sandbox_id: str,
+        method: str,
+        url: str,
+        http_version: str,
+        raw_headers: list[bytes],
+    ) -> None:
+        """A hot sandbox before its session: the builder cache and nothing else.
+
+        There is no session to ask for approval and no sentinel to review a domain, so only the one destination
+        that needs no decision is reachable: what the prefetch substitutes from.
+        """
+        if method != "CONNECT":
+            domain, _, path = self._parse_absolute_url(url)
+            if domain == CACHE_HOST:
+                await self._handle_cache(reader, writer, sandbox_id, method, path, http_version, raw_headers)
+                return
+        logger.warning(f"Proxy: pre-session request refused: {method} {url} (sandbox={sandbox_id})")
+        writer.write(_denied_response(f"Before its session starts, a sandbox reaches only {CACHE_HOST}."))
+        await writer.drain()
 
     # ------------------------------------------------------------------
     # CONNECT (HTTPS tunnelling)

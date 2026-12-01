@@ -7,6 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+from .hot import HotSandbox
 from .runtime import SandboxListing, SandboxListingStatus
 from .stats import SandboxStatsHistory
 
@@ -37,9 +38,13 @@ class SandboxOverviewEntry(BaseModel):
     cpu_cores: float | None = None
     memory_bytes: int | None = None
     memory_limit_bytes: int | None = None
+    # A hot member's prefetch: skills whose closures are in its store, of its user's recently used ones.
+    # None before its first prefetch and for every other kind.
+    prefetch_done: int | None = None
+    prefetch_total: int | None = None
 
 
-def _kind(listing: SandboxListing, hot: dict[str, str]) -> SandboxKind:
+def _kind(listing: SandboxListing, hot: dict[str, HotSandbox]) -> SandboxKind:
     if listing.pool:
         return "hot" if listing.sandbox_id in hot else "warm"
     return "scaled_down" if listing.status == "scaled_down" else "assigned"
@@ -51,23 +56,26 @@ def sandbox_overview(
     base_image: str,
     now: datetime,
     *,
-    hot: dict[str, str],
+    hot: dict[str, HotSandbox],
 ) -> list[SandboxOverviewEntry]:
     """Session sandboxes that are up first, then the pool (hot before warm), then scaled-down ones; newest first
-    within each. *hot* maps hot members' sandbox ids to their users."""
+    within each. *hot* holds the hot members by sandbox id."""
     entries: list[SandboxOverviewEntry] = []
     for listing in listings:
+        member = hot.get(listing.sandbox_id) if listing.pool else None
         entry = SandboxOverviewEntry(
             sandbox_id=listing.sandbox_id,
             name=listing.name,
             kind=_kind(listing, hot),
             status=listing.status,
             session_id=listing.session_id,
-            user=hot.get(listing.sandbox_id) if listing.pool else None,
+            user=member.repo if member else None,
             image=listing.image,
             stale=listing.image is not None and listing.image != base_image,
             created_at=listing.created_at,
         )
+        if member is not None and member.prefetch_total is not None:
+            entry.prefetch_done, entry.prefetch_total = member.prefetch_done, member.prefetch_total
         stats = history.window(listing.session_id, "10m", now) if listing.session_id else None
         if entry.kind == "assigned" and listing.status == "running" and stats is not None and stats.latest:
             entry.cpu_percent = stats.latest.cpu_percent

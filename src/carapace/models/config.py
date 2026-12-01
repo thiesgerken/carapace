@@ -363,6 +363,10 @@ class SandboxConfig(BaseSettings):
     hot_per_user: int = Field(default=1, ge=1)
     # A user counts as active with a session active within this many days.
     hot_active_within_days: int = Field(default=7, ge=1)
+    # What a hot sandbox may prefetch into its store: the closures of its user's skills activated within the
+    # last 30 days, summed from the builder cache's NarSize. The store is in the container layer, where passing
+    # the ephemeral-storage limit evicts the pod.
+    hot_prewarm_budget_mib: int = Field(default=1024, ge=0)
     # Sandboxes a user may hold (running or suspended, until their session is deleted or reset).
     # Starting a new one at the limit fails; resuming an existing one never does. 0 disables.
     max_per_user: int = Field(default=100, ge=0)

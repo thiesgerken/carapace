@@ -83,6 +83,9 @@ export interface AdminSandbox {
   cpu_cores: number | null;
   memory_bytes: number | null;
   memory_limit_bytes: number | null;
+  /** A hot sandbox's prefetch: skills in its store, of its user's recently used ones. Null before its first one. */
+  prefetch_done: number | null;
+  prefetch_total: number | null;
 }
 
 export interface SandboxStatsSample {

@@ -18,7 +18,7 @@ SKILLS_PROFILE_MARKER = "/nix/var/nix/profiles/carapace/skills.wanted"
 # By absolute path: the agent can write to directories on PATH and plant a `nix-env` there.
 _NIX_ENV = "/bin/nix-env"
 # Nix base32 leaves out e, o, t and u.
-_STORE_PATH = re.compile(r"/nix/store/[0-9a-df-np-sv-z]{32}-[^/\s]+")
+STORE_PATH = re.compile(r"/nix/store/[0-9a-df-np-sv-z]{32}-[^/\s]+")
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,7 +51,7 @@ def profile_plan(builds: list[SkillBuild], activated: Collection[str]) -> Profil
                 excluded.setdefault(skill, f"its command {command!r} is also a command of {others}")
     paths = sorted({path for build in built if build.skill not in excluded for path in build.store_paths})
     # They end up on the `nix-env` command line: a leading `-` would be an option, not a path.
-    if invalid := [path for path in paths if not _STORE_PATH.fullmatch(path)]:
+    if invalid := [path for path in paths if not STORE_PATH.fullmatch(path)]:
         raise ValueError(f"The builder reported paths that are not store paths: {invalid}")
     return ProfilePlan(store_paths=tuple(paths), excluded=excluded)
 

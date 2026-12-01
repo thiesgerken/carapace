@@ -21,16 +21,23 @@ from ..security.context import ApprovalSource, ApprovalVerdict, BoundaryEvaluati
 from ..spans import span
 from .egress_check import PROBE_SCRIPT, probe_env, raise_for_leaks
 from .exec_scope import RunningExec
-from .hot import HOT_OFF, HotKnobs, HotSandbox, PreSessionTokens, hot_assignments
+from .hot import HOT_OFF, HotKnobs, HotSandbox, PrefetchSkill, PreSessionTokens, hot_assignments
+from .prefetch import PREFETCH_TIMEOUT_SECONDS, STOP_PREFETCH_COMMAND, prefetch
 from .runtime import (
     EGRESS_PROBE_LABEL,
     ContainerGoneError,
     ContainerRuntime,
     DuplicateSandboxError,
+    ExecResult,
     PoolSandbox,
     SandboxConfig,
 )
 from .state import load_sandbox_snapshot
+
+
+def _log_prefetch_crash(task: asyncio.Task[None]) -> None:
+    if not task.cancelled() and (exc := task.exception()) is not None:
+        logger.opt(exception=exc).warning("Prefetch into a hot sandbox crashed")
 
 
 class SessionContainer(BaseModel):
@@ -86,6 +93,7 @@ class SandboxSessionLifecycle:
         nix_config: Callable[[], Awaitable[str]] | None = None,
         hot_knobs: HotKnobs = HOT_OFF,
         hot_repos: Callable[[], list[str]] = list,
+        prefetch_plan: Callable[[str], Awaitable[list[PrefetchSkill]]] | None = None,
     ) -> None:
         self._runtime = runtime
         self._state = state
@@ -107,6 +115,8 @@ class SandboxSessionLifecycle:
         self._hot_knobs = hot_knobs
         # The knowledge repos of the active users, the most recently active first.
         self._hot_repos = hot_repos
+        # A repo's recently used skills with their store paths, for hot sandboxes to prefetch.
+        self._prefetch_plan = prefetch_plan
         # In memory only, like the pre-session tokens: after a restart the pool pass destroys what it finds.
         self._hot: dict[str, HotSandbox] = {}
         self.pre_session_tokens = PreSessionTokens()
@@ -480,12 +490,14 @@ class SandboxSessionLifecycle:
         # Outside the lock: a clone takes seconds, and claims must not wait for it.
         for hot in to_prepare:
             await self._prepare_hot(hot)
+        self._start_prefetches()
         return target_size
 
     async def _destroy_pool_member(self, sandbox_id: str, container_id: str | None) -> None:
         """Destroy an unclaimed pool member; a hot one loses its pre-session token first."""
         self.pre_session_tokens.revoke(sandbox_id)
-        self._hot.pop(sandbox_id, None)
+        if (hot := self._hot.pop(sandbox_id, None)) is not None and hot.prefetch is not None:
+            hot.prefetch.cancel()
         await self._runtime.destroy_sandbox(sandbox_id, self.sandbox_name_for_id(sandbox_id), container_id)
 
     def _wanted_hot_repos(self) -> list[str]:
@@ -561,6 +573,46 @@ class SandboxSessionLifecycle:
                     elapsed = time.monotonic() - started
                     logger.info(f"Hot sandbox {hot.sandbox_id} of {hot.repo} ready, clone took {elapsed:.1f}s")
 
+    def _start_prefetches(self) -> None:
+        """Prefetch into every ready hot member that has no prefetch running. Only hot members prefetch: a
+        session's sandbox kills every process before each exec, a prefetch included."""
+        if self._prefetch_plan is None or self._nix_config is None:
+            return
+        for hot in self._hot.values():
+            if hot.ready and (hot.prefetch is None or hot.prefetch.done()):
+                hot.prefetch = asyncio.create_task(self._prefetch(hot))
+                hot.prefetch.add_done_callback(_log_prefetch_crash)
+
+    async def _prefetch(self, hot: HotSandbox) -> None:
+        assert self._prefetch_plan is not None and self._nix_config is not None
+        plan = tuple(await self._prefetch_plan(hot.repo))
+        # A claim or pool pass may have dropped the member meanwhile; a token is issued only while it is tracked.
+        if plan == hot.prefetch_plan or self._hot.get(hot.sandbox_id) is not hot:
+            return
+        # Pre-session tokens reach only the builder cache through the proxy, which is all a substitution needs.
+        token = self.pre_session_tokens.issue(hot.sandbox_id, hot.repo)
+        env = {
+            "NIX_CONFIG": await self._nix_config(),
+            "http_proxy": f"http://{hot.sandbox_id}:{token}@{self._server_host}:{self._proxy_port}",
+        }
+
+        async def run(command: str) -> ExecResult:
+            return await self._runtime.exec(hot.container_id, command, timeout=PREFETCH_TIMEOUT_SECONDS, env=env)
+
+        # Only a complete run is remembered; one with a failed skill runs again on the next pass.
+        if await prefetch(hot, list(plan), self._hot_knobs.prewarm_budget_bytes, run):
+            hot.prefetch_plan = plan
+
+    async def _stop_prefetch(self, hot: HotSandbox) -> None:
+        """Stop a prefetch in flight, so the session gets the sandbox's CPU and network to itself."""
+        task = hot.prefetch
+        if task is None or task.done():
+            return
+        task.cancel()
+        await asyncio.wait([task])
+        # Cancelling the exec leaves `nix-store` running in the sandbox. The paths it finished stay.
+        await self._runtime.exec(hot.container_id, STOP_PREFETCH_COMMAND, timeout=10)
+
     async def _destroy_stale_warm_sandbox(self, sandbox_id: str, member: PoolSandbox) -> None:
         """Destroy a pool member running an outdated image, for the refill to recreate.
 
@@ -605,6 +657,8 @@ class SandboxSessionLifecycle:
                 # Claimed or not, it stops being hot: a failed claim destroys it below.
                 hot = self._hot.pop(sandbox_id, None)
                 try:
+                    if hot is not None:
+                        await self._stop_prefetch(hot)
                     if not await self._runtime.is_running(container_id):
                         await self._runtime.resume_sandbox(sandbox_name, self._base_image)
                         await self.wait_for_ready(container_id, session_id)

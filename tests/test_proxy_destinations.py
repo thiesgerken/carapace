@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import ipaddress
 from typing import Any
@@ -96,6 +97,7 @@ class _Writer:
 def _proxy(approval: AsyncMock) -> ProxyServer:
     return ProxyServer(
         verify_session_token=lambda _sid, _tok: True,
+        verify_pre_session_token=lambda _sid, _tok: False,
         get_allowed_domains=lambda _sid: set(),
         attach_sandbox_call=lambda _sid: contextlib.nullcontext(),
         request_approval=approval,
@@ -188,6 +190,7 @@ async def test_connect_dials_the_checked_address(monkeypatch: pytest.MonkeyPatch
     monkeypatch.setattr("carapace.sandbox.proxy.asyncio.open_connection", open_connection)
     proxy = ProxyServer(
         verify_session_token=lambda _sid, _tok: True,
+        verify_pre_session_token=lambda _sid, _tok: False,
         get_allowed_domains=lambda _sid: {"pypi.org"},
         attach_sandbox_call=lambda _sid: contextlib.nullcontext(),
     )
@@ -203,6 +206,7 @@ NARINFO = "/0z5c0imb0fnaf9a3ab2s1a39xh1g8gqi.narinfo"
 def _cache_proxy(approval: AsyncMock, cache_url: str | None = "http://builder:8331") -> ProxyServer:
     return ProxyServer(
         verify_session_token=lambda _sid, _tok: True,
+        verify_pre_session_token=lambda _sid, _tok: False,
         get_allowed_domains=lambda _sid: set(),
         attach_sandbox_call=lambda _sid: contextlib.nullcontext(),
         request_approval=approval,
@@ -299,3 +303,88 @@ async def test_the_builder_cache_refuses_connect(monkeypatch: pytest.MonkeyPatch
     _refusal(await _connect(_cache_proxy(approval), "cache.carapace.internal:443"))
 
     approval.assert_not_awaited()
+
+
+class _ClientWriter(_Writer):
+    def get_extra_info(self, _name: str) -> tuple[str, int]:
+        return ("10.0.0.2", 40000)
+
+    async def wait_closed(self) -> None:
+        return None
+
+
+def _pre_session_proxy(approval: AsyncMock) -> ProxyServer:
+    return ProxyServer(
+        verify_session_token=lambda _sid, _tok: False,
+        verify_pre_session_token=lambda sid, tok: (sid, tok) == ("pool-1", "pre-token"),
+        get_allowed_domains=lambda _sid: {"pypi.org"},
+        attach_sandbox_call=lambda _sid: contextlib.nullcontext(),
+        request_approval=approval,
+        builder_cache_url="http://builder:8331",
+    )
+
+
+async def _send(proxy: ProxyServer, request_line: str, token: str = "pre-token") -> _ClientWriter:
+    credentials = base64.b64encode(f"pool-1:{token}".encode()).decode()
+    reader = asyncio.StreamReader()
+    reader.feed_data(f"{request_line}\r\nProxy-Authorization: Basic {credentials}\r\n\r\n".encode())
+    reader.feed_eof()
+    writer = _ClientWriter()
+    await proxy._handle_client(reader, writer)  # type: ignore[arg-type]
+    return writer
+
+
+async def test_a_pre_session_token_reaches_the_builder_cache(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_dns(monkeypatch, {})
+    remote = _Writer()
+
+    async def open_connection(host: str, port: int, **_kwargs: Any) -> Any:
+        response = asyncio.StreamReader()
+        response.feed_data(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+        response.feed_eof()
+        return response, remote
+
+    monkeypatch.setattr("carapace.sandbox.proxy.asyncio.open_connection", open_connection)
+
+    writer = await _send(_pre_session_proxy(_approval(True)), f"GET http://cache.carapace.internal{NARINFO} HTTP/1.1")
+
+    assert b"".join(remote.writes).startswith(f"GET {NARINFO} HTTP/1.1\r\n".encode())
+    assert b"".join(writer.writes).endswith(b"ok")
+
+
+@pytest.mark.parametrize(
+    "request_line",
+    [
+        "GET http://pypi.org/simple/ HTTP/1.1",
+        "CONNECT pypi.org:443 HTTP/1.1",
+        "CONNECT cache.carapace.internal:443 HTTP/1.1",
+        "GET http://10.0.0.5/ HTTP/1.1",
+    ],
+)
+async def test_a_pre_session_token_reaches_nothing_but_the_builder_cache(
+    monkeypatch: pytest.MonkeyPatch, request_line: str
+) -> None:
+    lookups = fake_dns(monkeypatch, {"pypi.org": [PUBLIC]})
+
+    async def open_connection(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("must not connect")
+
+    monkeypatch.setattr("carapace.sandbox.proxy.asyncio.open_connection", open_connection)
+    approval = _approval(True)
+
+    body = _refusal(await _send(_pre_session_proxy(approval), request_line))
+
+    # Even a domain the session would have allowed: there is no session yet to allow it for.
+    assert b"reaches only cache.carapace.internal" in body
+    approval.assert_not_awaited()
+    assert lookups == []
+
+
+async def test_a_wrong_pre_session_token_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_dns(monkeypatch, {})
+
+    writer = await _send(
+        _pre_session_proxy(_approval(True)), f"GET http://cache.carapace.internal{NARINFO} HTTP/1.1", token="guess"
+    )
+
+    assert b"".join(writer.writes).startswith(b"HTTP/1.1 403")
