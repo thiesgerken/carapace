@@ -24,7 +24,13 @@ from carapace.security.context import ApprovalEntry
 from carapace.session.open_approvals import ORPHANED_APPROVAL_MESSAGE
 from carapace.usage import LlmContext, LlmRequestState, ModelUsage
 from carapace.ws_models import ApprovalRequest, EscalationResponse
-from tests.session_helpers import _FakeSubscriber, _make_engine, _patch_sentinel, _without_timestamps
+from tests.session_helpers import (
+    _FakeSubscriber,
+    _make_engine,
+    _patch_sentinel,
+    _until,
+    _without_timestamps,
+)
 
 
 def test_subscribe_duplicate_prevention(tmp_path: Path, db_factory):
@@ -198,13 +204,16 @@ def test_submit_cancel_persists_interruption_marker(tmp_path: Path, db_factory):
         sub = _FakeSubscriber()
         engine.subscribe(sid, sub)
 
+        started = asyncio.Event()
+
         async def _hanging_turn(*_args: Any, **_kwargs: Any) -> tuple[list[Any], str, str]:
+            started.set()
             await asyncio.sleep(999)
             return [], "unreachable", ""
 
         with patch("carapace.session.engine.run_agent_turn", new=_hanging_turn):
             await engine.submit_message(sid, "hello")
-            await asyncio.sleep(0.05)
+            await started.wait()
             await engine.submit_cancel(sid)
 
         history = engine.session_mgr.load_history(sid)
@@ -251,10 +260,13 @@ def test_submit_cancel_persists_interrupted_llm_request_log(tmp_path: Path, db_f
             last_thinking_at=started_at + timedelta(seconds=1),
         )
 
+        started = asyncio.Event()
+
         async def _hanging_turn(*_args: Any, **_kwargs: Any) -> tuple[list[Any], str, str]:
             sink = usage_mod._llm_request_sink.get()
             assert sink is not None
             await sink.on_request_started(request_state)
+            started.set()
             try:
                 await asyncio.sleep(999)
             except asyncio.CancelledError:
@@ -276,7 +288,7 @@ def test_submit_cancel_persists_interrupted_llm_request_log(tmp_path: Path, db_f
 
         with patch("carapace.session.engine.run_agent_turn", new=_hanging_turn):
             await engine.submit_message(sid, "hello")
-            await asyncio.sleep(0.05)
+            await started.wait()
             await engine.submit_cancel(sid)
 
         log = engine.session_mgr.load_llm_request_log(sid)
@@ -325,8 +337,7 @@ def test_submit_cancel_closes_pending_tool_approval(tmp_path: Path, db_factory):
 
         with patch("carapace.session.engine.run_agent_turn", new=_turn_awaiting_approval):
             await engine.submit_message(sid, "hello")
-            await asyncio.sleep(0.05)
-            assert active.pending_approval_requests
+            await _until(lambda: active.pending_approval_requests)
             await engine.submit_cancel(sid)
 
         events = _without_timestamps(engine.session_mgr.load_events(sid))
@@ -423,7 +434,7 @@ def test_cancel_closes_escalation_whose_waiter_saw_the_cancel_first(tmp_path: Pa
 
         with patch("carapace.session.engine.run_agent_turn", new=_turn_with_suspending_cleanup):
             await engine.submit_message(sid, "hello")
-            await asyncio.sleep(0.05)
+            await _until(lambda: active.pending_escalations)
             await engine.submit_cancel(sid)
 
         assert await asyncio.wait_for(waiters[0], timeout=1) is None
@@ -451,7 +462,7 @@ def test_concurrent_escalations_answered_in_reverse_order_reach_their_own_waiter
 
         first = asyncio.create_task(escalate(sid, "a.example", {"kind": "domain_access", "command": "curl a"}))
         second = asyncio.create_task(escalate(sid, "b.example", {"kind": "domain_access", "command": "curl b"}))
-        await asyncio.sleep(0.01)
+        await _until(lambda: len(active.pending_escalations) == 2)
         first_id, second_id = (pending["request_id"] for pending in active.pending_escalations)
 
         await engine.submit_approval(sid, EscalationResponse(request_id=second_id, decision="deny"))
@@ -483,7 +494,7 @@ def test_cancel_releases_every_waiting_escalation(tmp_path: Path, db_factory):
 
         with patch("carapace.session.engine.run_agent_turn", new=_turn_with_two_escalations):
             await engine.submit_message(sid, "hello")
-            await asyncio.sleep(0.05)
+            await _until(lambda: len(active.pending_escalations) == 2)
             await engine.submit_cancel(sid)
 
         decisions = await asyncio.wait_for(asyncio.gather(*waiters), timeout=1)
@@ -505,7 +516,7 @@ def test_answer_that_races_turn_closure_does_not_allow(tmp_path: Path, db_factor
         escalate = engine._make_escalation_cb(active)
 
         waiter = asyncio.create_task(escalate(sid, "a.example", {"kind": "domain_access", "command": "curl"}))
-        await asyncio.sleep(0.01)
+        await _until(lambda: active.pending_escalations)
         [pending] = active.pending_escalations
         active.autonomy.count = 3
         await engine.submit_approval(sid, EscalationResponse(request_id=pending["request_id"], decision="allow"))
@@ -534,7 +545,7 @@ def test_new_escalation_supersedes_a_stale_one_for_the_same_domain(tmp_path: Pat
 
         active.autonomy.count = 3
         stale = asyncio.create_task(security.escalate_to_user("a.example", context))
-        await asyncio.sleep(0.01)
+        await _until(lambda: active.pending_escalations)
         fresh = asyncio.create_task(security.escalate_to_user("a.example", context))
 
         assert (await asyncio.wait_for(stale, timeout=1)).allowed is False
@@ -899,7 +910,10 @@ def test_cancelled_turn_keeps_finished_steps(tmp_path: Path, db_factory):
         sid = engine.session_mgr.create_session(user="thies").session_id
         engine.subscribe(sid, _FakeSubscriber())
 
+        started = asyncio.Event()
+
         async def _hanging_turn(user_input: str, *_args: Any, on_messages_snapshot: Any, **_kwargs: Any) -> Any:
+            started.set()
             try:
                 await asyncio.sleep(999)
             finally:
@@ -907,7 +921,7 @@ def test_cancelled_turn_keeps_finished_steps(tmp_path: Path, db_factory):
 
         with patch("carapace.session.engine.run_agent_turn", new=_hanging_turn):
             await engine.submit_message(sid, "research")
-            await asyncio.sleep(0.05)
+            await started.wait()
             await engine.submit_cancel(sid)
 
         history = engine.session_mgr.load_history(sid)

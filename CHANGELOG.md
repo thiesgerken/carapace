@@ -1,6 +1,27 @@
 # CHANGELOG
 
 
+## v0.216.0 (2026-12-01)
+
+### ✨ Introduce new features
+
+- feat: admin sandbox overview shows the runtime's resource name
+- feat: admin sandbox overview
+
+### 🐛 Fix a bug
+
+- fix: overview shows samples only of running sandboxes, no session link
+
+### ✅ Add, update, or pass tests
+
+- test: session engine tests await turns instead of fixed sleeps
+
+## v0.215.0 (2026-12-01)
+
+### ✨ Introduce new features
+
+- feat(skills): remember when each user last activated each skill
+
 ## v0.214.0 (2026-12-01)
 
 ### ✨ Introduce new features

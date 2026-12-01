@@ -17,6 +17,7 @@ _NOW = datetime(2026, 12, 1, 12, tzinfo=UTC)
 def _listing(sandbox_id: str, **kwargs: object) -> SandboxListing:
     fields: dict[str, object] = {
         "sandbox_id": sandbox_id,
+        "name": f"carapace-sandbox-{sandbox_id}",
         "session_id": sandbox_id,
         "pool": False,
         "status": "running",
