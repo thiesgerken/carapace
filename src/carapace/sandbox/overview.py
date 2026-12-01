@@ -10,10 +10,11 @@ from pydantic import BaseModel
 from .runtime import SandboxListing, SandboxListingStatus
 from .stats import SandboxStatsHistory
 
-# `assigned`: a session's sandbox that has a container or pod; `scaled_down`: one that kept only its storage.
-SandboxKind = Literal["warm", "assigned", "scaled_down"]
+# `hot`: a pool member pre-assigned to a user; `assigned`: a session's sandbox that has a container or pod;
+# `scaled_down`: one that kept only its storage.
+SandboxKind = Literal["hot", "warm", "assigned", "scaled_down"]
 
-_KIND_ORDER: dict[SandboxKind, int] = {"assigned": 0, "warm": 1, "scaled_down": 2}
+_KIND_ORDER: dict[SandboxKind, int] = {"assigned": 0, "hot": 1, "warm": 2, "scaled_down": 3}
 
 
 class SandboxOverviewEntry(BaseModel):
@@ -21,6 +22,8 @@ class SandboxOverviewEntry(BaseModel):
     kind: SandboxKind
     status: SandboxListingStatus
     session_id: str | None
+    # A hot member's user here; a session sandbox's owner is joined from the session table by the route.
+    user: str | None = None
     image: str | None
     # Runs another image than the configured one: a pool member is replaced, a session's sandbox switches
     # when it next starts or scales up from zero.
@@ -35,23 +38,30 @@ class SandboxOverviewEntry(BaseModel):
     memory_limit_bytes: int | None = None
 
 
-def _kind(listing: SandboxListing) -> SandboxKind:
+def _kind(listing: SandboxListing, hot: dict[str, str]) -> SandboxKind:
     if listing.pool:
-        return "warm"
+        return "hot" if listing.sandbox_id in hot else "warm"
     return "scaled_down" if listing.status == "scaled_down" else "assigned"
 
 
 def sandbox_overview(
-    listings: list[SandboxListing], history: SandboxStatsHistory, base_image: str, now: datetime
+    listings: list[SandboxListing],
+    history: SandboxStatsHistory,
+    base_image: str,
+    now: datetime,
+    *,
+    hot: dict[str, str],
 ) -> list[SandboxOverviewEntry]:
-    """Session sandboxes that are up first, then the pool, then scaled-down ones; newest first within each."""
+    """Session sandboxes that are up first, then the pool (hot before warm), then scaled-down ones; newest first
+    within each. *hot* maps hot members' sandbox ids to their users."""
     entries: list[SandboxOverviewEntry] = []
     for listing in listings:
         entry = SandboxOverviewEntry(
             sandbox_id=listing.sandbox_id,
-            kind=_kind(listing),
+            kind=_kind(listing, hot),
             status=listing.status,
             session_id=listing.session_id,
+            user=hot.get(listing.sandbox_id) if listing.pool else None,
             image=listing.image,
             stale=listing.image is not None and listing.image != base_image,
             created_at=listing.created_at,

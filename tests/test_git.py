@@ -18,7 +18,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from carapace.git.http import GitHttpHandler
+from carapace.git.http import GitHttpHandler, GitPrincipal
 from carapace.git.store import GitStore, _parse_last_commits
 
 # ── Helpers ──────────────────────────────────────────────────────────
@@ -657,6 +657,9 @@ class TestGitHttpHandlerCgiConversion:
         assert status == 500
 
 
+_SESSION = GitPrincipal(name="sess-1", repo_name="knowledge", session_id="sess-1")
+
+
 class TestGitHttpHandlerAuth:
     """_extract_basic_token and authenticate."""
 
@@ -686,7 +689,7 @@ class TestGitHttpHandlerAuth:
             verify_session_token=lambda sid, tok: sid == "sess-1" and tok == "my-token",
         )
         creds = base64.b64encode(b"sess-1:my-token").decode()
-        assert h.authenticate(f"Basic {creds}") == "sess-1"
+        assert h.authenticate(f"Basic {creds}") == _SESSION
 
     def test_authenticate_invalid_token(self):
         h = GitHttpHandler(
@@ -736,7 +739,7 @@ class TestGitHttpHandlerHandle:
         h = self._handler()
 
         status, _headers, _body = await h.handle(
-            session_id="sess-1",
+            principal=_SESSION,
             method="GET",
             path="/git/etc/passwd",
             query_string="",
@@ -752,7 +755,7 @@ class TestGitHttpHandlerHandle:
         # /git/knowledge/info/refs → PATH_INFO=/knowledge/info/refs → allowed
         # (will fail with 500 because no actual git repo, but should NOT be 403)
         status, _headers, _body = await h.handle(
-            session_id="sess-1",
+            principal=_SESSION,
             method="GET",
             path="/git/knowledge/info/refs",
             query_string="service=git-upload-pack",
@@ -774,7 +777,7 @@ class TestGitHttpHandlerHandle:
 
         with patch("carapace.git.http.asyncio.create_subprocess_exec", spawn):
             status, _headers, body = await h.handle(
-                session_id="sess-1",
+                principal=_SESSION,
                 method="GET",
                 path="/git/knowledge/info/refs",
                 query_string="service=git-upload-pack",
@@ -812,7 +815,7 @@ class TestGitHttpHandlerHandle:
         negotiation = pkt(f"want {git('rev-parse', 'HEAD').strip()}") + b"0000" + haves + pkt("done")
 
         status, _headers, body = await h.handle(
-            session_id="sess-1",
+            principal=_SESSION,
             method="POST",
             path="/git/knowledge/git-upload-pack",
             query_string="",
@@ -828,7 +831,7 @@ class TestGitHttpHandlerHandle:
         h = self._handler()
 
         status, _headers, _body = await h.handle(
-            session_id="sess-1",
+            principal=_SESSION,
             method="GET",
             path="/git/knowledge/../otherrepo/info/refs",
             query_string="",
@@ -842,7 +845,7 @@ class TestGitHttpHandlerHandle:
         h = self._handler()
 
         status, _headers, _body = await h.handle(
-            session_id="sess-1",
+            principal=_SESSION,
             method="GET",
             path="/git/knowledge\\evil",
             query_string="",
@@ -860,7 +863,7 @@ class TestGitHttpHandlerHandle:
         )
 
         status, _headers, _body = await h.handle(
-            session_id="sess-1",
+            principal=GitPrincipal(name="sess-1", repo_name="thies", session_id="sess-1"),
             method="GET",
             path="/git/ada/info/refs",
             query_string="service=git-upload-pack",
@@ -870,6 +873,108 @@ class TestGitHttpHandlerHandle:
         )
 
         assert status == 403
+
+
+def _bare_repo_with_a_commit(root: Path, name: str) -> Path:
+    repo = root / name
+    subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repo),
+            "-c",
+            "user.name=T",
+            "-c",
+            "user.email=t@example.com",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "seed",
+        ],
+        check=True,
+    )
+    return repo
+
+
+class TestPreSessionGitAccess:
+    """A hot sandbox's pre-session token may fetch its user's repo and do nothing else."""
+
+    def _handler(self, root: Path) -> GitHttpHandler:
+        def repo_for_pre_session(name: str, token: str) -> str | None:
+            return "thies" if (name, token) == ("pool-aa", "pre-token") else None
+
+        return GitHttpHandler(
+            knowledge_root=root,
+            owner_for_session=lambda _session_id: "thies",
+            default_branch="main",
+            verify_session_token=lambda sid, tok: (sid, tok) == ("sess-1", "session-token"),
+            repo_for_pre_session=repo_for_pre_session,
+        )
+
+    @staticmethod
+    def _basic(user: str, token: str) -> str:
+        return "Basic " + base64.b64encode(f"{user}:{token}".encode()).decode()
+
+    def test_a_pre_session_token_authenticates_without_a_session(self, tmp_path: Path):
+        h = self._handler(tmp_path)
+
+        assert h.authenticate(self._basic("pool-aa", "pre-token")) == GitPrincipal(
+            name="pool-aa", repo_name="thies", session_id=None
+        )
+        assert h.authenticate(self._basic("pool-bb", "pre-token")) is None
+        assert h.authenticate(self._basic("pool-aa", "session-token")) is None
+
+    async def _request(self, h: GitHttpHandler, method: str, path: str, query: str = "", body: bytes = b"") -> int:
+        principal = h.authenticate(self._basic("pool-aa", "pre-token"))
+        assert principal is not None
+        status, _headers, _body = await h.handle(
+            principal=principal,
+            method=method,
+            path=path,
+            query_string=query,
+            content_type=None,
+            content_encoding=None,
+            body=body,
+        )
+        return status
+
+    @needs_git
+    async def test_a_pre_session_token_may_fetch_its_users_repo(self, tmp_path: Path):
+        _bare_repo_with_a_commit(tmp_path, "thies")
+
+        assert (
+            await self._request(self._handler(tmp_path), "GET", "/git/thies/info/refs", "service=git-upload-pack")
+            == 200
+        )
+
+    @needs_git
+    @pytest.mark.parametrize(
+        ("method", "path", "query"),
+        [
+            ("GET", "/git/thies/info/refs", "service=git-receive-pack"),
+            ("POST", "/git/thies/git-receive-pack", ""),
+            # The dumb protocol reads files directly; a fetch needs none of it.
+            ("GET", "/git/thies/HEAD", ""),
+            ("GET", "/git/thies/info/refs", ""),
+        ],
+    )
+    async def test_a_pre_session_token_may_not_push_or_read_anything_else(
+        self, tmp_path: Path, method: str, path: str, query: str
+    ):
+        _bare_repo_with_a_commit(tmp_path, "thies")
+
+        assert await self._request(self._handler(tmp_path), method, path, query, body=b"0000") == 403
+
+    @needs_git
+    async def test_a_pre_session_token_may_not_fetch_another_users_repo(self, tmp_path: Path):
+        _bare_repo_with_a_commit(tmp_path, "thies")
+        _bare_repo_with_a_commit(tmp_path, "ada")
+        h = self._handler(tmp_path)
+
+        assert await self._request(h, "GET", "/git/ada/info/refs", "service=git-upload-pack") == 403
+        assert await self._request(h, "POST", "/git/ada/git-upload-pack", body=b"0000") == 403
 
 
 class TestParseLastCommits:

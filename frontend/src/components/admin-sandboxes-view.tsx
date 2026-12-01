@@ -22,6 +22,7 @@ const STATUS_DOT: Record<AdminSandbox["status"], string> = {
 
 const KIND_BADGE: Record<AdminSandbox["kind"], string> = {
   assigned: "bg-primary/10 text-primary",
+  hot: "bg-warning/10 text-warning",
   warm: "bg-info/10 text-info",
   scaled_down: "bg-muted text-muted-foreground",
 };

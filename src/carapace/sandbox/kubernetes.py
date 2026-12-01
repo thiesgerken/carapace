@@ -19,6 +19,7 @@ from loguru import logger
 from .k8s_exec_v5 import EXEC_V5_PROTOCOL, ExecProtocolError, exec_v5
 from .runtime import (
     EGRESS_PROBE_LABEL,
+    HOT_LABEL,
     INSTANCE_LABEL,
     ContainerConfig,
     ContainerGoneError,
@@ -686,7 +687,9 @@ class KubernetesRuntime(ContainerRuntime):
                 continue
             sandbox_id = sts.labels.get("carapace.sandbox") or sts.labels.get("carapace.session")
             if sandbox_id:
-                result[sandbox_id] = PoolSandbox(container_id=f"{sts.name}-0", image=_sandbox_image(sts))
+                result[sandbox_id] = PoolSandbox(
+                    container_id=f"{sts.name}-0", image=_sandbox_image(sts), hot=sts.labels.get(HOT_LABEL) == "true"
+                )
         return result
 
     async def claim_warm_sandbox(self, name: str, session_id: str) -> bool:
@@ -709,11 +712,20 @@ class KubernetesRuntime(ContainerRuntime):
                 "metadata": {
                     "labels": {
                         "carapace.pool": None,
+                        # A claimed hot sandbox is a session's: the start-up cleanup of hot members must not see it.
+                        HOT_LABEL: None,
                         "carapace.session": session_id,
                     }
                 }
             }
         )
+        return True
+
+    async def mark_hot_sandbox(self, name: str) -> bool:
+        sts = await StatefulSet.get(_sanitize_pod_name(name), namespace=self._namespace, api=await self._ensure_api())
+        if sts.raw.get("metadata", {}).get("labels", {}).get("carapace.pool") != "true":
+            return False
+        await sts.patch({"metadata": {"labels": {HOT_LABEL: "true"}}})
         return True
 
     def _session_pvc_name(self, name: str) -> str:

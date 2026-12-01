@@ -5,11 +5,31 @@ import base64
 import contextlib
 import os
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import parse_qs
 
 from loguru import logger
 
 _push_lock = asyncio.Lock()
+
+
+@dataclass(frozen=True, slots=True)
+class GitPrincipal:
+    """Who a Git request authenticated as, and the one repo it may reach."""
+
+    # The Basic auth user: a session id, or a hot sandbox's id for a pre-session token.
+    name: str
+    repo_name: str
+    # None for a pre-session token, which may only fetch.
+    session_id: str | None
+
+
+def _is_fetch(method: str, path_info: str, query_string: str) -> bool:
+    """A smart-HTTP fetch or clone: the upload-pack advertisement or an upload-pack request, nothing else."""
+    if method == "GET" and path_info.endswith("/info/refs"):
+        return parse_qs(query_string).get("service") == ["git-upload-pack"]
+    return method == "POST" and path_info.endswith("/git-upload-pack")
 
 
 class GitHttpHandler:
@@ -27,22 +47,25 @@ class GitHttpHandler:
         default_branch: str,
         api_port: int = 8320,
         verify_session_token: Callable[[str, str], bool] | None = None,
+        # (Basic user, token) -> the repo a pre-session token may fetch, or None.
+        repo_for_pre_session: Callable[[str, str], str | None] = lambda _name, _token: None,
         on_push_success: Callable[[str], Awaitable[None]] | None = None,
     ) -> None:
         self._knowledge_root = knowledge_root
         self._default_branch = default_branch
         self._api_port = api_port
         self._verify_session_token = verify_session_token
+        self._repo_for_pre_session = repo_for_pre_session
         self._on_push_success = on_push_success
         self._owner_for_session = owner_for_session
 
     def _repo_name_for_session(self, session_id: str) -> str:
         return self._owner_for_session(session_id)
 
-    def authenticate(self, authorization: str | None) -> str | None:
-        """Validate an ``Authorization: Basic ...`` header.
+    def authenticate(self, authorization: str | None) -> GitPrincipal | None:
+        """Validate an ``Authorization: Basic ...`` header: a session's token, or a hot sandbox's pre-session token.
 
-        Returns the ``session_id`` on success, ``None`` on failure.
+        Returns the principal on success, ``None`` on failure.
         """
 
         if not authorization:
@@ -58,17 +81,20 @@ class GitHttpHandler:
             logger.warning("Git auth failed: malformed Basic credentials")
             return None
 
-        session_id, token = creds
-        if self._verify_session_token(session_id, token):
-            logger.debug(f"Git auth succeeded for session {session_id}")
-            return session_id
+        name, token = creds
+        if (repo := self._repo_for_pre_session(name, token)) is not None:
+            logger.debug(f"Git auth succeeded for the pre-session token of {name}")
+            return GitPrincipal(name=name, repo_name=repo, session_id=None)
+        if self._verify_session_token(name, token):
+            logger.debug(f"Git auth succeeded for session {name}")
+            return GitPrincipal(name=name, repo_name=self._repo_name_for_session(name), session_id=name)
 
-        logger.warning(f"Git auth failed: invalid token for session {session_id}")
+        logger.warning(f"Git auth failed: invalid token for {name}")
         return None
 
     async def handle(
         self,
-        session_id: str,
+        principal: GitPrincipal,
         method: str,
         path: str,
         query_string: str,
@@ -87,7 +113,7 @@ class GitHttpHandler:
         # Validate PATH_INFO using Path() to catch traversal segments and
         # normalise double slashes before checking the allowed repo prefix.
         path_obj = Path(path_info)
-        repo_name = self._repo_name_for_session(session_id)
+        repo_name = principal.repo_name
         allowed_prefixes = (f"/{repo_name}/", f"/{repo_name}.git/")
         if (
             ".." in path_obj.parts
@@ -95,6 +121,9 @@ class GitHttpHandler:
             or not any(path_info.startswith(prefix) for prefix in allowed_prefixes)
         ):
             logger.warning(f"Rejected git request with unexpected PATH_INFO: {path_info}")
+            return 403, {}, b""
+        if principal.session_id is None and not _is_fetch(method, path_info, query_string):
+            logger.warning(f"Rejected git request of pre-session token {principal.name}: not a fetch ({path_info})")
             return 403, {}, b""
 
         is_push = "receive-pack" in path
@@ -104,7 +133,7 @@ class GitHttpHandler:
             "GIT_PROJECT_ROOT": str(self._knowledge_root),
             "GIT_HTTP_EXPORT_ALL": "1",
             "PATH_INFO": path_info,
-            "REMOTE_USER": session_id,
+            "REMOTE_USER": principal.name,
             "REQUEST_METHOD": method,
             "QUERY_STRING": query_string,
             "CONTENT_TYPE": content_type or "",
@@ -112,7 +141,7 @@ class GitHttpHandler:
             "HTTP_CONTENT_ENCODING": content_encoding or "",
             "CONTENT_LENGTH": str(len(body)) if body else "",
             "SERVER_PROTOCOL": "HTTP/1.1",
-            "CARAPACE_SESSION_ID": session_id,
+            "CARAPACE_SESSION_ID": principal.session_id or "",
             "CARAPACE_DEFAULT_BRANCH": self._default_branch,
             "CARAPACE_API_PORT": str(self._api_port),
             "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
@@ -137,7 +166,7 @@ class GitHttpHandler:
                     timeout=120,
                 )
             except TimeoutError:
-                logger.error(f"git http-backend timed out for session {session_id}")
+                logger.error(f"git http-backend timed out for {principal.name}")
                 return 504, {}, b""
             except FileNotFoundError:
                 logger.error("git http-backend not found — is git installed?")

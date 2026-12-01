@@ -6592,6 +6592,16 @@ def test_admin_sandboxes_lists_every_sandbox_with_its_session_and_user(auth_head
             created_at=None,
         ),
         SandboxOverviewEntry(
+            sandbox_id="pool-2",
+            kind="hot",
+            status="running",
+            session_id=None,
+            user="ada",
+            image="sandbox:2",
+            stale=False,
+            created_at=None,
+        ),
+        SandboxOverviewEntry(
             sandbox_id="pool-1",
             kind="warm",
             status="running",
@@ -6609,5 +6619,6 @@ def test_admin_sandboxes_lists_every_sandbox_with_its_session_and_user(auth_head
 
     assert [(e["sandbox_id"], e["user"], e["session_title"]) for e in body] == [
         (sid, "thies", "Demo"),
+        ("pool-2", "ada", None),
         ("pool-1", None, None),
     ]

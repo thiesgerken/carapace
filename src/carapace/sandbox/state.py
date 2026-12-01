@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import datetime
+
 from loguru import logger
 from sqlalchemy import func, select
 
@@ -58,6 +60,19 @@ def session_owners_and_titles(
     )
     with session_factory() as db:
         return {session_id: (user, title) for session_id, user, title in db.execute(stmt)}
+
+
+def users_by_recent_activity(session_factory: SessionFactory, since: datetime) -> list[str]:
+    """Users with a session active since *since*, the most recently active first."""
+    last_active = func.max(SessionRow.last_active)
+    stmt = (
+        select(SessionRow.user)
+        .group_by(SessionRow.user)
+        .having(last_active >= since)
+        .order_by(last_active.desc(), SessionRow.user)
+    )
+    with session_factory() as db:
+        return [user for user in db.scalars(stmt) if user]
 
 
 def count_owned_sessions(session_factory: SessionFactory, user: str, session_ids: set[str]) -> int:

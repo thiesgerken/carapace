@@ -97,11 +97,16 @@ class SandboxInspection(BaseModel):
     provisioned_bytes: int | None = None
 
 
+HOT_LABEL = "carapace.hot"
+
+
 class PoolSandbox(BaseModel):
     """An unattached warm-pool sandbox and the image its pods run."""
 
     container_id: str
     image: str
+    # Pre-assigned to a user (HOT_LABEL): only that user's session may claim it.
+    hot: bool = False
 
 
 SandboxListingStatus = Literal["running", "starting", "stopped", "scaled_down"]
@@ -174,7 +179,11 @@ class ContainerRuntime(Protocol):
         ...
 
     async def claim_warm_sandbox(self, name: str, session_id: str) -> bool:
-        """Mark a warm sandbox as claimed for *session_id* if the runtime supports it."""
+        """Mark a warm sandbox as claimed for *session_id* if the runtime supports it; drops HOT_LABEL."""
+        ...
+
+    async def mark_hot_sandbox(self, name: str) -> bool:
+        """Label an unclaimed warm sandbox with HOT_LABEL; False when it is no unclaimed pool member."""
         ...
 
     async def inspect_sandbox(
