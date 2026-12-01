@@ -340,7 +340,7 @@ escalation waits with reason `approval`. The title is generated after the turn a
 | `exec` | `exec` | the `exec` tool's sandbox call | `command` (≤ 200 chars), `exit_code` |
 | `file` | `read`, `write`, `str_replace`, `send_file` | the file tools' sandbox calls | `path` (≤ 200 chars) |
 | `sandbox` | `ensure` | a sandbox start, resume or re-attach before a call can run | |
-| `sandbox` | `create`, `resume`, `warm claim`, `wait_for_ready`, `knowledge clone`, `hooks`, `proxy setup`, `git identity` | the steps of a start, under `ensure` | `claimed` on `warm claim`, `ready` on `wait_for_ready` |
+| `sandbox` | `create`, `resume`, `warm claim`, `claim setup`, `wait_for_ready`, `knowledge clone`, `hooks`, `git identity` | the steps of a start, under `ensure`; a warm claim sets its sandbox up in the one `claim setup` exec instead of `knowledge clone`, `hooks` and `git identity` | `claimed` and `hot` on `warm claim`, `hot`, `cloned` and (hot only) `pulled` on `claim setup`, `ready` on `wait_for_ready` |
 | `skill` | `build wait` | `read_skill` waiting for the skill's build | `skill` |
 | `skill` | `profile sync` | bringing the sandbox's skill profile to the session's activated skills ([sandbox.md](sandbox.md#skill-commands-on-path)) | `paths` |
 | `skill` | `list tools` | `read_skill` running an MCP server's `<server> --list-tools` | `server` |
