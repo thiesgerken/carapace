@@ -40,6 +40,7 @@ def test_exec_offers_the_title_before_the_command(tmp_path: Path) -> None:
         credential_registry=CredentialRegistry(),
         load_session_events=list,
         save_session_state=lambda: None,
+        record_skill_use=lambda _skill: None,
     )
     tool_def = create_agent(deps)._function_toolset.tools["exec"].tool_def
     schema = tool_def.parameters_json_schema

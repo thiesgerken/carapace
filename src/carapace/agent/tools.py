@@ -622,6 +622,7 @@ def create_agent(deps: Deps) -> Agent[Deps, str | TaskDone | TaskFailed | Deferr
         if skill_name not in ctx.deps.session_state.activated_skills:
             ctx.deps.session_state.activated_skills.append(skill_name)
             ctx.deps.save_session_state()
+        ctx.deps.record_skill_use(skill_name)
         commands = await _skill_commands(ctx, build)
         sources, config_error = await _skills_at_head(ctx)
         parts = (instructions.rstrip(), sources.get(skill_name, ""), commands, config_error)

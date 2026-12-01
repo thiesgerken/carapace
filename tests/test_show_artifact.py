@@ -41,6 +41,7 @@ def _deps(tmp_path: Path) -> Deps:
         credential_registry=CredentialRegistry(),
         load_session_events=lambda: [],
         save_session_state=lambda: None,
+        record_skill_use=lambda _skill: None,
     )
 
 
