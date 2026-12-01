@@ -356,6 +356,13 @@ class SandboxConfig(BaseSettings):
     proxy_allowed_hosts: list[str] = []
     # Number of generic warm sandboxes to keep ready ahead of assignment (Kubernetes runtime only).
     warm_pool_size: int = Field(default=0, ge=0)
+    # Hot sandboxes: warm-pool members pre-assigned to an active user, with the user's knowledge repo cloned
+    # (docs/sandbox.md#hot-sandboxes). They count towards warm_pool_size. 0 turns them off.
+    hot_max_total: int = Field(default=0, ge=0)
+    # Hot sandboxes per active user.
+    hot_per_user: int = Field(default=1, ge=1)
+    # A user counts as active with a session active within this many days.
+    hot_active_within_days: int = Field(default=7, ge=1)
     # Sandboxes a user may hold (running or suspended, until their session is deleted or reset).
     # Starting a new one at the limit fails; resuming an existing one never does. 0 disables.
     max_per_user: int = Field(default=100, ge=0)
@@ -404,6 +411,15 @@ class SandboxConfig(BaseSettings):
     # The start-up egress self-test (docs/security.md). Switching it off is for development only; production must
     # keep it.
     egress_self_test: bool = True
+
+    @model_validator(mode="after")
+    def _hot_within_pool(self) -> SandboxConfig:
+        if self.hot_max_total > self.warm_pool_size:
+            raise ValueError(
+                f"sandbox hot_max_total ({self.hot_max_total}) must not exceed warm_pool_size ({self.warm_pool_size}):"
+                " hot sandboxes are warm-pool members"
+            )
+        return self
 
     @property
     def network_name(self) -> str:

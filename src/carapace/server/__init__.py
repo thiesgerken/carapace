@@ -75,9 +75,11 @@ from ..sandbox.destinations import DestinationPolicy, DestinationRefusedError, i
 from ..sandbox.egress_check import EgressCheckError, EgressProbeError
 from ..sandbox.exec_flow import EXEC_ENDED_REJECTION, ORPHANED_REQUEST_REJECTION
 from ..sandbox.exec_scope import CredentialGrant, RunningExec
+from ..sandbox.hot import HotKnobs
 from ..sandbox.manager import SandboxLimitError, SandboxManager
 from ..sandbox.proxy import ProxyServer, domain_allowed
 from ..sandbox.runtime import ContainerRuntime
+from ..sandbox.state import users_by_recent_activity
 from ..sandbox.stats import SAMPLE_INTERVAL
 from ..sandbox.tunnels import ExecEndedError, Tunnel, parse_tunnel
 from ..security import (
@@ -598,6 +600,17 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
         handle = _knowledge_repo_registry.get_for_user(user)
         return shared_prompt_prefix(handle.knowledge_dir, _skill_builds.catalog(handle.knowledge_dir))
 
+    def hot_repos() -> list[str]:
+        """The knowledge repos of the enabled users active within the hot window, most recently active first."""
+        since = datetime.now(tz=UTC) - timedelta(days=_config.sandbox.hot_active_within_days)
+        enabled = set(_enabled_usernames())
+        handles = [
+            _knowledge_repo_registry.get_for_user(user)
+            for user in users_by_recent_activity(_session_factory, since)
+            if user in enabled
+        ]
+        return [handle.knowledge_dir.name for handle in handles if handle.knowledge_dir.is_dir()]
+
     _sandbox_mgr = SandboxManager(
         runtime=runtime,
         data_dir=_data_dir,
@@ -612,6 +625,8 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
         max_sandboxes_per_user=_config.sandbox.max_per_user,
         knowledge_repo_for_session=knowledge_repo_for_session,
         nix_config=_builder.sandbox_nix_config if _builder is not None else None,
+        hot_knobs=HotKnobs(max_total=_config.sandbox.hot_max_total, per_user=_config.sandbox.hot_per_user),
+        hot_repos=hot_repos,
     )
 
     async def skill_profile_plan(session_id: str) -> ProfilePlan:
@@ -737,6 +752,7 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
         default_branch="main",
         api_port=_config.server.internal_port,
         verify_session_token=_sandbox_mgr.verify_session_token,
+        repo_for_pre_session=_repo_for_pre_session,
         on_push_success=_after_push,
     )
 
@@ -1108,8 +1124,8 @@ async def attach_sandbox_call_to_turn(
 async def git_http_backend(request: Request, path: str) -> Response:
     """Proxy Git HTTP Smart Protocol requests to ``git http-backend``."""
     auth = request.headers.get("authorization")
-    session_id = _git_handler.authenticate(auth)
-    if session_id is None:
+    principal = _git_handler.authenticate(auth)
+    if principal is None:
         return Response(
             status_code=401,
             headers={"WWW-Authenticate": 'Basic realm="carapace git"'},
@@ -1120,7 +1136,7 @@ async def git_http_backend(request: Request, path: str) -> Response:
     body = await request.body()
 
     status_code, headers, response_body = await _git_handler.handle(
-        session_id=session_id,
+        principal=principal,
         method=request.method,
         path=full_path,
         query_string=query,
@@ -1150,6 +1166,11 @@ def _egress_check_failure(exc: EgressCheckError, runtime: str, sandbox_network: 
         + fix
         + " See docs/security.md, section 'Start-up egress self-test'."
     )
+
+
+def _repo_for_pre_session(name: str, token: str) -> str | None:
+    grant = _engine.sandbox_mgr.pre_session_tokens.lookup(name, token)
+    return grant.repo if grant is not None else None
 
 
 def _authenticate_sandbox(auth: str | None) -> str | None:

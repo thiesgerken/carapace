@@ -17,8 +17,6 @@ router = APIRouter()
 
 
 class AdminSandbox(SandboxOverviewEntry):
-    # None for pool members, and for a sandbox whose session row is gone (an orphan the next start cleans up).
-    user: str | None = None
     session_title: str | None = None
 
 
@@ -33,6 +31,10 @@ async def list_admin_sandboxes(
     )
     result: list[AdminSandbox] = []
     for entry in entries:
-        user, title = sessions.get(entry.session_id, (None, None)) if entry.session_id else (None, None)
-        result.append(AdminSandbox(**entry.model_dump(), user=user, session_title=title))
+        if entry.session_id is None:
+            result.append(AdminSandbox(**entry.model_dump()))
+            continue
+        # None for a sandbox whose session row is gone (an orphan the next start cleans up).
+        user, title = sessions.get(entry.session_id, (None, None))
+        result.append(AdminSandbox(**entry.model_dump(exclude={"user"}), user=user, session_title=title))
     return result

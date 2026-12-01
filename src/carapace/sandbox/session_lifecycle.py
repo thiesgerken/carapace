@@ -5,6 +5,7 @@ import contextvars
 import secrets
 import shlex
 import time
+from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,7 +21,15 @@ from ..security.context import ApprovalSource, ApprovalVerdict, BoundaryEvaluati
 from ..spans import span
 from .egress_check import PROBE_SCRIPT, probe_env, raise_for_leaks
 from .exec_scope import RunningExec
-from .runtime import EGRESS_PROBE_LABEL, ContainerRuntime, DuplicateSandboxError, PoolSandbox, SandboxConfig
+from .hot import HOT_OFF, HotKnobs, HotSandbox, PreSessionTokens, hot_assignments
+from .runtime import (
+    EGRESS_PROBE_LABEL,
+    ContainerGoneError,
+    ContainerRuntime,
+    DuplicateSandboxError,
+    PoolSandbox,
+    SandboxConfig,
+)
 from .state import load_sandbox_snapshot
 
 
@@ -75,6 +84,8 @@ class SandboxSessionLifecycle:
         knowledge_repo_name_for_session: Callable[[str], str],
         git_author_for_session: Callable[[str], str],
         nix_config: Callable[[], Awaitable[str]] | None = None,
+        hot_knobs: HotKnobs = HOT_OFF,
+        hot_repos: Callable[[], list[str]] = list,
     ) -> None:
         self._runtime = runtime
         self._state = state
@@ -93,6 +104,15 @@ class SandboxSessionLifecycle:
         self._nix_config = nix_config
         self._warm_claim_lock = asyncio.Lock()
         self._warm_refill_tasks: set[asyncio.Task[int]] = set()
+        self._hot_knobs = hot_knobs
+        # The knowledge repos of the active users, the most recently active first.
+        self._hot_repos = hot_repos
+        # In memory only, like the pre-session tokens: after a restart the pool pass destroys what it finds.
+        self._hot: dict[str, HotSandbox] = {}
+        self.pre_session_tokens = PreSessionTokens()
+
+    def hot_sandboxes(self) -> dict[str, HotSandbox]:
+        return dict(self._hot)
 
     def schedule_warm_pool_refill(self) -> None:
         """Replenish the warm pool in the background without blocking session start."""
@@ -236,8 +256,7 @@ class SandboxSessionLifecycle:
         authed_url = f"{scheme}://{session_id}:{proxy_token}@{rest}"
         no_proxy_host = rest.rsplit(":", 1)[0]
         no_proxy = ",".join([no_proxy_host, "localhost", "127.0.0.1"])
-        repo_name = self._repo_name_for_session(session_id)
-        git_url = f"{scheme}://{session_id}:{proxy_token}@{no_proxy_host}:{self._sandbox_port}/git/{repo_name}"
+        git_url = self._git_repo_url(session_id, proxy_token, self._repo_name_for_session(session_id))
         return {
             "HTTP_PROXY": authed_url,
             "HTTPS_PROXY": authed_url,
@@ -253,6 +272,10 @@ class SandboxSessionLifecycle:
             "CARAPACE_API_URL": f"{scheme}://{session_id}:{proxy_token}@{no_proxy_host}:{self._sandbox_port}",
             "CARAPACE_SESSION_ID": session_id,
         }
+
+    def _git_repo_url(self, principal: str, token: str, repo_name: str) -> str:
+        """The knowledge repo on the sandbox API; sandboxes reach it directly, not through the proxy."""
+        return f"http://{principal}:{token}@{self._server_host}:{self._sandbox_port}/git/{repo_name}"
 
     async def log_assignment(
         self,
@@ -433,23 +456,110 @@ class SandboxSessionLifecycle:
         # Serialize against claim_warm_sandbox so pool maintenance never resumes,
         # recreates, or destroys a pool entry while a claim is mid-flight.
         async with self._warm_claim_lock:
+            wanted_hot = self._wanted_hot_repos()
             pool = await self._runtime.list_pool_sandboxes()
             for sandbox_id, member in sorted(pool.items()):
-                if member.image == self._base_image:
-                    await self.ensure_warm_sandbox(sandbox_id)
-                else:
+                if member.image != self._base_image:
                     await self._destroy_stale_warm_sandbox(sandbox_id, member)
+                elif member.hot and sandbox_id not in self._hot:
+                    # From before a restart: its pre-session token is gone, and so is whose it was.
+                    await self._destroy_pool_member(sandbox_id, member.container_id)
+                else:
+                    await self.ensure_warm_sandbox(sandbox_id)
+            await self._discard_surplus_hot(wanted_hot)
 
             pool = await self._runtime.list_pool_sandboxes()
             while len(pool) > target_size:
-                sandbox_id = sorted(pool)[-1]
-                member = pool.pop(sandbox_id)
-                sandbox_name = self.sandbox_name_for_id(sandbox_id)
-                await self._runtime.destroy_sandbox(sandbox_id, sandbox_name, member.container_id)
+                # Plain members go first: a hot one holds a clone that is ready for its user.
+                sandbox_id = max(pool, key=lambda sid: (sid not in self._hot, sid))
+                await self._destroy_pool_member(sandbox_id, pool.pop(sandbox_id).container_id)
 
             for _ in range(target_size - len(pool)):
                 await self.ensure_warm_sandbox(self.new_pool_sandbox_id())
-            return target_size
+            to_prepare = await self._assign_hot(wanted_hot)
+        # Outside the lock: a clone takes seconds, and claims must not wait for it.
+        for hot in to_prepare:
+            await self._prepare_hot(hot)
+        return target_size
+
+    async def _destroy_pool_member(self, sandbox_id: str, container_id: str | None) -> None:
+        """Destroy an unclaimed pool member; a hot one loses its pre-session token first."""
+        self.pre_session_tokens.revoke(sandbox_id)
+        self._hot.pop(sandbox_id, None)
+        await self._runtime.destroy_sandbox(sandbox_id, self.sandbox_name_for_id(sandbox_id), container_id)
+
+    def _wanted_hot_repos(self) -> list[str]:
+        if self._hot_knobs.max_total <= 0:
+            return []
+        return hot_assignments(self._hot_repos(), self._hot_knobs)
+
+    async def _discard_surplus_hot(self, wanted_hot: list[str]) -> None:
+        """Destroy hot members no active user needs any more; their workspace holds a user's repo, so none turns
+        back into a plain member. Requires the claim lock."""
+        wanted = Counter(wanted_hot)
+        for sandbox_id, hot in sorted(self._hot.items()):
+            if wanted[hot.repo] > 0:
+                wanted[hot.repo] -= 1
+            else:
+                logger.info(f"Discarding hot sandbox {sandbox_id} of {hot.repo}: no longer among the active users")
+                await self._destroy_pool_member(sandbox_id, hot.container_id)
+
+    async def _assign_hot(self, wanted_hot: list[str]) -> list[HotSandbox]:
+        """Pre-assign plain pool members to the active users that lack hot ones. Requires the claim lock."""
+        held = Counter(hot.repo for hot in self._hot.values())
+        missing: list[str] = []
+        for repo in wanted_hot:
+            if held[repo] > 0:
+                held[repo] -= 1
+            else:
+                missing.append(repo)
+        if not missing:
+            return []
+        pool = await self._runtime.list_pool_sandboxes()
+        plain = [sid for sid, member in sorted(pool.items()) if not member.hot and sid not in self._hot]
+        assigned: list[HotSandbox] = []
+        for repo, sandbox_id in zip(missing, plain, strict=False):
+            if not await self._runtime.mark_hot_sandbox(self.sandbox_name_for_id(sandbox_id)):
+                continue
+            hot = HotSandbox(sandbox_id=sandbox_id, repo=repo, container_id=pool[sandbox_id].container_id)
+            self._hot[sandbox_id] = hot
+            assigned.append(hot)
+        return assigned
+
+    async def _prepare_hot(self, hot: HotSandbox) -> None:
+        """Clone the user's knowledge repo with a pre-session token; a failed clone discards the member.
+
+        Another pool pass may discard the member before or during the clone (its exec then finds no pod): the
+        token is issued only while the member is tracked, and revoked once it no longer is.
+        """
+        async with self._warm_claim_lock:
+            if self._hot.get(hot.sandbox_id) is not hot:
+                return
+            token = self.pre_session_tokens.issue(hot.sandbox_id, hot.repo)
+        started = time.monotonic()
+        # Stays set if something unexpected escapes, so the member is discarded on the way out.
+        failure: str | None = "an unexpected error"
+        try:
+            result = await self._runtime.exec(
+                hot.container_id,
+                'git clone "$GIT_REPO_URL" /workspace',
+                timeout=60,
+                env={"GIT_REPO_URL": self._git_repo_url(hot.sandbox_id, token, hot.repo)},
+            )
+            failure = None if result.exit_code == 0 else f"exit {result.exit_code}: {result.output[-2000:]}"
+        except ContainerGoneError:
+            failure = "the sandbox went away"
+        finally:
+            async with self._warm_claim_lock:
+                if self._hot.get(hot.sandbox_id) is not hot:
+                    self.pre_session_tokens.revoke(hot.sandbox_id)
+                elif failure is not None:
+                    logger.warning(f"Clone into hot sandbox {hot.sandbox_id} of {hot.repo} failed: {failure}")
+                    await self._destroy_pool_member(hot.sandbox_id, hot.container_id)
+                else:
+                    hot.ready = True
+                    elapsed = time.monotonic() - started
+                    logger.info(f"Hot sandbox {hot.sandbox_id} of {hot.repo} ready, clone took {elapsed:.1f}s")
 
     async def _destroy_stale_warm_sandbox(self, sandbox_id: str, member: PoolSandbox) -> None:
         """Destroy a pool member running an outdated image, for the refill to recreate.
@@ -460,28 +570,40 @@ class SandboxSessionLifecycle:
         logger.info(
             f"Destroying warm sandbox {sandbox_name}: image {member.image} differs from configured {self._base_image}"
         )
-        await self._runtime.destroy_sandbox(sandbox_id, sandbox_name, member.container_id)
+        await self._destroy_pool_member(sandbox_id, member.container_id)
 
     async def claim_warm_sandbox(self, session_id: str, env: dict[str, str]) -> SessionContainer | None:
         """Attach an existing warm sandbox to *session_id* when supported by the runtime."""
         if self._warm_pool_size <= 0 or self._runtime.runtime_kind != "kubernetes":
             return None
         with span("sandbox", "warm claim") as claim:
-            sc = await self._claim_from_pool(session_id, env)
-            claim.attrs["claimed"] = sc is not None
-        return sc
+            claimed = await self._claim_from_pool(session_id, env)
+            claim.attrs["claimed"] = claimed is not None
+            claim.attrs["hot"] = claimed is not None and claimed[1]
+        return claimed[0] if claimed else None
 
-    async def _claim_from_pool(self, session_id: str, env: dict[str, str]) -> SessionContainer | None:
+    def _claim_candidates(self, session_id: str, pool: dict[str, PoolSandbox]) -> list[str]:
+        """The session user's ready hot members first, then plain members. Another user's hot member never."""
+        repo = self._repo_name_for_session(session_id)
+        own = [sid for sid, hot in sorted(self._hot.items()) if hot.repo == repo and hot.ready and sid in pool]
+        plain = [sid for sid, member in sorted(pool.items()) if not member.hot and sid not in self._hot]
+        return own + plain
+
+    async def _claim_from_pool(self, session_id: str, env: dict[str, str]) -> tuple[SessionContainer, bool] | None:
+        """The claimed sandbox, and whether it was the user's hot one."""
         async with self._warm_claim_lock:
             assigned = {sc.sandbox_id for sc in self._state.sessions.values() if sc.sandbox_id}
             pool = await self._runtime.list_pool_sandboxes()
-            for sandbox_id, member in sorted(pool.items()):
+            for sandbox_id in self._claim_candidates(session_id, pool):
+                member = pool[sandbox_id]
                 # Stale members are left for ensure_warm_pool to replace.
                 if sandbox_id in assigned or member.image != self._base_image:
                     continue
 
                 container_id = member.container_id
                 sandbox_name = self.sandbox_name_for_id(sandbox_id)
+                # Claimed or not, it stops being hot: a failed claim destroys it below.
+                hot = self._hot.pop(sandbox_id, None)
                 try:
                     if not await self._runtime.is_running(container_id):
                         await self._runtime.resume_sandbox(sandbox_name, self._base_image)
@@ -510,9 +632,11 @@ class SandboxSessionLifecycle:
                         event="claim",
                     )
                     await self.setup_proxy(container_id, session_id, sc.session_env)
+                    if hot is not None:
+                        await self._adopt_hot_clone(container_id, session_id, sc.session_env)
                     await self.clone_knowledge_repo(container_id, session_id, env=sc.session_env)
-                    logger.info(f"Claimed warm sandbox {sandbox_name} for session {session_id}")
-                    return sc
+                    logger.info(f"Claimed {'hot' if hot else 'warm'} sandbox {sandbox_name} for session {session_id}")
+                    return sc, hot is not None
                 except BaseException:
                     self._state.sessions.pop(session_id, None)
                     self._state.stashed_session_env.pop(session_id, None)
@@ -526,8 +650,26 @@ class SandboxSessionLifecycle:
                         f"Failed to claim warm sandbox {sandbox_name} for {session_id}, falling back to cold create"
                     )
                     continue
+                finally:
+                    # After the origin rewrite and pull, or after the failure that destroyed the sandbox.
+                    self.pre_session_tokens.revoke(sandbox_id)
 
         return None
+
+    async def _adopt_hot_clone(self, container_id: str, session_id: str, env: dict[str, str]) -> None:
+        """Point the hot clone at the session's credentials and bring it to the current head."""
+        with span("sandbox", "hot pull"):
+            result = await self._runtime.exec(
+                container_id,
+                'git -C /workspace remote set-url origin "$GIT_REPO_URL" && git -C /workspace pull --ff-only',
+                timeout=60,
+                env=env,
+            )
+            if result.exit_code != 0:
+                raise RuntimeError(
+                    f"Adopting the hot clone failed in sandbox for {session_id} (exit {result.exit_code}): "
+                    + result.output
+                )
 
     async def ensure_warm_sandbox(self, sandbox_id: str) -> str:
         """Ensure an unattached warm sandbox exists for *sandbox_id*."""
@@ -544,7 +686,8 @@ class SandboxSessionLifecycle:
             except Exception:
                 logger.opt(exception=True).debug(f"Resume failed for warm sandbox {sandbox_name}, will recreate")
                 await self.log_container_tail(existing_id, sandbox_id)
-                await self._runtime.destroy_sandbox(sandbox_id, sandbox_name, existing_id)
+                # The recreated member is plain: a hot one loses its record and token with the old pod.
+                await self._destroy_pool_member(sandbox_id, existing_id)
 
         sandbox_config = SandboxConfig(
             name=sandbox_name,

@@ -372,6 +372,10 @@ class DockerRuntime(ContainerRuntime):
         """Docker warm sandboxes cannot be claimed safely yet due immutable labels and bind mounts."""
         return False
 
+    async def mark_hot_sandbox(self, name: str) -> bool:
+        """Docker has no warm pool, so nothing to mark."""
+        return False
+
     async def inspect_sandbox(
         self,
         session_id: str,

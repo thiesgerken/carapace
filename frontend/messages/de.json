@@ -924,7 +924,7 @@
             "never": "nie"
         },
         "sandboxes": {
-            "description": "Alle Sandboxes dieser Instanz: der Warm-Pool und die Sandboxes der Sitzungen. Aktualisiert sich alle 10 Sekunden.",
+            "description": "Alle Sandboxes dieser Instanz: der Warm-Pool, Hot-Sandboxes, die aktiven Benutzern vorab zugewiesen sind, und die Sandboxes der Sitzungen. Aktualisiert sich alle 10 Sekunden.",
             "loading": "Sandboxes werden geladen…",
             "empty": "Keine Sandboxes",
             "error": "Die Sandboxes konnten nicht geladen werden",
@@ -944,6 +944,7 @@
             "copyName": "{name} kopieren",
             "copied": "Kopiert",
             "kinds": {
+                "hot": "Hot",
                 "warm": "Warm",
                 "assigned": "Zugewiesen",
                 "scaled_down": "Herunterskaliert"

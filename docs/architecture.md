@@ -354,6 +354,7 @@ This map describes the Python modules under `src/carapace/`. It is meant as a na
 | `sandbox/file_ops.py`          | Read/write/replace file operation helpers and size/window limits.                          |
 | `sandbox/k8s_exec_v5.py`       | Pod exec with stdin over the `v5.channel.k8s.io` websocket subprotocol.                    |
 | `sandbox/kubernetes.py`        | Kubernetes StatefulSet/PVC runtime implementation.                                         |
+| `sandbox/hot.py`               | Hot sandboxes: their in-memory records, pre-session tokens and the per-user assignment.    |
 | `sandbox/manager.py`           | High-level sandbox session manager used by tools and server routes.                        |
 | `sandbox/overview.py`          | Every sandbox of the instance for the admin overview, with its newest stats sample.        |
 | `sandbox/proxy.py`             | HTTP/HTTPS forward proxy that lets through only domains approved for the running exec.     |

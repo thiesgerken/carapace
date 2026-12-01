@@ -924,7 +924,7 @@
             "never": "never"
         },
         "sandboxes": {
-            "description": "Every sandbox of this instance: the warm pool and the sessions' sandboxes. Refreshes every 10 seconds.",
+            "description": "Every sandbox of this instance: the warm pool, hot sandboxes pre-assigned to active users, and the sessions' sandboxes. Refreshes every 10 seconds.",
             "loading": "Loading sandboxes…",
             "empty": "No sandboxes",
             "error": "Could not load the sandboxes",
@@ -944,6 +944,7 @@
             "copyName": "Copy {name}",
             "copied": "Copied",
             "kinds": {
+                "hot": "Hot",
                 "warm": "Warm",
                 "assigned": "Assigned",
                 "scaled_down": "Scaled down"

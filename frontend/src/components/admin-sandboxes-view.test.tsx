@@ -55,3 +55,10 @@ test("a session sandbox shows its session, resource name, user, usage and age; a
   assert.ok(html.includes(english.admin.sandboxes.stale));
   assert.ok(html.includes(english.admin.sandboxes.notSampled));
 });
+
+test("a hot sandbox shows the user it is pre-assigned to", () => {
+  const html = render([{ ...base, sandbox_id: "pool-bb", name: "carapace-sandbox-pool-bb", kind: "hot", session_id: null, session_title: null, user: "demo", cpu_percent: null, memory_bytes: null }]);
+  assert.ok(html.includes(english.admin.sandboxes.kinds.hot));
+  assert.ok(html.includes(">demo<"));
+  assert.ok(html.includes(">carapace-sandbox-pool-bb<"));
+});
