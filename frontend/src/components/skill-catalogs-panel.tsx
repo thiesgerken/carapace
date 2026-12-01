@@ -19,12 +19,12 @@ import { cn } from "@/lib/utils";
 
 import { SkillInstallDialog } from "./skill-install-dialog";
 import {
-  GROUP_BADGE,
   QUIET_BUTTON,
   SKILL_GROUPS,
   SKILL_ROW,
   SKILL_ROW_HOVER,
   SkillGroup,
+  breakingAfterSlashes,
   SkillGroupHeading,
   SkillRowSummary,
   TOOLBAR_INPUT,
@@ -213,19 +213,15 @@ function CatalogGroup({
           url={link?.url ?? null}
           title={read ? `${catalog.ref} · ${read}` : catalog.ref}
           count={catalog.skills.length}
-          details={
-            link?.dir || link?.ref || catalog.builtin ? (
-              <>
-                {link?.dir ? <span className="break-all font-mono text-muted-foreground">{link.dir}</span> : null}
-                {link?.ref ? (
-                  <span className={cn(GROUP_BADGE, "font-mono text-[11px]")} title={tOrigin("ref")}>
-                    {link.ref}
-                  </span>
-                ) : null}
-                {catalog.builtin ? <span className={GROUP_BADGE}>{t("builtin")}</span> : null}
-              </>
-            ) : null
-          }
+          details={[
+            link?.dir ? <span className="font-mono">{breakingAfterSlashes(link.dir)}</span> : null,
+            link?.ref ? (
+              <span className="font-mono" title={tOrigin("ref")}>
+                {link.ref}
+              </span>
+            ) : null,
+            catalog.builtin ? t("builtin") : null,
+          ]}
         />
       }
       action={

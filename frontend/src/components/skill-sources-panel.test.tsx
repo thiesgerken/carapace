@@ -163,7 +163,9 @@ test("a collapsed row is the name, the description and its state as icons; openi
   }
 });
 
-const headings = (container: HTMLElement) => Array.from(container.querySelectorAll("h3")).map((heading) => heading.textContent);
+// The label line, then the facts line under it.
+const headings = (container: HTMLElement) =>
+  Array.from(container.querySelectorAll("h3")).map((heading) => `${heading.textContent} | ${heading.nextElementSibling?.textContent}`);
 
 test("skills group by repository, the local ones first, then by label; skills by name within", async () => {
   const skill = checked.skills[0];
@@ -192,9 +194,9 @@ test("skills group by repository, the local ones first, then by label; skills by
   try {
     const view = await renderPanel();
     assert.deepEqual(headings(view.container), [
-      "Local1 skill",
-      "github.com/someone/tools1 skill1 update",
-      "https://example.com/archive.tar.gz1 skill",
+      "Local | 1 skill",
+      "github.com/someone/tools | 1 skill·1 update",
+      "https://example.com/archive.tar.gz | 1 skill",
     ]);
     // A repository with a known page links its root; one without stays plain text.
     const repo = view.container.querySelector<HTMLAnchorElement>("h3 a");
@@ -248,10 +250,10 @@ test("an update shows its skill updated at once, in the collapsed header too, an
     await click(header(view.container, "weather"));
     const updateButton = (name: string) =>
       Array.from(rowOf(view.container, name).querySelectorAll("button")).find((b) => b.textContent?.trim() === "Update");
-    assert.deepEqual(headings(view.container), ["github.com/someone/tools2 skills2 updates"]);
+    assert.deepEqual(headings(view.container), ["github.com/someone/tools | 2 skills·2 updates"]);
     await click(updateButton("tracker")!);
     // The group's count follows the optimistic row.
-    assert.deepEqual(headings(view.container), ["github.com/someone/tools2 skills1 update"]);
+    assert.deepEqual(headings(view.container), ["github.com/someone/tools | 2 skills·1 update"]);
 
     // Optimistic: current, locked at the commit it updates to, while the request is still out.
     const tracker = rowOf(view.container, "tracker");

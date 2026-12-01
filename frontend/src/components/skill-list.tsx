@@ -19,8 +19,6 @@ export const SKILL_ROW = "flex w-full min-w-0 items-center gap-2 rounded-lg px-2
 export const SKILL_ROW_HOVER = "transition-colors hover:bg-background/60";
 /** The list containing the groups, under the toolbar of its section. */
 export const SKILL_GROUPS = "mt-4 space-y-3";
-/** A small badge on a group's inset background (a branch or tag, "built in"). */
-export const GROUP_BADGE = "rounded bg-background px-1.5 text-muted-foreground";
 /** The quiet bordered button of the list toolbars and rows (Check for updates, Refresh, Add, Install). */
 export const QUIET_BUTTON =
   "inline-flex shrink-0 items-center gap-1.5 rounded-md border border-border px-2.5 py-1 text-xs font-medium transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50";
@@ -61,42 +59,48 @@ export function SkillGroup({
 }) {
   return (
     <section aria-label={ariaLabel} className="rounded-lg bg-inset p-2">
-      {/* The heading gives way, its details wrapping below the label, so the action keeps its place at the top right. */}
-      <div className="flex items-start gap-2 px-2 pb-1.5 pt-1">
-        <div className="min-w-0 flex-1">{heading}</div>
-        {action ? <div className="shrink-0">{action}</div> : null}
+      {/* The action sits beside the heading's first line; the second line runs under both. */}
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 px-2 pb-1.5 pt-1">
+        {heading}
+        {action ? <div className="col-start-2 row-start-1">{action}</div> : null}
       </div>
       {children}
     </section>
   );
 }
 
+/** A path that breaks only after a slash on a narrow screen, never inside a name. */
+export function breakingAfterSlashes(path: string): ReactNode[] {
+  return path.split("/").flatMap((part, index) => (index ? [<wbr key={index} />, `/${part}`] : [part]));
+}
+
 /**
- * A group's heading: where its skills come from (a repository, linked where a URL is known, or the local skills) and how
- * many; *details* follow (a directory, a badge, pending updates), wrapping below the label where it is narrow.
+ * A group's heading, two lines whatever the width: where its skills come from (a repository, linked where a URL is known,
+ * or the local skills), then how many and the *details* (a directory, a branch or tag, pending updates), joined by dots.
  */
 export function SkillGroupHeading({
   label,
   url,
   title,
   count,
-  details,
+  details = [],
 }: {
   /** null for the local skills. */
   label: string | null;
   url: string | null;
   title?: string;
   count: number;
-  details?: ReactNode;
+  /** Absent details are null and left out. */
+  details?: ReactNode[];
 }) {
   const t = useTranslations("skills.list.group");
   const labelClass = "min-w-0 break-words font-mono font-medium text-foreground";
   const Icon = label === null ? Folder : FolderGit2;
-  // Breaks only after a slash on a narrow screen, never inside a name.
-  const text = label?.split("/").flatMap((part, index) => (index ? [<wbr key={index} />, `/${part}`] : [part]));
+  const text = label === null ? null : breakingAfterSlashes(label);
+  const facts = [t("skills", { count }), ...details.filter((detail) => detail !== null && detail !== undefined)];
   return (
-    <h3 className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 text-sm">
-      <span className="flex min-w-0 items-center gap-2">
+    <>
+      <h3 className="flex min-w-0 items-center gap-2 text-sm">
         <Icon aria-hidden="true" className="h-4 w-4 shrink-0 text-muted-foreground" />
         {label === null ? (
           <span className="font-medium text-foreground">{t("local")}</span>
@@ -109,9 +113,16 @@ export function SkillGroupHeading({
             {text}
           </span>
         )}
-      </span>
-      <span className="text-xs text-muted-foreground">{t("skills", { count })}</span>
-      {details ? <span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs">{details}</span> : null}
-    </h3>
+      </h3>
+      <p className="col-span-full mt-0.5 flex flex-wrap gap-x-1.5 pl-6 text-xs text-muted-foreground">
+        {/* A dot stays with the fact before it, so a wrapped line never starts with one. */}
+        {facts.map((fact, index) => (
+          <span key={index} className="min-w-0 break-words">
+            {fact}
+            {index < facts.length - 1 ? <span aria-hidden="true" className="ml-1.5">·</span> : null}
+          </span>
+        ))}
+      </p>
+    </>
   );
 }

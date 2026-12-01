@@ -262,7 +262,7 @@ export function SkillSourcesPanel({ server, initiallyOpen }: { server: string; i
                 label={group.source?.label ?? null}
                 url={group.source?.url ?? null}
                 count={group.skills.length}
-                details={<PendingUpdates count={withUpdates(group.skills).length} />}
+                details={[withUpdates(group.skills).length > 0 ? <PendingUpdates count={withUpdates(group.skills).length} /> : null]}
               />
             }
             action={
@@ -282,7 +282,7 @@ export function SkillSourcesPanel({ server, initiallyOpen }: { server: string; i
 /** A group's pending updates, on its heading; nothing when there are none. */
 function PendingUpdates({ count }: { count: number }) {
   const t = useTranslations("skills.list.group");
-  return count > 0 ? <span className="text-primary">{t("updates", { count })}</span> : null;
+  return <span className="text-primary">{t("updates", { count })}</span>;
 }
 
 /** The list's one main action is the global button (*primary*); a group's (*quiet*) stays as light as its heading. */
