@@ -9,6 +9,7 @@ import type { AdminSandbox } from "@/lib/types";
 
 const base: AdminSandbox = {
   sandbox_id: "demo-1",
+  name: "carapace-sandbox-pool-11",
   kind: "assigned",
   status: "running",
   session_id: "demo-1",
@@ -38,24 +39,26 @@ test("the image label is the tag or a short digest", () => {
   assert.equal(imageLabel("carapace-sandbox:8c78hhklzn791sgpavjwiyfxcc25npqj"), "8c78hhklzn79");
 });
 
-test("a session sandbox shows its session, user, usage and age; a stale pool member says so", () => {
+test("a session sandbox shows its session, resource name, user, usage and age; a stale pool member says so", () => {
   const html = render([
     base,
-    { ...base, sandbox_id: "pool-aa", kind: "warm", session_id: null, session_title: null, user: null, stale: true, cpu_percent: null, memory_bytes: null },
+    { ...base, sandbox_id: "pool-aa", name: "carapace-sandbox-pool-aa", kind: "warm", session_id: null, session_title: null, user: null, stale: true, cpu_percent: null, memory_bytes: null },
   ]);
   assert.ok(html.includes("Pancake recipe"));
   assert.ok(html.includes('title="demo-1"'));
+  assert.ok(html.includes(">carapace-sandbox-pool-11<"));
+  assert.ok(html.includes('aria-label="Copy carapace-sandbox-pool-11"'));
   assert.ok(html.includes("12 %") || html.includes("13 %"));
   assert.ok(html.includes("300 MB"));
   assert.ok(html.includes("2 hours ago"));
-  assert.ok(html.includes("pool-aa"));
+  assert.ok(html.includes(">carapace-sandbox-pool-aa<"));
   assert.ok(html.includes(english.admin.sandboxes.stale));
   assert.ok(html.includes(english.admin.sandboxes.notSampled));
 });
 
 test("a hot sandbox shows the user it is pre-assigned to", () => {
-  const html = render([{ ...base, sandbox_id: "pool-bb", kind: "hot", session_id: null, session_title: null, user: "demo", cpu_percent: null, memory_bytes: null }]);
+  const html = render([{ ...base, sandbox_id: "pool-bb", name: "carapace-sandbox-pool-bb", kind: "hot", session_id: null, session_title: null, user: "demo", cpu_percent: null, memory_bytes: null }]);
   assert.ok(html.includes(english.admin.sandboxes.kinds.hot));
   assert.ok(html.includes(">demo<"));
-  assert.ok(html.includes("pool-bb"));
+  assert.ok(html.includes(">carapace-sandbox-pool-bb<"));
 });

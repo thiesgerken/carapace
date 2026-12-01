@@ -337,6 +337,7 @@ class DockerRuntime(ContainerRuntime):
             listings = [
                 SandboxListing(
                     sandbox_id=c.labels.get("carapace.sandbox") or c.labels["carapace.session"],
+                    name=c.attrs["Name"].removeprefix("/"),
                     session_id=None if c.labels.get("carapace.pool") == "true" else c.labels["carapace.session"],
                     pool=c.labels.get("carapace.pool") == "true",
                     status="running" if c.status == "running" else "stopped",
@@ -351,6 +352,7 @@ class DockerRuntime(ContainerRuntime):
             return listings + [
                 SandboxListing(
                     sandbox_id=session_id,
+                    name=f"sessions/{session_id}/workspace",
                     session_id=session_id,
                     pool=False,
                     status="scaled_down",

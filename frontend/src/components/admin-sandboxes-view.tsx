@@ -1,6 +1,6 @@
 "use client";
 
-import { Loader2 } from "lucide-react";
+import { Check, Copy, Loader2 } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
 
@@ -120,15 +120,14 @@ export function AdminSandboxesTable({
                       </span>
                     </td>
                     <td className="px-2.5 py-2.5">{sandbox.user ?? <Dash />}</td>
-                    <td className="max-w-56 px-2.5 py-2.5">
+                    <td className="max-w-64 px-2.5 py-2.5">
                       {/* No link: session pages are their owner's only, admins included. */}
                       {sandbox.session_id ? (
                         <span title={sandbox.session_id} className="block truncate">
                           {sandbox.session_title || t("untitled")}
                         </span>
-                      ) : (
-                        <span className="font-mono text-xs text-muted-foreground">{sandbox.sandbox_id}</span>
-                      )}
+                      ) : null}
+                      <ResourceName name={sandbox.name} />
                     </td>
                     <td className="px-2.5 py-2.5">
                       <span className="inline-flex items-center gap-2 whitespace-nowrap">
@@ -188,6 +187,45 @@ export function AdminSandboxesTable({
         )}
       </div>
     </div>
+  );
+}
+
+/** The runtime's name for the sandbox (StatefulSet, container), the handle for kubectl or docker; one click copies it. */
+function ResourceName({ name }: { name: string }) {
+  const t = useTranslations("admin.sandboxes");
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 2000);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+
+  async function copy(): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(name);
+      setCopied(true);
+    } catch {
+      // Clipboard denied (insecure origin, or the user said no): the name is still there to select.
+    }
+  }
+
+  const label = copied ? t("copied") : t("copyName", { name });
+  return (
+    <button
+      type="button"
+      onClick={() => void copy()}
+      title={label}
+      aria-label={label}
+      className="group flex max-w-full items-center gap-1.5 rounded font-mono text-xs text-muted-foreground transition-colors hover:text-foreground"
+    >
+      <span className="truncate">{name}</span>
+      {copied ? (
+        <Check className="h-3 w-3 shrink-0" />
+      ) : (
+        <Copy className="h-3 w-3 shrink-0 opacity-60 group-hover:opacity-100" />
+      )}
+    </button>
   );
 }
 

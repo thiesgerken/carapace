@@ -61,6 +61,16 @@ class ArtifactRow(Base):
     __table_args__ = (UniqueConstraint("share_token", name="uq_artifacts_share_token"),)
 
 
+class SkillUsageRow(Base):
+    """When a user last activated a skill with ``read_skill``: runtime data, so not in ``users.config``."""
+
+    __tablename__ = "skill_usage"
+
+    user: Mapped[str] = mapped_column(String(256), ForeignKey("users.username", ondelete="CASCADE"), primary_key=True)
+    skill: Mapped[str] = mapped_column(String(256), primary_key=True)
+    last_used_at: Mapped[datetime] = mapped_column(UtcDateTime)
+
+
 class JobRow(Base):
     __tablename__ = "jobs"
 

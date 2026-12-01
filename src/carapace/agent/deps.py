@@ -57,6 +57,8 @@ class Deps(BaseModel):
     load_session_events: Callable[[], list[dict[str, Any]]]
     # Persists session_state right away, for changes that must survive a failed turn (which saves no state).
     save_session_state: Callable[[], None]
+    # Notes that the session's owner activated this skill now: hot sandboxes prefetch recently used skills.
+    record_skill_use: Callable[[str], None]
     usage_tracker: UsageTracker
     autonomy: AutonomyStreak
     # Compacts the run's history before a model request, or returns None to keep it.

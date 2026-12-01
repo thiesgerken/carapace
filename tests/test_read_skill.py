@@ -103,6 +103,7 @@ def _deps(tmp_path: Path, builds: list[SkillBuild]) -> Deps:
         credential_registry=CredentialRegistry(),
         load_session_events=list,
         save_session_state=lambda: None,
+        record_skill_use=lambda _skill: None,
     )
 
 
@@ -259,6 +260,22 @@ async def test_reading_a_skill_activates_it_for_the_session_once(tmp_path: Path)
     assert result.endswith("The commands are on PATH.")
     assert saves == [["weather"]]
     assert _sync(deps).await_count == 2
+
+
+@pytest.mark.anyio
+async def test_every_activation_counts_as_a_use_and_a_refused_one_does_not(tmp_path: Path) -> None:
+    off = dataclasses.replace(_build("off", "succeeded"), enabled=False)
+    deps = _deps(tmp_path, [_build("weather", "succeeded", weather=_WEATHER), off])
+    used: list[str] = []
+    deps.record_skill_use = used.append
+
+    await _read_skill(deps, "weather")
+    await _read_skill(deps, "weather")
+    await _read_skill(deps, "off")
+    await _read_skill(deps, "nowhere")
+
+    # Every read refreshes when the skill was last used, so hot sandboxes prefetch it first.
+    assert used == ["weather", "weather"]
 
 
 @pytest.mark.anyio

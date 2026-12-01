@@ -41,6 +41,7 @@ from ..notifications.router import NotificationRouter
 from ..sandbox.manager import SandboxManager
 from ..security.context import RewindEntry, SessionSecurity, copy_sentinel_state
 from ..security.sentinel import Sentinel
+from ..skill_usage import SkillUsageStore
 from ..spans import attach_sandbox_call
 from ..usage import (
     LlmRequestLog,
@@ -136,6 +137,7 @@ class SessionEngine(
         session_mgr: SessionManager,
         sandbox_mgr: SandboxManager,
         skill_builds: SkillBuilds,
+        skill_usage: SkillUsageStore,
         credential_registry_for_session: Callable[[str], Awaitable[CredentialRegistryProtocol]],
         knowledge_repo_for_session: KnowledgeRepoResolver,
         memory_block_for: Callable[[str, SessionState], str],
@@ -147,6 +149,7 @@ class SessionEngine(
         self._session_mgr = session_mgr
         self._sandbox_mgr = sandbox_mgr
         self._skill_builds = skill_builds
+        self._skill_usage = skill_usage
         self._model_factory = model_factory
         self._credential_registry_for_session = credential_registry_for_session
         self._knowledge_repo_for_session = knowledge_repo_for_session
@@ -489,6 +492,7 @@ class SessionEngine(
             append_session_events=_append_session_events,
             load_session_events=_load_session_events,
             save_session_state=lambda: self._session_mgr.save_state(active.state),
+            record_skill_use=lambda skill: self._skill_usage.record(active.owner, skill),
             usage_tracker=active.usage_tracker,
             autonomy=active.autonomy,
             compact_history=compact_history,

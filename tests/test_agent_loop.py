@@ -67,6 +67,7 @@ def _make_deps(tmp_path: Path, *, unattended: bool) -> Deps:
         credential_registry=CredentialRegistry(),
         load_session_events=list,
         save_session_state=lambda: None,
+        record_skill_use=lambda _skill: None,
     )
 
 

@@ -25,6 +25,7 @@ from carapace.security.context import ApprovalSource, ApprovalVerdict
 from carapace.security.sentinel import Sentinel
 from carapace.session import SessionEngine, SessionManager
 from carapace.session.types import ActiveSession, SessionSubscriber
+from carapace.skill_usage import SkillUsageStore
 from carapace.spans import SpanNotice
 from carapace.usage import LlmContextStatus, LlmRequestState, LlmSource
 from carapace.ws_models import ApprovalRequest, FinalStatus, ToolCallStream, TurnUsage
@@ -256,6 +257,7 @@ def _make_engine(
         session_mgr=session_mgr,
         sandbox_mgr=sandbox_mgr,
         skill_builds=skill_builds or SkillBuilds(None, no_fetch_credentials),
+        skill_usage=SkillUsageStore(session_factory),
         credential_registry_for_session=credential_registry_for_session,
         knowledge_repo_for_session=knowledge_repo_for_session,
         memory_block_for=memory_block_for,

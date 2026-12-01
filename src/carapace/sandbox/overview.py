@@ -19,6 +19,7 @@ _KIND_ORDER: dict[SandboxKind, int] = {"assigned": 0, "hot": 1, "warm": 2, "scal
 
 class SandboxOverviewEntry(BaseModel):
     sandbox_id: str
+    name: str
     kind: SandboxKind
     status: SandboxListingStatus
     session_id: str | None
@@ -58,6 +59,7 @@ def sandbox_overview(
     for listing in listings:
         entry = SandboxOverviewEntry(
             sandbox_id=listing.sandbox_id,
+            name=listing.name,
             kind=_kind(listing, hot),
             status=listing.status,
             session_id=listing.session_id,

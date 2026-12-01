@@ -1,6 +1,12 @@
 # CHANGELOG
 
 
+## v0.215.0 (2026-12-01)
+
+### ✨ Introduce new features
+
+- feat(skills): remember when each user last activated each skill
+
 ## v0.214.0 (2026-12-01)
 
 ### ✨ Introduce new features
