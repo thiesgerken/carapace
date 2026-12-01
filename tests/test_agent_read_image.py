@@ -67,6 +67,7 @@ def _deps(tmp_path: Path, *, model_id: str, vision: bool, results: list[ToolResu
         credential_registry=CredentialRegistry(),
         load_session_events=list,
         save_session_state=lambda: None,
+        record_skill_use=lambda _skill: None,
         tool_result_callback=results.append,
     )
 
