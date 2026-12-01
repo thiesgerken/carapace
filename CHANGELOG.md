@@ -1,6 +1,35 @@
 # CHANGELOG
 
 
+## v0.214.0 (2026-12-01)
+
+### ✨ Introduce new features
+
+- feat(skills): discover skills in catalogs
+
+### 💄 Add or update the UI and style files
+
+- style(skills): group headings always on two lines
+- style(skills): every group its own inset block, in both tabs
+- style(skills): Discover looks like Installed, resting states muted
+
+### 🐛 Fix a bug
+
+- fix: pass gzipped git requests through to http-backend
+- fix(skills): read catalogs added mid-refresh and retry failed skills
+
+### ♻️ Refactor code
+
+- refactor: repack knowledge repos from the archive sweep
+
+### ⚡️ Improve performance
+
+- perf: keep knowledge repos in one pack with a bitmap
+
+### 🎨 Improve structure / format of the code
+
+- style: leave the roots loop as it was
+
 ## v0.213.0 (2026-12-01)
 
 ### ✨ Introduce new features
