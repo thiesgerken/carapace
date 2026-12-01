@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from carapace.sandbox.hot import HotSandbox, PrefetchSkill
 from carapace.sandbox.overview import sandbox_overview
 from carapace.sandbox.runtime import SandboxListing
 from carapace.sandbox.stats import CgroupReading, SandboxStatsHistory
@@ -39,7 +40,13 @@ def test_the_overview_sorts_by_kind_and_age_marks_stale_images_and_names_hot_use
     ]
 
     listings.append(_listing("pool-2", session_id=None, pool=True, created_at=_NOW - timedelta(minutes=1)))
-    entries = sandbox_overview(listings, SandboxStatsHistory(), "sandbox:2", _NOW, hot={"pool-2": "demo"})
+    entries = sandbox_overview(
+        listings,
+        SandboxStatsHistory(),
+        "sandbox:2",
+        _NOW,
+        hot={"pool-2": HotSandbox(sandbox_id="pool-2", repo="demo", container_id="pool-2-0")},
+    )
 
     assert [(e.sandbox_id, e.kind, e.user, e.stale) for e in entries] == [
         ("sess-b", "assigned", None, False),
@@ -49,6 +56,23 @@ def test_the_overview_sorts_by_kind_and_age_marks_stale_images_and_names_hot_use
         ("sess-old", "scaled_down", None, True),
         ("sess-docker", "scaled_down", None, False),
     ]
+
+
+def test_a_hot_member_shows_its_prefetch_progress_once_it_has_a_plan() -> None:
+    listings = [_listing(sid, session_id=None, pool=True) for sid in ("pool-1", "pool-2")]
+    prefetching = HotSandbox(sandbox_id="pool-1", repo="demo", container_id="pool-1-0", ready=True)
+    prefetching.prefetch_plan = (PrefetchSkill(skill="weather", store_paths=()),) * 3
+    prefetching.prefetch_done, prefetching.prefetch_total = 2, 3
+    cloning = HotSandbox(sandbox_id="pool-2", repo="demo", container_id="pool-2-0")
+
+    entries = sandbox_overview(
+        listings, SandboxStatsHistory(), "sandbox:2", _NOW, hot={"pool-1": prefetching, "pool-2": cloning}
+    )
+
+    assert {e.sandbox_id: (e.prefetch_done, e.prefetch_total) for e in entries} == {
+        "pool-1": (2, 3),
+        "pool-2": (None, None),
+    }
 
 
 def test_a_sampled_session_sandbox_carries_its_newest_cpu_and_memory() -> None:

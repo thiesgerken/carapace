@@ -146,6 +146,9 @@ sandbox:
   hotPerUser: 1
   # -- Days of session activity that make a user active for hot sandboxes
   hotActiveWithinDays: 7
+  # -- Store space (MiB) a hot sandbox may fill with its user's recently used skills; keep it well below the
+  # sandbox's ephemeral-storage limit, which evicts the pod when passed
+  hotPrewarmBudgetMib: 1024
   # -- Sandboxes a user may hold (running or scaled down); starting a new one at the limit fails (0 disables)
   maxPerUser: 100
   # -- Sandbox count at which the web UI warns the user to delete old sessions (0 disables)

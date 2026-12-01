@@ -258,6 +258,7 @@ When the server runs inside Kubernetes (the `KUBERNETES_SERVICE_HOST` env var is
 | `CARAPACE_SANDBOX_HOT_MAX_TOTAL`                 | `0`                       | Pool members that may be hot (pre-assigned); `0` disables  |
 | `CARAPACE_SANDBOX_HOT_PER_USER`                  | `1`                       | Hot sandboxes per active user                              |
 | `CARAPACE_SANDBOX_HOT_ACTIVE_WITHIN_DAYS`        | `7`                       | Days of session activity that make a user active           |
+| `CARAPACE_SANDBOX_HOT_PREWARM_BUDGET_MIB`        | `1024`                    | Store space a hot sandbox may fill with prefetched skills  |
 | `CARAPACE_SANDBOX_MAX_PER_USER`                  | `100`                     | Sandboxes one user may hold; `0` disables                  |
 | `CARAPACE_SANDBOX_WARN_PER_USER`                 | `20`                      | Sandbox count for the sidebar warning; `0` disables        |
 | `CARAPACE_SANDBOX_PROXY_PORT`                    | `3128`                    | HTTP proxy port for domain filtering                       |

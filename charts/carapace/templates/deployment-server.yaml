@@ -72,6 +72,8 @@ spec:
               value: {{ .Values.sandbox.hotPerUser | quote }}
             - name: CARAPACE_SANDBOX_HOT_ACTIVE_WITHIN_DAYS
               value: {{ .Values.sandbox.hotActiveWithinDays | quote }}
+            - name: CARAPACE_SANDBOX_HOT_PREWARM_BUDGET_MIB
+              value: {{ .Values.sandbox.hotPrewarmBudgetMib | quote }}
             - name: CARAPACE_SANDBOX_MAX_PER_USER
               value: {{ .Values.sandbox.maxPerUser | quote }}
             - name: CARAPACE_SANDBOX_WARN_PER_USER

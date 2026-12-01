@@ -101,10 +101,10 @@ export function AdminSandboxesTable({
           <p className="text-sm text-muted-foreground">{t("empty")}</p>
         ) : (
           <div className="overflow-x-auto rounded-2xl bg-surface">
-            <table className="w-full min-w-[48rem] text-left text-sm">
+            <table className="w-full min-w-[54rem] text-left text-sm">
               <thead className="text-xs text-muted-foreground">
                 <tr className="border-b border-border/70">
-                  {["kind", "user", "session", "state", "age", "image", "cpu", "memory"].map((column) => (
+                  {["kind", "user", "session", "state", "age", "image", "prefetch", "cpu", "memory"].map((column) => (
                     <th key={column} scope="col" className="whitespace-nowrap px-2.5 py-2.5 font-medium first:pl-4 last:pr-4">
                       {t(column)}
                     </th>
@@ -154,6 +154,15 @@ export function AdminSandboxesTable({
                               {t("stale")}
                             </span>
                           ) : null}
+                        </span>
+                      ) : (
+                        <Dash />
+                      )}
+                    </td>
+                    <td className="whitespace-nowrap px-2.5 py-2.5 tabular-nums">
+                      {sandbox.prefetch_total !== null ? (
+                        <span title={t("prefetchHint")}>
+                          {t("prefetchSkills", { done: sandbox.prefetch_done ?? 0, total: sandbox.prefetch_total })}
                         </span>
                       ) : (
                         <Dash />

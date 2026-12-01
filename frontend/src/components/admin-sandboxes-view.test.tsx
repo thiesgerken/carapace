@@ -21,6 +21,8 @@ const base: AdminSandbox = {
   cpu_cores: 1,
   memory_bytes: 300 * 1024 ** 2,
   memory_limit_bytes: 2 * 1024 ** 3,
+  prefetch_done: null,
+  prefetch_total: null,
 };
 
 function render(sandboxes: AdminSandbox[]): string {
@@ -58,4 +60,12 @@ test("a hot sandbox shows the user it is pre-assigned to", () => {
   assert.ok(html.includes(english.admin.sandboxes.kinds.hot));
   assert.ok(html.includes(">demo<"));
   assert.ok(html.includes("pool-bb"));
+});
+
+test("a hot sandbox shows how far its prefetch got", () => {
+  const html = render([
+    { ...base, sandbox_id: "pool-bb", kind: "hot", session_id: null, session_title: null, cpu_percent: null, memory_bytes: null, prefetch_done: 2, prefetch_total: 5 },
+  ]);
+  assert.ok(html.includes("2/5 skills"));
+  assert.ok(html.includes(`title="${english.admin.sandboxes.prefetchHint.replace("'", "&#x27;")}"`));
 });
