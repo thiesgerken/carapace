@@ -1,6 +1,21 @@
 # CHANGELOG
 
 
+## v0.213.0 (2026-12-01)
+
+### ✨ Introduce new features
+
+- feat(skills): install and uninstall skills from the web UI
+- feat(skills): mkSkill sets meta.description for nix search
+
+### 🐛 Fix a bug
+
+- fix(skills): refuse to uninstall an overridden skill up front
+
+### ✅ Add, update, or pass tests
+
+- test(skills): give the install test repo a committer identity
+
 ## v0.212.4 (2026-11-30)
 
 ### 🐛 Fix a bug
