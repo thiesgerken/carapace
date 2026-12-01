@@ -42,6 +42,7 @@ from tests.session_helpers import (
     _patch_sentinel,
     _sandbox_reset_session_mock,
     _sentinel_set_model_mock,
+    _turn_finished,
     _without_timestamps,
 )
 
@@ -71,7 +72,7 @@ def test_submit_message_budget_exceeded_persists_history(tmp_path: Path, db_fact
 
         with patch("carapace.session.engine.run_agent_turn", new=_fail_run_agent_turn):
             await engine.submit_message(sid, "hello")
-            await asyncio.sleep(0.1)
+            await _turn_finished(engine, sid)
 
         history = engine.session_mgr.load_history(sid)
         assert history
@@ -126,7 +127,7 @@ def test_budget_blocked_turn_leaves_earlier_tool_calls_alone(tmp_path: Path, db_
 
         with patch("carapace.session.engine.run_agent_turn", new=_blocked_run_agent_turn):
             await engine.submit_message(sid, "go on")
-            await asyncio.sleep(0.1)
+            await _turn_finished(engine, sid)
 
         events = _without_timestamps(engine.session_mgr.load_events(sid))
         assert events[: len(earlier_turn)] == earlier_turn
