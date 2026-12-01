@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
@@ -201,6 +202,20 @@ class _FakeSubscriber(SessionSubscriber):
         explanation: str,
     ) -> None:
         pass
+
+
+async def _turn_finished(engine: SessionEngine, session_id: str) -> None:
+    """Wait for the turn ``submit_message`` started to end, instead of guessing how long it takes."""
+    active = engine.get_active(session_id)
+    assert active is not None and active.agent_task is not None
+    await active.agent_task
+
+
+async def _until(condition: Callable[[], object], timeout: float = 5.0) -> None:
+    """Wait until *condition* holds, for state another task sets up (an escalation, an approval request)."""
+    async with asyncio.timeout(timeout):
+        while not condition():
+            await asyncio.sleep(0.005)
 
 
 def _sandbox_refresh_snapshot_mock(engine: SessionEngine) -> AsyncMock:
