@@ -75,8 +75,9 @@ from ..sandbox.destinations import DestinationPolicy, DestinationRefusedError, i
 from ..sandbox.egress_check import EgressCheckError, EgressProbeError
 from ..sandbox.exec_flow import EXEC_ENDED_REJECTION, ORPHANED_REQUEST_REJECTION
 from ..sandbox.exec_scope import CredentialGrant, RunningExec
-from ..sandbox.hot import HotKnobs
+from ..sandbox.hot import HotKnobs, PrefetchSkill
 from ..sandbox.manager import SandboxLimitError, SandboxManager
+from ..sandbox.prefetch import PREFETCH_WINDOW
 from ..sandbox.proxy import ProxyServer, domain_allowed
 from ..sandbox.runtime import ContainerRuntime
 from ..sandbox.state import users_by_recent_activity
@@ -611,6 +612,16 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
         ]
         return [handle.knowledge_dir.name for handle in handles if handle.knowledge_dir.is_dir()]
 
+    skill_usage = SkillUsageStore(_session_factory)
+
+    async def prefetch_plan(repo: str) -> list[PrefetchSkill]:
+        """The built skills *repo*'s user activated within the prefetch window, the most recently used first."""
+        # A hot sandbox's repo is named after its user.
+        builds = await _skill_builds.installable(_knowledge_repo_registry.get_for_user(repo).knowledge_dir)
+        paths = {build.skill: tuple(build.store_paths) for build in builds if build.store_paths}
+        recent = skill_usage.used_within(repo, PREFETCH_WINDOW)
+        return [PrefetchSkill(skill=skill, store_paths=paths[skill]) for skill in recent if skill in paths]
+
     _sandbox_mgr = SandboxManager(
         runtime=runtime,
         data_dir=_data_dir,
@@ -625,8 +636,13 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
         max_sandboxes_per_user=_config.sandbox.max_per_user,
         knowledge_repo_for_session=knowledge_repo_for_session,
         nix_config=_builder.sandbox_nix_config if _builder is not None else None,
-        hot_knobs=HotKnobs(max_total=_config.sandbox.hot_max_total, per_user=_config.sandbox.hot_per_user),
+        hot_knobs=HotKnobs(
+            max_total=_config.sandbox.hot_max_total,
+            per_user=_config.sandbox.hot_per_user,
+            prewarm_budget_bytes=_config.sandbox.hot_prewarm_budget_mib << 20,
+        ),
         hot_repos=hot_repos,
+        prefetch_plan=prefetch_plan,
     )
 
     async def skill_profile_plan(session_id: str) -> ProfilePlan:
@@ -684,7 +700,7 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
         session_mgr=session_mgr,
         sandbox_mgr=_sandbox_mgr,
         skill_builds=_skill_builds,
-        skill_usage=SkillUsageStore(_session_factory),
+        skill_usage=skill_usage,
         credential_registry_for_session=_credential_registry_for_session,
         knowledge_repo_for_session=knowledge_repo_for_session,
         # Late-bound: the memory service is built after the engine, and only turns call this.
@@ -759,6 +775,7 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
     _destinations = _destination_policy(_config.sandbox, list(network_info.values()))
     proxy = ProxyServer(
         verify_session_token=_sandbox_mgr.verify_session_token,
+        verify_pre_session_token=_is_pre_session_token,
         get_allowed_domains=_sandbox_mgr.get_effective_domains,
         attach_sandbox_call=_engine.attach_sandbox_call,
         request_approval=_sandbox_mgr.request_domain_approval,
@@ -1166,6 +1183,10 @@ def _egress_check_failure(exc: EgressCheckError, runtime: str, sandbox_network: 
         + fix
         + " See docs/security.md, section 'Start-up egress self-test'."
     )
+
+
+def _is_pre_session_token(sandbox_id: str, token: str) -> bool:
+    return _engine.sandbox_mgr.pre_session_tokens.lookup(sandbox_id, token) is not None
 
 
 def _repo_for_pre_session(name: str, token: str) -> str | None:

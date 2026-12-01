@@ -106,6 +106,7 @@ class TestProxyCheckDomain:
     def _make_proxy(self, domains: set[str]) -> ProxyServer:
         return ProxyServer(
             verify_session_token=lambda sid, tok: True,
+            verify_pre_session_token=lambda sid, tok: False,
             get_allowed_domains=lambda sid: domains,
             attach_sandbox_call=lambda sid: contextlib.nullcontext(),
         )
@@ -180,6 +181,7 @@ async def test_handle_http_supports_absolute_https_urls(monkeypatch: pytest.Monk
     fake_dns(monkeypatch, {"paperless.gerken.haus": ["93.184.215.14"]})
     proxy = ProxyServer(
         verify_session_token=lambda sid, tok: True,
+        verify_pre_session_token=lambda sid, tok: False,
         get_allowed_domains=lambda sid: {"paperless.gerken.haus"},
         attach_sandbox_call=lambda sid: contextlib.nullcontext(),
     )
@@ -603,6 +605,7 @@ async def test_denied_connect_answers_with_the_rejection_in_the_body(monkeypatch
     fake_dns(monkeypatch, {"evil.example.com": ["93.184.215.14"]})
     proxy = ProxyServer(
         verify_session_token=lambda sid, tok: True,
+        verify_pre_session_token=lambda sid, tok: False,
         get_allowed_domains=lambda sid: set(),
         attach_sandbox_call=lambda sid: contextlib.nullcontext(),
         request_approval=AsyncMock(
@@ -670,6 +673,7 @@ class TestProxyCredentialExtraction:
 async def test_proxy_start_stop():
     proxy = ProxyServer(
         verify_session_token=lambda sid, tok: False,
+        verify_pre_session_token=lambda sid, tok: False,
         get_allowed_domains=lambda sid: set(),
         attach_sandbox_call=lambda sid: contextlib.nullcontext(),
         host="127.0.0.1",

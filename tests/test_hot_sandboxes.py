@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -16,8 +17,9 @@ from carapace.git.store import GitStore
 from carapace.knowledge import KnowledgeRepoHandle
 from carapace.models.config import SandboxConfig as SandboxSettings
 from carapace.models.session import SessionState
-from carapace.sandbox.hot import HotKnobs, PreSessionTokens, hot_assignments
+from carapace.sandbox.hot import HotKnobs, PrefetchSkill, PreSessionTokens, hot_assignments
 from carapace.sandbox.manager import SandboxManager
+from carapace.sandbox.prefetch import STOP_PREFETCH_COMMAND
 from carapace.sandbox.runtime import ContainerGoneError, ExecResult, PoolSandbox
 from carapace.sandbox.state import users_by_recent_activity
 from carapace.session.manager import SessionManager, SessionMeta
@@ -28,8 +30,12 @@ _OK = ExecResult(stderr="", stdout="", exit_code=0, output="")
 
 
 def test_assignments_follow_activity_up_to_the_total() -> None:
-    assert hot_assignments(["ada", "thies", "bob"], HotKnobs(max_total=3, per_user=2)) == ["ada", "ada", "thies"]
-    assert hot_assignments(["ada"], HotKnobs(max_total=0, per_user=1)) == []
+    assert hot_assignments(["ada", "thies", "bob"], HotKnobs(max_total=3, per_user=2, prewarm_budget_bytes=0)) == [
+        "ada",
+        "ada",
+        "thies",
+    ]
+    assert hot_assignments(["ada"], HotKnobs(max_total=0, per_user=1, prewarm_budget_bytes=0)) == []
 
 
 def test_a_pre_session_token_is_bound_to_its_sandbox_and_revocable() -> None:
@@ -67,6 +73,9 @@ class FakePool:
         self.members = {sandbox_id: PoolSandbox(container_id=f"{sandbox_id}-0", image=_IMAGE) for sandbox_id in members}
         self.execs: list[tuple[str, str, dict[str, str]]] = []
         self.fail: set[str] = set()
+        # Commands containing one of these never finish, like a long substitution.
+        self.hang: set[str] = set()
+        self.dry_run_output = ""
         # Containers whose pod is gone: their execs raise.
         self.gone: set[str] = set()
         # Runs during an exec, e.g. another pool pass discarding the member mid-clone.
@@ -95,11 +104,22 @@ class FakePool:
             raise ContainerGoneError(container_id)
         if any(marker in str(command) for marker in self.fail):
             return ExecResult(stderr="", stdout="", exit_code=1, output="fatal: remote rejected")
+        if any(marker in str(command) for marker in self.hang):
+            await asyncio.Event().wait()
+        if "--dry-run" in str(command):
+            return ExecResult(stderr=self.dry_run_output, stdout="", exit_code=0, output=self.dry_run_output)
         return _OK
 
 
 def _manager(
-    tmp_path: Path, db_factory: Any, pool: FakePool, *, owner: str = "thies", repos: list[str], max_total: int = 1
+    tmp_path: Path,
+    db_factory: Any,
+    pool: FakePool,
+    *,
+    owner: str = "thies",
+    repos: list[str],
+    max_total: int = 1,
+    prefetch_plan: Callable[[str], Awaitable[list[PrefetchSkill]]] | None = None,
 ) -> SandboxManager:
     runtime = make_runtime_mock()
     runtime.runtime_kind = "kubernetes"
@@ -121,8 +141,11 @@ def _manager(
         session_factory=db_factory,
         warm_pool_size=len(pool.members),
         sandbox_port=8322,
-        hot_knobs=HotKnobs(max_total=max_total, per_user=1),
+        proxy_port=3128,
+        nix_config=AsyncMock(return_value="substituters = http://cache.carapace.internal"),
+        hot_knobs=HotKnobs(max_total=max_total, per_user=1, prewarm_budget_bytes=1 << 30),
         hot_repos=lambda: repos,
+        prefetch_plan=prefetch_plan,
     )
     lifecycle = mgr._session_lifecycle
     lifecycle.log_assignment = AsyncMock()
@@ -254,6 +277,108 @@ async def test_a_failed_pull_falls_back_to_a_plain_member_and_still_revokes_the_
     assert sc is not None and sc.sandbox_id == "pool-bb"
     assert "pool-aa" not in pool.members
     assert mgr.pre_session_tokens.lookup("pool-aa", token) is None
+
+
+_WEATHER = PrefetchSkill(skill="weather", store_paths=(f"/nix/store/{'a' * 32}-weather",))
+_NOTES = PrefetchSkill(skill="notes", store_paths=(f"/nix/store/{'d' * 32}-notes",))
+
+
+def _plan(*skills: PrefetchSkill) -> AsyncMock:
+    return AsyncMock(return_value=list(skills))
+
+
+async def _prefetched(mgr: SandboxManager) -> None:
+    for hot in mgr._session_lifecycle.hot_sandboxes().values():
+        if hot.prefetch is not None:
+            await hot.prefetch
+
+
+@pytest.mark.anyio
+async def test_a_ready_hot_sandbox_prefetches_through_the_builder_cache_with_its_pre_session_token(
+    tmp_path: Path, db_factory: Any
+) -> None:
+    pool = FakePool("pool-aa")
+    pool.dry_run_output = "this path will be fetched (1.0 MiB download, 4.0 MiB unpacked):\n"
+    plan = _plan(_WEATHER)
+    mgr = _manager(tmp_path, db_factory, pool, repos=["thies"], prefetch_plan=plan)
+
+    await mgr.ensure_warm_pool(1)
+    await _prefetched(mgr)
+
+    plan.assert_awaited_once_with("thies")
+    fetch = [e for e in pool.execs if "nix-store -r" in e[1]]
+    assert [command.split("nix-store -r ", 1)[1] for _cid, command, _env in fetch] == [
+        f"--dry-run {_WEATHER.store_paths[0]}",
+        f"{_WEATHER.store_paths[0]} > /dev/null",
+    ]
+    env = fetch[-1][2]
+    assert env["NIX_CONFIG"] == "substituters = http://cache.carapace.internal"
+    proxy = urlsplit(env["http_proxy"])
+    assert (proxy.username, proxy.hostname, proxy.port) == ("pool-aa", "10.0.0.1", 3128)
+    assert mgr.pre_session_tokens.lookup("pool-aa", proxy.password or "") is not None
+    (hot,) = mgr._session_lifecycle.hot_sandboxes().values()
+    assert (hot.prefetch_done, hot.prefetch_total, hot.prefetched_bytes) == (1, 1, 4 << 20)
+
+
+@pytest.mark.anyio
+async def test_the_prefetch_runs_again_only_when_the_users_recent_skills_change(
+    tmp_path: Path, db_factory: Any
+) -> None:
+    pool = FakePool("pool-aa")
+    plan = _plan(_WEATHER)
+    mgr = _manager(tmp_path, db_factory, pool, repos=["thies"], prefetch_plan=plan)
+    await mgr.ensure_warm_pool(1)
+    await _prefetched(mgr)
+
+    await mgr.ensure_warm_pool(1)
+    await _prefetched(mgr)
+    plan.return_value = [_NOTES, _WEATHER]
+    await mgr.ensure_warm_pool(1)
+    await _prefetched(mgr)
+
+    dry_runs = [command.rsplit(" ", 1)[1] for _cid, command, _env in pool.execs if "--dry-run" in command]
+    assert dry_runs == [_WEATHER.store_paths[0], _NOTES.store_paths[0], _WEATHER.store_paths[0]]
+
+
+@pytest.mark.anyio
+async def test_a_prefetch_with_a_failed_skill_runs_again_on_the_next_pass(tmp_path: Path, db_factory: Any) -> None:
+    pool = FakePool("pool-aa")
+    pool.dry_run_output = "this path will be fetched (1.0 MiB download, 4.0 MiB unpacked):\n"
+    pool.fail.add("exec timeout")
+    mgr = _manager(tmp_path, db_factory, pool, repos=["thies"], prefetch_plan=_plan(_WEATHER))
+    await mgr.ensure_warm_pool(1)
+    await _prefetched(mgr)
+
+    pool.fail.clear()
+    await mgr.ensure_warm_pool(1)
+    await _prefetched(mgr)
+
+    (hot,) = mgr._session_lifecycle.hot_sandboxes().values()
+    assert sum("exec timeout" in command for _cid, command, _env in pool.execs) == 2
+    assert (hot.prefetch_done, hot.prefetch_total) == (1, 1)
+
+
+@pytest.mark.anyio
+async def test_the_claim_stops_the_prefetch_before_the_session_gets_the_sandbox(
+    tmp_path: Path, db_factory: Any
+) -> None:
+    pool = FakePool("pool-aa")
+    pool.dry_run_output = "this path will be fetched (1.0 MiB download, 4.0 MiB unpacked):\n"
+    pool.hang.add("exec timeout")
+    mgr = _manager(tmp_path, db_factory, pool, repos=["thies"], prefetch_plan=_plan(_WEATHER))
+    await mgr.ensure_warm_pool(1)
+    (hot,) = mgr._session_lifecycle.hot_sandboxes().values()
+    while not any("exec timeout" in command for _cid, command, _env in pool.execs):
+        await asyncio.sleep(0)
+    pool.execs.clear()
+
+    sc, _env = await _claim(mgr)
+
+    assert sc is not None and sc.sandbox_id == "pool-aa"
+    assert hot.prefetch is not None and hot.prefetch.cancelled()
+    commands = [command for _cid, command, _env in pool.execs]
+    assert commands[:2] == [STOP_PREFETCH_COMMAND, "setup-proxy.sh"]
+    assert not any("nix-store" in command for command in commands)
 
 
 def _clone_urls(pool: FakePool) -> dict[str, str]:

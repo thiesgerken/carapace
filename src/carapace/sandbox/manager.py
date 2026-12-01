@@ -21,7 +21,7 @@ from . import file_ops
 from .exec_flow import SandboxExecCoordinator, SandboxExecState
 from .exec_scope import RunningExec
 from .file_ops import SandboxFileOps
-from .hot import HOT_OFF, HotKnobs, PreSessionTokens
+from .hot import HOT_OFF, HotKnobs, PrefetchSkill, PreSessionTokens
 from .overview import SandboxOverviewEntry, sandbox_overview
 from .runtime import ContainerRuntime, ExecResult, SandboxStatus
 from .session_lifecycle import (
@@ -80,6 +80,7 @@ class SandboxManager:
         nix_config: Callable[[], Awaitable[str]] | None = None,
         hot_knobs: HotKnobs = HOT_OFF,
         hot_repos: Callable[[], list[str]] = list,
+        prefetch_plan: Callable[[str], Awaitable[list[PrefetchSkill]]] | None = None,
     ) -> None:
         self._runtime = runtime
         self._max_sandboxes_per_user = max_sandboxes_per_user
@@ -138,6 +139,7 @@ class SandboxManager:
             nix_config=nix_config,
             hot_knobs=hot_knobs,
             hot_repos=hot_repos,
+            prefetch_plan=prefetch_plan,
         )
         self._profile_sync = SkillProfileSync(runtime)
         self._exec_coordinator = SandboxExecCoordinator(
@@ -690,7 +692,7 @@ class SandboxManager:
     async def overview(self) -> list[SandboxOverviewEntry]:
         """Every sandbox of this instance, for admins."""
         listings = await self._runtime.list_inventory()
-        hot = {sandbox_id: entry.repo for sandbox_id, entry in self._session_lifecycle.hot_sandboxes().items()}
+        hot = self._session_lifecycle.hot_sandboxes()
         return sandbox_overview(listings, self._stats.history, self._base_image, datetime.now(tz=UTC), hot=hot)
 
     @property

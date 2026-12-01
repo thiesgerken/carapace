@@ -72,6 +72,7 @@ async def test_the_proxys_domain_check_nests_under_the_exec_that_made_it() -> No
     exec_span = trace.start("exec", "exec", parent_id=root.span_id, attrs={})
     proxy = ProxyServer(
         verify_session_token=lambda _sid, _tok: True,
+        verify_pre_session_token=lambda _sid, _tok: False,
         get_allowed_domains=lambda _sid: {"pypi.org"},
         attach_sandbox_call=lambda _sid: attach_sandbox_call(trace),
     )
@@ -102,6 +103,7 @@ def test_a_domain_decision_waiting_on_the_user_is_a_wait_inside_the_domain_check
 
         proxy = ProxyServer(
             verify_session_token=lambda _sid, _tok: True,
+            verify_pre_session_token=lambda _sid, _tok: False,
             get_allowed_domains=lambda _sid: set(),
             attach_sandbox_call=engine.attach_sandbox_call,
             request_approval=_ask_user,
@@ -226,6 +228,7 @@ async def test_a_sandbox_controlled_domain_is_capped() -> None:
     trace, _root = _trace()
     proxy = ProxyServer(
         verify_session_token=lambda _sid, _tok: True,
+        verify_pre_session_token=lambda _sid, _tok: False,
         get_allowed_domains=lambda _sid: set(),
         attach_sandbox_call=lambda _sid: attach_sandbox_call(trace),
     )
