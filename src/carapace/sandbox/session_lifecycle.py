@@ -22,7 +22,7 @@ from ..spans import span
 from .egress_check import PROBE_SCRIPT, probe_env, raise_for_leaks
 from .exec_scope import RunningExec
 from .hot import HOT_OFF, HotKnobs, HotSandbox, PrefetchSkill, PreSessionTokens, hot_assignments
-from .prefetch import STOP_PREFETCH_COMMAND, prefetch
+from .prefetch import PREFETCH_TIMEOUT_SECONDS, STOP_PREFETCH_COMMAND, prefetch
 from .runtime import (
     EGRESS_PROBE_LABEL,
     ContainerGoneError,
@@ -33,9 +33,6 @@ from .runtime import (
     SandboxConfig,
 )
 from .state import load_sandbox_snapshot
-
-# One skill closure can be large; a prefetch has nothing to wait for but the download.
-_PREFETCH_TIMEOUT_SECONDS = 900
 
 
 def _log_prefetch_crash(task: asyncio.Task[None]) -> None:
@@ -592,7 +589,6 @@ class SandboxSessionLifecycle:
         # A claim or pool pass may have dropped the member meanwhile; a token is issued only while it is tracked.
         if plan == hot.prefetch_plan or self._hot.get(hot.sandbox_id) is not hot:
             return
-        hot.prefetch_plan = plan
         # Pre-session tokens reach only the builder cache through the proxy, which is all a substitution needs.
         token = self.pre_session_tokens.issue(hot.sandbox_id, hot.repo)
         env = {
@@ -601,9 +597,11 @@ class SandboxSessionLifecycle:
         }
 
         async def run(command: str) -> ExecResult:
-            return await self._runtime.exec(hot.container_id, command, timeout=_PREFETCH_TIMEOUT_SECONDS, env=env)
+            return await self._runtime.exec(hot.container_id, command, timeout=PREFETCH_TIMEOUT_SECONDS, env=env)
 
-        await prefetch(hot, list(plan), self._hot_knobs.prewarm_budget_bytes, run)
+        # Only a complete run is remembered; one with a failed skill runs again on the next pass.
+        if await prefetch(hot, list(plan), self._hot_knobs.prewarm_budget_bytes, run):
+            hot.prefetch_plan = plan
 
     async def _stop_prefetch(self, hot: HotSandbox) -> None:
         """Stop a prefetch in flight, so the session gets the sandbox's CPU and network to itself."""

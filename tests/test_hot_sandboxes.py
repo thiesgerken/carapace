@@ -341,16 +341,34 @@ async def test_the_prefetch_runs_again_only_when_the_users_recent_skills_change(
 
 
 @pytest.mark.anyio
+async def test_a_prefetch_with_a_failed_skill_runs_again_on_the_next_pass(tmp_path: Path, db_factory: Any) -> None:
+    pool = FakePool("pool-aa")
+    pool.dry_run_output = "this path will be fetched (1.0 MiB download, 4.0 MiB unpacked):\n"
+    pool.fail.add("exec timeout")
+    mgr = _manager(tmp_path, db_factory, pool, repos=["thies"], prefetch_plan=_plan(_WEATHER))
+    await mgr.ensure_warm_pool(1)
+    await _prefetched(mgr)
+
+    pool.fail.clear()
+    await mgr.ensure_warm_pool(1)
+    await _prefetched(mgr)
+
+    (hot,) = mgr._session_lifecycle.hot_sandboxes().values()
+    assert sum("exec timeout" in command for _cid, command, _env in pool.execs) == 2
+    assert (hot.prefetch_done, hot.prefetch_total) == (1, 1)
+
+
+@pytest.mark.anyio
 async def test_the_claim_stops_the_prefetch_before_the_session_gets_the_sandbox(
     tmp_path: Path, db_factory: Any
 ) -> None:
     pool = FakePool("pool-aa")
     pool.dry_run_output = "this path will be fetched (1.0 MiB download, 4.0 MiB unpacked):\n"
-    pool.hang.add("exec nix-store -r")
+    pool.hang.add("exec timeout")
     mgr = _manager(tmp_path, db_factory, pool, repos=["thies"], prefetch_plan=_plan(_WEATHER))
     await mgr.ensure_warm_pool(1)
     (hot,) = mgr._session_lifecycle.hot_sandboxes().values()
-    while not any("exec nix-store -r" in command for _cid, command, _env in pool.execs):
+    while not any("exec timeout" in command for _cid, command, _env in pool.execs):
         await asyncio.sleep(0)
     pool.execs.clear()
 

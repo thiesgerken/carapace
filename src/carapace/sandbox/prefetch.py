@@ -21,11 +21,17 @@ from .runtime import ExecResult
 
 # Skills activated within this window are prefetched, the most recently used first.
 PREFETCH_WINDOW = timedelta(days=30)
-# The running `nix-store -r`, so a claim can stop it: cancelling the exec leaves the process running.
+# The exec's client-side timeout. Cancelling an exec, by timeout or by a claim, leaves its process running in
+# the pod, so `nix-store` runs under an in-pod deadline that ends it first, and under a pidfile a claim kills.
+PREFETCH_TIMEOUT_SECONDS = 900
+_IN_POD_DEADLINE_SECONDS = PREFETCH_TIMEOUT_SECONDS - 10
 PREFETCH_PID_FILE = "/tmp/carapace-prefetch.pid"
-STOP_PREFETCH_COMMAND = f'kill "$(cat {PREFETCH_PID_FILE})" 2>/dev/null; rm -f {PREFETCH_PID_FILE}'
+# Kills the PID only while it is still the prefetch's `timeout`, which passes the signal on to `nix-store`.
+STOP_PREFETCH_COMMAND = f"pkill -F {PREFETCH_PID_FILE} -x timeout; rm -f {PREFETCH_PID_FILE}"
 
 _FETCHED = re.compile(r"will be fetched \([\d.]+ \w+ download, ([\d.]+) (\w+) unpacked\)")
+# Paths no substituter offers (the cache lost them or is unreachable): the dry run still exits 0.
+_NOT_SUBSTITUTABLE = re.compile(r"don't know how to build these paths|will be built")
 _UNIT_BYTES = {"KiB": 1 << 10, "MiB": 1 << 20, "GiB": 1 << 30, "TiB": 1 << 40}
 
 
@@ -40,24 +46,32 @@ def unpacked_bytes(dry_run_output: str) -> int:
 
 async def prefetch(
     hot: HotSandbox, plan: list[PrefetchSkill], budget_bytes: int, run: Callable[[str], Awaitable[ExecResult]]
-) -> None:
-    """Substitute each skill's closure in turn until the next one would take the store past *budget_bytes*."""
+) -> bool:
+    """Substitute each skill's closure in turn until the next one would take the store past *budget_bytes*.
+
+    False when a skill failed, so the next pool pass tries again: paths already in the store cost nothing then.
+    """
     hot.prefetch_total = len(plan)
     hot.prefetch_done = 0
+    complete = True
     for skill in plan:
         paths = " ".join(map(shlex.quote, skill.store_paths))
         dry_run = await run(f"nix-store -r --dry-run {paths}")
-        if dry_run.exit_code != 0:
+        if dry_run.exit_code != 0 or _NOT_SUBSTITUTABLE.search(dry_run.output):
             logger.warning(f"Prefetch dry run of {skill.skill} in {hot.sandbox_id} failed: {dry_run.output[-2000:]}")
+            complete = False
             continue
         size = unpacked_bytes(dry_run.output)
         if hot.prefetched_bytes + size > budget_bytes:
             logger.info(f"Prefetch in {hot.sandbox_id} stops before {skill.skill}: it would pass the budget")
-            return
+            return complete
         if size:
-            result = await run(f"echo $$ > {PREFETCH_PID_FILE}; exec nix-store -r {paths} > /dev/null")
+            deadline = f"timeout {_IN_POD_DEADLINE_SECONDS}"
+            result = await run(f"echo $$ > {PREFETCH_PID_FILE}; exec {deadline} nix-store -r {paths} > /dev/null")
             if result.exit_code != 0:
                 logger.warning(f"Prefetch of {skill.skill} in {hot.sandbox_id} failed: {result.output[-2000:]}")
+                complete = False
                 continue
             hot.prefetched_bytes += size
         hot.prefetch_done += 1
+    return complete

@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from carapace.sandbox.hot import HotSandbox, PrefetchSkill
+from carapace.sandbox.hot import HotSandbox
 from carapace.sandbox.overview import sandbox_overview
 from carapace.sandbox.runtime import SandboxListing
 from carapace.sandbox.stats import CgroupReading, SandboxStatsHistory
@@ -61,7 +61,6 @@ def test_the_overview_sorts_by_kind_and_age_marks_stale_images_and_names_hot_use
 def test_a_hot_member_shows_its_prefetch_progress_once_it_has_a_plan() -> None:
     listings = [_listing(sid, session_id=None, pool=True) for sid in ("pool-1", "pool-2")]
     prefetching = HotSandbox(sandbox_id="pool-1", repo="demo", container_id="pool-1-0", ready=True)
-    prefetching.prefetch_plan = (PrefetchSkill(skill="weather", store_paths=()),) * 3
     prefetching.prefetch_done, prefetching.prefetch_total = 2, 3
     cloning = HotSandbox(sandbox_id="pool-2", repo="demo", container_id="pool-2-0")
 

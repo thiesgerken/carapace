@@ -72,7 +72,7 @@ def sandbox_overview(
             stale=listing.image is not None and listing.image != base_image,
             created_at=listing.created_at,
         )
-        if member is not None and member.prefetch_plan is not None:
+        if member is not None and member.prefetch_total is not None:
             entry.prefetch_done, entry.prefetch_total = member.prefetch_done, member.prefetch_total
         stats = history.window(listing.session_id, "10m", now) if listing.session_id else None
         if entry.kind == "assigned" and listing.status == "running" and stats is not None and stats.latest:

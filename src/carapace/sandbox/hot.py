@@ -51,11 +51,11 @@ class HotSandbox:
     ready: bool = False
     # The running or last prefetch; a claim cancels it.
     prefetch: asyncio.Task[None] | None = None
-    # What the last prefetch was for: it runs again only when the user's recent skills or their builds change.
+    # What the last complete prefetch was for: it runs again when the user's recent skills or their builds change.
     prefetch_plan: tuple[PrefetchSkill, ...] | None = None
-    # Skills of that plan whose closures are in the store, and how many it has.
+    # Of the latest prefetch's skills, how many have their closures in the store; None before the first one.
     prefetch_done: int = 0
-    prefetch_total: int = 0
+    prefetch_total: int | None = None
     # What every prefetch together added to the store, against the budget.
     prefetched_bytes: int = 0
 

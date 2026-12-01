@@ -47,18 +47,25 @@ def test_a_skill_with_a_path_that_is_no_store_path_is_refused() -> None:
 class _Sandbox:
     """Answers dry runs from *missing* (store path -> MiB unpacked) and substitutes on `nix-store -r`."""
 
-    def __init__(self, missing: dict[str, float], failing: frozenset[str] = frozenset()) -> None:
+    def __init__(
+        self, missing: dict[str, float], failing: frozenset[str] = frozenset(), uncached: frozenset[str] = frozenset()
+    ) -> None:
         self.missing = missing
         self.failing = failing
+        self.uncached = uncached
         self.fetched: list[str] = []
 
     async def run(self, command: str) -> ExecResult:
         paths = [word.strip("'") for word in command.split() if word.strip("'").startswith("/nix/store/")]
+        if "--dry-run" in command and set(paths) & self.uncached:
+            # What Nix says, with exit code 0, for a path no substituter offers.
+            output = "don't know how to build these paths:\n  " + "\n  ".join(paths) + "\n"
+            return ExecResult(exit_code=0, output=output, stdout="", stderr=output)
         if "--dry-run" in command:
             size = sum(self.missing.get(path, 0) for path in paths)
             output = _fetched(f"{size:.1f} MiB") if size else ""
             return ExecResult(exit_code=0, output=output, stdout="", stderr=output)
-        assert command.startswith(f"echo $$ > {PREFETCH_PID_FILE}; exec nix-store -r ")
+        assert command.startswith(f"echo $$ > {PREFETCH_PID_FILE}; exec timeout 890 nix-store -r ")
         if set(paths) & self.failing:
             return ExecResult(exit_code=1, output="error: cannot substitute", stdout="", stderr="")
         self.fetched += [path for path in paths if path in self.missing]
@@ -76,7 +83,7 @@ async def test_closures_are_fetched_most_recent_first_and_present_ones_count_as_
     sandbox = _Sandbox({_path("a", "weather"): 10, _path("c", "tracker-mcp"): 20})
     hot = _hot()
 
-    await prefetch(hot, [WEATHER, TRACKER, NOTES], 1024 * MIB, sandbox.run)
+    assert await prefetch(hot, [WEATHER, TRACKER, NOTES], 1024 * MIB, sandbox.run)
 
     assert sandbox.fetched == [_path("a", "weather"), _path("c", "tracker-mcp")]
     assert (hot.prefetch_done, hot.prefetch_total) == (3, 3)
@@ -112,7 +119,18 @@ async def test_a_failed_substitution_skips_that_skill_and_goes_on() -> None:
     sandbox = _Sandbox({_path("a", "weather"): 10, _path("d", "notes"): 10}, failing=frozenset({_path("a", "weather")}))
     hot = _hot()
 
-    await prefetch(hot, [WEATHER, NOTES], 1024 * MIB, sandbox.run)
+    assert not await prefetch(hot, [WEATHER, NOTES], 1024 * MIB, sandbox.run)
 
     assert sandbox.fetched == [_path("d", "notes")]
     assert (hot.prefetch_done, hot.prefetched_bytes) == (1, 10 * MIB)
+
+
+@pytest.mark.anyio
+async def test_a_closure_the_cache_does_not_have_is_a_failed_skill_not_a_done_one() -> None:
+    sandbox = _Sandbox({_path("d", "notes"): 10}, uncached=frozenset({_path("a", "weather")}))
+    hot = _hot()
+
+    assert not await prefetch(hot, [WEATHER, NOTES], 1024 * MIB, sandbox.run)
+
+    assert sandbox.fetched == [_path("d", "notes")]
+    assert (hot.prefetch_done, hot.prefetch_total) == (1, 2)
