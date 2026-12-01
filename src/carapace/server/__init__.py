@@ -239,13 +239,11 @@ async def _connect_builder(config: BuilderConfig) -> BuilderClient | None:
 
 
 async def _after_push(owner: str) -> None:
-    """A sandbox push was accepted: pack it, build the skills it changed ahead of use, then mirror it upstream."""
-    repo = _knowledge_repo_registry.get_for_user(owner)
+    """A sandbox push was accepted: build the skills it changed ahead of use, then mirror it upstream."""
     try:
-        await repo.git_store.repack()
-        await _skill_builds.ensure_built(repo.knowledge_dir)
+        await _skill_builds.ensure_built(_knowledge_repo_registry.get_for_user(owner).knowledge_dir)
         # The replaced trees start their grace period now rather than at the next hourly sync.
-        await _skill_builds.sync_roots(handle.knowledge_dir for handle in _knowledge_repo_registry.existing())
+        await _skill_builds.sync_roots(repo.knowledge_dir for repo in _knowledge_repo_registry.existing())
     finally:
         await _knowledge_git_runtime.push_if_configured(owner)
 
@@ -431,13 +429,16 @@ async def _warm_pool_loop(sandbox_mgr: SandboxManager, target_size: int) -> None
 
 
 async def _session_archive_loop() -> None:
-    """Periodically archive inactive sessions into the knowledge repo."""
+    """Periodically archive inactive sessions into the knowledge repo, then repack the repos."""
     while True:
         await asyncio.sleep(_SESSION_COMMIT_SWEEP_SECONDS)
         try:
             await _autosave_inactive_sessions()
         except Exception as exc:
             logger.warning(f"Session archive autosave loop error: {exc}")
+        # Packs what this sweep archived and what pushes, other commits and upstream pulls added since the last one.
+        for repo in _knowledge_repo_registry.existing():
+            await repo.git_store.repack()
 
 
 async def _autosave_inactive_sessions() -> None:

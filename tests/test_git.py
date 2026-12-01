@@ -375,17 +375,31 @@ class TestGitStoreCommit:
         assert sha == await store.head_sha()
         assert await store.commit_returning_sha(["test.md"], "unchanged") is None
 
-    async def test_commits_leave_one_pack_with_a_bitmap(self, store: GitStore):
+    async def test_repack_leaves_one_pack_with_a_bitmap(self, store: GitStore):
         note = store.repo_dir / "note.md"
         note.write_text("one")
         await store.commit(["note.md"], "first")
-        await store.commit_replacing({"note.md": "three"}, unchanged={}, message="third", author="T <t@example.com>")
+        await store.repack()
+        note.write_text("two")
+        await store.commit(["note.md"], "second")
+
+        await store.repack()
 
         packs = store.repo_dir / ".git" / "objects" / "pack"
         assert len(list(packs.glob("*.pack"))) == 1
         assert len(list(packs.glob("*.bitmap"))) == 1
         _, counts = await store._run("count-objects", "-v")
         assert "count: 0" in counts.splitlines()
+
+    async def test_repack_skips_a_repo_whose_refs_did_not_move(self, store: GitStore):
+        (store.repo_dir / "note.md").write_text("one")
+        await store.commit(["note.md"], "first")
+        await store.repack()
+
+        with patch.object(store, "_run", wraps=store._run) as run:
+            await store.repack()
+
+        assert [call.args[0] for call in run.call_args_list] == ["for-each-ref"]
 
     async def test_commit_nothing_staged(self, store: GitStore):
         result = await store.commit([], "empty commit")
