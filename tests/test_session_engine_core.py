@@ -25,7 +25,13 @@ from carapace.sandbox.exec_scope import RunningExec
 from carapace.sandbox.state import SessionSandboxSnapshot
 from carapace.session.types import RunningToolCall
 from carapace.usage import InputShapeRatios, LlmRequestLog, LlmRequestRecord, LlmRequestState, ModelUsage
-from tests.session_helpers import _FakeSubscriber, _make_engine, _patch_sentinel, _without_timestamps
+from tests.session_helpers import (
+    _FakeSubscriber,
+    _make_engine,
+    _patch_sentinel,
+    _until,
+    _without_timestamps,
+)
 
 
 async def _drain_background_tasks(active: Any) -> None:
@@ -657,7 +663,7 @@ def test_user_message_from_self(tmp_path: Path, db_factory):
 
         with patch("carapace.agent.loop.run_agent_turn", new=_noop_turn):
             await engine.submit_message(sid, "hello", origin=origin)
-            await asyncio.sleep(0.1)
+            await _until(lambda: origin.user_messages and other.user_messages)
 
         assert origin.user_messages == [("hello", True)]
         assert other.user_messages == [("hello", False)]
@@ -686,7 +692,7 @@ def test_user_message_no_origin(tmp_path: Path, db_factory):
 
         with patch("carapace.agent.loop.run_agent_turn", new=_noop_turn):
             await engine.submit_message(sid, "hi")
-            await asyncio.sleep(0.1)
+            await _until(lambda: sub_a.user_messages and sub_b.user_messages)
 
         assert sub_a.user_messages == [("hi", False)]
         assert sub_b.user_messages == [("hi", False)]
