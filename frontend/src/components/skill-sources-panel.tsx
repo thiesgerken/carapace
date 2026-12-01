@@ -23,7 +23,7 @@ import { cn } from "@/lib/utils";
 import { SkillBadges, skillSetupGaps } from "./skill-badges";
 import { SkillConfigForm } from "./skill-config-form";
 import { SkillInstallDialog } from "./skill-install-dialog";
-import { QUIET_BUTTON, SKILL_ROW, SkillGroupHeading, SkillRowSummary } from "./skill-list";
+import { QUIET_BUTTON, SKILL_GROUPS, SKILL_ROW, SKILL_ROW_HOVER, SkillGroup, SkillGroupHeading, SkillRowSummary } from "./skill-list";
 import { SkillOrigin } from "./skill-origin";
 import { SkillUninstallButton } from "./skill-uninstall";
 import { Rev, UpdateVerdict } from "./skill-update";
@@ -152,7 +152,7 @@ export function SkillSourcesPanel({ server, initiallyOpen }: { server: string; i
     const skillConfig = config?.skills.find((entry) => entry.name === skill.name);
     const expanded = open.has(skill.name);
     return (
-      <li key={skill.name} className={cn("rounded-lg transition-colors", expanded ? "bg-background" : "hover:bg-muted/60")}>
+      <li key={skill.name} className={cn("rounded-lg", expanded ? "bg-background" : SKILL_ROW_HOVER)}>
         <button
           type="button"
           aria-expanded={expanded}
@@ -253,23 +253,26 @@ export function SkillSourcesPanel({ server, initiallyOpen }: { server: string; i
       {sources.check_error ? <p className="mt-2 text-xs text-destructive">{sources.check_error}</p> : null}
       {error ? <p className="mt-2 text-xs text-destructive">{error}</p> : null}
       {configError ? <p className="mt-2 text-xs text-destructive">{configError}</p> : null}
-      <div className="-mx-2 mt-3 space-y-4">
+      <div className={SKILL_GROUPS}>
         {groupSkills(sources.skills).map((group) => (
-          <section key={group.source?.label ?? ""}>
-            {/* Wraps the button below a heading that doesn't fit beside it, rather than breaking the label. */}
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 pr-2">
+          <SkillGroup
+            key={group.source?.label ?? ""}
+            heading={
               <SkillGroupHeading
                 label={group.source?.label ?? null}
                 url={group.source?.url ?? null}
                 count={group.skills.length}
                 details={<PendingUpdates count={withUpdates(group.skills).length} />}
               />
-              {withUpdates(group.skills).length > 0 ? (
+            }
+            action={
+              withUpdates(group.skills).length > 0 ? (
                 <UpdateAllButton variant="quiet" disabled={updating} onClick={() => void apply(group.skills)} />
-              ) : null}
-            </div>
-            <ul className="mt-1 space-y-0.5">{group.skills.map(renderRow)}</ul>
-          </section>
+              ) : null
+            }
+          >
+            <ul className="space-y-0.5">{group.skills.map(renderRow)}</ul>
+          </SkillGroup>
         ))}
       </div>
     </section>
@@ -294,7 +297,7 @@ function UpdateAllButton({ variant, disabled, onClick }: { variant: "primary" | 
         "inline-flex shrink-0 items-center gap-1.5 rounded-md text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50",
         variant === "primary"
           ? "bg-primary px-2.5 py-1 text-primary-foreground hover:bg-primary/90"
-          : "ml-auto px-1.5 py-0.5 text-primary hover:bg-primary/10",
+          : "px-1.5 py-0.5 text-primary hover:bg-primary/10",
       )}
     >
       <ArrowUpCircle className="h-3.5 w-3.5" />

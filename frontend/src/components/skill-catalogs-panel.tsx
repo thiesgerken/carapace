@@ -18,7 +18,17 @@ import { formatAbsoluteTime } from "@/lib/format-time";
 import { cn } from "@/lib/utils";
 
 import { SkillInstallDialog } from "./skill-install-dialog";
-import { QUIET_BUTTON, SKILL_ROW, SkillGroupHeading, SkillRowSummary, TOOLBAR_INPUT } from "./skill-list";
+import {
+  GROUP_BADGE,
+  QUIET_BUTTON,
+  SKILL_GROUPS,
+  SKILL_ROW,
+  SKILL_ROW_HOVER,
+  SkillGroup,
+  SkillGroupHeading,
+  SkillRowSummary,
+  TOOLBAR_INPUT,
+} from "./skill-list";
 
 const POLL_MS = 2000;
 
@@ -147,7 +157,7 @@ export function SkillCatalogsPanel({ server, onInstalled }: { server: string; on
       {catalogs.catalogs_error ? <p className="mt-2 text-xs text-destructive">{catalogs.catalogs_error}</p> : null}
       {error ? <p className="mt-2 text-xs text-destructive">{error}</p> : null}
 
-      <div className="-mx-2 mt-3 space-y-4">
+      <div className={SKILL_GROUPS}>
         {groups.map(({ catalog, skills }) => (
           <CatalogGroup
             key={catalog.ref}
@@ -194,9 +204,9 @@ function CatalogGroup({
   const { link } = catalog;
   const read = catalog.checked_at ? t("checkedAt", { date: formatAbsoluteTime(catalog.checked_at, locale) }) : undefined;
   return (
-    <section aria-label={catalog.label}>
-      {/* Wraps Remove below a heading that doesn't fit beside it, as Update all does on the installed list. */}
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 pr-2">
+    <SkillGroup
+      ariaLabel={catalog.label}
+      heading={
         <SkillGroupHeading
           // Not read yet, or it could not be: the reference is all there is to show.
           label={link?.label ?? catalog.ref}
@@ -204,53 +214,60 @@ function CatalogGroup({
           title={read ? `${catalog.ref} · ${read}` : catalog.ref}
           count={catalog.skills.length}
           details={
-            <>
-              {link?.dir ? <span className="break-all font-mono text-muted-foreground">{link.dir}</span> : null}
-              {link?.ref ? (
-                <span className="rounded bg-muted px-1.5 font-mono text-[11px] text-muted-foreground" title={tOrigin("ref")}>
-                  {link.ref}
-                </span>
-              ) : null}
-              {catalog.builtin ? <span className="rounded bg-muted px-1.5 text-muted-foreground">{t("builtin")}</span> : null}
-            </>
+            link?.dir || link?.ref || catalog.builtin ? (
+              <>
+                {link?.dir ? <span className="break-all font-mono text-muted-foreground">{link.dir}</span> : null}
+                {link?.ref ? (
+                  <span className={cn(GROUP_BADGE, "font-mono text-[11px]")} title={tOrigin("ref")}>
+                    {link.ref}
+                  </span>
+                ) : null}
+                {catalog.builtin ? <span className={GROUP_BADGE}>{t("builtin")}</span> : null}
+              </>
+            ) : null
           }
         />
-        {catalog.builtin ? null : (
+      }
+      action={
+        catalog.builtin ? null : (
           <button
             type="button"
             onClick={onRemove}
             disabled={changing}
-            className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive disabled:opacity-50"
+            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive disabled:opacity-50"
           >
             <X className="h-3.5 w-3.5" />
             {t("remove")}
           </button>
-        )}
-      </div>
+        )
+      }
+    >
       {catalog.error ? (
-        <pre className="mx-2 mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-words rounded-md bg-destructive/10 p-2 font-mono text-[11px] text-destructive">
+        <pre className="mx-2 mb-1 max-h-32 overflow-auto whitespace-pre-wrap break-words rounded-md bg-destructive/10 p-2 font-mono text-[11px] text-destructive">
           {catalog.error}
         </pre>
       ) : null}
       {!catalog.error && catalog.checked_at === null ? (
-        <p className="flex items-center gap-2 px-2 pt-1 text-xs text-muted-foreground">
+        <p className="flex items-center gap-2 px-2 pb-1 text-xs text-muted-foreground">
           <Loader2 className="h-3.5 w-3.5 animate-spin" />
           {t("reading")}
         </p>
       ) : null}
-      <ul className="mt-1 space-y-0.5">
-        {skills.map((skill) => (
-          <CatalogRow key={skill.name} skill={skill} onInstall={() => onInstall(skill)} />
-        ))}
-      </ul>
-    </section>
+      {skills.length ? (
+        <ul className="space-y-0.5">
+          {skills.map((skill) => (
+            <CatalogRow key={skill.name} skill={skill} onInstall={() => onInstall(skill)} />
+          ))}
+        </ul>
+      ) : null}
+    </SkillGroup>
   );
 }
 
 function CatalogRow({ skill, onInstall }: { skill: CatalogEntry; onInstall: () => void }) {
   const t = useTranslations("skills.discover");
   return (
-    <li className={cn(SKILL_ROW, "transition-colors hover:bg-muted/60")}>
+    <li className={cn(SKILL_ROW, SKILL_ROW_HOVER)}>
       <SkillRowSummary
         icon={skill.icon}
         name={skill.name}
