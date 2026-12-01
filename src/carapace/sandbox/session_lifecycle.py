@@ -22,7 +22,14 @@ from ..spans import span
 from .egress_check import PROBE_SCRIPT, probe_env, raise_for_leaks
 from .exec_scope import RunningExec
 from .hot import HOT_OFF, HotKnobs, HotSandbox, PreSessionTokens, hot_assignments
-from .runtime import EGRESS_PROBE_LABEL, ContainerRuntime, DuplicateSandboxError, PoolSandbox, SandboxConfig
+from .runtime import (
+    EGRESS_PROBE_LABEL,
+    ContainerGoneError,
+    ContainerRuntime,
+    DuplicateSandboxError,
+    PoolSandbox,
+    SandboxConfig,
+)
 from .state import load_sandbox_snapshot
 
 
@@ -520,23 +527,39 @@ class SandboxSessionLifecycle:
         return assigned
 
     async def _prepare_hot(self, hot: HotSandbox) -> None:
-        """Clone the user's knowledge repo with a pre-session token; a failed clone discards the member."""
-        token = self.pre_session_tokens.issue(hot.sandbox_id, hot.repo)
+        """Clone the user's knowledge repo with a pre-session token; a failed clone discards the member.
+
+        Another pool pass may discard the member before or during the clone (its exec then finds no pod): the
+        token is issued only while the member is tracked, and revoked once it no longer is.
+        """
+        async with self._warm_claim_lock:
+            if self._hot.get(hot.sandbox_id) is not hot:
+                return
+            token = self.pre_session_tokens.issue(hot.sandbox_id, hot.repo)
         started = time.monotonic()
-        result = await self._runtime.exec(
-            hot.container_id,
-            'git clone "$GIT_REPO_URL" /workspace',
-            timeout=60,
-            env={"GIT_REPO_URL": self._git_repo_url(hot.sandbox_id, token, hot.repo)},
-        )
-        if result.exit_code != 0:
-            logger.warning(f"Clone into hot sandbox {hot.sandbox_id} of {hot.repo} failed: {result.output[-2000:]}")
+        # Stays set if something unexpected escapes, so the member is discarded on the way out.
+        failure: str | None = "an unexpected error"
+        try:
+            result = await self._runtime.exec(
+                hot.container_id,
+                'git clone "$GIT_REPO_URL" /workspace',
+                timeout=60,
+                env={"GIT_REPO_URL": self._git_repo_url(hot.sandbox_id, token, hot.repo)},
+            )
+            failure = None if result.exit_code == 0 else f"exit {result.exit_code}: {result.output[-2000:]}"
+        except ContainerGoneError:
+            failure = "the sandbox went away"
+        finally:
             async with self._warm_claim_lock:
-                if self._hot.get(hot.sandbox_id) is hot:
+                if self._hot.get(hot.sandbox_id) is not hot:
+                    self.pre_session_tokens.revoke(hot.sandbox_id)
+                elif failure is not None:
+                    logger.warning(f"Clone into hot sandbox {hot.sandbox_id} of {hot.repo} failed: {failure}")
                     await self._destroy_pool_member(hot.sandbox_id, hot.container_id)
-            return
-        hot.ready = True
-        logger.info(f"Hot sandbox {hot.sandbox_id} of {hot.repo} ready, clone took {time.monotonic() - started:.1f}s")
+                else:
+                    hot.ready = True
+                    elapsed = time.monotonic() - started
+                    logger.info(f"Hot sandbox {hot.sandbox_id} of {hot.repo} ready, clone took {elapsed:.1f}s")
 
     async def _destroy_stale_warm_sandbox(self, sandbox_id: str, member: PoolSandbox) -> None:
         """Destroy a pool member running an outdated image, for the refill to recreate.
@@ -547,7 +570,7 @@ class SandboxSessionLifecycle:
         logger.info(
             f"Destroying warm sandbox {sandbox_name}: image {member.image} differs from configured {self._base_image}"
         )
-        await self._runtime.destroy_sandbox(sandbox_id, sandbox_name, member.container_id)
+        await self._destroy_pool_member(sandbox_id, member.container_id)
 
     async def claim_warm_sandbox(self, session_id: str, env: dict[str, str]) -> SessionContainer | None:
         """Attach an existing warm sandbox to *session_id* when supported by the runtime."""
@@ -663,7 +686,8 @@ class SandboxSessionLifecycle:
             except Exception:
                 logger.opt(exception=True).debug(f"Resume failed for warm sandbox {sandbox_name}, will recreate")
                 await self.log_container_tail(existing_id, sandbox_id)
-                await self._runtime.destroy_sandbox(sandbox_id, sandbox_name, existing_id)
+                # The recreated member is plain: a hot one loses its record and token with the old pod.
+                await self._destroy_pool_member(sandbox_id, existing_id)
 
         sandbox_config = SandboxConfig(
             name=sandbox_name,

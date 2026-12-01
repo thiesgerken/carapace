@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -17,7 +18,7 @@ from carapace.models.config import SandboxConfig as SandboxSettings
 from carapace.models.session import SessionState
 from carapace.sandbox.hot import HotKnobs, PreSessionTokens, hot_assignments
 from carapace.sandbox.manager import SandboxManager
-from carapace.sandbox.runtime import ExecResult, PoolSandbox
+from carapace.sandbox.runtime import ContainerGoneError, ExecResult, PoolSandbox
 from carapace.sandbox.state import users_by_recent_activity
 from carapace.session.manager import SessionManager, SessionMeta
 from tests.runtime_mocks import make_runtime_mock
@@ -66,6 +67,10 @@ class FakePool:
         self.members = {sandbox_id: PoolSandbox(container_id=f"{sandbox_id}-0", image=_IMAGE) for sandbox_id in members}
         self.execs: list[tuple[str, str, dict[str, str]]] = []
         self.fail: set[str] = set()
+        # Containers whose pod is gone: their execs raise.
+        self.gone: set[str] = set()
+        # Runs during an exec, e.g. another pool pass discarding the member mid-clone.
+        self.during_exec: Callable[[], Awaitable[None]] | None = None
 
     async def list_pool(self) -> dict[str, PoolSandbox]:
         return {sid: member.model_copy() for sid, member in self.members.items()}
@@ -84,13 +89,17 @@ class FakePool:
 
     async def exec(self, container_id: str, command: Any, *_args: object, **kwargs: Any) -> ExecResult:
         self.execs.append((container_id, str(command), dict(kwargs.get("env") or {})))
+        if self.during_exec is not None:
+            await self.during_exec()
+        if container_id in self.gone:
+            raise ContainerGoneError(container_id)
         if any(marker in str(command) for marker in self.fail):
             return ExecResult(stderr="", stdout="", exit_code=1, output="fatal: remote rejected")
         return _OK
 
 
 def _manager(
-    tmp_path: Path, db_factory: Any, pool: FakePool, *, owner: str = "thies", repos: list[str]
+    tmp_path: Path, db_factory: Any, pool: FakePool, *, owner: str = "thies", repos: list[str], max_total: int = 1
 ) -> SandboxManager:
     runtime = make_runtime_mock()
     runtime.runtime_kind = "kubernetes"
@@ -112,7 +121,7 @@ def _manager(
         session_factory=db_factory,
         warm_pool_size=len(pool.members),
         sandbox_port=8322,
-        hot_knobs=HotKnobs(max_total=1, per_user=1),
+        hot_knobs=HotKnobs(max_total=max_total, per_user=1),
         hot_repos=lambda: repos,
     )
     lifecycle = mgr._session_lifecycle
@@ -245,3 +254,62 @@ async def test_a_failed_pull_falls_back_to_a_plain_member_and_still_revokes_the_
     assert sc is not None and sc.sandbox_id == "pool-bb"
     assert "pool-aa" not in pool.members
     assert mgr.pre_session_tokens.lookup("pool-aa", token) is None
+
+
+def _clone_urls(pool: FakePool) -> dict[str, str]:
+    return {cid: env["GIT_REPO_URL"] for cid, command, env in pool.execs if command.startswith("git clone")}
+
+
+@pytest.mark.anyio
+async def test_a_member_whose_pod_vanished_mid_clone_does_not_strand_the_others(
+    tmp_path: Path, db_factory: Any
+) -> None:
+    pool = FakePool("pool-aa", "pool-bb")
+    pool.gone.add("pool-aa-0")
+    mgr = _manager(tmp_path, db_factory, pool, repos=["thies", "ada"], max_total=2)
+
+    await mgr.ensure_warm_pool(2)
+
+    hot = mgr._session_lifecycle.hot_sandboxes()
+    assert list(hot) == ["pool-bb"] and hot["pool-bb"].ready
+    assert "pool-aa" not in pool.members
+    gone_token = urlsplit(_clone_urls(pool)["pool-aa-0"]).password or ""
+    assert mgr.pre_session_tokens.lookup("pool-aa", gone_token) is None
+
+
+@pytest.mark.anyio
+async def test_a_member_discarded_mid_clone_loses_its_token(tmp_path: Path, db_factory: Any) -> None:
+    pool = FakePool("pool-aa")
+    mgr = _manager(tmp_path, db_factory, pool, repos=["thies"])
+    lifecycle = mgr._session_lifecycle
+
+    async def discard() -> None:
+        # Another pool pass, e.g. after the user dropped out of the selection.
+        pool.during_exec = None
+        async with lifecycle._warm_claim_lock:
+            await lifecycle._destroy_pool_member("pool-aa", "pool-aa-0")
+
+    pool.during_exec = discard
+    await mgr.ensure_warm_pool(1)
+
+    assert lifecycle.hot_sandboxes() == {}
+    assert mgr.pre_session_tokens.lookup("pool-aa", urlsplit(_clone_url(pool)).password or "") is None
+
+
+@pytest.mark.anyio
+async def test_no_token_is_issued_for_a_member_discarded_before_its_clone(tmp_path: Path, db_factory: Any) -> None:
+    pool = FakePool("pool-aa")
+    mgr = _manager(tmp_path, db_factory, pool, repos=["thies"])
+    lifecycle = mgr._session_lifecycle
+    prepare = lifecycle._prepare_hot
+
+    async def discard_first(hot: Any) -> None:
+        async with lifecycle._warm_claim_lock:
+            await lifecycle._destroy_pool_member(hot.sandbox_id, hot.container_id)
+        await prepare(hot)
+
+    lifecycle._prepare_hot = discard_first  # type: ignore[method-assign]
+    await mgr.ensure_warm_pool(1)
+
+    assert not any(command.startswith("git clone") for _cid, command, _env in pool.execs)
+    assert mgr.pre_session_tokens._grants == {}
