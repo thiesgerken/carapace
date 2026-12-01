@@ -90,6 +90,7 @@ from carapace.server import app, sandbox_app
 from carapace.server.runtime import KnowledgeGitRuntime, MatrixChannelHandle, MatrixChannelManager
 from carapace.session import SessionEngine, SessionManager, sent_files
 from carapace.session.archive import SessionArchiveResult, SessionArchiveService
+from carapace.skill_usage import SkillUsageStore
 from carapace.spans import TurnTrace
 from carapace.usage import CostSplit, LlmRequestLog, LlmRequestRecord, LlmRequestState
 from tests.fake_bitwarden import FakeBitwardenClient, FakeResponse
@@ -187,6 +188,7 @@ def _setup_server(tmp_path, monkeypatch, db_factory):
         session_mgr=session_mgr,
         sandbox_mgr=sandbox_mgr,
         skill_builds=SkillBuilds(None, no_fetch_credentials),
+        skill_usage=SkillUsageStore(db_factory),
         credential_registry_for_session=credential_registry_for_session,
         knowledge_repo_for_session=knowledge_repo_for_session,
         memory_block_for=lambda _user, _state: "",

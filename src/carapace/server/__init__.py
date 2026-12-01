@@ -94,6 +94,7 @@ from ..security.sentinel import Sentinel
 from ..session import SessionEngine, SessionManager
 from ..session.archive import SessionArchiveService
 from ..session.types import ActiveSession
+from ..skill_usage import SkillUsageStore
 from ..usage import SessionBudgetExceededError
 from .api_keys import router as api_keys_router
 from .artifacts import router as artifacts_router
@@ -667,6 +668,7 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
         session_mgr=session_mgr,
         sandbox_mgr=_sandbox_mgr,
         skill_builds=_skill_builds,
+        skill_usage=SkillUsageStore(_session_factory),
         credential_registry_for_session=_credential_registry_for_session,
         knowledge_repo_for_session=knowledge_repo_for_session,
         # Late-bound: the memory service is built after the engine, and only turns call this.

@@ -223,6 +223,7 @@ This map describes the Python modules under `src/carapace/`. It is meant as a na
 | `prompt_prefix.py` | System prompt prefix shared by the agent, compaction and memory tasks (see [persistent context](persistent-context.md#system-prompt-loading)). |
 | `prompt_preview.py` | What every LLM role sends, split into sections with token counts.                        |
 | `skills.py`    | The skill list from `skills/flake.lock`.                                                       |
+| `skill_usage.py` | When each user last activated each skill, and its database store.                          |
 | `span_names.py` | Span names clients match on (dependency-free for the CLI).                                   |
 | `spans.py`     | Timing spans of a running turn (`TurnTrace`, `span()`, `attach_sandbox_call`).                |
 | `usage.py`     | Usage tracking, cost estimation, budget gauges, and LLM request activity records.             |
