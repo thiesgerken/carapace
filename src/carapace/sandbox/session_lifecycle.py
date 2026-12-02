@@ -260,9 +260,8 @@ class SandboxSessionLifecycle:
         """
         return f"{self._WARM_POOL_PREFIX}{secrets.token_hex(6)}"
 
-    def _sandbox_command(self, *, configure_proxy: bool) -> list[str]:
-        prefix = "setup-proxy.sh && " if configure_proxy else ""
-        return ["sh", "-c", f"{prefix}echo '{self._READY_MARKER}' && exec sleep infinity"]
+    def _sandbox_command(self) -> list[str]:
+        return ["sh", "-c", f"echo '{self._READY_MARKER}' && exec sleep infinity"]
 
     async def build_session_proxy_env(self, session_id: str) -> dict[str, str]:
         """Resolve the proxy URL and build the session's proxy env vars."""
@@ -295,6 +294,8 @@ class SandboxSessionLifecycle:
             "PIP_PROXY": authed_url,
             "npm_config_proxy": authed_url,
             "npm_config_https_proxy": authed_url,
+            # git otherwise sends its first request without credentials and only answers the proxy's 407.
+            "GIT_HTTP_PROXY_AUTHMETHOD": "basic",
             "GIT_REPO_URL": git_url,
             "CARAPACE_API_URL": f"{scheme}://{session_id}:{proxy_token}@{no_proxy_host}:{self._sandbox_port}",
             "CARAPACE_SESSION_ID": session_id,
@@ -337,15 +338,12 @@ class SandboxSessionLifecycle:
                 f"Failed to write sandbox assignment log for session {session_id} ({container_id[:12]})"
             )
 
-    async def ensure_session(
-        self, session_id: str, inventory: SandboxInventory | None = None
-    ) -> tuple[SessionContainer, bool]:
-        """Return ``(container, needs_runtime_setup)``.
+    async def ensure_session(self, session_id: str, inventory: SandboxInventory | None = None) -> SessionContainer:
+        """Return the session's running sandbox, reusing, resuming, re-attaching, claiming or creating one.
 
-        ``needs_runtime_setup`` is True when the sandbox runtime was newly created or
-        resumed after being stopped. In those cases, runtime-only state like the global
-        git identity and generated command shims is lost and must be restored. A claimed
-        pool member comes back with it restored already (see ``_prepare_claimed``).
+        Nothing a start sets up lives in the container's own filesystem: the proxy settings and the git identity
+        go with every exec in ``session_env`` or the pod spec, and the rest sits on the PVC. So a container that
+        Kubernetes replaced behind carapace's back (#550) needs no setup again.
 
         Not serialized here: callers go through ``SandboxManager``, which holds the
         per-session startup lock around this call. *inventory* is the caller's listing for this start, if it took
@@ -359,10 +357,10 @@ class SandboxSessionLifecycle:
             if await self._runtime.is_running(sc.container_id):
                 logger.debug(f"Reusing existing container {sc.container_id[:12]} for session {session_id}")
                 sc.last_used = time.time()
-                return sc, False
+                return sc
             try:
                 with span("sandbox", "resume"):
-                    await self._runtime.resume_sandbox(sandbox_name, self._base_image)
+                    await self._runtime.resume_sandbox(sandbox_name, self._base_image, self._sandbox_command())
                 sc.last_used = time.time()
                 await self.wait_for_ready(sc.container_id, session_id)
                 await self.log_assignment(
@@ -372,7 +370,7 @@ class SandboxSessionLifecycle:
                     event="resume",
                 )
                 logger.info(f"Resumed sandbox {sandbox_name} for session {session_id}")
-                return sc, True
+                return sc
             except Exception:
                 logger.opt(exception=True).debug(f"Resume failed for {sandbox_name}, will recreate")
             await self.log_container_tail(sc.container_id, session_id)
@@ -414,15 +412,14 @@ class SandboxSessionLifecycle:
                 with span("sandbox", "session env"):
                     session_env = await self.build_session_proxy_env(session_id)
                 try:
-                    if await self._runtime.is_running(existing_id):
-                        logger.info(f"Re-attached to running sandbox {sandbox_name} for session {session_id}")
-                        needs_runtime_setup = False
-                    else:
+                    resumed = not await self._runtime.is_running(existing_id)
+                    if resumed:
                         with span("sandbox", "resume"):
-                            await self._runtime.resume_sandbox(sandbox_name, self._base_image)
+                            await self._runtime.resume_sandbox(sandbox_name, self._base_image, self._sandbox_command())
                         await self.wait_for_ready(existing_id, session_id)
                         logger.info(f"Resumed orphaned sandbox {sandbox_name} for session {session_id}")
-                        needs_runtime_setup = True
+                    else:
+                        logger.info(f"Re-attached to running sandbox {sandbox_name} for session {session_id}")
                     sc = SessionContainer(
                         container_id=existing_id,
                         session_id=session_id,
@@ -431,17 +428,14 @@ class SandboxSessionLifecycle:
                         last_used=time.time(),
                         session_env=session_env,
                     )
-                    stashed_env = self._state.stashed_session_env.pop(session_id, None)
-                    if stashed_env:
-                        sc.session_env.update(stashed_env)
-                    self._state.sessions[session_id] = sc
+                    self._track(sc)
                     await self.log_assignment(
                         existing_id,
                         sandbox_id=sandbox_id,
                         session_id=session_id,
-                        event="reattach" if not needs_runtime_setup else "resume",
+                        event="resume" if resumed else "reattach",
                     )
-                    return sc, needs_runtime_setup
+                    return sc
                 except Exception:
                     logger.opt(exception=True).debug(
                         f"Failed to re-attach/resume orphaned sandbox {sandbox_name}, will recreate"
@@ -450,12 +444,10 @@ class SandboxSessionLifecycle:
         try:
             with span("sandbox", "session env"):
                 env = await self.build_session_proxy_env(session_id)
-            command = self._sandbox_command(configure_proxy=True)
-
             claimed = await self.claim_warm_sandbox(session_id, env, inventory)
             if claimed is not None:
                 self.schedule_warm_pool_refill()
-                return claimed, False
+                return claimed
 
             sandbox_config = SandboxConfig(
                 name=sandbox_name,
@@ -468,7 +460,7 @@ class SandboxSessionLifecycle:
                     "carapace.managed": "true",
                 },
                 environment=env,
-                command=command,
+                command=self._sandbox_command(),
             )
             with span("sandbox", "create"):
                 container_id = await self._runtime.create_sandbox(sandbox_config)
@@ -491,13 +483,10 @@ class SandboxSessionLifecycle:
             created_at=time.time(),
             last_used=time.time(),
         )
-        stashed_env = self._state.stashed_session_env.pop(session_id, None)
-        if stashed_env:
-            sc.session_env.update(stashed_env)
-        self._state.sessions[session_id] = sc
+        self._track(sc)
         logger.info(f"Created sandbox container {container_id[:12]} for session {session_id}")
         self.schedule_warm_pool_refill()
-        return sc, True
+        return sc
 
     async def ensure_warm_pool(self, target_size: int) -> int:
         """Ensure *target_size* unattached warm sandboxes exist and are running."""
@@ -712,7 +701,7 @@ class SandboxSessionLifecycle:
                     if hot is not None:
                         await self._stop_prefetch(hot)
                     if not member.running:
-                        await self._runtime.resume_sandbox(sandbox_name, self._base_image)
+                        await self._runtime.resume_sandbox(sandbox_name, self._base_image, self._sandbox_command())
                         await self.wait_for_ready(container_id, session_id)
                     claimed = await self._runtime.claim_warm_sandbox(sandbox_name, session_id)
                     if not claimed:
@@ -725,10 +714,7 @@ class SandboxSessionLifecycle:
                         last_used=time.time(),
                         session_env=dict(env),
                     )
-                    stashed_env = self._state.stashed_session_env.pop(session_id, None)
-                    if stashed_env:
-                        sc.session_env.update(stashed_env)
-                    self._state.sessions[session_id] = sc
+                    self._track(sc)
                     await self._prepare_claimed(
                         container_id, session_id, sandbox_id, sc.session_env, hot=hot is not None
                     )
@@ -758,16 +744,15 @@ class SandboxSessionLifecycle:
     ) -> None:
         """Set a claimed pool member up for its session in one exec: on Kubernetes each exec is a 0.2-0.5 s round trip.
 
-        The assignment line in the pod's log; the proxy; on a hot member, its clone switched to the session's
-        credentials and pulled only when the server's head moved, else a fresh clone; the commit hook; the git
-        identity.
+        The assignment line in the pod's log; on a hot member, its clone switched to the session's credentials and
+        pulled only when the server's head moved, else a fresh clone; the commit hook. The proxy settings and the git
+        identity need no step: they go with every exec in *env*.
         """
         assignment = self._assignment_line(sandbox_id=sandbox_id, session_id=session_id, event="claim")
         steps = [
             "set -e",
             # A log line is no reason to give the sandbox up; the server logs the failure instead.
             f"printf '%s\\n' {shlex.quote(assignment)} > /proc/1/fd/1 || echo '{self._LOG_FAILED_LINE}'",
-            "setup-proxy.sh",
         ]
         if hot:
             steps += [
@@ -783,9 +768,8 @@ class SandboxSessionLifecycle:
             '  git clone "$GIT_REPO_URL" /workspace',
             f"  echo '{self._CLONED_LINE}'",
             "fi",
-            # Subshells: `set -e` ignores a failure inside an `a && b` list unless it ends the script.
+            # A subshell: `set -e` ignores a failure inside an `a && b` list unless it ends the script.
             f"({self._commit_msg_hook_command()})",
-            f"({self._git_identity_command(container_id, session_id)})",
         ]
         head = await self._knowledge_head_for_session(session_id) if hot else None
         with span("sandbox", "claim setup") as setup:
@@ -812,7 +796,7 @@ class SandboxSessionLifecycle:
             if await self._runtime.is_running(existing_id):
                 return existing_id
             try:
-                await self._runtime.resume_sandbox(sandbox_name, self._base_image)
+                await self._runtime.resume_sandbox(sandbox_name, self._base_image, self._sandbox_command())
                 await self.wait_for_ready(existing_id, sandbox_id)
                 logger.info(f"Resumed warm sandbox {sandbox_name}")
                 return existing_id
@@ -836,7 +820,7 @@ class SandboxSessionLifecycle:
                 "carapace.managed": "true",
             },
             environment={},
-            command=self._sandbox_command(configure_proxy=False),
+            command=self._sandbox_command(),
         )
         container_id = await self._runtime.create_sandbox(sandbox_config)
         await self.wait_for_ready(container_id, sandbox_id)
@@ -872,7 +856,7 @@ class SandboxSessionLifecycle:
                     image=self._base_image,
                     labels={"carapace.sandbox": probe_id, "carapace.managed": "true", EGRESS_PROBE_LABEL: "true"},
                     environment={},
-                    command=self._sandbox_command(configure_proxy=False),
+                    command=self._sandbox_command(),
                 )
             )
             try:
@@ -936,32 +920,31 @@ class SandboxSessionLifecycle:
             # predate the current hook script.
             await self.install_commit_msg_hook(container_id, session_id)
 
-    async def setup_git_identity(self, container_id: str, session_id: str) -> None:
-        """Configure git user.name and user.email globally in the sandbox.
+    def _track(self, sc: SessionContainer) -> None:
+        """Make *sc* the session's sandbox, with the env a recreate stashed and the git identity on top.
 
-        Global so every repo the agent clones (not just the knowledge repo) can be
-        committed to. ``~/.gitconfig`` sits on the ephemeral rootfs and is lost when
-        the container restarts, so it must be reapplied whenever the runtime may be
-        fresh (see ``SandboxManager._attach_or_start``).
+        The identity goes last: the stash holds the old container's, whose hostname may differ (Docker).
+        A sandbox created for its session has the proxy settings in its pod spec, so they are not in *sc*.
         """
-        with span("sandbox", "git identity"):
-            result = await self._runtime.exec(
-                container_id, self._git_identity_command(container_id, session_id), timeout=10
-            )
-            if result.exit_code != 0:
-                raise RuntimeError(
-                    f"Git identity setup failed in sandbox for {session_id} (exit {result.exit_code}): {result.output}"
-                )
+        if stashed := self._state.stashed_session_env.pop(sc.session_id, None):
+            sc.session_env.update(stashed)
+        sc.session_env.update(self.git_identity_env(sc.container_id, sc.session_id))
+        self._state.sessions[sc.session_id] = sc
 
-    def _git_identity_command(self, container_id: str, session_id: str) -> str:
+    def git_identity_env(self, container_id: str, session_id: str) -> dict[str, str]:
+        """The session's git author and committer, for every exec: they outrank any git config, and unlike
+        ``~/.gitconfig`` they survive a container that was replaced."""
         name, email = parse_author(
             self._author_for_session(session_id),
             session_id=session_id,
             hostname=self._runtime.sandbox_hostname(container_id),
         )
-        return (
-            f"git config --global user.name {shlex.quote(name)} && git config --global user.email {shlex.quote(email)}"
-        )
+        return {
+            "GIT_AUTHOR_NAME": name,
+            "GIT_AUTHOR_EMAIL": email,
+            "GIT_COMMITTER_NAME": name,
+            "GIT_COMMITTER_EMAIL": email,
+        }
 
     async def install_commit_msg_hook(self, container_id: str, session_id: str) -> None:
         """Install a commit-msg hook that appends a session trailer to commits."""

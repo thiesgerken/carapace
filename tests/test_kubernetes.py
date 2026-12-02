@@ -453,14 +453,19 @@ async def test_create_sandbox_calls_api():
     mock_sts_instance.create.assert_called_once()
 
 
-def _scalable_statefulset(*, replicas: int, image: str) -> AsyncMock:
+_COMMAND = ["sh", "-c", "echo 'carapace sandbox ready' && exec sleep infinity"]
+# What sandboxes created for their session ran before the image dropped the script.
+_OLD_COMMAND = ["sh", "-c", "setup-proxy.sh && echo 'carapace sandbox ready' && exec sleep infinity"]
+
+
+def _scalable_statefulset(*, replicas: int, image: str, command: list[str] = _COMMAND) -> AsyncMock:
     sts = AsyncMock()
     sts.name = "carapace-sandbox-abc"
     sts.replicas = replicas
     sts.raw = {
         "spec": {
             "replicas": replicas,
-            "template": {"spec": {"containers": [{"name": "sandbox", "image": image}]}},
+            "template": {"spec": {"containers": [{"name": "sandbox", "image": image, "command": command}]}},
         }
     }
     return sts
@@ -472,7 +477,7 @@ async def _resume(sts: AsyncMock, image: str) -> None:
     rt._wait_for_running = AsyncMock()
     with patch("carapace.sandbox.kubernetes.StatefulSet") as mock_sts_cls:
         mock_sts_cls.get = AsyncMock(return_value=sts)
-        await rt.resume_sandbox("carapace-sandbox-abc", image)
+        await rt.resume_sandbox("carapace-sandbox-abc", image, _COMMAND)
 
 
 @pytest.mark.asyncio
@@ -489,6 +494,23 @@ async def test_resume_sandbox_switches_scaled_down_statefulset_to_configured_ima
 
 
 @pytest.mark.asyncio
+async def test_resume_sandbox_switches_a_scaled_down_statefulset_off_a_command_the_image_lost():
+    # Its pod would crash-loop on `setup-proxy.sh: not found` in the new image.
+    sts = _scalable_statefulset(replicas=0, image="sandbox:1", command=_OLD_COMMAND)
+
+    await _resume(sts, "sandbox:2")
+
+    sts.patch.assert_awaited_once_with(
+        [
+            {"op": "replace", "path": "/spec/template/spec/containers/0/image", "value": "sandbox:2"},
+            {"op": "replace", "path": "/spec/template/spec/containers/0/command", "value": _COMMAND},
+        ],
+        type="json",
+    )
+    sts.scale.assert_awaited_once_with(1)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("replicas", "template_image"),
     [
@@ -497,7 +519,9 @@ async def test_resume_sandbox_switches_scaled_down_statefulset_to_configured_ima
     ],
 )
 async def test_resume_sandbox_keeps_template_image(replicas: int, template_image: str):
-    sts = _scalable_statefulset(replicas=replicas, image=template_image)
+    sts = _scalable_statefulset(
+        replicas=replicas, image=template_image, command=_COMMAND if replicas == 0 else _OLD_COMMAND
+    )
 
     await _resume(sts, "sandbox:2")
 

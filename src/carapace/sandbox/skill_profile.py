@@ -59,6 +59,8 @@ class SkillProfileSync:
         self._installing: set[str] = set()
         # What the profile holds after each session's last sync task finished well, until the next one starts.
         self._reached: dict[str, str] = {}
+        # Sessions whose sandbox held a profile with paths when its last sync ended, and no sync since started over.
+        self._installed: set[str] = set()
 
     def set_plan_callback(self, plan_for_session: ProfilePlanCallback) -> None:
         self._plan_for_session = plan_for_session
@@ -70,6 +72,8 @@ class SkillProfileSync:
         always syncs (`nix-env` is a no-op when nothing changed) unless its plan is empty.
         """
         self.stop(sc.session_id)
+        if marker is None:
+            self._installed.discard(sc.session_id)
         task = asyncio.create_task(self._sync(sc, marker))
         task.add_done_callback(lambda done: _log_crash(done, sc.session_id))
         self._tasks[sc.session_id] = task
@@ -117,6 +121,22 @@ class SkillProfileSync:
             return "The skill profile sync was cancelled."
         return task.result()
 
+    def lost_profile(self, session_id: str, marker: str) -> bool:
+        """Whether the sandbox lost the profile it last held: its marker reads *marker*, empty.
+
+        Only a container layer that is new has no marker after a sync installed paths: a pod Kubernetes replaced
+        behind carapace's back (#550). Judged from memory, so the exec pays nothing for it (the plan itself would
+        read the knowledge repo); a sync that starts over forgets it until it succeeds, so a failing reinstall
+        is not waited for on every exec.
+        """
+        return not marker and session_id in self._installed
+
+    def _note_installed(self, session_id: str, plan: ProfilePlan) -> None:
+        if plan.store_paths:
+            self._installed.add(session_id)
+        else:
+            self._installed.discard(session_id)
+
     def stop(self, session_id: str) -> None:
         """Drop the session's sync task, so a sync still computing its plan cannot start `nix-env` later.
 
@@ -161,6 +181,7 @@ class SkillProfileSync:
                 return "The sandbox went away during the skill profile sync."
         if plan.digest == marker or (not plan.store_paths and not marker):
             self._reached[session_id] = marker or ""
+            self._note_installed(session_id, plan)
             return None
         script = f"echo $$ > {SYNC_PID_FILE}\n{sync_script(plan)}rm -f {SYNC_PID_FILE}\n"
         try:
@@ -189,6 +210,7 @@ class SkillProfileSync:
             logger.warning(f"Skill profile sync of session {session_id} failed: {result.output[-2000:]}")
             return f"The skill profile sync failed: {result.output[-2000:]}"
         self._reached[session_id] = plan.digest
+        self._note_installed(session_id, plan)
         return None
 
 

@@ -407,22 +407,25 @@ async def test_git_identity_fills_in_the_sandbox_hostname(tmp_path: Path, db_fac
     runtime.exec = AsyncMock(return_value=ExecResult(stderr="", stdout="", exit_code=0, output=""))
     mgr = _sandbox_manager(runtime=runtime, data_dir=tmp_path, knowledge_dir=tmp_path, session_factory=db_factory)
 
-    await mgr._session_lifecycle.setup_git_identity("container-1", "sess-1")
+    identity = mgr._session_lifecycle.git_identity_env("container-1", "sess-1")
 
     runtime.sandbox_hostname.assert_called_once_with("container-1")
-    assert runtime.exec.await_args.args[1] == (
-        "git config --global user.name carapace && git config --global user.email carapace@3f2a1b4c5d6e"
-    )
+    assert identity == {
+        "GIT_AUTHOR_NAME": "carapace",
+        "GIT_AUTHOR_EMAIL": "carapace@3f2a1b4c5d6e",
+        "GIT_COMMITTER_NAME": "carapace",
+        "GIT_COMMITTER_EMAIL": "carapace@3f2a1b4c5d6e",
+    }
+    runtime.exec.assert_not_awaited()
 
 
 @pytest.mark.anyio
-async def test_exec_container_gone_recovery_restores_git_identity(tmp_path: Path, db_factory):
+async def test_exec_container_gone_recovery_runs_the_command_with_the_git_identity(tmp_path: Path, db_factory):
     runtime = make_runtime_mock()
     runtime.list_inventory = AsyncMock(return_value=[sandbox_listing("sess-1", "container-1", session_id="sess-1")])
     runtime.exec = AsyncMock(
         side_effect=[
             ContainerGoneError(),  # leftover process kill
-            ExecResult(stderr="", stdout="", exit_code=0, output=""),  # setup_git_identity
             NO_LEFTOVER_PROCESSES,  # leftover process kill in the restarted sandbox
             ExecResult(stderr="", stdout="ok", exit_code=0, output="ok"),
         ]
@@ -439,10 +442,12 @@ async def test_exec_container_gone_recovery_restores_git_identity(tmp_path: Path
     result = await mgr.exec_command("sess-1", "check-mail", tool_call_id=None)
 
     assert result.output == "ok"
-    # The runtime already restarted the container, so the lifecycle re-attaches
-    # without reporting a fresh runtime; recovery must restore the identity anyway.
+    # The runtime already restarted the container, so the lifecycle re-attaches; no setup step runs, the command
+    # carries the identity itself.
     runtime.create_sandbox.assert_not_awaited()
-    assert "git config --global user.name" in runtime.exec.await_args_list[1].args[1]
+    command = runtime.exec.await_args_list[-1]
+    assert command.kwargs["env"]["GIT_AUTHOR_EMAIL"] == "carapace@container-1"
+    assert not any("git config" in str(call.args[1]) for call in runtime.exec.await_args_list)
 
 
 def _make_exec_state(**overrides) -> SandboxExecState:

@@ -164,11 +164,11 @@ class ContainerRuntime(Protocol):
 
     # -- Sandbox lifecycle (runtime decides Docker vs K8s details) --
     async def create_sandbox(self, config: SandboxConfig) -> str: ...
-    async def resume_sandbox(self, name: str, image: str) -> None:
+    async def resume_sandbox(self, name: str, image: str, command: list[str]) -> None:
         """Start a suspended sandbox again.
 
-        *image* is the configured base image. Where resuming starts a fresh container
-        anyway, the runtime switches the sandbox to it; a live container is never replaced.
+        *image* is the configured base image and *command* the sandbox's current entrypoint. Where resuming starts
+        a fresh container anyway, the runtime switches the sandbox to them; a live container is never replaced.
         """
         ...
 

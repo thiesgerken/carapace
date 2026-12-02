@@ -279,7 +279,7 @@ async def test_knowledge_git_runtime_applies_remote_and_updates_sandbox_identity
     git_store.get_remote_url = AsyncMock(return_value=None)
     git_store.restore_remote = AsyncMock()
     sandbox_mgr = MagicMock(spec=SandboxManager)
-    sandbox_mgr.refresh_git_identities = AsyncMock()
+    sandbox_mgr.refresh_git_identities = MagicMock()
     runtime = KnowledgeGitRuntime(repo_registry=_repo_registry(tmp_path, git_store), sandbox_mgr=sandbox_mgr)
 
     config = KnowledgeGitConfig(
@@ -297,7 +297,7 @@ async def test_knowledge_git_runtime_applies_remote_and_updates_sandbox_identity
     assert git_store.author_template == "Thies <thies@example.test>"
     git_store.add_remote.assert_awaited_once_with("https://git.example.test/knowledge.git", "secret-token")
     git_store.pull_from_remote.assert_awaited_once()
-    sandbox_mgr.refresh_git_identities.assert_awaited_once_with("thies")
+    sandbox_mgr.refresh_git_identities.assert_called_once_with("thies")
 
 
 @pytest.mark.anyio
@@ -319,7 +319,7 @@ async def test_knowledge_git_runtime_rolls_back_when_remote_pull_fails(tmp_path:
     git_store.get_remote_url = AsyncMock(return_value="https://x-access-token:old-token@git.example.test/old.git")
     git_store.restore_remote = AsyncMock()
     sandbox_mgr = MagicMock(spec=SandboxManager)
-    sandbox_mgr.refresh_git_identities = AsyncMock()
+    sandbox_mgr.refresh_git_identities = MagicMock()
     runtime = KnowledgeGitRuntime(
         repo_registry=_repo_registry(tmp_path, git_store),
         sandbox_mgr=sandbox_mgr,
@@ -346,7 +346,7 @@ async def test_knowledge_git_runtime_rolls_back_when_remote_pull_fails(tmp_path:
         call(previous.remote, previous.token),
     ]
     git_store.restore_remote.assert_not_awaited()
-    sandbox_mgr.refresh_git_identities.assert_awaited_once_with("thies")
+    sandbox_mgr.refresh_git_identities.assert_called_once_with("thies")
 
 
 @pytest.mark.anyio
@@ -362,7 +362,7 @@ async def test_knowledge_git_runtime_rolls_back_to_existing_remote_when_cache_is
     git_store.get_remote_url = AsyncMock(return_value="https://x-access-token:old-token@git.example.test/old.git")
     git_store.restore_remote = AsyncMock()
     sandbox_mgr = MagicMock(spec=SandboxManager)
-    sandbox_mgr.refresh_git_identities = AsyncMock()
+    sandbox_mgr.refresh_git_identities = MagicMock()
     runtime = KnowledgeGitRuntime(repo_registry=_repo_registry(tmp_path, git_store), sandbox_mgr=sandbox_mgr)
 
     with pytest.raises(RuntimeError, match="pull failed"):
@@ -395,7 +395,7 @@ async def test_knowledge_git_runtime_push_callback_checks_current_remote_state(t
     git_store.get_remote_url = AsyncMock(return_value=None)
     git_store.restore_remote = AsyncMock()
     sandbox_mgr = MagicMock(spec=SandboxManager)
-    sandbox_mgr.refresh_git_identities = AsyncMock()
+    sandbox_mgr.refresh_git_identities = MagicMock()
     runtime = KnowledgeGitRuntime(repo_registry=_repo_registry(tmp_path, git_store), sandbox_mgr=sandbox_mgr)
 
     await runtime.push_if_configured("thies")
@@ -475,7 +475,7 @@ async def test_knowledge_git_runtime_keeps_other_user_repo_state_unchanged(tmp_p
     }
     repo_registry = KnowledgeRepoRegistry(tmp_path, git_store_factory=lambda path: stores[path.name])
     sandbox_mgr = MagicMock(spec=SandboxManager)
-    sandbox_mgr.refresh_git_identities = AsyncMock()
+    sandbox_mgr.refresh_git_identities = MagicMock()
     runtime = KnowledgeGitRuntime(
         repo_registry=repo_registry,
         sandbox_mgr=sandbox_mgr,

@@ -184,23 +184,11 @@ class SandboxManager:
     def _git_author_for_session(self, session_id: str) -> str:
         return self._repo_for_session(session_id).git_store.author_template
 
-    async def refresh_git_identities(self, owner: str) -> None:
-        """Reapply the git identity in *owner*'s running sandboxes.
-
-        Scoped to one owner so a broken sandbox of another user can't fail this
-        owner's settings change.
-
-        Deliberately outside the exec lock: the caller holds the knowledge git
-        runtime lock, which an agent's ``git push`` takes (``push_if_configured``)
-        while its exec holds the exec lock, so waiting here would deadlock. It
-        grants nothing; a concurrent kill only fails the settings save loudly.
-        """
+    def refresh_git_identities(self, owner: str) -> None:
+        """Give *owner*'s sandboxes their current git identity: their next exec commits with it."""
         for session_id, session in self._sessions.items():
-            if session_owner(self._session_factory, session_id) != owner:
-                continue
-            if not await self._runtime.is_running(session.container_id):
-                continue
-            await self._session_lifecycle.setup_git_identity(session.container_id, session_id)
+            if session_owner(self._session_factory, session_id) == owner:
+                session.session_env.update(self._session_lifecycle.git_identity_env(session.container_id, session_id))
 
     async def ensure_warm_pool(self, target_size: int) -> int:
         return await self._session_lifecycle.ensure_warm_pool(target_size)
@@ -256,9 +244,8 @@ class SandboxManager:
     async def recreate_session(self, session_id: str) -> SessionContainer:
         """Replace a sandbox whose container vanished.
 
-        Runtime setup always reruns here: the lifecycle may re-attach to a pod the
-        runtime already restarted on its own, which looks like a healthy sandbox
-        but has lost everything outside the persistent workspace.
+        The lifecycle may re-attach to a pod the runtime already restarted on its own; the skill profile sync
+        restarts either way, since that pod's container layer holds no profile.
         """
         async with self._get_startup_lock(session_id):
             self._session_lifecycle.prepare_session_recreate(session_id)
@@ -279,7 +266,7 @@ class SandboxManager:
         try:
             # A sandbox that is already up costs nothing worth a span on every exec.
             with span("sandbox", "ensure") if needs_startup or recreated else nullcontext():
-                ensured_sc = await self._attach_or_start(session_id, recreated=recreated, inventory=inventory)
+                ensured_sc = await self._session_lifecycle.ensure_session(session_id, inventory)
         except BaseException as exc:
             if needs_startup:
                 try:
@@ -329,15 +316,6 @@ class SandboxManager:
             raise SandboxLimitError(
                 f"You have {count}/{self._max_sandboxes_per_user} sandboxes. Delete old sessions to start a new one."
             )
-
-    async def _attach_or_start(
-        self, session_id: str, *, recreated: bool, inventory: SandboxInventory | None
-    ) -> SessionContainer:
-        """Run the lifecycle and restore runtime-only state on a fresh runtime. Requires the startup lock."""
-        sc, needs_runtime_setup = await self._session_lifecycle.ensure_session(session_id, inventory)
-        if needs_runtime_setup or recreated:
-            await self._session_lifecycle.setup_git_identity(sc.container_id, session_id)
-        return sc
 
     def _sandbox_name(self, session_id: str) -> str:
         return self._session_lifecycle.sandbox_name(session_id)
@@ -482,7 +460,7 @@ class SandboxManager:
             # a read-only status check. The container is already running, so this
             # re-attaches without booting and without touching the snapshot.
             async with self._get_startup_lock(session_id):
-                return await self._attach_or_start(session_id, recreated=False, inventory=None)
+                return await self._session_lifecycle.ensure_session(session_id)
         return None
 
     async def sandbox_git_status(self, session_id: str, *, fetch: bool) -> SandboxGitStatus:

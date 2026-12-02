@@ -213,7 +213,6 @@ async def test_the_check_runs_in_a_throwaway_sandbox_without_proxy(tmp_path: Pat
     assert (config.name, config.environment) == (f"carapace-sandbox-{probe_id}", {})
     assert config.labels["carapace.egress-check"] == "true"
     assert "carapace.session" not in config.labels
-    assert "setup-proxy.sh" not in config.command[-1]
     assert [call.args for call in runtime.destroy_sandbox.await_args_list] == [
         ("egress-check-stale", "carapace-sandbox-egress-check-stale", "stale-probe"),
         (probe_id, f"carapace-sandbox-{probe_id}", "container-1"),

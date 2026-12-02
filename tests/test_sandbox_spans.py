@@ -197,7 +197,7 @@ async def test_a_sandbox_start_records_its_steps_and_a_running_one_records_nothi
     steps = _by_name(trace)
     ensure = steps["ensure"]
     assert ensure.parent_id == root.span_id
-    for step in ("session env", "create", "wait_for_ready", "knowledge clone", "git identity"):
+    for step in ("session env", "create", "wait_for_ready", "knowledge clone"):
         assert steps[step].parent_id == ensure.span_id, step
     assert steps["wait_for_ready"].attrs == {"ready": True}
     assert steps["hooks"].parent_id == steps["knowledge clone"].span_id
