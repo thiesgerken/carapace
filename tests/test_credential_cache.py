@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import cast
 
 import pytest
@@ -27,10 +28,13 @@ class _Vault:
     def __init__(self) -> None:
         self.secrets = {"token": "first"}
         self.reads = 0
+        self.hold: asyncio.Event | None = None
 
     async def fetch(self, identifier: str, kind: CredentialValueKind = "password") -> str:
         self.reads += 1
         value = self.secrets[identifier]
+        if self.hold is not None:
+            await self.hold.wait()
         return value if kind == "password" else f'{{"value":"{value}"}}'
 
     async def write(self, identifier: str, value: str) -> None:
@@ -38,6 +42,8 @@ class _Vault:
 
     async def fetch_metadata(self, identifier: str) -> CredentialMetadata:
         self.reads += 1
+        if self.hold is not None:
+            await self.hold.wait()
         return CredentialMetadata(vault_path=f"dev/{identifier}", name=identifier)
 
 
@@ -87,6 +93,27 @@ async def test_a_write_drops_the_cached_value() -> None:
     await registry.write("dev/token", "rotated")
 
     assert await registry.fetch("dev/token") == "rotated"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("read", ["value", "metadata"])
+async def test_a_read_in_flight_across_a_write_is_not_kept(read: str) -> None:
+    registry, vault = _registry(_Clock())
+
+    async def fetch() -> object:
+        return await (registry.fetch("dev/token") if read == "value" else registry.fetch_metadata("dev/token"))
+
+    hold = vault.hold = asyncio.Event()
+    stale_read = asyncio.create_task(fetch())
+    await asyncio.sleep(0)
+    vault.hold = None
+
+    await registry.write("dev/token", "rotated")
+    hold.set()
+    await stale_read
+    await fetch()
+
+    assert vault.reads == 2
 
 
 @pytest.mark.asyncio

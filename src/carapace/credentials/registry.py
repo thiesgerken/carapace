@@ -61,6 +61,9 @@ class CredentialRegistry:
         self._clock = clock
         self._values: dict[tuple[str, CredentialValueKind], tuple[float, str]] = {}
         self._metadata: dict[str, tuple[float, CredentialMetadata]] = {}
+        # Bumped by every write. A read that was in flight across a write may carry the old value, so it is
+        # returned but not kept: an OAuth blob cached from before its refresh would hand out a spent refresh token.
+        self._writes = 0
 
     def register(self, name: str, backend: VaultBackend) -> None:
         self._backends[name] = backend
@@ -97,7 +100,9 @@ class CredentialRegistry:
     async def write(self, vault_path: str, value: str) -> None:
         backend, identifier = self._resolve(vault_path)
         await backend.write(identifier, value)
-        self._values = {key: entry for key, entry in self._values.items() if key[0] != vault_path}
+        self._writes += 1
+        for key in [key for key in self._values if key[0] == vault_path]:
+            del self._values[key]
         self._metadata.pop(vault_path, None)
 
     async def fetch_metadata(self, vault_path: str) -> CredentialMetadata:
@@ -111,8 +116,10 @@ class CredentialRegistry:
             del cache[stale]
         if key in cache:
             return cache[key][1]
+        writes = self._writes
         value = await read()
-        cache[key] = (self._clock() + CREDENTIAL_CACHE_TTL_SECONDS, value)
+        if self._writes == writes:
+            cache[key] = (self._clock() + CREDENTIAL_CACHE_TTL_SECONDS, value)
         return value
 
     @property

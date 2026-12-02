@@ -146,7 +146,7 @@ A skill command fetches its credentials every time it starts, and a Bitwarden re
 
 - The cache stands in for the backend read only. The sentinel review, the per-`exec` grant and the session's authentication run on every request as before, so a cached value reaches only an `exec` that the vault read itself would have reached.
 - It belongs to one user: each user has a registry of their own, and the server builds a new one, with an empty cache, whenever the user's credential settings change (a backend added or removed, exposure rules edited).
-- Nothing reaches disk or the logs. Expired entries leave memory with the next read, and a write through carapace (an OAuth token refresh) drops the entry it changed.
+- Nothing reaches disk or the logs. Expired entries leave memory with the next read, and a write through carapace (an OAuth token refresh) drops the entry it changed. A read that was still waiting for the vault when a write happened is returned but not kept, since it may carry the value from before the write.
 - The trade-off: an entry changed or deleted in the vault itself can still be served for up to 120 seconds, and a value read in the last 120 seconds sits in the server's memory, not only in the vault's.
 
 ## Security notes
