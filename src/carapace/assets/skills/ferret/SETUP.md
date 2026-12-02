@@ -16,12 +16,12 @@ Ferret is bundled and listed in `skills/flake.nix`, but the seeded
    the key in chat or the skill file.
 4. Optionally, name your actual indexed sources in the skill's description, an
    always-visible coverage hint (`ferret list_sources` shows the sources the key
-   may read). Override it in `skills/flake.nix`, which replaces the `X, Y, Z`
-   placeholder without a copy of the skill:
+   may read). Append them with an override in `skills/flake.nix`, without a copy
+   of the skill:
 
    ```nix
    overrides.ferret = skill: skill.override (old: {
-     description = builtins.replaceStrings [ "X, Y, Z (TODO: add specific sources here!)" ] [ "mail, notes and documents" ] old.description;
+     description = old.description + " Indexed sources include mail, notes and documents.";
    });
    ```
 
