@@ -1,6 +1,12 @@
 # CHANGELOG
 
 
+## v0.219.3 (2026-12-02)
+
+### ⚡️ Improve performance
+
+- perf: read skills/ at HEAD from Git once per commit
+
 ## v0.219.2 (2026-12-02)
 
 ### 🐛 Fix a bug
