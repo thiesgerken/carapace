@@ -16,12 +16,14 @@ Ferret is bundled and listed in `skills/flake.nix`, but the seeded
    the key in chat or the skill file.
 4. Optionally, name your actual indexed sources in the skill's description, an
    always-visible coverage hint (`ferret list_sources` shows the sources the key
-   may read). Override it in `skills/flake.nix`, which replaces the `X, Y, Z`
-   placeholder without a copy of the skill:
+   may read), and say how eagerly the agent should reach for Ferret. Append both
+   with an override in `skills/flake.nix`, without a copy of the skill:
 
    ```nix
    overrides.ferret = skill: skill.override (old: {
-     description = builtins.replaceStrings [ "X, Y, Z (TODO: add specific sources here!)" ] [ "mail, notes and documents" ] old.description;
+     description = old.description
+       + " Indexed sources include mail, notes and documents."
+       + " Search Ferret FIRST when looking for anything the user may have stored, received, or discussed.";
    });
    ```
 
@@ -37,13 +39,11 @@ tools are `search`, `get_document` and `list_sources`.
 
 ## Discovery and lifecycle
 
-The enabled skill directs the agent to search Ferret first for anything the
-user may have stored, received, or discussed, unless the exact target or a
-clearly better lookup path is known. Knowing the origin alone does not imply
-its search is better. Ferret is personal indexed-source discovery, not public
-metasearch or routine code navigation. Agents can answer from indexed text or
-optionally follow origin links with source-specific skills for freshness or
-actions.
+The bundled description says what Ferret covers and what it is not for (public
+web search, code in a repository the agent has checked out). How strongly to
+prefer it over source-specific skills is the repo's call, made in its override
+(step 4). Agents can answer from indexed text or optionally follow origin links
+with source-specific skills for freshness or actions.
 
 Being listed in `skills/flake.nix` and on in `skills/config.json` controls the
 catalog and builds. A session that is already running keeps the catalog it
