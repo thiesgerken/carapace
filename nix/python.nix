@@ -122,7 +122,8 @@ in
     mcpBridgeEnv
     ;
   checks = {
-    pytest = check "pytest" "pytest";
+    # One worker per core Nix grants the build, as nixpkgs' pytest-xdist hook does.
+    pytest = check "pytest" "pytest -n $NIX_BUILD_CORES";
     pyrefly = check "pyrefly" "pyrefly check --python-interpreter-path ${dev}/bin/python";
     ruff = check "ruff" "ruff check src/";
   };

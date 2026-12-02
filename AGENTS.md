@@ -14,7 +14,7 @@ carapace is a security-first personal AI agent with LLM-powered security gating.
 - Start CLI client: `uv run python -m carapace.cli` (or `uv run carapace`)
 - Start frontend: `cd frontend && npm ci && npm run dev`
 - Run type checks: `uv run pyrefly check`
-- Run tests: `uv run pytest`
+- Run tests: `uv run pytest -n auto`
 - Run single test: `uv run pytest tests/test_cli.py -k test_help`
 - Build runtime images: `nix build .#packages.<system>.{server,frontend,bitwarden,sandbox,builder}-image`; use `aarch64-linux` via the native Linux builder on Apple Silicon.
 - Nix checks: `nix flake check` on Linux, or `nix flake check --system aarch64-linux` through the builder. See `docs/development.md`.
@@ -103,7 +103,8 @@ data/                  # runtime data directory (SQLite database, session files,
 ## Testing
 
 - Framework: pytest
-- Run all tests: `uv run pytest`
+- Run all tests: `uv run pytest -n auto` (pytest-xdist, like the Nix check); single tests and `--pdb` run without `-n`
+- Tests run in parallel and in any order: no fixed ports or shared paths, no reliance on state an earlier test left behind, and wait for background tasks instead of polling for them
 - Run `uv run pyrefly check` in addition to tests before opening or updating a PR
 - Tests live in `tests/` and are prefixed `test_`
 - CLI tests use `typer.testing.CliRunner`

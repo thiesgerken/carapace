@@ -227,7 +227,7 @@ Focused host checks remain available:
 
 ```sh
 uv run pyrefly check
-uv run pytest
+uv run pytest -n auto
 uvx ruff check src/
 npm --prefix frontend run lint
 npm --prefix frontend test
