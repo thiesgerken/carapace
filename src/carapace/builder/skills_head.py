@@ -12,7 +12,10 @@ from ..skills import ListedSkill, SkillsFlakeError, parse_skills_lock
 
 @dataclass(frozen=True, slots=True)
 class SkillsFlakeAtHead:
-    """skills/ at HEAD, read from Git objects: Git and not the working tree, so everything describes HEAD."""
+    """skills/ at HEAD, read from Git objects: Git and not the working tree, so everything describes HEAD.
+
+    Shared by every caller while HEAD stays (see `_by_repo`), so it is immutable.
+    """
 
     tree: str
     flake: str
@@ -20,19 +23,38 @@ class SkillsFlakeAtHead:
     # skills/config.json, the values of the skills' settings; empty without one.
     config: str
     lock_text: str
-    skills: list[ListedSkill]
+    skills: tuple[ListedSkill, ...]
     # What is wrong with config.json that no skill's manifest reports, or None.
     config_error: str | None
 
 
+# The last skills/ read per knowledge repo, with the commit it describes. read_skill and every turn's catalog ask,
+# and reading it takes half a dozen git processes; one commit always reads the same, so only a new HEAD (a push,
+# a pull, a commit by the server) reads again.
+_by_repo: dict[Path, tuple[str, SkillsFlakeAtHead | None]] = {}
+
+
 async def skills_flake_at_head(repo_dir: Path) -> SkillsFlakeAtHead | None:
     """None without a usable skills/flake.nix and lock at HEAD; the knowledge view says why."""
-    tree = await object_id(repo_dir, "HEAD:skills")
-    flake = await object_id(repo_dir, "HEAD:skills/flake.nix")
-    lock = await object_id(repo_dir, "HEAD:skills/flake.lock")
+    commit = await object_id(repo_dir, "HEAD")
+    if not commit:
+        return None
+    cached = _by_repo.get(repo_dir)
+    if cached is not None and cached[0] == commit:
+        return cached[1]
+    head = await _skills_flake_at(repo_dir, commit)
+    _by_repo[repo_dir] = (commit, head)
+    return head
+
+
+async def _skills_flake_at(repo_dir: Path, commit: str) -> SkillsFlakeAtHead | None:
+    # By commit, not HEAD: a push landing meanwhile must not mix two commits into what is cached for one.
+    tree = await object_id(repo_dir, f"{commit}:skills")
+    flake = await object_id(repo_dir, f"{commit}:skills/flake.nix")
+    lock = await object_id(repo_dir, f"{commit}:skills/flake.lock")
     if not (tree and flake and lock):
         return None
-    config = await object_id(repo_dir, "HEAD:skills/config.json")
+    config = await object_id(repo_dir, f"{commit}:skills/config.json")
     try:
         lock_text = (await _git(repo_dir, "cat-file", "blob", lock)).decode()
         skills = parse_skills_lock(lock_text)
@@ -40,7 +62,13 @@ async def skills_flake_at_head(repo_dir: Path) -> SkillsFlakeAtHead | None:
         return None
     config_error = unlisted_config_entries(await _git(repo_dir, "cat-file", "blob", config), skills) if config else None
     return SkillsFlakeAtHead(
-        tree=tree, flake=flake, lock=lock, config=config, lock_text=lock_text, skills=skills, config_error=config_error
+        tree=tree,
+        flake=flake,
+        lock=lock,
+        config=config,
+        lock_text=lock_text,
+        skills=tuple(skills),
+        config_error=config_error,
     )
 
 
