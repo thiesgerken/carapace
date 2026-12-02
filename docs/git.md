@@ -96,7 +96,7 @@ carapace <carapace@<sandbox-hostname>>
 
 A `commit-msg` hook in `/workspace` also appends a `carapace-session: <session-id>` trailer to every commit, so the repo history shows which session produced which commit.
 
-The identity is set as global git config in the sandbox, so it also applies to other repos the agent clones. It is reapplied whenever the sandbox runtime may be fresh (create, warm-pool claim, resume, or recovery after the container restarted), because `~/.gitconfig` does not survive a container restart.
+The identity goes with every exec as `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME` and `GIT_COMMITTER_EMAIL`, so it applies to every repo the agent clones and survives a replaced pod ([sandbox.md](sandbox.md#runtime-state)). These variables outrank git config, so a `git config user.name` in a repo does not change the author; a changed `author` template applies from the next exec on.
 
 ## Syncing from the UI and API
 

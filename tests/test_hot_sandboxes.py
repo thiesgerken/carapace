@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import shutil
 import subprocess
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
@@ -19,6 +20,7 @@ from carapace.git.store import GitStore
 from carapace.knowledge import KnowledgeRepoHandle
 from carapace.models.config import SandboxConfig as SandboxSettings
 from carapace.models.session import SessionState
+from carapace.sandbox.exec_flow import KILL_LEFTOVER_PROCESSES_COMMAND
 from carapace.sandbox.hot import HotKnobs, PrefetchSkill, PreSessionTokens, hot_assignments
 from carapace.sandbox.manager import SandboxManager
 from carapace.sandbox.prefetch import STOP_PREFETCH_COMMAND
@@ -26,7 +28,7 @@ from carapace.sandbox.runtime import ContainerGoneError, ExecResult, SandboxList
 from carapace.sandbox.state import users_by_recent_activity
 from carapace.session.manager import SessionManager, SessionMeta
 from carapace.spans import TurnTrace, attach
-from tests.runtime_mocks import make_runtime_mock, sandbox_listing
+from tests.runtime_mocks import NO_LEFTOVER_PROCESSES, make_runtime_mock, sandbox_listing
 
 _IMAGE = "carapace-sandbox:latest"
 _OK = ExecResult(stderr="", stdout="", exit_code=0, output="")
@@ -247,7 +249,6 @@ async def test_the_claim_takes_the_users_hot_sandbox_switches_it_to_the_session_
     # One exec sets the claimed member up, with the session's credentials.
     ((_cid, setup, setup_env),) = pool.execs
     assert "event=claim sandbox_id=pool-aa session_id=sess-1" in setup
-    assert "\nsetup-proxy.sh\n" in setup
     assert 'git -C /workspace remote set-url origin "$GIT_REPO_URL"' in setup
     assert setup_env["GIT_REPO_URL"] == env["GIT_REPO_URL"]
     assert mgr.pre_session_tokens.lookup("pool-aa", token) is None
@@ -383,7 +384,7 @@ async def test_the_claim_stops_the_prefetch_before_the_session_gets_the_sandbox(
     assert hot.prefetch is not None and hot.prefetch.cancelled()
     commands = [command for _cid, command, _env in pool.execs]
     assert commands[0] == STOP_PREFETCH_COMMAND
-    assert "\nsetup-proxy.sh\n" in commands[1]
+    assert commands[1].startswith("set -e\n")
     assert not any("nix-store" in command for command in commands)
 
 
@@ -447,17 +448,15 @@ async def test_no_token_is_issued_for_a_member_discarded_before_its_clone(tmp_pa
 
 
 class _LocalPod:
-    """Runs sandbox scripts with bash on this machine: /workspace maps into *root*, setup-proxy.sh does nothing,
-    and what goes to the pod's log lands in *log*."""
+    """Runs sandbox scripts with bash on this machine: /workspace maps into *root*, what goes to the pod's log lands
+    in *log*, and HOME is an empty directory, as in a fresh container."""
 
     def __init__(self, root: Path) -> None:
         self.workspace = root / "workspace"
         self.log = root / "pod.log"
-        bin_dir = root / "bin"
-        bin_dir.mkdir(parents=True)
-        (bin_dir / "setup-proxy.sh").write_text("#!/bin/sh\n")
-        (bin_dir / "setup-proxy.sh").chmod(0o755)
-        self.env = {"PATH": f"{bin_dir}:{os.environ['PATH']}", "HOME": str(root), "GIT_CONFIG_NOSYSTEM": "1"}
+        self.home = root / "home"
+        self.home.mkdir(parents=True)
+        self.env = {"PATH": os.environ["PATH"], "HOME": str(self.home), "GIT_CONFIG_NOSYSTEM": "1"}
 
     async def exec(self, _container_id: str, command: str, *_args: object, **kwargs: Any) -> ExecResult:
         proc = await asyncio.create_subprocess_exec(
@@ -518,7 +517,7 @@ async def test_a_hot_claim_pulls_only_when_the_servers_head_moved(
     assert head == await mgr._repo_for_session("sess-1").git_store.head_sha()
     assert pod.git("remote", "get-url", "origin", cwd=pod.workspace).strip() == str(server)
     assert (pod.workspace / ".git" / "hooks" / "commit-msg").exists()
-    assert pod.git("config", "--global", "user.name", cwd=pod.workspace).strip()
+    assert not (pod.home / ".gitconfig").exists()
 
 
 @pytest.mark.anyio
@@ -569,3 +568,50 @@ async def test_a_claim_setup_whose_hook_step_fails_fails_as_a_whole(tmp_path: Pa
 
     with pytest.raises(RuntimeError, match="Claim setup failed"):
         await _claim_setup(mgr, pod, hot=False)
+
+
+@pytest.mark.anyio
+async def test_a_replaced_pod_commits_and_reaches_the_proxy_without_any_setup(tmp_path: Path, db_factory: Any) -> None:
+    # #550: Kubernetes replaces a claimed sandbox's pod under the same name. carapace does not notice and sets
+    # nothing up again; the next command still has to commit as the session and go through the session's proxy.
+    mgr = _manager(tmp_path, db_factory, FakePool("pool-aa"), repos=[])
+    SessionManager(db_factory, tmp_path).save_meta("sess-1", SessionMeta(user="thies"))
+    server = mgr._repo_for_session("sess-1").knowledge_dir
+    pod = _LocalPod(tmp_path / "pod")
+    pod.git("init", "-qb", "main", cwd=server)
+    _commit(pod, server, "a.md")
+    # On the PVC from before, so the claim setup clones nothing.
+    pod.git("clone", "-q", str(server), str(pod.workspace), cwd=tmp_path)
+    probe = "# replaced-pod probe"
+
+    async def exec(container_id: str, command: Any, *args: object, **kwargs: Any) -> ExecResult:
+        # Only the claim setup and the probe run for real: the leftover-process killer must not run on this machine.
+        if command == KILL_LEFTOVER_PROCESSES_COMMAND:
+            return NO_LEFTOVER_PROCESSES
+        if isinstance(command, str) and (command.startswith("set -e\n") or probe in command):
+            return await pod.exec(container_id, command, *args, **kwargs)
+        return _OK
+
+    runtime: Any = mgr._session_lifecycle._runtime
+    runtime.exec = AsyncMock(side_effect=exec)
+    sc = await mgr.ensure_session("sess-1")
+    assert sc.container_id == "pool-aa-0"
+    # The replacement: a fresh container layer, the PVC as it was.
+    shutil.rmtree(pod.home)
+    pod.home.mkdir()
+
+    result = await mgr.exec_command(
+        "sess-1",
+        "mkdir -p /workspace/scratch && cd /workspace/scratch && git init -q && git commit -q --allow-empty -m p && "
+        "git log -1 --format='%an <%ae> / %cn <%ce>' && "
+        f'echo "$HTTPS_PROXY|$GIT_HTTP_PROXY_AUTHMETHOD|$PIP_PROXY|$npm_config_https_proxy" {probe}',
+        tool_call_id=None,
+    )
+
+    assert result.exit_code == 0, result.output
+    author, proxies = result.stdout.splitlines()
+    assert author == "carapace <carapace@pool-aa-0> / carapace <carapace@pool-aa-0>"
+    https_proxy, auth_method, pip_proxy, npm_proxy = proxies.split("|")
+    assert https_proxy.startswith("http://sess-1:")
+    assert auth_method == "basic"
+    assert pip_proxy == npm_proxy == https_proxy

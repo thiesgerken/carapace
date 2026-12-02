@@ -164,19 +164,11 @@ class TestSandboxManagerLifecycle:
     async def test_ensure_session_persists_pending_snapshot_during_startup(self, tmp_path: Path, db_factory):
         mgr = self._make_manager(tmp_path, db_factory)
 
-        async def fake_ensure(session_id: str, _inventory: object) -> tuple[SessionContainer, bool]:
+        async def fake_ensure(session_id: str, _inventory: object) -> SessionContainer:
             snapshot = load_sandbox_snapshot(db_factory, session_id)
             assert snapshot is not None
             assert snapshot.status == "pending"
-            return (
-                SessionContainer(
-                    container_id="container-1",
-                    session_id=session_id,
-                    created_at=1.0,
-                    last_used=1.0,
-                ),
-                True,
-            )
+            return SessionContainer(container_id="container-1", session_id=session_id, created_at=1.0, last_used=1.0)
 
         _seed_session_row(db_factory, tmp_path, "sess-1")
         mgr._session_lifecycle.ensure_session = AsyncMock(side_effect=fake_ensure)
@@ -335,13 +327,15 @@ class TestSandboxManagerLifecycle:
         runtime.list_inventory.assert_awaited_once()
         runtime.sandbox_exists.assert_not_awaited()
         runtime.is_running.assert_not_awaited()
-        # Assignment log, proxy, clone, hook and git identity in one exec; the manager applies no identity on top.
+        # Assignment log, clone and hook in one exec; proxy and git identity go with every exec instead.
         runtime.write_stdout_log.assert_not_awaited()
         (setup,) = runtime.exec.await_args_list
         assert "event=claim sandbox_id=warm-1 session_id=sess-1" in setup.args[1].splitlines()[1]
-        assert "\nsetup-proxy.sh\n" in setup.args[1]
         assert 'git clone "$GIT_REPO_URL" /workspace' in setup.args[1]
-        assert "git config --global user.name" in setup.args[1]
+        assert "git config" not in setup.args[1]
+        assert sc.session_env["GIT_AUTHOR_NAME"] == "carapace"
+        assert sc.session_env["GIT_COMMITTER_EMAIL"] == "carapace@warm-pod-1"
+        assert sc.session_env["GIT_HTTP_PROXY_AUTHMETHOD"] == "basic"
         assert setup.kwargs["env"]["CARAPACE_SESSION_ID"] == "sess-1"
         assert setup.kwargs["env"]["GIT_REPO_URL"].endswith(f"/git/{tmp_path.name}")
 
@@ -409,9 +403,8 @@ class TestSandboxManagerLifecycle:
             side_effect=[
                 # The warm claim's setup, which fails on the clone.
                 ExecResult(stderr="", stdout="clone failed", exit_code=1, output="clone failed"),
-                # The cold create: no repo yet, clone, hook, git identity.
+                # The cold create: no repo yet, clone, hook.
                 ExecResult(stderr="", stdout="", exit_code=1, output=""),
-                ExecResult(stderr="", stdout="", exit_code=0, output=""),
                 ExecResult(stderr="", stdout="", exit_code=0, output=""),
                 ExecResult(stderr="", stdout="", exit_code=0, output=""),
             ]
@@ -579,8 +572,8 @@ class TestSandboxManagerLifecycle:
     @pytest.mark.anyio
     async def test_refresh_git_identities_only_touches_owner_sandboxes(self, tmp_path: Path, db_factory):
         runtime = make_runtime_mock()
-        runtime.is_running = AsyncMock(return_value=True)
         mgr = _sandbox_manager(runtime=runtime, data_dir=tmp_path, knowledge_dir=tmp_path, session_factory=db_factory)
+        mgr._repo_for_session("sess-thies").git_store.author_template = "Thies <thies@%h>"
         sessions = SessionManager(db_factory, tmp_path)
         for session_id, user in [("sess-thies", "thies"), ("sess-ben", "ben")]:
             sessions.save_meta(session_id, SessionMeta(user=user))
@@ -588,9 +581,11 @@ class TestSandboxManagerLifecycle:
                 container_id=f"container-{user}", session_id=session_id, created_at=1.0, last_used=1.0
             )
 
-        await mgr.refresh_git_identities("thies")
+        mgr.refresh_git_identities("thies")
 
-        assert [call.args[0] for call in runtime.exec.await_args_list] == ["container-thies"]
+        assert mgr._sessions["sess-thies"].session_env["GIT_AUTHOR_EMAIL"] == "thies@container-thies"
+        assert mgr._sessions["sess-ben"].session_env == {}
+        runtime.exec.assert_not_awaited()
 
     @pytest.mark.anyio
     async def test_ensure_warm_pool_is_noop_for_docker_runtime(self, tmp_path: Path, db_factory):
