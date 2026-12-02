@@ -337,7 +337,7 @@ escalation waits with reason `approval`. The title is generated after the turn a
 
 | Kind | Name | Where | Attrs |
 | --- | --- | --- | --- |
-| `exec` | `exec` | the `exec` tool's sandbox call | `command` (≤ 200 chars), `exit_code` |
+| `exec` | `exec` | the `exec` tool's sandbox call | `command` (≤ 200 chars), `exit_code`, and `prefetches` when hot sandboxes were prefetching at its start or end (they share the proxy, the builder cache and maybe the node with it) |
 | `file` | `read`, `write`, `str_replace`, `send_file` | the file tools' sandbox calls | `path` (≤ 200 chars) |
 | `sandbox` | `ensure` | a sandbox start, resume or re-attach before a call can run | |
 | `sandbox` | `listing`, `limit check`, `snapshot` | around a new start: the one listing of the instance's sandboxes that the limit, the orphan check and the warm claim all read, counting the user's sandboxes in it (with `CARAPACE_SANDBOX_MAX_PER_USER` set), and after the start reading the sandbox's state back for the web UI | |

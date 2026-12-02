@@ -209,6 +209,13 @@ def span(kind: str, name: str, /, **attrs: SpanAttr) -> Generator[Span]:
         _current.reset(token)
 
 
+def annotate(**attrs: SpanAttr) -> None:
+    """Add *attrs* to the current span; outside a running turn there is none, and nothing happens."""
+    current = _current.get()
+    if current is not None and not current[0].closed:
+        current[0].spans[current[1]].attrs.update(attrs)
+
+
 def current_span_ref() -> tuple[str, str] | None:
     """``(turn_id, span_id)`` of the current span, or ``None`` outside a running turn."""
     current = _current.get()

@@ -153,12 +153,15 @@ class ProxyServer:
             pre_session = False
             if proxy_auth:
                 sid, token = proxy_auth
+                # Pre-session tokens live in memory, so they go first: a hot sandbox's prefetch sends bursts of
+                # requests, and each would otherwise miss the session tokens and look its pool id up in the DB,
+                # in the thread pool that live sessions' requests wait for too.
+                if self._verify_pre_session_token(sid, token):
+                    session_id, pre_session = sid, True
                 # verify_session_token may hit the DB (sync) on cache miss;
                 # run off-loop so a pool checkout can't stall the event loop.
-                if await asyncio.to_thread(self._verify_session_token, sid, token):
+                elif await asyncio.to_thread(self._verify_session_token, sid, token):
                     session_id = sid
-                elif self._verify_pre_session_token(sid, token):
-                    session_id, pre_session = sid, True
             if session_id is None:
                 if proxy_auth:
                     logger.warning(f"Proxy: invalid token from {client_ip}, rejecting")

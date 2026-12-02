@@ -184,6 +184,19 @@ def _manager(tmp_path: Path, db_factory, *, max_sandboxes_per_user: int = 0) -> 
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("prefetching", [0, 2])
+async def test_an_exec_while_hot_sandboxes_prefetch_says_how_many(tmp_path: Path, db_factory, prefetching: int) -> None:
+    mgr = _manager(tmp_path, db_factory)
+    mgr._session_lifecycle.prefetches_running = MagicMock(return_value=prefetching)
+    trace, root = _trace()
+
+    with attach(trace, root.span_id), span("exec", "exec", command="weather") as call:
+        await mgr.exec_command("s1", "weather", tool_call_id=None)
+
+    assert call.attrs.get("prefetches") == (prefetching or None)
+
+
+@pytest.mark.asyncio
 async def test_a_sandbox_start_records_its_steps_and_a_running_one_records_nothing(tmp_path: Path, db_factory) -> None:
     mgr = _manager(tmp_path, db_factory, max_sandboxes_per_user=10)
     trace, root = _trace()
