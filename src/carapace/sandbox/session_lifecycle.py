@@ -411,7 +411,8 @@ class SandboxSessionLifecycle:
                 # A sandbox claimed from the warm pool has no env in its pod spec, so exec and the skill profile
                 # sync get it from session_env only. Built before the re-attach's recreate fallback: a sandbox
                 # without its env must not start, and recreating it would fail on the same cause.
-                session_env = await self.build_session_proxy_env(session_id)
+                with span("sandbox", "session env"):
+                    session_env = await self.build_session_proxy_env(session_id)
                 try:
                     if await self._runtime.is_running(existing_id):
                         logger.info(f"Re-attached to running sandbox {sandbox_name} for session {session_id}")
