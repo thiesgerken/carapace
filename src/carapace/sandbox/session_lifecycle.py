@@ -73,6 +73,9 @@ class SandboxSessionLifecycle:
     _COMMIT_TRAILER_KEY = "carapace-session"
     _WARM_POOL_PREFIX = "pool-"
     _READY_TIMEOUT_SECONDS = 180
+    # Lines the claim setup script prints for the steps it ran, for its span.
+    _PULLED_LINE = "carapace claim: pulled"
+    _CLONED_LINE = "carapace claim: cloned"
 
     def __init__(
         self,
@@ -90,6 +93,7 @@ class SandboxSessionLifecycle:
         warm_pool_size: int,
         knowledge_repo_name_for_session: Callable[[str], str],
         git_author_for_session: Callable[[str], str],
+        knowledge_head_for_session: Callable[[str], Awaitable[str | None]],
         nix_config: Callable[[], Awaitable[str]] | None = None,
         hot_knobs: HotKnobs = HOT_OFF,
         hot_repos: Callable[[], list[str]] = list,
@@ -108,6 +112,7 @@ class SandboxSessionLifecycle:
         self._warm_pool_size = warm_pool_size
         self._knowledge_repo_name_for_session = knowledge_repo_name_for_session
         self._git_author_for_session = git_author_for_session
+        self._knowledge_head_for_session = knowledge_head_for_session
         # The builder's cache settings for Nix in the sandbox, once the builder has answered.
         self._nix_config = nix_config
         self._warm_claim_lock = asyncio.Lock()
@@ -309,7 +314,8 @@ class SandboxSessionLifecycle:
 
         ``needs_runtime_setup`` is True when the sandbox runtime was newly created or
         resumed after being stopped. In those cases, runtime-only state like the global
-        git identity and generated command shims is lost and must be restored.
+        git identity and generated command shims is lost and must be restored. A claimed
+        pool member comes back with it restored already (see ``_prepare_claimed``).
 
         Not serialized here: callers go through ``SandboxManager``, which holds the
         per-session startup lock around this call.
@@ -410,7 +416,7 @@ class SandboxSessionLifecycle:
             claimed = await self.claim_warm_sandbox(session_id, env)
             if claimed is not None:
                 self.schedule_warm_pool_refill()
-                return claimed, True
+                return claimed, False
 
             sandbox_config = SandboxConfig(
                 name=sandbox_name,
@@ -685,10 +691,7 @@ class SandboxSessionLifecycle:
                         session_id=session_id,
                         event="claim",
                     )
-                    await self.setup_proxy(container_id, session_id, sc.session_env)
-                    if hot is not None:
-                        await self._adopt_hot_clone(container_id, session_id, sc.session_env)
-                    await self.clone_knowledge_repo(container_id, session_id, env=sc.session_env)
+                    await self._prepare_claimed(container_id, session_id, sc.session_env, hot=hot is not None)
                     logger.info(f"Claimed {'hot' if hot else 'warm'} sandbox {sandbox_name} for session {session_id}")
                     return sc, hot is not None
                 except BaseException:
@@ -710,20 +713,45 @@ class SandboxSessionLifecycle:
 
         return None
 
-    async def _adopt_hot_clone(self, container_id: str, session_id: str, env: dict[str, str]) -> None:
-        """Point the hot clone at the session's credentials and bring it to the current head."""
-        with span("sandbox", "hot pull"):
+    async def _prepare_claimed(self, container_id: str, session_id: str, env: dict[str, str], *, hot: bool) -> None:
+        """Set a claimed pool member up for its session in one exec: on Kubernetes each exec is a 0.2-0.5 s round trip.
+
+        The proxy; on a hot member, its clone switched to the session's credentials and pulled only when the
+        server's head moved, else a fresh clone; the commit hook; the git identity.
+        """
+        steps = ["set -e", "setup-proxy.sh"]
+        if hot:
+            steps += [
+                'git -C /workspace remote set-url origin "$GIT_REPO_URL"',
+                # The server owns the repo, so its head tells without a fetch whether there is anything to pull.
+                'if [ "$(git -C /workspace rev-parse HEAD 2>/dev/null)" != "$KNOWLEDGE_HEAD" ]; then',
+                "  git -C /workspace pull --ff-only",
+                f"  echo '{self._PULLED_LINE}'",
+                "fi",
+            ]
+        steps += [
+            "if [ ! -d /workspace/.git ]; then",
+            '  git clone "$GIT_REPO_URL" /workspace',
+            f"  echo '{self._CLONED_LINE}'",
+            "fi",
+            # Subshells: `set -e` ignores a failure inside an `a && b` list unless it ends the script.
+            f"({self._commit_msg_hook_command()})",
+            f"({self._git_identity_command(container_id, session_id)})",
+        ]
+        head = await self._knowledge_head_for_session(session_id) if hot else None
+        with span("sandbox", "claim setup") as setup:
             result = await self._runtime.exec(
-                container_id,
-                'git -C /workspace remote set-url origin "$GIT_REPO_URL" && git -C /workspace pull --ff-only',
-                timeout=60,
-                env=env,
+                container_id, "\n".join(steps), timeout=90, env={**env, "KNOWLEDGE_HEAD": head or ""}
             )
             if result.exit_code != 0:
                 raise RuntimeError(
-                    f"Adopting the hot clone failed in sandbox for {session_id} (exit {result.exit_code}): "
-                    + result.output
+                    f"Claim setup failed in sandbox for {session_id} (exit {result.exit_code}): {result.output}"
                 )
+            printed = result.stdout.splitlines()
+            setup.attrs["hot"] = hot
+            setup.attrs["cloned"] = self._CLONED_LINE in printed
+            if hot:
+                setup.attrs["pulled"] = self._PULLED_LINE in printed
 
     async def ensure_warm_sandbox(self, sandbox_id: str) -> str:
         """Ensure an unattached warm sandbox exists for *sandbox_id*."""
@@ -857,15 +885,6 @@ class SandboxSessionLifecycle:
             # predate the current hook script.
             await self.install_commit_msg_hook(container_id, session_id)
 
-    async def setup_proxy(self, container_id: str, session_id: str, env: dict[str, str]) -> None:
-        """Run sandbox proxy bootstrap so claimed warm sandboxes match cold-start behavior."""
-        with span("sandbox", "proxy setup"):
-            result = await self._runtime.exec(container_id, "setup-proxy.sh", timeout=30, env=env)
-            if result.exit_code != 0:
-                raise RuntimeError(
-                    f"Proxy setup failed in sandbox for {session_id} (exit {result.exit_code}): {result.output}"
-                )
-
     async def setup_git_identity(self, container_id: str, session_id: str) -> None:
         """Configure git user.name and user.email globally in the sandbox.
 
@@ -875,38 +894,43 @@ class SandboxSessionLifecycle:
         fresh (see ``SandboxManager._attach_or_start``).
         """
         with span("sandbox", "git identity"):
-            name, email = parse_author(
-                self._author_for_session(session_id),
-                session_id=session_id,
-                hostname=self._runtime.sandbox_hostname(container_id),
+            result = await self._runtime.exec(
+                container_id, self._git_identity_command(container_id, session_id), timeout=10
             )
-            cmd = (
-                f"git config --global user.name {shlex.quote(name)} && "
-                f"git config --global user.email {shlex.quote(email)}"
-            )
-            result = await self._runtime.exec(container_id, cmd, timeout=10)
             if result.exit_code != 0:
                 raise RuntimeError(
                     f"Git identity setup failed in sandbox for {session_id} (exit {result.exit_code}): {result.output}"
                 )
 
+    def _git_identity_command(self, container_id: str, session_id: str) -> str:
+        name, email = parse_author(
+            self._author_for_session(session_id),
+            session_id=session_id,
+            hostname=self._runtime.sandbox_hostname(container_id),
+        )
+        return (
+            f"git config --global user.name {shlex.quote(name)} && git config --global user.email {shlex.quote(email)}"
+        )
+
     async def install_commit_msg_hook(self, container_id: str, session_id: str) -> None:
         """Install a commit-msg hook that appends a session trailer to commits."""
         with span("sandbox", "hooks"):
-            key = self._COMMIT_TRAILER_KEY
-            hook = (
-                "#!/bin/sh\n"
-                f'if ! grep -q "^{key}:" "$1"; then\n'
-                f'  echo "" >> "$1"\n'
-                f'  echo "{key}: $CARAPACE_SESSION_ID" >> "$1"\n'
-                "fi\n"
-            )
-            cmd = (
-                "mkdir -p /workspace/.git/hooks && "
-                f"printf '%s' '{hook}' > /workspace/.git/hooks/commit-msg && "
-                "chmod +x /workspace/.git/hooks/commit-msg"
-            )
-            await self._runtime.exec(container_id, cmd, timeout=10)
+            await self._runtime.exec(container_id, self._commit_msg_hook_command(), timeout=10)
+
+    def _commit_msg_hook_command(self) -> str:
+        key = self._COMMIT_TRAILER_KEY
+        hook = (
+            "#!/bin/sh\n"
+            f'if ! grep -q "^{key}:" "$1"; then\n'
+            f'  echo "" >> "$1"\n'
+            f'  echo "{key}: $CARAPACE_SESSION_ID" >> "$1"\n'
+            "fi\n"
+        )
+        return (
+            "mkdir -p /workspace/.git/hooks && "
+            f"printf '%s' '{hook}' > /workspace/.git/hooks/commit-msg && "
+            "chmod +x /workspace/.git/hooks/commit-msg"
+        )
 
     def prepare_session_recreate(self, session_id: str) -> None:
         """Drop container reference while keeping all session state."""

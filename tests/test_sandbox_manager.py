@@ -306,8 +306,7 @@ class TestSandboxManagerLifecycle:
         )
         lifecycle = mgr._session_lifecycle
         lifecycle.log_assignment = AsyncMock()
-        lifecycle.setup_proxy = AsyncMock()
-        lifecycle.clone_knowledge_repo = AsyncMock()
+        lifecycle._prepare_claimed = AsyncMock()
 
         sc = await lifecycle.claim_warm_sandbox("sess-1", {})
 
@@ -325,15 +324,7 @@ class TestSandboxManagerLifecycle:
         runtime.claim_warm_sandbox = AsyncMock(return_value=True)
         runtime.get_ip = AsyncMock(return_value="10.1.1.4")
         runtime.logs = AsyncMock(return_value="carapace sandbox ready")
-        runtime.exec = AsyncMock(
-            side_effect=[
-                ExecResult(stderr="", stdout="", exit_code=0, output=""),
-                ExecResult(stderr="", stdout="", exit_code=1, output=""),
-                ExecResult(stderr="", stdout="", exit_code=0, output=""),
-                ExecResult(stderr="", stdout="", exit_code=0, output=""),
-                ExecResult(stderr="", stdout="", exit_code=0, output=""),
-            ]
-        )
+        runtime.exec = AsyncMock(return_value=ExecResult(stderr="", stdout="", exit_code=0, output=""))
         mgr = _sandbox_manager(
             runtime=runtime, data_dir=tmp_path, knowledge_dir=tmp_path, warm_pool_size=1, session_factory=db_factory
         )
@@ -349,13 +340,13 @@ class TestSandboxManagerLifecycle:
         runtime.claim_warm_sandbox.assert_awaited_once_with("carapace-sandbox-warm-1", "sess-1")
         runtime.write_stdout_log.assert_awaited_once()
         assert "event=claim" in runtime.write_stdout_log.await_args.args[1]
-        assert runtime.exec.await_args_list[0].args[1] == "setup-proxy.sh"
-        assert runtime.exec.await_args_list[0].kwargs["env"]["CARAPACE_SESSION_ID"] == "sess-1"
-
-        clone_call = runtime.exec.await_args_list[2]
-        assert clone_call.args[1] == "git clone $GIT_REPO_URL /workspace"
-        assert clone_call.kwargs["env"]["CARAPACE_SESSION_ID"] == "sess-1"
-        assert clone_call.kwargs["env"]["GIT_REPO_URL"].endswith(f"/git/{tmp_path.name}")
+        # Proxy, clone, hook and git identity in one exec; the manager applies no identity on top.
+        (setup,) = runtime.exec.await_args_list
+        assert setup.args[1].startswith("set -e\nsetup-proxy.sh\n")
+        assert 'git clone "$GIT_REPO_URL" /workspace' in setup.args[1]
+        assert "git config --global user.name" in setup.args[1]
+        assert setup.kwargs["env"]["CARAPACE_SESSION_ID"] == "sess-1"
+        assert setup.kwargs["env"]["GIT_REPO_URL"].endswith(f"/git/{tmp_path.name}")
 
         snapshot = load_sandbox_snapshot(db_factory, "sess-1")
         assert snapshot is not None
@@ -373,9 +364,9 @@ class TestSandboxManagerLifecycle:
         runtime.logs = AsyncMock(return_value="carapace sandbox ready")
         runtime.exec = AsyncMock(
             side_effect=[
-                ExecResult(stderr="", stdout="", exit_code=0, output=""),
-                ExecResult(stderr="", stdout="", exit_code=1, output=""),
+                # The warm claim's setup, which fails on the clone.
                 ExecResult(stderr="", stdout="clone failed", exit_code=1, output="clone failed"),
+                # The cold create: no repo yet, clone, hook, git identity.
                 ExecResult(stderr="", stdout="", exit_code=1, output=""),
                 ExecResult(stderr="", stdout="", exit_code=0, output=""),
                 ExecResult(stderr="", stdout="", exit_code=0, output=""),
@@ -414,7 +405,7 @@ class TestSandboxManagerLifecycle:
         )
         mgr._session_lifecycle.wait_for_ready = AsyncMock()
         mgr._session_lifecycle.log_assignment = AsyncMock()
-        mgr._session_lifecycle.setup_proxy = AsyncMock()
+        mgr._session_lifecycle._prepare_claimed = AsyncMock()
         mgr._session_lifecycle.clone_knowledge_repo = AsyncMock()
         mgr._session_lifecycle.ensure_warm_pool = AsyncMock(return_value=1)
         _seed_session_row(db_factory, tmp_path, "sess-1", "sess-2")
@@ -515,7 +506,6 @@ class TestSandboxManagerLifecycle:
         )
         mgr._session_lifecycle.wait_for_ready = AsyncMock()
         mgr._session_lifecycle.log_assignment = AsyncMock()
-        mgr._session_lifecycle.setup_proxy = AsyncMock()
         mgr._session_lifecycle.ensure_warm_pool = AsyncMock(return_value=1)
         clone_started = asyncio.Event()
         release_clone = asyncio.Event()
@@ -524,7 +514,7 @@ class TestSandboxManagerLifecycle:
             clone_started.set()
             await release_clone.wait()
 
-        mgr._session_lifecycle.clone_knowledge_repo = AsyncMock(side_effect=slow_clone)
+        mgr._session_lifecycle._prepare_claimed = AsyncMock(side_effect=slow_clone)
         _seed_session_row(db_factory, tmp_path, "sess-1")
 
         first = asyncio.create_task(mgr.ensure_session("sess-1"))

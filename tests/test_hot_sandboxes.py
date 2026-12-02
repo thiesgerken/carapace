@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import subprocess
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -23,6 +25,7 @@ from carapace.sandbox.prefetch import STOP_PREFETCH_COMMAND
 from carapace.sandbox.runtime import ContainerGoneError, ExecResult, PoolSandbox
 from carapace.sandbox.state import users_by_recent_activity
 from carapace.session.manager import SessionManager, SessionMeta
+from carapace.spans import TurnTrace, attach
 from tests.runtime_mocks import make_runtime_mock
 
 _IMAGE = "carapace-sandbox:latest"
@@ -239,12 +242,11 @@ async def test_the_claim_takes_the_users_hot_sandbox_switches_it_to_the_session_
     sc, env = await _claim(mgr)
 
     assert sc is not None and sc.sandbox_id == "pool-aa"
-    commands = [command for _cid, command, _env in pool.execs]
-    assert commands[0] == "setup-proxy.sh"
-    adopt = next(e for e in pool.execs if "remote set-url origin" in e[1])
-    assert adopt[1] == 'git -C /workspace remote set-url origin "$GIT_REPO_URL" && git -C /workspace pull --ff-only'
-    assert adopt[2]["GIT_REPO_URL"] == env["GIT_REPO_URL"]
-    assert not any(command.startswith("git clone") for command in commands)
+    # One exec sets the claimed member up, with the session's credentials.
+    ((_cid, setup, setup_env),) = pool.execs
+    assert setup.startswith("set -e\nsetup-proxy.sh\n")
+    assert 'git -C /workspace remote set-url origin "$GIT_REPO_URL"' in setup
+    assert setup_env["GIT_REPO_URL"] == env["GIT_REPO_URL"]
     assert mgr.pre_session_tokens.lookup("pool-aa", token) is None
     assert mgr._session_lifecycle.hot_sandboxes() == {}
 
@@ -263,7 +265,7 @@ async def test_another_users_session_never_gets_the_hot_sandbox(tmp_path: Path, 
 
 
 @pytest.mark.anyio
-async def test_a_failed_pull_falls_back_to_a_plain_member_and_still_revokes_the_token(
+async def test_a_failed_claim_setup_falls_back_to_a_plain_member_and_still_revokes_the_token(
     tmp_path: Path, db_factory: Any
 ) -> None:
     pool = FakePool("pool-aa", "pool-bb")
@@ -377,7 +379,8 @@ async def test_the_claim_stops_the_prefetch_before_the_session_gets_the_sandbox(
     assert sc is not None and sc.sandbox_id == "pool-aa"
     assert hot.prefetch is not None and hot.prefetch.cancelled()
     commands = [command for _cid, command, _env in pool.execs]
-    assert commands[:2] == [STOP_PREFETCH_COMMAND, "setup-proxy.sh"]
+    assert commands[0] == STOP_PREFETCH_COMMAND
+    assert commands[1].startswith("set -e\nsetup-proxy.sh\n")
     assert not any("nix-store" in command for command in commands)
 
 
@@ -438,3 +441,110 @@ async def test_no_token_is_issued_for_a_member_discarded_before_its_clone(tmp_pa
 
     assert not any(command.startswith("git clone") for _cid, command, _env in pool.execs)
     assert mgr.pre_session_tokens._grants == {}
+
+
+class _LocalPod:
+    """Runs sandbox scripts with bash on this machine: /workspace maps into *root*, setup-proxy.sh does nothing."""
+
+    def __init__(self, root: Path) -> None:
+        self.workspace = root / "workspace"
+        bin_dir = root / "bin"
+        bin_dir.mkdir(parents=True)
+        (bin_dir / "setup-proxy.sh").write_text("#!/bin/sh\n")
+        (bin_dir / "setup-proxy.sh").chmod(0o755)
+        self.env = {"PATH": f"{bin_dir}:{os.environ['PATH']}", "HOME": str(root), "GIT_CONFIG_NOSYSTEM": "1"}
+
+    async def exec(self, _container_id: str, command: str, *_args: object, **kwargs: Any) -> ExecResult:
+        proc = await asyncio.create_subprocess_exec(
+            "bash",
+            "-c",
+            command.replace("/workspace", str(self.workspace)),
+            env=self.env | (kwargs.get("env") or {}),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        out, err = await proc.communicate()
+        stdout, stderr = out.decode(), err.decode()
+        return ExecResult(stdout=stdout, stderr=stderr, exit_code=proc.returncode or 0, output=stdout + stderr)
+
+    def git(self, *args: str, cwd: Path) -> str:
+        return subprocess.run(["git", *args], cwd=cwd, env=self.env, check=True, capture_output=True, text=True).stdout
+
+
+def _commit(pod: _LocalPod, repo: Path, name: str) -> None:
+    (repo / name).write_text(name)
+    pod.git("add", name, cwd=repo)
+    pod.git("-c", "user.name=Demo", "-c", "user.email=demo@example.com", "commit", "-qm", name, cwd=repo)
+
+
+async def _claim_setup(mgr: SandboxManager, pod: _LocalPod, *, hot: bool) -> dict[str, object]:
+    lifecycle = mgr._session_lifecycle
+    runtime: Any = lifecycle._runtime
+    runtime.exec = AsyncMock(side_effect=pod.exec)
+    trace = TurnTrace("t1", on_change=lambda _span: None)
+    root = trace.start("turn", "turn", parent_id=None, attrs={})
+    env = {"GIT_REPO_URL": str(mgr._repo_for_session("sess-1").knowledge_dir), "CARAPACE_SESSION_ID": "sess-1"}
+    with attach(trace, root.span_id):
+        await lifecycle._prepare_claimed("pool-aa-0", "sess-1", env, hot=hot)
+    (setup,) = [s for s in trace.spans.values() if s.name == "claim setup"]
+    assert setup.status == "ok"
+    return setup.attrs
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("server_moved", [False, True])
+async def test_a_hot_claim_pulls_only_when_the_servers_head_moved(
+    tmp_path: Path, db_factory: Any, server_moved: bool
+) -> None:
+    mgr = _manager(tmp_path, db_factory, FakePool("pool-aa"), repos=["thies"])
+    server = mgr._repo_for_session("sess-1").knowledge_dir
+    pod = _LocalPod(tmp_path / "pod")
+    pod.git("init", "-qb", "main", cwd=server)
+    _commit(pod, server, "a.md")
+    pod.git("clone", "-q", str(server), str(pod.workspace), cwd=tmp_path)
+    pod.git("remote", "set-url", "origin", "http://pre-session.invalid/thies", cwd=pod.workspace)
+    if server_moved:
+        _commit(pod, server, "b.md")
+
+    attrs = await _claim_setup(mgr, pod, hot=True)
+
+    assert attrs == {"hot": True, "cloned": False, "pulled": server_moved}
+    head = pod.git("rev-parse", "HEAD", cwd=pod.workspace).strip()
+    assert head == await mgr._repo_for_session("sess-1").git_store.head_sha()
+    assert pod.git("remote", "get-url", "origin", cwd=pod.workspace).strip() == str(server)
+    assert (pod.workspace / ".git" / "hooks" / "commit-msg").exists()
+    assert pod.git("config", "--global", "user.name", cwd=pod.workspace).strip()
+
+
+@pytest.mark.anyio
+async def test_a_plain_claim_clones_in_the_same_exec(tmp_path: Path, db_factory: Any) -> None:
+    mgr = _manager(tmp_path, db_factory, FakePool("pool-aa"), repos=[])
+    server = mgr._repo_for_session("sess-1").knowledge_dir
+    pod = _LocalPod(tmp_path / "pod")
+    pod.git("init", "-qb", "main", cwd=server)
+    _commit(pod, server, "a.md")
+
+    attrs = await _claim_setup(mgr, pod, hot=False)
+
+    assert attrs == {"hot": False, "cloned": True}
+    assert (pod.workspace / "a.md").exists()
+    assert (pod.workspace / ".git" / "hooks" / "commit-msg").exists()
+
+
+@pytest.mark.anyio
+async def test_a_claim_setup_whose_hook_step_fails_fails_as_a_whole(tmp_path: Path, db_factory: Any) -> None:
+    mgr = _manager(tmp_path, db_factory, FakePool("pool-aa"), repos=[])
+    server = mgr._repo_for_session("sess-1").knowledge_dir
+    pod = _LocalPod(tmp_path / "pod")
+    pod.git("init", "-qb", "main", cwd=server)
+    _commit(pod, server, "a.md")
+    pod.git("clone", "-q", str(server), str(pod.workspace), cwd=tmp_path)
+    # A file where the hooks directory belongs: `mkdir -p` fails.
+    hooks = pod.workspace / ".git" / "hooks"
+    for entry in hooks.iterdir():
+        entry.unlink()
+    hooks.rmdir()
+    hooks.write_text("")
+
+    with pytest.raises(RuntimeError, match="Claim setup failed"):
+        await _claim_setup(mgr, pod, hot=False)

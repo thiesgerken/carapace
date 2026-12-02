@@ -136,6 +136,7 @@ class SandboxManager:
             warm_pool_size=warm_pool_size,
             knowledge_repo_name_for_session=self._knowledge_repo_name_for_session,
             git_author_for_session=self._git_author_for_session,
+            knowledge_head_for_session=self._knowledge_head_for_session,
             nix_config=nix_config,
             hot_knobs=hot_knobs,
             hot_repos=hot_repos,
@@ -176,6 +177,9 @@ class SandboxManager:
 
     def _knowledge_repo_name_for_session(self, session_id: str) -> str:
         return self._knowledge_dir_for_session(session_id).name
+
+    async def _knowledge_head_for_session(self, session_id: str) -> str | None:
+        return await self._repo_for_session(session_id).git_store.head_sha()
 
     def _git_author_for_session(self, session_id: str) -> str:
         return self._repo_for_session(session_id).git_store.author_template
