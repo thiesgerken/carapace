@@ -1,6 +1,12 @@
 # CHANGELOG
 
 
+## v0.219.1 (2026-12-02)
+
+### ⚡️ Improve performance
+
+- perf: one sandbox listing per session start, read raw
+
 ## v0.219.0 (2026-12-02)
 
 ### ✨ Introduce new features
