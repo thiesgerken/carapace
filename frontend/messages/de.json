@@ -938,6 +938,7 @@
             "memory": "Speicher",
             "stale": "veraltet",
             "staleHint": "Läuft mit einem anderen als dem konfigurierten Image",
+            "staleScaledDownHint": "Heruntergeskaliert: beim Fortsetzen der Sitzung wechselt sie auf das konfigurierte Image",
             "prefetch": "Vorab geladen",
             "prefetchSkills": "{done}/{total} Skills",
             "prefetchHint": "Skills, deren Store-Pfade schon in der Sandbox liegen, von den in den letzten 30 Tagen genutzten Skills des Benutzers",

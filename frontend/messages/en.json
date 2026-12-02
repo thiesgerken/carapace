@@ -938,6 +938,7 @@
             "memory": "Memory",
             "stale": "stale",
             "staleHint": "Runs another image than the configured one",
+            "staleScaledDownHint": "Scaled down: resuming the session switches it to the configured image",
             "prefetch": "Prefetch",
             "prefetchSkills": "{done}/{total} skills",
             "prefetchHint": "Skills whose store paths are already in the sandbox, of the user's skills used in the last 30 days",
