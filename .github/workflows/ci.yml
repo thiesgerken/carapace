@@ -11,6 +11,10 @@ jobs:
     uses: ./.github/workflows/nix-verify.yml
     with:
       ref: ${{ github.event.pull_request.head.sha }}
+    # Same-repository PRs push their builds, so the release run after the merge substitutes the checks.
+    # Fork PRs get no secrets and only read; nix-verify.yml has the trust argument.
+    secrets:
+      CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
   prek:
     runs-on: ubuntu-latest
     steps:

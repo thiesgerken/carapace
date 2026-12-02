@@ -7,7 +7,10 @@ on:
         required: true
         type: string
     secrets:
-      # Only trusted callers pass it, so pull request runs read the cache but never write it.
+      # Release runs and same-repository PRs pass it; fork PRs get no secrets and only read the cache.
+      # A same-repository PR could poison the cache, but whoever can push a branch here can push main
+      # today too (one collaborator, no review requirement on main), so that grants nothing new.
+      # Revisit once someone else gets push access or main requires reviews.
       CACHIX_AUTH_TOKEN:
         required: false
 
