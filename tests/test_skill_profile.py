@@ -94,6 +94,7 @@ class SandboxStub:
         self.marker = ""
         self.profile: tuple[str, ...] = ()
         self.syncs = 0
+        self.marker_reads = 0
         self.interrupt_next = False
         self.fail_with = ""
         # The env the last `nix-env` ran with.
@@ -105,6 +106,7 @@ class SandboxStub:
         if command == KILL_LEFTOVER_PROCESSES_COMMAND:
             return ExecResult(stderr="", stdout=f"0\n{self.marker}", exit_code=0, output="")
         if command == ["/bin/sh", "-c", KILLER_MARKER]:
+            self.marker_reads += 1
             return ExecResult(stderr="", stdout=self.marker, exit_code=0, output=self.marker)
         if command[:2] == ["/bin/bash", "-c"] and "nix-env" in command[2]:
             self.syncs += 1
@@ -413,6 +415,27 @@ async def test_a_waited_sync_lets_a_running_one_finish_and_then_syncs_a_newer_pl
 
     assert await waited is None
     assert (stub.profile, stub.syncs) == ((_path("a-skill"), _path("b-skill")), 2)
+
+
+@pytest.mark.anyio
+async def test_a_waited_sync_reads_no_marker_after_one_in_flight_but_after_one_that_ended_earlier() -> None:
+    stub = SandboxStub(ProfilePlan(store_paths=(_path("a-skill"),), excluded={}))
+    coordinator, sync = _coordinator(stub)
+    stub.hold = asyncio.Event()
+    sync.start(_SC, marker=None)
+    while not stub.syncs:
+        await asyncio.sleep(0)
+
+    # The start's sync, still running, says where it left the profile; read_skill's wait needs no exec to know.
+    waited = asyncio.create_task(coordinator.sync_skill_profile("s1", ensure_session=AsyncMock(return_value=_SC)))
+    await asyncio.sleep(0)
+    stub.hold.set()
+    assert await waited is None
+    assert (stub.syncs, stub.marker_reads) == (1, 0)
+
+    # A sync that ended before the wait says nothing: the container may have restarted since.
+    assert await coordinator.sync_skill_profile("s1", ensure_session=AsyncMock(return_value=_SC)) is None
+    assert (stub.syncs, stub.marker_reads) == (1, 1)
 
 
 @pytest.mark.anyio

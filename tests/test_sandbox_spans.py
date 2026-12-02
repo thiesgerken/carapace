@@ -162,7 +162,7 @@ async def test_exec_tool_records_its_command_and_exit_code(tmp_path: Path) -> No
     assert call.attrs == {"command": "x" * 200, "exit_code": 3}
 
 
-def _manager(tmp_path: Path, db_factory) -> SandboxManager:
+def _manager(tmp_path: Path, db_factory, *, max_sandboxes_per_user: int = 0) -> SandboxManager:
     SessionManager(db_factory, tmp_path).save_meta("s1", SessionMeta(user="thies"))
     runtime = make_runtime_mock()
     runtime.logs = AsyncMock(return_value="carapace sandbox ready")
@@ -178,13 +178,14 @@ def _manager(tmp_path: Path, db_factory) -> SandboxManager:
         data_dir=tmp_path,
         knowledge_repo_for_session=lambda _session_id: handle,
         session_factory=db_factory,
+        max_sandboxes_per_user=max_sandboxes_per_user,
     )
     return mgr
 
 
 @pytest.mark.asyncio
 async def test_a_sandbox_start_records_its_steps_and_a_running_one_records_nothing(tmp_path: Path, db_factory) -> None:
-    mgr = _manager(tmp_path, db_factory)
+    mgr = _manager(tmp_path, db_factory, max_sandboxes_per_user=10)
     trace, root = _trace()
 
     with attach(trace, root.span_id):
@@ -200,6 +201,9 @@ async def test_a_sandbox_start_records_its_steps_and_a_running_one_records_nothi
         assert steps[step].parent_id == ensure.span_id, step
     assert steps["wait_for_ready"].attrs == {"ready": True}
     assert steps["hooks"].parent_id == steps["knowledge clone"].span_id
+    # Around the start, not in it: the limit before, the web UI's snapshot after.
+    assert steps["limit check"].parent_id == root.span_id
+    assert steps["snapshot"].parent_id == root.span_id
     assert {s.status for s in trace.spans.values() if s.kind == "sandbox"} == {"ok"}
 
 

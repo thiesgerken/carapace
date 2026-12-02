@@ -57,6 +57,8 @@ class SkillProfileSync:
         self._after_start: dict[str, asyncio.Task[str | None]] = {}
         # Sessions whose `nix-env` runs right now: what the "still being installed" hint means.
         self._installing: set[str] = set()
+        # What the profile holds after each session's last sync task finished well, until the next one starts.
+        self._reached: dict[str, str] = {}
 
     def set_plan_callback(self, plan_for_session: ProfilePlanCallback) -> None:
         self._plan_for_session = plan_for_session
@@ -99,10 +101,16 @@ class SkillProfileSync:
 
         The caller holds the session's exec lock, so no killer ends this sync halfway.
         """
-        if (running := self._tasks.get(sc.session_id)) is not None:
+        running = self._tasks.get(sc.session_id)
+        # A sync still in flight says where it left the profile once it ends, which saves an exec to read the
+        # marker: nothing else touches the profile in between under the exec lock the caller holds. One that ended
+        # earlier says nothing, since the container may have restarted in place since.
+        in_flight = running is not None and not running.done()
+        if running is not None:
             # Its plan may predate a build that just finished: let it end, then compare again.
             await asyncio.wait({running})
-        self.start(sc, marker=await self._read_marker(sc))
+        reached = self._reached.get(sc.session_id) if in_flight else None
+        self.start(sc, marker=reached if reached is not None else await self._read_marker(sc))
         task = self._tasks[sc.session_id]
         await asyncio.wait({task})
         if task.cancelled():
@@ -114,6 +122,7 @@ class SkillProfileSync:
 
         The killer ends a `nix-env` that already runs; this keeps a pending one from starting after it.
         """
+        self._reached.pop(session_id, None)
         if (task := self._tasks.pop(session_id, None)) is not None:
             task.cancel()
 
@@ -151,6 +160,7 @@ class SkillProfileSync:
             except ContainerGoneError:
                 return "The sandbox went away during the skill profile sync."
         if plan.digest == marker or (not plan.store_paths and not marker):
+            self._reached[session_id] = marker or ""
             return None
         script = f"echo $$ > {SYNC_PID_FILE}\n{sync_script(plan)}rm -f {SYNC_PID_FILE}\n"
         try:
@@ -178,6 +188,7 @@ class SkillProfileSync:
             # The marker stays stale, so the next exec tries again.
             logger.warning(f"Skill profile sync of session {session_id} failed: {result.output[-2000:]}")
             return f"The skill profile sync failed: {result.output[-2000:]}"
+        self._reached[session_id] = plan.digest
         return None
 
 
