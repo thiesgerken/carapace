@@ -1,6 +1,17 @@
 # CHANGELOG
 
 
+## v0.219.2 (2026-12-02)
+
+### 🐛 Fix a bug
+
+- fix: resume with the current command and restore a lost skill profile
+- fix: keep no sandbox setup in the container layer
+
+### 💬 Add or update text and literals
+
+- feat: stale image hint on scaled-down sandboxes says resume switches the image
+
 ## v0.219.1 (2026-12-02)
 
 ### ⚡️ Improve performance
