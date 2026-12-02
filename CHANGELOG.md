@@ -1,6 +1,20 @@
 # CHANGELOG
 
 
+## v0.219.0 (2026-12-02)
+
+### ✨ Introduce new features
+
+- feat: ferret's description without the sources placeholder, overrides append to it
+
+### 💬 Add or update text and literals
+
+- feat: ferret's description says what it covers; how eagerly to use it is the repo's override
+
+### 📝 Add or update documentation
+
+- docs: point changes to a bundled skill at overrides before a local copy
+
 ## v0.218.2 (2026-12-02)
 
 ### ⚡️ Improve performance
