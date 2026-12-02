@@ -1,6 +1,16 @@
 # CHANGELOG
 
 
+## v0.218.1 (2026-12-02)
+
+### 🐛 Fix a bug
+
+- fix: trust a sync's reached profile only when it was still in flight
+
+### ⚡️ Improve performance
+
+- perf: read_skill skips a marker exec after a finished sync, spans for its untimed steps
+
 ## v0.218.0 (2026-12-01)
 
 ### ✨ Introduce new features
