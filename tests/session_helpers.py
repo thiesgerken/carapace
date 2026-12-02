@@ -212,6 +212,14 @@ async def _turn_finished(engine: SessionEngine, session_id: str) -> None:
     await active.agent_task
 
 
+async def _drain_background_tasks(active: ActiveSession) -> None:
+    """Wait for the turn and the broadcasts it fired without awaiting: subscribers get those a loop turn later."""
+    if active.agent_task is not None:
+        await asyncio.gather(active.agent_task, return_exceptions=True)
+    while active._pending_sends:
+        await asyncio.gather(*tuple(active._pending_sends), return_exceptions=True)
+
+
 async def _until(condition: Callable[[], object], timeout: float = 5.0) -> None:
     """Wait until *condition* holds, for state another task sets up (an escalation, an approval request)."""
     async with asyncio.timeout(timeout):

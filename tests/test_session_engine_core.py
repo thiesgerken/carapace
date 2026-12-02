@@ -26,19 +26,13 @@ from carapace.sandbox.state import SessionSandboxSnapshot
 from carapace.session.types import RunningToolCall
 from carapace.usage import InputShapeRatios, LlmRequestLog, LlmRequestRecord, LlmRequestState, ModelUsage
 from tests.session_helpers import (
+    _drain_background_tasks,
     _FakeSubscriber,
     _make_engine,
     _patch_sentinel,
     _until,
     _without_timestamps,
 )
-
-
-async def _drain_background_tasks(active: Any) -> None:
-    if active.agent_task is not None:
-        await asyncio.gather(active.agent_task, return_exceptions=True)
-    while active._pending_sends:
-        await asyncio.gather(*tuple(active._pending_sends), return_exceptions=True)
 
 
 def test_record_tool_call_event_reuses_sentinel_row_for_user_decision(tmp_path: Path, db_factory) -> None:
