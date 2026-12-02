@@ -211,7 +211,10 @@
             p.pkgs.runCommand "carapace-helm"
               {
                 nativeBuildInputs = [ p.pkgs.kubernetes-helm ];
-                src = ./charts/carapace;
+                src = (import ./nix/version-stable.nix { inherit (p) pkgs; }).toSource {
+                  root = ./charts/carapace;
+                  fileset = ./charts/carapace;
+                };
               }
               ''
                 helm lint "$src" --set postgres.image.tag=19-alpine

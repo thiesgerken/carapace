@@ -3,6 +3,7 @@
   nodejs,
 }:
 let
+  versionStable = import ./version-stable.nix { inherit pkgs; };
   manifest = builtins.fromJSON (builtins.readFile ../frontend/package.json);
   src = pkgs.lib.cleanSource ../frontend;
   twemoji = pkgs.fetchurl {
@@ -19,9 +20,6 @@ let
   # so dependency updates need no separate fixed-output hash.
   npmDeps = pkgs.importNpmLock { npmRoot = ../frontend; };
   common = {
-    pname = "carapace-frontend";
-    inherit (manifest) version;
-    inherit src npmDeps;
     nativeBuildInputs = [
       nodejs
       pkgs.importNpmLock.npmConfigHook
@@ -38,7 +36,16 @@ let
     pkgs.stdenvNoCC.mkDerivation (
       common
       // {
-        pname = "carapace-frontend-${name}";
+        name = "carapace-frontend-${name}";
+        src = versionStable.toSource {
+          root = ../frontend;
+          fileset = pkgs.lib.fileset.fromSource src;
+        };
+        npmDeps = pkgs.importNpmLock {
+          npmRoot = ../frontend;
+          package = builtins.fromJSON (versionStable.readFile ../frontend/package.json);
+          packageLock = builtins.fromJSON (versionStable.readFile ../frontend/package-lock.json);
+        };
         buildPhase = ''
           runHook preBuild
           ${command}
@@ -50,6 +57,9 @@ let
   frontend = pkgs.stdenvNoCC.mkDerivation (
     common
     // {
+      pname = "carapace-frontend";
+      inherit (manifest) version;
+      inherit src npmDeps;
       buildPhase = ''
         runHook preBuild
         npm run build

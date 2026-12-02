@@ -13,7 +13,13 @@ let
     stripIdlelib = true;
     stripTests = true;
   };
+  versionStable = import ./version-stable.nix { inherit pkgs; };
   workspace = uv2nix.lib.workspace.loadWorkspace { workspaceRoot = ../.; };
+  packageFiles = lib.fileset.unions [
+    ../pyproject.toml
+    ../README.md
+    ../src
+  ];
   pythonSet =
     (pkgs.callPackage pyproject-nix.build.packages {
       inherit python;
@@ -26,11 +32,7 @@ let
             carapace = prev.carapace.overrideAttrs {
               src = lib.fileset.toSource {
                 root = ../.;
-                fileset = lib.fileset.unions [
-                  ../pyproject.toml
-                  ../README.md
-                  ../src
-                ];
+                fileset = packageFiles;
               };
             };
             # http-ece ships only an sdist with a legacy setuptools build backend.
@@ -55,7 +57,19 @@ let
   builder = pythonSet.mkVirtualEnv "carapace-builder" { carapace = [ "builder" ]; };
   # The base package is the CLI client; the bundled carapace skill wraps it.
   cli = pythonSet.mkVirtualEnv "carapace-cli" workspace.deps.default;
-  dev = pythonSet.mkVirtualEnv "carapace-checks" workspace.deps.all;
+  # The checks' own carapace carries the placeholder version, like their sources (version-stable.nix).
+  checkSet = pythonSet.overrideScope (
+    _: prev: {
+      carapace = prev.carapace.overrideAttrs {
+        version = versionStable.placeholder;
+        src = versionStable.toSource {
+          root = ../.;
+          fileset = packageFiles;
+        };
+      };
+    }
+  );
+  dev = checkSet.mkVirtualEnv "carapace-checks" workspace.deps.all;
   encodingCacheEntry =
     name: sha256:
     let
@@ -70,7 +84,7 @@ let
     (encodingCacheEntry "cl100k_base" "223921b76ee99bde995b7ff738513eef100fb51d18c93597a113bcffe865b2a7")
     (encodingCacheEntry "o200k_base" "446a9538cb6c348e3516120d7c08b09f57c36495e2acfffe59a5bf8b0cfb1a2d")
   ];
-  src = lib.fileset.toSource {
+  src = versionStable.toSource {
     root = ../.;
     fileset = lib.fileset.unions [
       ../src
