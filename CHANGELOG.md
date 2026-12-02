@@ -1,6 +1,12 @@
 # CHANGELOG
 
 
+## v0.218.2 (2026-12-02)
+
+### ⚡️ Improve performance
+
+- perf: set a claimed pool sandbox up in one exec, pull only when the head moved
+
 ## v0.218.1 (2026-12-02)
 
 ### 🐛 Fix a bug
