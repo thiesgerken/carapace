@@ -149,7 +149,7 @@ export function AdminSandboxesTable({
                         <span className="inline-flex items-center gap-2" title={sandbox.image}>
                           <span className="font-mono text-xs">{imageLabel(sandbox.image)}</span>
                           {sandbox.stale ? (
-                            <span className="rounded-md bg-warning/10 px-1.5 py-0.5 text-xs font-medium text-warning" title={t("staleHint")}>
+                            <span className="rounded-md bg-warning/10 px-1.5 py-0.5 text-xs font-medium text-warning" title={t(sandbox.status === "scaled_down" ? "staleScaledDownHint" : "staleHint")}>
                               {t("stale")}
                             </span>
                           ) : null}
