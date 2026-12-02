@@ -1155,3 +1155,39 @@ async def test_a_build_cancelled_before_its_first_step_leaves_nothing_behind(rep
     # Nothing keeps it "building": the next request builds it.
     built = await asyncio.wait_for(builds.wait_built(repo, "weather"), timeout=5)
     assert built is not None and built.state == "succeeded"
+
+
+@pytest.mark.anyio
+async def test_skills_at_one_head_are_read_from_git_once_and_again_after_a_new_commit(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[str] = []
+    real_object_id, real_git = skills_head.object_id, skills_head._git
+
+    async def object_id(repo_dir: Path, spec: str) -> str:
+        calls.append(spec)
+        return await real_object_id(repo_dir, spec)
+
+    async def git(repo_dir: Path, *args: str) -> bytes:
+        calls.append(" ".join(args))
+        return await real_git(repo_dir, *args)
+
+    monkeypatch.setattr(skills_head, "object_id", object_id)
+    monkeypatch.setattr(skills_head, "_git", git)
+
+    first = await skills_head.skills_flake_at_head(repo)
+    calls.clear()
+    again = await skills_head.skills_flake_at_head(repo)
+
+    assert again is first
+    # Only the look at HEAD: same commit, same skills.
+    assert calls == ["HEAD"]
+
+    # A push, a pull or the server's own commit: a new HEAD reads again.
+    _write_skills_flake(repo, ["weather"])
+    _commit(repo, "drop notes")
+    moved = await skills_head.skills_flake_at_head(repo)
+
+    assert first is not None and moved is not None
+    assert [skill.name for skill in first.skills] == ["notes", "weather"]
+    assert [skill.name for skill in moved.skills] == ["weather"]
