@@ -15,12 +15,12 @@ from carapace.database.models import SessionAuditRow
 from carapace.git.store import GitStore
 from carapace.knowledge import KnowledgeRepoHandle
 from carapace.sandbox.manager import SandboxManager
-from carapace.sandbox.runtime import DuplicateSandboxError, ExecResult, PoolSandbox
+from carapace.sandbox.runtime import DuplicateSandboxError, ExecResult, SandboxListing
 from carapace.sandbox.session_lifecycle import SessionContainer
 from carapace.sandbox.state import load_sandbox_snapshot
 from carapace.security.context import ApprovalSource, CredentialAccessEntry, SessionSecurity
 from carapace.session.manager import SessionManager, SessionMeta
-from tests.runtime_mocks import make_runtime_mock
+from tests.runtime_mocks import make_runtime_mock, sandbox_listing
 
 
 def _sandbox_manager(
@@ -65,8 +65,8 @@ def _seed_session_row(session_factory, data_dir: Path, *session_ids: str) -> Non
 _BASE_IMAGE = "carapace-sandbox:latest"
 
 
-def _pool_member(container_id: str, image: str = _BASE_IMAGE) -> PoolSandbox:
-    return PoolSandbox(container_id=container_id, image=image)
+def _pool_member(sandbox_id: str, container_id: str, image: str = _BASE_IMAGE) -> SandboxListing:
+    return sandbox_listing(sandbox_id, container_id, image=image)
 
 
 async def _drain_warm_refill(mgr: SandboxManager) -> None:
@@ -113,7 +113,6 @@ class TestSandboxManagerLifecycle:
             container_id="warm-pod-1",
             session_id="sess-1",
             sandbox_id="warm-1",
-            ip_address="10.1.1.4",
             created_at=1.0,
             last_used=1.0,
         )
@@ -165,7 +164,7 @@ class TestSandboxManagerLifecycle:
     async def test_ensure_session_persists_pending_snapshot_during_startup(self, tmp_path: Path, db_factory):
         mgr = self._make_manager(tmp_path, db_factory)
 
-        async def fake_ensure(session_id: str) -> tuple[SessionContainer, bool]:
+        async def fake_ensure(session_id: str, _inventory: object) -> tuple[SessionContainer, bool]:
             snapshot = load_sandbox_snapshot(db_factory, session_id)
             assert snapshot is not None
             assert snapshot.status == "pending"
@@ -173,7 +172,6 @@ class TestSandboxManagerLifecycle:
                 SessionContainer(
                     container_id="container-1",
                     session_id=session_id,
-                    ip_address="172.18.0.22",
                     created_at=1.0,
                     last_used=1.0,
                 ),
@@ -194,7 +192,7 @@ class TestSandboxManagerLifecycle:
     async def test_ensure_session_clears_pending_snapshot_when_startup_fails(self, tmp_path: Path, db_factory):
         mgr = self._make_manager(tmp_path, db_factory)
 
-        async def fake_ensure(session_id: str) -> tuple[SessionContainer, bool]:
+        async def fake_ensure(session_id: str, _inventory: object) -> tuple[SessionContainer, bool]:
             snapshot = load_sandbox_snapshot(db_factory, session_id)
             assert snapshot is not None
             assert snapshot.status == "pending"
@@ -214,7 +212,7 @@ class TestSandboxManagerLifecycle:
     async def test_ensure_warm_pool_creates_unattached_sandboxes(self, tmp_path: Path, db_factory):
         runtime = make_runtime_mock()
         runtime.runtime_kind = "kubernetes"
-        runtime.list_pool_sandboxes = AsyncMock(side_effect=[{}, {}, {}])
+        runtime.list_inventory = AsyncMock(side_effect=[[], [], []])
         runtime.sandbox_exists = AsyncMock(return_value=None)
         runtime.create_sandbox = AsyncMock(side_effect=["pool-container-1", "pool-container-2"])
         runtime.logs = AsyncMock(return_value="carapace sandbox ready")
@@ -243,11 +241,8 @@ class TestSandboxManagerLifecycle:
     async def test_ensure_warm_pool_shrinks_extra_unattached_sandboxes(self, tmp_path: Path, db_factory):
         runtime = make_runtime_mock()
         runtime.runtime_kind = "kubernetes"
-        runtime.list_pool_sandboxes = AsyncMock(
-            side_effect=[
-                {"warm-1": _pool_member("warm-container-1"), "warm-2": _pool_member("warm-container-2")},
-                {"warm-1": _pool_member("warm-container-1"), "warm-2": _pool_member("warm-container-2")},
-            ]
+        runtime.list_inventory = AsyncMock(
+            return_value=[_pool_member("warm-1", "warm-container-1"), _pool_member("warm-2", "warm-container-2")]
         )
         mgr = _sandbox_manager(runtime=runtime, data_dir=tmp_path, knowledge_dir=tmp_path, session_factory=db_factory)
         mgr._session_lifecycle.ensure_warm_sandbox = AsyncMock(side_effect=["warm-container-1", "warm-container-2"])
@@ -261,7 +256,7 @@ class TestSandboxManagerLifecycle:
     async def test_ensure_warm_pool_keeps_member_with_current_image(self, tmp_path: Path, db_factory):
         runtime = make_runtime_mock()
         runtime.runtime_kind = "kubernetes"
-        runtime.list_pool_sandboxes = AsyncMock(return_value={"warm-1": _pool_member("warm-pod-1")})
+        runtime.list_inventory = AsyncMock(return_value=[_pool_member("warm-1", "warm-pod-1")])
         mgr = _sandbox_manager(runtime=runtime, data_dir=tmp_path, knowledge_dir=tmp_path, session_factory=db_factory)
         mgr._session_lifecycle.ensure_warm_sandbox = AsyncMock(return_value="warm-pod-1")
 
@@ -275,8 +270,8 @@ class TestSandboxManagerLifecycle:
     async def test_ensure_warm_pool_replaces_member_with_stale_image(self, tmp_path: Path, db_factory):
         runtime = make_runtime_mock()
         runtime.runtime_kind = "kubernetes"
-        runtime.list_pool_sandboxes = AsyncMock(
-            side_effect=[{"warm-1": _pool_member("warm-pod-1", image="carapace-sandbox:old")}, {}]
+        runtime.list_inventory = AsyncMock(
+            side_effect=[[_pool_member("warm-1", "warm-pod-1", image="carapace-sandbox:old")], [], []]
         )
         runtime.create_sandbox = AsyncMock(return_value="pool-container-1")
         runtime.logs = AsyncMock(return_value="carapace sandbox ready")
@@ -294,11 +289,11 @@ class TestSandboxManagerLifecycle:
     async def test_claim_warm_sandbox_skips_member_with_stale_image(self, tmp_path: Path, db_factory):
         runtime = make_runtime_mock()
         runtime.runtime_kind = "kubernetes"
-        runtime.list_pool_sandboxes = AsyncMock(
-            return_value={
-                "warm-1": _pool_member("warm-pod-1", image="carapace-sandbox:old"),
-                "warm-2": _pool_member("warm-pod-2"),
-            }
+        runtime.list_inventory = AsyncMock(
+            return_value=[
+                _pool_member("warm-1", "warm-pod-1", image="carapace-sandbox:old"),
+                _pool_member("warm-2", "warm-pod-2"),
+            ]
         )
         runtime.claim_warm_sandbox = AsyncMock(return_value=True)
         mgr = _sandbox_manager(
@@ -319,10 +314,8 @@ class TestSandboxManagerLifecycle:
     async def test_ensure_session_claims_k8s_warm_sandbox(self, tmp_path: Path, db_factory):
         runtime = make_runtime_mock()
         runtime.runtime_kind = "kubernetes"
-        runtime.sandbox_exists = AsyncMock(return_value=None)
-        runtime.list_pool_sandboxes = AsyncMock(return_value={"warm-1": _pool_member("warm-pod-1")})
+        runtime.list_inventory = AsyncMock(return_value=[_pool_member("warm-1", "warm-pod-1")])
         runtime.claim_warm_sandbox = AsyncMock(return_value=True)
-        runtime.get_ip = AsyncMock(return_value="10.1.1.4")
         runtime.logs = AsyncMock(return_value="carapace sandbox ready")
         runtime.exec = AsyncMock(return_value=ExecResult(stderr="", stdout="", exit_code=0, output=""))
         mgr = _sandbox_manager(
@@ -338,11 +331,15 @@ class TestSandboxManagerLifecycle:
         assert sc.container_id == "warm-pod-1"
         runtime.create_sandbox.assert_not_awaited()
         runtime.claim_warm_sandbox.assert_awaited_once_with("carapace-sandbox-warm-1", "sess-1")
-        runtime.write_stdout_log.assert_awaited_once()
-        assert "event=claim" in runtime.write_stdout_log.await_args.args[1]
-        # Proxy, clone, hook and git identity in one exec; the manager applies no identity on top.
+        # One listing answers the limit, the orphan check and the pool; the claim asks the API nothing else.
+        runtime.list_inventory.assert_awaited_once()
+        runtime.sandbox_exists.assert_not_awaited()
+        runtime.is_running.assert_not_awaited()
+        # Assignment log, proxy, clone, hook and git identity in one exec; the manager applies no identity on top.
+        runtime.write_stdout_log.assert_not_awaited()
         (setup,) = runtime.exec.await_args_list
-        assert setup.args[1].startswith("set -e\nsetup-proxy.sh\n")
+        assert "event=claim sandbox_id=warm-1 session_id=sess-1" in setup.args[1].splitlines()[1]
+        assert "\nsetup-proxy.sh\n" in setup.args[1]
         assert 'git clone "$GIT_REPO_URL" /workspace' in setup.args[1]
         assert "git config --global user.name" in setup.args[1]
         assert setup.kwargs["env"]["CARAPACE_SESSION_ID"] == "sess-1"
@@ -353,13 +350,59 @@ class TestSandboxManagerLifecycle:
         assert snapshot.sandbox_id == "warm-1"
 
     @pytest.mark.anyio
+    @pytest.mark.parametrize("pool_changed", [False, True])
+    async def test_a_claim_lists_the_pool_again_only_when_the_pool_lock_was_taken_since_the_listing(
+        self, tmp_path: Path, db_factory, pool_changed: bool
+    ):
+        runtime = make_runtime_mock()
+        runtime.runtime_kind = "kubernetes"
+        runtime.list_inventory = AsyncMock(
+            side_effect=[[_pool_member("warm-1", "warm-pod-1")], [_pool_member("warm-2", "warm-pod-2")]]
+        )
+        runtime.claim_warm_sandbox = AsyncMock(return_value=True)
+        mgr = _sandbox_manager(
+            runtime=runtime, data_dir=tmp_path, knowledge_dir=tmp_path, warm_pool_size=1, session_factory=db_factory
+        )
+        lifecycle = mgr._session_lifecycle
+        lifecycle._prepare_claimed = AsyncMock()
+        inventory = await lifecycle.list_inventory()
+        if pool_changed:
+            # E.g. a pool pass that replaced warm-1 while this start waited for the lock.
+            async with lifecycle._pool_lock():
+                pass
+
+        sc = await lifecycle.claim_warm_sandbox("sess-1", {}, inventory)
+
+        assert sc is not None
+        assert sc.sandbox_id == ("warm-2" if pool_changed else "warm-1")
+        assert runtime.list_inventory.await_count == (2 if pool_changed else 1)
+
+    @pytest.mark.anyio
+    async def test_a_claim_resumes_a_member_the_listing_shows_not_running(self, tmp_path: Path, db_factory):
+        runtime = make_runtime_mock()
+        runtime.runtime_kind = "kubernetes"
+        runtime.list_inventory = AsyncMock(return_value=[sandbox_listing("warm-1", "warm-pod-1", running=False)])
+        runtime.claim_warm_sandbox = AsyncMock(return_value=True)
+        mgr = _sandbox_manager(
+            runtime=runtime, data_dir=tmp_path, knowledge_dir=tmp_path, warm_pool_size=1, session_factory=db_factory
+        )
+        lifecycle = mgr._session_lifecycle
+        lifecycle.wait_for_ready = AsyncMock()
+        lifecycle._prepare_claimed = AsyncMock()
+
+        sc = await lifecycle.claim_warm_sandbox("sess-1", {})
+
+        assert sc is not None
+        runtime.resume_sandbox.assert_awaited_once_with("carapace-sandbox-warm-1", _BASE_IMAGE)
+        lifecycle.wait_for_ready.assert_awaited_once_with("warm-pod-1", "sess-1")
+        runtime.is_running.assert_not_awaited()
+
+    @pytest.mark.anyio
     async def test_ensure_session_falls_back_to_cold_create_after_failed_warm_claim(self, tmp_path: Path, db_factory):
         runtime = make_runtime_mock()
         runtime.runtime_kind = "kubernetes"
-        runtime.sandbox_exists = AsyncMock(return_value=None)
-        runtime.list_pool_sandboxes = AsyncMock(return_value={"warm-1": _pool_member("warm-pod-1")})
+        runtime.list_inventory = AsyncMock(return_value=[_pool_member("warm-1", "warm-pod-1")])
         runtime.claim_warm_sandbox = AsyncMock(return_value=True)
-        runtime.get_ip = AsyncMock(side_effect=["10.1.1.4", "10.1.1.9"])
         runtime.create_sandbox = AsyncMock(return_value="cold-pod-1")
         runtime.logs = AsyncMock(return_value="carapace sandbox ready")
         runtime.exec = AsyncMock(
@@ -395,10 +438,8 @@ class TestSandboxManagerLifecycle:
     async def test_concurrent_warm_claims_do_not_share_same_sandbox(self, tmp_path: Path, db_factory):
         runtime = make_runtime_mock()
         runtime.runtime_kind = "kubernetes"
-        runtime.sandbox_exists = AsyncMock(return_value=None)
-        runtime.list_pool_sandboxes = AsyncMock(return_value={"warm-1": _pool_member("warm-pod-1")})
+        runtime.list_inventory = AsyncMock(return_value=[_pool_member("warm-1", "warm-pod-1")])
         runtime.claim_warm_sandbox = AsyncMock(return_value=True)
-        runtime.get_ip = AsyncMock(side_effect=["10.1.1.4", "10.1.1.9"])
         runtime.create_sandbox = AsyncMock(return_value="cold-pod-2")
         mgr = _sandbox_manager(
             runtime=runtime, data_dir=tmp_path, knowledge_dir=tmp_path, warm_pool_size=1, session_factory=db_factory
@@ -432,7 +473,6 @@ class TestSandboxManagerLifecycle:
             container_id="warm-pod-1",
             session_id="sess-1",
             sandbox_id="warm-1",
-            ip_address="10.1.1.4",
             created_at=1.0,
             last_used=1.0,
         )
@@ -450,10 +490,10 @@ class TestSandboxManagerLifecycle:
     async def test_ensure_session_reattaches_claimed_warm_sandbox_after_restart(self, tmp_path: Path, db_factory):
         runtime = make_runtime_mock()
         runtime.runtime_kind = "kubernetes"
-        runtime.sandbox_exists = AsyncMock(return_value=None)
-        runtime.list_sandboxes = AsyncMock(return_value={"sess-1": ["carapace-sandbox-warm-1-0"]})
+        runtime.list_inventory = AsyncMock(
+            return_value=[sandbox_listing("warm-1", "carapace-sandbox-warm-1-0", session_id="sess-1")]
+        )
         runtime.is_running = AsyncMock(return_value=True)
-        runtime.get_ip = AsyncMock(return_value="10.1.1.4")
         mgr = _sandbox_manager(
             runtime=runtime,
             data_dir=tmp_path,
@@ -478,7 +518,9 @@ class TestSandboxManagerLifecycle:
     async def test_reattach_fails_when_the_session_env_cannot_be_built(self, tmp_path: Path, db_factory):
         runtime = make_runtime_mock()
         runtime.runtime_kind = "kubernetes"
-        runtime.list_sandboxes = AsyncMock(return_value={"sess-1": ["carapace-sandbox-warm-1-0"]})
+        runtime.list_inventory = AsyncMock(
+            return_value=[sandbox_listing("warm-1", "carapace-sandbox-warm-1-0", session_id="sess-1")]
+        )
         mgr = _sandbox_manager(
             runtime=runtime,
             data_dir=tmp_path,
@@ -499,7 +541,7 @@ class TestSandboxManagerLifecycle:
     async def test_concurrent_ensure_session_for_one_session_claims_once(self, tmp_path: Path, db_factory):
         runtime = make_runtime_mock()
         runtime.runtime_kind = "kubernetes"
-        runtime.list_pool_sandboxes = AsyncMock(return_value={"warm-1": _pool_member("warm-pod-1")})
+        runtime.list_inventory = AsyncMock(return_value=[_pool_member("warm-1", "warm-pod-1")])
         runtime.claim_warm_sandbox = AsyncMock(return_value=True)
         mgr = _sandbox_manager(
             runtime=runtime, data_dir=tmp_path, knowledge_dir=tmp_path, warm_pool_size=1, session_factory=db_factory
@@ -560,19 +602,19 @@ class TestSandboxManagerLifecycle:
         warmed = await mgr.ensure_warm_pool(2)
 
         assert warmed == 0
-        runtime.list_pool_sandboxes.assert_not_awaited()
+        runtime.list_inventory.assert_not_awaited()
         runtime.create_sandbox.assert_not_awaited()
 
     @pytest.mark.anyio
     async def test_duplicate_sandboxes_only_block_their_own_session(self, tmp_path: Path, db_factory):
         runtime = make_runtime_mock()
         runtime.runtime_kind = "kubernetes"
-        runtime.sandbox_exists = AsyncMock(side_effect=lambda name: f"{name}-0")
-        runtime.list_sandboxes = AsyncMock(
-            return_value={
-                "sess-a": ["carapace-sandbox-sess-a-0", "carapace-sandbox-pool-1-0"],
-                "sess-b": ["carapace-sandbox-sess-b-0"],
-            }
+        runtime.list_inventory = AsyncMock(
+            return_value=[
+                sandbox_listing("sess-a", "carapace-sandbox-sess-a-0", session_id="sess-a"),
+                sandbox_listing("pool-1", "carapace-sandbox-pool-1-0", session_id="sess-a"),
+                sandbox_listing("sess-b", "carapace-sandbox-sess-b-0", session_id="sess-b"),
+            ]
         )
         mgr = _sandbox_manager(runtime=runtime, data_dir=tmp_path, knowledge_dir=tmp_path, session_factory=db_factory)
         _seed_session_row(db_factory, tmp_path, "sess-a", "sess-b")
@@ -582,6 +624,24 @@ class TestSandboxManagerLifecycle:
         sc = await mgr.ensure_session("sess-b")
 
         assert sc.container_id == "carapace-sandbox-sess-b-0"
+        assert "sess-a" not in mgr._sessions
+
+    @pytest.mark.anyio
+    async def test_a_sandbox_at_the_sessions_name_owned_by_another_session_is_never_attached(
+        self, tmp_path: Path, db_factory
+    ):
+        runtime = make_runtime_mock()
+        runtime.runtime_kind = "kubernetes"
+        runtime.list_inventory = AsyncMock(
+            return_value=[sandbox_listing("sess-a", "carapace-sandbox-sess-a-0", session_id="sess-b")]
+        )
+        mgr = _sandbox_manager(runtime=runtime, data_dir=tmp_path, knowledge_dir=tmp_path, session_factory=db_factory)
+        _seed_session_row(db_factory, tmp_path, "sess-a")
+
+        with pytest.raises(RuntimeError, match="owned by another session"):
+            await mgr.ensure_session("sess-a")
+
+        runtime.create_sandbox.assert_not_awaited()
         assert "sess-a" not in mgr._sessions
 
     @pytest.mark.anyio

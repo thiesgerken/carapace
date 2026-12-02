@@ -24,7 +24,6 @@ from .runtime import (
     ContainerRuntime,
     ExecResult,
     Mount,
-    PoolSandbox,
     SandboxConfig,
     SandboxInspection,
     SandboxListing,
@@ -307,17 +306,6 @@ class DockerRuntime(ContainerRuntime):
 
         return await asyncio.to_thread(_list)
 
-    async def retained_sandbox_session_ids(self) -> set[str]:
-        """Sessions with a container or a kept workspace.
-
-        Suspending removes the container but keeps the bind-mounted workspace, so an
-        idle sandbox exists only as its workspace directory until the session is
-        deleted or reset.
-        """
-
-        with_container = set(await self.list_sandboxes())
-        return with_container | await asyncio.to_thread(self._sessions_with_workspace)
-
     def _sessions_with_workspace(self) -> set[str]:
         if self._data_dir is None:
             return set()
@@ -338,6 +326,7 @@ class DockerRuntime(ContainerRuntime):
                 SandboxListing(
                     sandbox_id=c.labels.get("carapace.sandbox") or c.labels["carapace.session"],
                     name=c.attrs["Name"].removeprefix("/"),
+                    container_id=c.id,
                     session_id=None if c.labels.get("carapace.pool") == "true" else c.labels["carapace.session"],
                     pool=c.labels.get("carapace.pool") == "true",
                     status="running" if c.status == "running" else "stopped",
@@ -353,6 +342,7 @@ class DockerRuntime(ContainerRuntime):
                 SandboxListing(
                     sandbox_id=session_id,
                     name=f"sessions/{session_id}/workspace",
+                    container_id=None,
                     session_id=session_id,
                     pool=False,
                     status="scaled_down",
@@ -363,10 +353,6 @@ class DockerRuntime(ContainerRuntime):
             ]
 
         return await asyncio.to_thread(_list)
-
-    async def list_pool_sandboxes(self) -> dict[str, PoolSandbox]:
-        """Docker does not participate in warm-pool inventory."""
-        return {}
 
     async def claim_warm_sandbox(self, name: str, session_id: str) -> bool:
         """Docker warm sandboxes cannot be claimed safely yet due immutable labels and bind mounts."""
@@ -680,16 +666,3 @@ class DockerRuntime(ContainerRuntime):
     def sandbox_hostname(self, container_id: str) -> str:
         # Sandboxes are created without an explicit hostname, so Docker uses the short container id.
         return container_id[:12]
-
-    async def get_ip(self, container_id: str, network: str) -> str | None:
-        def _get_ip() -> str | None:
-            try:
-                container = self._client.containers.get(container_id)
-                container.reload()
-                networks = container.attrs.get("NetworkSettings", {}).get("Networks", {})
-                net_info = networks.get(network)
-                return net_info.get("IPAddress") if net_info else None
-            except NotFound:
-                return None
-
-        return await asyncio.to_thread(_get_ip)

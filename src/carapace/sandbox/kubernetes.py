@@ -8,7 +8,7 @@ import socket
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Literal, cast
+from typing import Literal
 
 import httpx
 import kr8s
@@ -26,7 +26,6 @@ from .runtime import (
     ContainerRuntime,
     ExecResult,
     Mount,
-    PoolSandbox,
     SandboxConfig,
     SandboxInspection,
     SandboxListing,
@@ -78,20 +77,24 @@ def _sanitize_pod_name(name: str) -> str:
     return sanitized[:63].strip("-")
 
 
-def _is_terminating(sts: StatefulSet) -> bool:
-    return bool(sts.raw.get("metadata", {}).get("deletionTimestamp"))
+def _is_terminating(sts: dict) -> bool:
+    return bool(sts.get("metadata", {}).get("deletionTimestamp"))
 
 
-def _sandbox_container_index(sts: StatefulSet) -> int:
-    for index, container in enumerate(sts.raw["spec"]["template"]["spec"]["containers"]):
+def _labels(sts: dict) -> dict[str, str]:
+    return sts["metadata"].get("labels") or {}
+
+
+def _sandbox_container_index(sts: dict) -> int:
+    for index, container in enumerate(sts["spec"]["template"]["spec"]["containers"]):
         if container["name"] == _SANDBOX_CONTAINER:
             return index
-    raise ValueError(f"StatefulSet {sts.name} has no {_SANDBOX_CONTAINER!r} container")
+    raise ValueError(f"StatefulSet {sts['metadata']['name']} has no {_SANDBOX_CONTAINER!r} container")
 
 
-def _sandbox_image(sts: StatefulSet) -> str:
+def _sandbox_image(sts: dict) -> str:
     """Return the image the StatefulSet's pod template runs in the sandbox container."""
-    return sts.raw["spec"]["template"]["spec"]["containers"][_sandbox_container_index(sts)]["image"]
+    return sts["spec"]["template"]["spec"]["containers"][_sandbox_container_index(sts)]["image"]
 
 
 def _default_command(command: str | list[str] | None) -> list[str]:
@@ -541,8 +544,8 @@ class KubernetesRuntime(ContainerRuntime):
             await self._wait_for_running(f"{sts.name}-0", timeout=120)
 
     async def _set_sandbox_image(self, sts: StatefulSet, image: str) -> None:
-        index = _sandbox_container_index(sts)
-        current = _sandbox_image(sts)
+        index = _sandbox_container_index(sts.raw)
+        current = _sandbox_image(sts.raw)
         if current == image:
             return
         # kr8s's default merge patch would replace the whole containers list.
@@ -603,51 +606,57 @@ class KubernetesRuntime(ContainerRuntime):
             return f"{sts_name}-0"
         return None
 
+    async def _list_statefulsets(self, label_selector: str) -> list[dict]:
+        """List StatefulSets as plain dicts: building kr8s objects for ~40 of them takes ~10 times as long as
+        the API call itself."""
+        api = await self._ensure_api()
+        async with api.call_api(
+            "GET",
+            version="apps/v1",
+            namespace=self._namespace,
+            url="statefulsets",
+            params={"labelSelector": label_selector},
+        ) as response:
+            return response.json()["items"]
+
     async def list_sandboxes(self) -> dict[str, list[str]]:
         """List live carapace-managed StatefulSets, returning ``{session_id: [pod_name, ...]}``.
 
         StatefulSets being deleted are skipped: a foreground delete keeps one around,
         still labelled with its session, until its pod has terminated.
         """
-        api = await self._ensure_api()
         result: dict[str, list[str]] = {}
-        async for sts in StatefulSet.list(
-            namespace=self._namespace,
-            label_selector=self._own_sandboxes_selector,
-            api=api,
-        ):
-            sts = cast(StatefulSet, sts)
-            if sts.labels.get("carapace.pool") == "true" or _is_terminating(sts):
+        for sts in await self._list_statefulsets(self._own_sandboxes_selector):
+            labels = _labels(sts)
+            if labels.get("carapace.pool") == "true" or _is_terminating(sts):
                 continue
-            session_id = sts.labels.get("carapace.session")
+            session_id = labels.get("carapace.session")
             if session_id:
-                result.setdefault(session_id, []).append(f"{sts.name}-0")
+                result.setdefault(session_id, []).append(f"{sts['metadata']['name']}-0")
         return result
 
     async def list_inventory(self) -> list[SandboxListing]:
-        api = await self._ensure_api()
         result: list[SandboxListing] = []
-        async for sts in StatefulSet.list(
-            namespace=self._namespace,
-            label_selector=self._own_sandboxes_selector,
-            api=api,
-        ):
-            sts = cast(StatefulSet, sts)
-            sandbox_id = sts.labels.get("carapace.sandbox") or sts.labels.get("carapace.session")
-            if _is_terminating(sts) or sts.labels.get(EGRESS_PROBE_LABEL) == "true" or not sandbox_id:
+        for sts in await self._list_statefulsets(self._own_sandboxes_selector):
+            labels = _labels(sts)
+            sandbox_id = labels.get("carapace.sandbox") or labels.get("carapace.session")
+            if _is_terminating(sts) or labels.get(EGRESS_PROBE_LABEL) == "true" or not sandbox_id:
                 continue
-            pool = sts.labels.get("carapace.pool") == "true"
-            if sts.raw.get("spec", {}).get("replicas", 1) == 0:
+            pool = labels.get("carapace.pool") == "true"
+            if sts.get("spec", {}).get("replicas", 1) == 0:
                 status: SandboxListingStatus = "scaled_down"
             else:
-                status = "running" if sts.raw.get("status", {}).get("readyReplicas") else "starting"
-            created = sts.raw["metadata"].get("creationTimestamp")
+                status = "running" if sts.get("status", {}).get("readyReplicas") else "starting"
+            name = sts["metadata"]["name"]
+            created = sts["metadata"].get("creationTimestamp")
             result.append(
                 SandboxListing(
                     sandbox_id=sandbox_id,
-                    name=sts.name,
-                    session_id=None if pool else sts.labels.get("carapace.session"),
+                    name=name,
+                    container_id=f"{name}-0",
+                    session_id=None if pool else labels.get("carapace.session"),
                     pool=pool,
+                    hot=pool and labels.get(HOT_LABEL) == "true",
                     status=status,
                     image=_sandbox_image(sts),
                     created_at=datetime.fromisoformat(created) if created else None,
@@ -656,42 +665,14 @@ class KubernetesRuntime(ContainerRuntime):
         return result
 
     async def list_egress_probes(self) -> dict[str, str]:
-        api = await self._ensure_api()
-        result: dict[str, str] = {}
-        async for sts in StatefulSet.list(
-            namespace=self._namespace,
-            label_selector=(
-                f"{self._own_sandboxes_selector},app.kubernetes.io/instance={self._app_instance},{EGRESS_PROBE_LABEL}=true"
-            ),
-            api=api,
-        ):
-            sts = cast(StatefulSet, sts)
-            if not _is_terminating(sts):
-                result[sts.labels["carapace.sandbox"]] = f"{sts.name}-0"
-        return result
-
-    async def retained_sandbox_session_ids(self) -> set[str]:
-        """A scaled-down StatefulSet keeps its PVC, so every listed sandbox is retained."""
-        return set(await self.list_sandboxes())
-
-    async def list_pool_sandboxes(self) -> dict[str, PoolSandbox]:
-        """List unattached warm-pool StatefulSets, keyed by sandbox id."""
-        api = await self._ensure_api()
-        result: dict[str, PoolSandbox] = {}
-        async for sts in StatefulSet.list(
-            namespace=self._namespace,
-            label_selector=self._own_sandboxes_selector,
-            api=api,
-        ):
-            sts = cast(StatefulSet, sts)
-            if sts.labels.get("carapace.pool") != "true" or _is_terminating(sts):
-                continue
-            sandbox_id = sts.labels.get("carapace.sandbox") or sts.labels.get("carapace.session")
-            if sandbox_id:
-                result[sandbox_id] = PoolSandbox(
-                    container_id=f"{sts.name}-0", image=_sandbox_image(sts), hot=sts.labels.get(HOT_LABEL) == "true"
-                )
-        return result
+        selector = (
+            f"{self._own_sandboxes_selector},app.kubernetes.io/instance={self._app_instance},{EGRESS_PROBE_LABEL}=true"
+        )
+        return {
+            _labels(sts)["carapace.sandbox"]: f"{sts['metadata']['name']}-0"
+            for sts in await self._list_statefulsets(selector)
+            if not _is_terminating(sts)
+        }
 
     async def claim_warm_sandbox(self, name: str, session_id: str) -> bool:
         """Relabel a warm-pool StatefulSet as claimed by *session_id*."""
@@ -988,14 +969,6 @@ class KubernetesRuntime(ContainerRuntime):
     def sandbox_hostname(self, container_id: str) -> str:
         # A sandbox's container id is its pod name, which is also the pod's hostname.
         return container_id
-
-    async def get_ip(self, container_id: str, network: str) -> str | None:
-        try:
-            api = await self._ensure_api()
-            pod = await Pod.get(container_id, namespace=self._namespace, api=api)
-            return pod.status.get("podIP")
-        except (kr8s.NotFoundError, kr8s.ServerError):
-            return None
 
     async def resolve_self_network_name(self, logical_name: str) -> str:
         """No-op in Kubernetes — network names don't need resolution."""

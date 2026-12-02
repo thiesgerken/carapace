@@ -31,7 +31,7 @@ from carapace.sandbox.session_lifecycle import SessionContainer
 from carapace.sandbox.skill_profile import SkillProfileSync
 from carapace.security.context import BoundaryEvaluation
 from carapace.session.manager import SessionManager, SessionMeta
-from tests.runtime_mocks import NO_LEFTOVER_PROCESSES, fake_dns, make_runtime_mock
+from tests.runtime_mocks import NO_LEFTOVER_PROCESSES, fake_dns, make_runtime_mock, sandbox_listing
 
 
 def _seed_session_row(session_factory, data_dir: Path, *session_ids: str) -> None:
@@ -418,7 +418,7 @@ async def test_git_identity_fills_in_the_sandbox_hostname(tmp_path: Path, db_fac
 @pytest.mark.anyio
 async def test_exec_container_gone_recovery_restores_git_identity(tmp_path: Path, db_factory):
     runtime = make_runtime_mock()
-    runtime.sandbox_exists = AsyncMock(return_value="container-1")
+    runtime.list_inventory = AsyncMock(return_value=[sandbox_listing("sess-1", "container-1", session_id="sess-1")])
     runtime.exec = AsyncMock(
         side_effect=[
             ContainerGoneError(),  # leftover process kill

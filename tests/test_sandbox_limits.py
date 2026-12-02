@@ -10,14 +10,32 @@ import pytest
 from carapace.git.store import GitStore
 from carapace.knowledge import KnowledgeRepoHandle
 from carapace.sandbox.manager import SandboxLimitError, SandboxManager
+from carapace.sandbox.runtime import SandboxListing
 from carapace.sandbox.state import load_sandbox_snapshot
 from carapace.session.manager import SessionManager, SessionMeta
-from tests.runtime_mocks import make_runtime_mock
+from tests.runtime_mocks import make_runtime_mock, sandbox_listing
 
 
 def _manager(tmp_path: Path, db_factory, *, retained: set[str], max_per_user: int) -> SandboxManager:
     runtime = make_runtime_mock()
-    runtime.retained_sandbox_session_ids = AsyncMock(return_value=retained)
+    # Suspended Docker sandboxes, which are only their workspace, and a pool member, which holds no session.
+    runtime.list_inventory = AsyncMock(
+        return_value=[
+            sandbox_listing(sid, f"{sid}-0")
+            if sid.startswith("pool-")
+            else SandboxListing(
+                sandbox_id=sid,
+                name=f"sessions/{sid}/workspace",
+                container_id=None,
+                session_id=sid,
+                pool=False,
+                status="scaled_down",
+                image=None,
+                created_at=None,
+            )
+            for sid in sorted(retained)
+        ]
+    )
     runtime.logs = AsyncMock(return_value="carapace sandbox ready")
     handle = KnowledgeRepoHandle(
         owner="thies",

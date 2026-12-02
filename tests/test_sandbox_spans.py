@@ -197,11 +197,12 @@ async def test_a_sandbox_start_records_its_steps_and_a_running_one_records_nothi
     steps = _by_name(trace)
     ensure = steps["ensure"]
     assert ensure.parent_id == root.span_id
-    for step in ("create", "wait_for_ready", "knowledge clone", "git identity"):
+    for step in ("session env", "create", "wait_for_ready", "knowledge clone", "git identity"):
         assert steps[step].parent_id == ensure.span_id, step
     assert steps["wait_for_ready"].attrs == {"ready": True}
     assert steps["hooks"].parent_id == steps["knowledge clone"].span_id
-    # Around the start, not in it: the limit before, the web UI's snapshot after.
+    # Around the start, not in it: the listing and the limit before, the web UI's snapshot after.
+    assert steps["listing"].parent_id == root.span_id
     assert steps["limit check"].parent_id == root.span_id
     assert steps["snapshot"].parent_id == root.span_id
     assert {s.status for s in trace.spans.values() if s.kind == "sandbox"} == {"ok"}
