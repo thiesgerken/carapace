@@ -360,7 +360,7 @@ class SandboxSessionLifecycle:
                 return sc
             try:
                 with span("sandbox", "resume"):
-                    await self._runtime.resume_sandbox(sandbox_name, self._base_image)
+                    await self._runtime.resume_sandbox(sandbox_name, self._base_image, self._sandbox_command())
                 sc.last_used = time.time()
                 await self.wait_for_ready(sc.container_id, session_id)
                 await self.log_assignment(
@@ -415,7 +415,7 @@ class SandboxSessionLifecycle:
                     resumed = not await self._runtime.is_running(existing_id)
                     if resumed:
                         with span("sandbox", "resume"):
-                            await self._runtime.resume_sandbox(sandbox_name, self._base_image)
+                            await self._runtime.resume_sandbox(sandbox_name, self._base_image, self._sandbox_command())
                         await self.wait_for_ready(existing_id, session_id)
                         logger.info(f"Resumed orphaned sandbox {sandbox_name} for session {session_id}")
                     else:
@@ -426,12 +426,9 @@ class SandboxSessionLifecycle:
                         sandbox_id=sandbox_id,
                         created_at=time.time(),
                         last_used=time.time(),
-                        session_env=session_env | self.git_identity_env(existing_id, session_id),
+                        session_env=session_env,
                     )
-                    stashed_env = self._state.stashed_session_env.pop(session_id, None)
-                    if stashed_env:
-                        sc.session_env.update(stashed_env)
-                    self._state.sessions[session_id] = sc
+                    self._track(sc)
                     await self.log_assignment(
                         existing_id,
                         sandbox_id=sandbox_id,
@@ -485,13 +482,8 @@ class SandboxSessionLifecycle:
             sandbox_id=sandbox_id,
             created_at=time.time(),
             last_used=time.time(),
-            # The proxy settings are in the pod spec already.
-            session_env=self.git_identity_env(container_id, session_id),
         )
-        stashed_env = self._state.stashed_session_env.pop(session_id, None)
-        if stashed_env:
-            sc.session_env.update(stashed_env)
-        self._state.sessions[session_id] = sc
+        self._track(sc)
         logger.info(f"Created sandbox container {container_id[:12]} for session {session_id}")
         self.schedule_warm_pool_refill()
         return sc
@@ -709,7 +701,7 @@ class SandboxSessionLifecycle:
                     if hot is not None:
                         await self._stop_prefetch(hot)
                     if not member.running:
-                        await self._runtime.resume_sandbox(sandbox_name, self._base_image)
+                        await self._runtime.resume_sandbox(sandbox_name, self._base_image, self._sandbox_command())
                         await self.wait_for_ready(container_id, session_id)
                     claimed = await self._runtime.claim_warm_sandbox(sandbox_name, session_id)
                     if not claimed:
@@ -720,12 +712,9 @@ class SandboxSessionLifecycle:
                         sandbox_id=sandbox_id,
                         created_at=time.time(),
                         last_used=time.time(),
-                        session_env=env | self.git_identity_env(container_id, session_id),
+                        session_env=dict(env),
                     )
-                    stashed_env = self._state.stashed_session_env.pop(session_id, None)
-                    if stashed_env:
-                        sc.session_env.update(stashed_env)
-                    self._state.sessions[session_id] = sc
+                    self._track(sc)
                     await self._prepare_claimed(
                         container_id, session_id, sandbox_id, sc.session_env, hot=hot is not None
                     )
@@ -807,7 +796,7 @@ class SandboxSessionLifecycle:
             if await self._runtime.is_running(existing_id):
                 return existing_id
             try:
-                await self._runtime.resume_sandbox(sandbox_name, self._base_image)
+                await self._runtime.resume_sandbox(sandbox_name, self._base_image, self._sandbox_command())
                 await self.wait_for_ready(existing_id, sandbox_id)
                 logger.info(f"Resumed warm sandbox {sandbox_name}")
                 return existing_id
@@ -930,6 +919,17 @@ class SandboxSessionLifecycle:
             # Always (re)install the hook, even when the repo survived on the PVC: it may
             # predate the current hook script.
             await self.install_commit_msg_hook(container_id, session_id)
+
+    def _track(self, sc: SessionContainer) -> None:
+        """Make *sc* the session's sandbox, with the env a recreate stashed and the git identity on top.
+
+        The identity goes last: the stash holds the old container's, whose hostname may differ (Docker).
+        A sandbox created for its session has the proxy settings in its pod spec, so they are not in *sc*.
+        """
+        if stashed := self._state.stashed_session_env.pop(sc.session_id, None):
+            sc.session_env.update(stashed)
+        sc.session_env.update(self.git_identity_env(sc.container_id, sc.session_id))
+        self._state.sessions[sc.session_id] = sc
 
     def git_identity_env(self, container_id: str, session_id: str) -> dict[str, str]:
         """The session's git author and committer, for every exec: they outrank any git config, and unlike

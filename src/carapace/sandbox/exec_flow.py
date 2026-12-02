@@ -157,7 +157,9 @@ class SandboxExecCoordinator:
         async def run_in(container: SessionContainer) -> ExecResult:
             profile_ready = await self._profile_sync.wait_after_start(session_id)
             leftover_processes_killed = await self.kill_leftover_processes(container)
-            self._resume_profile_sync(container)
+            if self._resume_profile_sync(container):
+                # The profile is gone with the container layer: wait for it as after a start.
+                profile_ready = await self._profile_sync.wait_after_start(session_id)
             self._grant_exec_scope(session_id, command, tool_call_id=tool_call_id)
             result = await exec_in_container(container, command, timeout, workdir=workdir, stdin=stdin)
             if profile_ready:
@@ -253,11 +255,15 @@ class SandboxExecCoordinator:
             logger.info(f"Killed {killed} leftover process(es) in session {sc.session_id}")
         return killed
 
-    def _resume_profile_sync(self, sc: SessionContainer) -> None:
-        """Start the profile sync the killer interrupted."""
+    def _resume_profile_sync(self, sc: SessionContainer) -> bool:
+        """Start the profile sync the killer interrupted; True when the sandbox lost its profile, which then syncs
+        as after a start for the exec to wait on."""
         marker = self._profile_markers.pop(sc.session_id, None)
-        if marker is not None:
-            self._profile_sync.start(sc, marker=marker)
+        if marker is None:
+            return False
+        lost = self._profile_sync.lost_profile(sc.session_id, marker)
+        self._profile_sync.start(sc, marker=None if lost else marker)
+        return lost
 
     def _grant_exec_scope(self, session_id: str, command: str, *, tool_call_id: str | None) -> None:
         self._state.session_current_command[session_id] = command

@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 import pytest
 from pydantic import ValidationError
 
+from carapace.builder.profile import ProfilePlan
 from carapace.git.store import GitStore
 from carapace.knowledge import KnowledgeRepoHandle
 from carapace.models.config import SandboxConfig as SandboxSettings
@@ -28,7 +29,7 @@ from carapace.sandbox.runtime import ContainerGoneError, ExecResult, SandboxList
 from carapace.sandbox.state import users_by_recent_activity
 from carapace.session.manager import SessionManager, SessionMeta
 from carapace.spans import TurnTrace, attach
-from tests.runtime_mocks import NO_LEFTOVER_PROCESSES, make_runtime_mock, sandbox_listing
+from tests.runtime_mocks import make_runtime_mock, sandbox_listing
 
 _IMAGE = "carapace-sandbox:latest"
 _OK = ExecResult(stderr="", stdout="", exit_code=0, output="")
@@ -456,7 +457,12 @@ class _LocalPod:
         self.log = root / "pod.log"
         self.home = root / "home"
         self.home.mkdir(parents=True)
-        self.env = {"PATH": os.environ["PATH"], "HOME": str(self.home), "GIT_CONFIG_NOSYSTEM": "1"}
+        # The skill profile's bin, in the container layer like the real one.
+        self.env = {
+            "PATH": f"{self.home}/profile/bin:{os.environ['PATH']}",
+            "HOME": str(self.home),
+            "GIT_CONFIG_NOSYSTEM": "1",
+        }
 
     async def exec(self, _container_id: str, command: str, *_args: object, **kwargs: Any) -> ExecResult:
         proc = await asyncio.create_subprocess_exec(
@@ -571,9 +577,11 @@ async def test_a_claim_setup_whose_hook_step_fails_fails_as_a_whole(tmp_path: Pa
 
 
 @pytest.mark.anyio
-async def test_a_replaced_pod_commits_and_reaches_the_proxy_without_any_setup(tmp_path: Path, db_factory: Any) -> None:
+async def test_a_replaced_pod_commits_finds_its_skills_and_reaches_the_proxy_without_any_setup(
+    tmp_path: Path, db_factory: Any
+) -> None:
     # #550: Kubernetes replaces a claimed sandbox's pod under the same name. carapace does not notice and sets
-    # nothing up again; the next command still has to commit as the session and go through the session's proxy.
+    # nothing up again; the next command still has to commit as the session, find its skill and use the proxy.
     mgr = _manager(tmp_path, db_factory, FakePool("pool-aa"), repos=[])
     SessionManager(db_factory, tmp_path).save_meta("sess-1", SessionMeta(user="thies"))
     server = mgr._repo_for_session("sess-1").knowledge_dir
@@ -582,12 +590,30 @@ async def test_a_replaced_pod_commits_and_reaches_the_proxy_without_any_setup(tm
     _commit(pod, server, "a.md")
     # On the PVC from before, so the claim setup clones nothing.
     pod.git("clone", "-q", str(server), str(pod.workspace), cwd=tmp_path)
+    plan = ProfilePlan(store_paths=(f"/nix/store/{'a' * 32}-weather-skill",), excluded={})
+
+    async def plan_for(_session_id: str) -> ProfilePlan:
+        return plan
+
+    mgr.set_skill_profile_plan_callback(plan_for)
+    # The skill profile lives in the container layer, like the real one under /nix.
+    skill = pod.home / "profile" / "bin" / "weather"
+    marker = pod.home / "profile" / "marker"
     probe = "# replaced-pod probe"
 
     async def exec(container_id: str, command: Any, *args: object, **kwargs: Any) -> ExecResult:
-        # Only the claim setup and the probe run for real: the leftover-process killer must not run on this machine.
+        # The leftover-process killer must not run on this machine, nor `nix-env`: both are played here.
         if command == KILL_LEFTOVER_PROCESSES_COMMAND:
-            return NO_LEFTOVER_PROCESSES
+            held = marker.read_text() if marker.exists() else ""
+            return ExecResult(stderr="", stdout=f"0\n{held}", exit_code=0, output="")
+        if isinstance(command, list) and "nix-env" in command[-1]:
+            # Slower than the command, as a real install is.
+            await asyncio.sleep(0.3)
+            skill.parent.mkdir(parents=True, exist_ok=True)
+            skill.write_text("#!/bin/sh\necho sunny\n")
+            skill.chmod(0o755)
+            marker.write_text(plan.digest)
+            return _OK
         if isinstance(command, str) and (command.startswith("set -e\n") or probe in command):
             return await pod.exec(container_id, command, *args, **kwargs)
         return _OK
@@ -596,20 +622,22 @@ async def test_a_replaced_pod_commits_and_reaches_the_proxy_without_any_setup(tm
     runtime.exec = AsyncMock(side_effect=exec)
     sc = await mgr.ensure_session("sess-1")
     assert sc.container_id == "pool-aa-0"
+    assert (await mgr.exec_command("sess-1", f"weather {probe}", tool_call_id=None)).stdout == "sunny\n"
     # The replacement: a fresh container layer, the PVC as it was.
     shutil.rmtree(pod.home)
     pod.home.mkdir()
 
     result = await mgr.exec_command(
         "sess-1",
-        "mkdir -p /workspace/scratch && cd /workspace/scratch && git init -q && git commit -q --allow-empty -m p && "
-        "git log -1 --format='%an <%ae> / %cn <%ce>' && "
+        "weather && mkdir -p /workspace/scratch && cd /workspace/scratch && git init -q && "
+        "git commit -q --allow-empty -m p && git log -1 --format='%an <%ae> / %cn <%ce>' && "
         f'echo "$HTTPS_PROXY|$GIT_HTTP_PROXY_AUTHMETHOD|$PIP_PROXY|$npm_config_https_proxy" {probe}',
         tool_call_id=None,
     )
 
     assert result.exit_code == 0, result.output
-    author, proxies = result.stdout.splitlines()
+    weather, author, proxies = result.stdout.splitlines()
+    assert weather == "sunny"
     assert author == "carapace <carapace@pool-aa-0> / carapace <carapace@pool-aa-0>"
     https_proxy, auth_method, pip_proxy, npm_proxy = proxies.split("|")
     assert https_proxy.startswith("http://sess-1:")

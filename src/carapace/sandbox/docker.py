@@ -255,7 +255,7 @@ class DockerRuntime(ContainerRuntime):
         )
         return await self.create(container_config)
 
-    async def resume_sandbox(self, name: str, image: str) -> None:
+    async def resume_sandbox(self, name: str, image: str, command: list[str]) -> None:
         """Docker containers cannot be resumed; always raises so the caller recreates from *image*."""
         raise RuntimeError(f"Docker container {name} cannot be resumed, must be recreated")
 

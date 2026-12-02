@@ -482,6 +482,57 @@ async def test_the_first_exec_after_a_start_waits_for_the_sync_and_later_ones_do
     await _idle_tasks(sync)
 
 
+@pytest.mark.anyio
+async def test_an_exec_that_finds_the_installed_profile_gone_waits_for_it_once() -> None:
+    stub = SandboxStub(ProfilePlan(store_paths=(_path("a-skill"),), excluded={}))
+    coordinator, sync = _coordinator(stub)
+    profile_at_exec: list[tuple[str, ...]] = []
+
+    async def run_command(_sc: SessionContainer, _command: str, _timeout: int, **_kwargs: object) -> ExecResult:
+        profile_at_exec.append(stub.profile)
+        return ExecResult(stderr="", stdout="", exit_code=0, output="")
+
+    sync.start(_SC, marker=None)
+    await _exec_weather(coordinator, run_command)
+    assert profile_at_exec == [(_path("a-skill"),)]
+
+    # Kubernetes replaced the pod: a fresh container layer, no profile, no marker (#550).
+    stub.profile, stub.marker = (), ""
+    stub.hold = asyncio.Event()
+    replaced = _exec_weather(coordinator, run_command)
+    while stub.syncs < 2:
+        await asyncio.sleep(0)
+    await asyncio.sleep(0.01)
+    assert (replaced.done(), len(profile_at_exec)) == (False, 1)
+    stub.hold.set()
+    await replaced
+    assert profile_at_exec[-1] == (_path("a-skill"),)
+
+    # A reinstall that fails is not waited for again: the exec after it runs right away and the sync retries behind.
+    stub.profile, stub.marker = (), ""
+    stub.fail_with = "error: cannot substitute"
+    await _exec_weather(coordinator, run_command)
+    stub.hold = asyncio.Event()
+    await asyncio.wait_for(_exec_weather(coordinator, run_command), timeout=5)
+    assert profile_at_exec[-2:] == [(), ()]
+    stub.hold.set()
+    await _idle_tasks(sync)
+
+
+@pytest.mark.anyio
+async def test_a_sandbox_that_never_had_a_profile_is_not_waited_for() -> None:
+    stub = SandboxStub(ProfilePlan(store_paths=(_path("a-skill"),), excluded={}))
+    coordinator, sync = _coordinator(stub)
+    stub.hold = asyncio.Event()
+
+    # A sync that has not finished yet (e.g. after a server restart): the exec does not wait for it.
+    result = await asyncio.wait_for(_exec_weather(coordinator, _not_found), timeout=5)
+
+    assert result.exit_code == 127
+    stub.hold.set()
+    await _idle_tasks(sync)
+
+
 def _exec_weather(coordinator: SandboxExecCoordinator, run_command: Any) -> asyncio.Task[ExecResult]:
     return asyncio.create_task(
         coordinator.exec(

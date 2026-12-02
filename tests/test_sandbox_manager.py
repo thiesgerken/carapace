@@ -387,7 +387,9 @@ class TestSandboxManagerLifecycle:
         sc = await lifecycle.claim_warm_sandbox("sess-1", {})
 
         assert sc is not None
-        runtime.resume_sandbox.assert_awaited_once_with("carapace-sandbox-warm-1", _BASE_IMAGE)
+        runtime.resume_sandbox.assert_awaited_once_with(
+            "carapace-sandbox-warm-1", _BASE_IMAGE, ["sh", "-c", "echo 'carapace sandbox ready' && exec sleep infinity"]
+        )
         lifecycle.wait_for_ready.assert_awaited_once_with("warm-pod-1", "sess-1")
         runtime.is_running.assert_not_awaited()
 
@@ -586,6 +588,31 @@ class TestSandboxManagerLifecycle:
         assert mgr._sessions["sess-thies"].session_env["GIT_AUTHOR_EMAIL"] == "thies@container-thies"
         assert mgr._sessions["sess-ben"].session_env == {}
         runtime.exec.assert_not_awaited()
+
+    @pytest.mark.anyio
+    async def test_a_recreated_sandbox_keeps_its_session_env_but_commits_as_its_new_container(
+        self, tmp_path: Path, db_factory
+    ):
+        runtime = make_runtime_mock()
+        runtime.create_sandbox = AsyncMock(return_value="container-new")
+        runtime.logs = AsyncMock(return_value="carapace sandbox ready")
+        mgr = _sandbox_manager(runtime=runtime, data_dir=tmp_path, knowledge_dir=tmp_path, session_factory=db_factory)
+        _seed_session_row(db_factory, tmp_path, "sess-1")
+        mgr._sessions["sess-1"] = SessionContainer(
+            container_id="container-old",
+            session_id="sess-1",
+            created_at=1.0,
+            last_used=1.0,
+            session_env={"GIT_AUTHOR_EMAIL": "carapace@container-old", "SKILL_TOKEN": "kept"},
+        )
+
+        sc = await mgr.recreate_session("sess-1")
+
+        assert sc.container_id == "container-new"
+        assert sc.session_env["SKILL_TOKEN"] == "kept"
+        # Docker's %h is the container id: the stash must not bring the old container's back.
+        assert sc.session_env["GIT_AUTHOR_EMAIL"] == "carapace@container-new"
+        assert sc.session_env["GIT_COMMITTER_EMAIL"] == "carapace@container-new"
 
     @pytest.mark.anyio
     async def test_ensure_warm_pool_is_noop_for_docker_runtime(self, tmp_path: Path, db_factory):

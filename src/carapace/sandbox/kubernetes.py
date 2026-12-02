@@ -543,17 +543,27 @@ class KubernetesRuntime(ContainerRuntime):
         if replicas > 0:
             await self._wait_for_running(f"{sts.name}-0", timeout=120)
 
-    async def _set_sandbox_image(self, sts: StatefulSet, image: str) -> None:
+    async def _set_sandbox_template(self, sts: StatefulSet, image: str, command: list[str]) -> None:
+        """Point the sandbox container at *image* and *command*, where they differ."""
         index = _sandbox_container_index(sts.raw)
-        current = _sandbox_image(sts.raw)
-        if current == image:
+        container = sts.raw["spec"]["template"]["spec"]["containers"][index]
+        wanted = {"image": image, "command": command}
+        changed = [field for field, value in wanted.items() if container.get(field) != value]
+        if not changed:
             return
         # kr8s's default merge patch would replace the whole containers list.
         await sts.patch(
-            [{"op": "replace", "path": f"/spec/template/spec/containers/{index}/image", "value": image}],
+            [
+                {
+                    "op": "replace" if field in container else "add",
+                    "path": f"/spec/template/spec/containers/{index}/{field}",
+                    "value": wanted[field],
+                }
+                for field in changed
+            ],
             type="json",
         )
-        logger.info(f"Switched StatefulSet {sts.name} from image {current} to {image}")
+        logger.info(f"Switched StatefulSet {sts.name} to the current {' and '.join(changed)} (image {image})")
 
     # ------------------------------------------------------------------
     # Sandbox lifecycle (public protocol)
@@ -563,18 +573,19 @@ class KubernetesRuntime(ContainerRuntime):
         """Create a StatefulSet-backed sandbox with a per-session PVC."""
         return await self._create_statefulset(config)
 
-    async def resume_sandbox(self, name: str, image: str) -> None:
+    async def resume_sandbox(self, name: str, image: str, command: list[str]) -> None:
         """Scale the StatefulSet back to 1 replica (PVC is retained).
 
         Scaling up from zero starts a fresh pod, and only /workspace and /tmp (both on
-        the PVC) survive it, so switching the template to *image* first loses nothing.
-        A StatefulSet that still has a replica keeps its image: a template change would
+        the PVC) survive it, so switching the template to *image* and *command* first loses
+        nothing; an older command may call what the current image no longer has. A
+        StatefulSet that still has a replica keeps its template: a template change would
         make the controller replace that pod as soon as it becomes ready, possibly
         while a session is using it.
         """
         sts = await self._get_statefulset(name)
         if sts.replicas == 0:
-            await self._set_sandbox_image(sts, image)
+            await self._set_sandbox_template(sts, image, command)
         await self._scale_statefulset(sts, 1)
 
     async def suspend_sandbox(self, name: str, container_id: str) -> None:
