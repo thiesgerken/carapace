@@ -21,13 +21,16 @@ let
     ];
   };
   # Throws when a context is gone, since the checks would silently lose their cache hits otherwise.
+  # Comparing beats lib.hasInfix, a regex that overflows the evaluator's stack on package-lock.json.
   withPlaceholder =
     file: contexts:
     lib.foldl' (
       text: context:
-      lib.throwIfNot (lib.hasInfix (context version) text)
-        "nix/version-stable.nix: ${file} has no ${builtins.toJSON (context version)} anymore"
-        (lib.replaceStrings [ (context version) ] [ (context placeholder) ] text)
+      let
+        replaced = lib.replaceStrings [ (context version) ] [ (context placeholder) ] text;
+        missing = "nix/version-stable.nix: ${file} has no ${builtins.toJSON (context version)} anymore";
+      in
+      lib.throwIf (replaced == text) missing replaced
     ) (builtins.readFile (../. + "/${file}")) contexts;
   stableTexts = lib.mapAttrs withPlaceholder versionContexts;
   relativeName = path: lib.removePrefix "./" (lib.path.removePrefix ../. path);
