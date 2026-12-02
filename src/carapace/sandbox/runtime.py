@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import datetime
 from typing import Literal, Protocol
 
@@ -107,6 +108,7 @@ class PoolSandbox(BaseModel):
     image: str
     # Pre-assigned to a user (HOT_LABEL): only that user's session may claim it.
     hot: bool = False
+    running: bool
 
 
 SandboxListingStatus = Literal["running", "starting", "stopped", "scaled_down"]
@@ -119,13 +121,42 @@ class SandboxListing(BaseModel):
     # The runtime's own handle: the StatefulSet or container name, or the workspace directory of a suspended
     # Docker sandbox. A claimed pool member keeps its pool name, so it can't be derived from the session.
     name: str
+    # The pod or container to exec in; None when no container is left (a suspended Docker sandbox).
+    container_id: str | None
     # None for an unclaimed warm-pool member.
     session_id: str | None
     pool: bool
+    # A pool member pre-assigned to a user (HOT_LABEL).
+    hot: bool = False
     status: SandboxListingStatus
     # None when no container is left to tell (a suspended Docker sandbox is only its workspace).
     image: str | None
     created_at: datetime | None
+
+
+def retained_session_ids(listings: Iterable[SandboxListing]) -> set[str]:
+    """The sessions that hold a sandbox, running or suspended; warm-pool members hold none.
+
+    A suspended sandbox keeps its storage, so resuming one does not count as creating a new sandbox.
+    """
+    return {listing.session_id for listing in listings if listing.session_id is not None}
+
+
+def pool_members(listings: Iterable[SandboxListing]) -> dict[str, PoolSandbox]:
+    """The unclaimed warm-pool members of a listing, keyed by sandbox id."""
+    pool: dict[str, PoolSandbox] = {}
+    for listing in listings:
+        if not listing.pool:
+            continue
+        if listing.container_id is None or listing.image is None:
+            raise ValueError(f"Warm-pool sandbox {listing.sandbox_id} is listed without a container")
+        pool[listing.sandbox_id] = PoolSandbox(
+            container_id=listing.container_id,
+            image=listing.image,
+            hot=listing.hot,
+            running=listing.status == "running",
+        )
+    return pool
 
 
 class ContainerRuntime(Protocol):
@@ -158,20 +189,13 @@ class ContainerRuntime(Protocol):
         """
         ...
 
-    async def retained_sandbox_session_ids(self) -> set[str]:
-        """Return the sessions that hold a sandbox, running or suspended. Warm-pool members are excluded.
-
-        Unlike ``list_sandboxes``, this includes sandboxes that keep only their storage
-        while suspended, so resuming one does not count as creating a new sandbox.
-        """
-        ...
-
-    async def list_pool_sandboxes(self) -> dict[str, PoolSandbox]:
-        """Return ``{sandbox_id: PoolSandbox}`` for unattached warm-pool sandboxes."""
-        ...
-
     async def list_inventory(self) -> list[SandboxListing]:
-        """Every sandbox of this instance, pool members and scaled-down ones included; egress probes left out."""
+        """Every sandbox of this instance, pool members and scaled-down ones included; egress probes and
+        sandboxes being deleted left out.
+
+        One listing answers everything a session start asks: the user's sandbox count, whether the session
+        already has one, and which pool members are free.
+        """
         ...
 
     async def list_egress_probes(self) -> dict[str, str]:
@@ -216,7 +240,6 @@ class ContainerRuntime(Protocol):
         ...
 
     async def is_running(self, container_id: str) -> bool: ...
-    async def get_ip(self, container_id: str, network: str) -> str | None: ...
     async def resolve_self_network_name(self, logical_name: str) -> str: ...
     async def get_host_ip(self, network: str) -> str | None: ...
     def image_exists(self, tag: str) -> bool: ...

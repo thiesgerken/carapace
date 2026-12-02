@@ -6,7 +6,8 @@ import secrets
 import shlex
 import time
 from collections import Counter
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -31,6 +32,8 @@ from .runtime import (
     ExecResult,
     PoolSandbox,
     SandboxConfig,
+    SandboxListing,
+    pool_members,
 )
 from .state import load_sandbox_snapshot
 
@@ -44,7 +47,6 @@ class SessionContainer(BaseModel):
     container_id: str
     session_id: str
     sandbox_id: str | None = None
-    ip_address: str | None = None
     created_at: float
     last_used: float
     session_env: dict[str, str] = {}
@@ -68,6 +70,14 @@ class SandboxSessionLifecycleState:
     exec_notified_credentials: dict[str, set[str]]
 
 
+@dataclass(frozen=True)
+class SandboxInventory:
+    """One listing of this instance's sandboxes, and the pool generation it was taken in."""
+
+    listings: list[SandboxListing]
+    pool_generation: int
+
+
 class SandboxSessionLifecycle:
     _READY_MARKER = "carapace sandbox ready"
     _COMMIT_TRAILER_KEY = "carapace-session"
@@ -76,6 +86,7 @@ class SandboxSessionLifecycle:
     # Lines the claim setup script prints for the steps it ran, for its span.
     _PULLED_LINE = "carapace claim: pulled"
     _CLONED_LINE = "carapace claim: cloned"
+    _LOG_FAILED_LINE = "carapace claim: assignment log failed"
 
     def __init__(
         self,
@@ -85,7 +96,6 @@ class SandboxSessionLifecycle:
         data_dir: Path,
         session_factory: SessionFactory,
         base_image: str,
-        network_name: str,
         server_host: str,
         idle_timeout: int,
         proxy_port: int,
@@ -104,7 +114,6 @@ class SandboxSessionLifecycle:
         self._data_dir = data_dir
         self._session_factory = session_factory
         self._base_image = base_image
-        self._network_name = network_name
         self._server_host = server_host
         self._idle_timeout = idle_timeout
         self._proxy_port = proxy_port
@@ -116,6 +125,9 @@ class SandboxSessionLifecycle:
         # The builder's cache settings for Nix in the sandbox, once the builder has answered.
         self._nix_config = nix_config
         self._warm_claim_lock = asyncio.Lock()
+        # Moves on whenever the claim lock is released, so a claim can tell whether its listing from before taking
+        # the lock still shows the pool: only holders of the lock add, claim or remove pool members.
+        self._pool_generation = 0
         self._warm_refill_tasks: set[asyncio.Task[int]] = set()
         self._hot_knobs = hot_knobs
         # The knowledge repos of the active users, the most recently active first.
@@ -292,6 +304,22 @@ class SandboxSessionLifecycle:
         """The knowledge repo on the sandbox API; sandboxes reach it directly, not through the proxy."""
         return f"http://{principal}:{token}@{self._server_host}:{self._sandbox_port}/git/{repo_name}"
 
+    async def list_inventory(self) -> SandboxInventory:
+        """List this instance's sandboxes, noting the pool generation for a claim to check the listing against."""
+        generation = self._pool_generation
+        return SandboxInventory(await self._runtime.list_inventory(), generation)
+
+    @asynccontextmanager
+    async def _pool_lock(self) -> AsyncIterator[None]:
+        async with self._warm_claim_lock:
+            try:
+                yield
+            finally:
+                self._pool_generation += 1
+
+    def _assignment_line(self, *, sandbox_id: str, session_id: str, event: str) -> str:
+        return f"carapace sandbox assignment event={event} sandbox_id={sandbox_id} session_id={session_id}"
+
     async def log_assignment(
         self,
         container_id: str,
@@ -301,7 +329,7 @@ class SandboxSessionLifecycle:
         event: str,
     ) -> None:
         """Emit a sandbox-assignment line into the container stdout."""
-        message = f"carapace sandbox assignment event={event} sandbox_id={sandbox_id} session_id={session_id}"
+        message = self._assignment_line(sandbox_id=sandbox_id, session_id=session_id, event=event)
         try:
             await self._runtime.write_stdout_log(container_id, message)
         except Exception:
@@ -309,7 +337,9 @@ class SandboxSessionLifecycle:
                 f"Failed to write sandbox assignment log for session {session_id} ({container_id[:12]})"
             )
 
-    async def ensure_session(self, session_id: str) -> tuple[SessionContainer, bool]:
+    async def ensure_session(
+        self, session_id: str, inventory: SandboxInventory | None = None
+    ) -> tuple[SessionContainer, bool]:
         """Return ``(container, needs_runtime_setup)``.
 
         ``needs_runtime_setup`` is True when the sandbox runtime was newly created or
@@ -318,7 +348,8 @@ class SandboxSessionLifecycle:
         pool member comes back with it restored already (see ``_prepare_claimed``).
 
         Not serialized here: callers go through ``SandboxManager``, which holds the
-        per-session startup lock around this call.
+        per-session startup lock around this call. *inventory* is the caller's listing for this start, if it took
+        one; a start that needs one and got none lists itself.
         """
         sandbox_id = self.sandbox_id_for_session(session_id)
         sandbox_name = self.sandbox_name_for_id(sandbox_id)
@@ -347,9 +378,17 @@ class SandboxSessionLifecycle:
             await self.log_container_tail(sc.container_id, session_id)
             self.prepare_session_recreate(session_id)
         else:
-            existing_id = await self._runtime.sandbox_exists(sandbox_name)
+            if inventory is None:
+                inventory = await self.list_inventory()
+            listings = inventory.listings
+            # The sandbox at our snapshot's name: its name derives from its sandbox id.
+            existing_id = next((item.container_id for item in listings if item.sandbox_id == sandbox_id), None)
             if self._runtime.runtime_kind == "kubernetes":
-                owned_ids = (await self._runtime.list_sandboxes()).get(session_id, [])
+                owned_ids = [
+                    item.container_id
+                    for item in listings
+                    if item.session_id == session_id and item.container_id is not None
+                ]
                 if len(owned_ids) > 1:
                     # No safe way to pick one; attaching to either could hijack the
                     # sandbox the other code path is still using or tearing down.
@@ -372,7 +411,8 @@ class SandboxSessionLifecycle:
                 # A sandbox claimed from the warm pool has no env in its pod spec, so exec and the skill profile
                 # sync get it from session_env only. Built before the re-attach's recreate fallback: a sandbox
                 # without its env must not start, and recreating it would fail on the same cause.
-                session_env = await self.build_session_proxy_env(session_id)
+                with span("sandbox", "session env"):
+                    session_env = await self.build_session_proxy_env(session_id)
                 try:
                     if await self._runtime.is_running(existing_id):
                         logger.info(f"Re-attached to running sandbox {sandbox_name} for session {session_id}")
@@ -383,12 +423,10 @@ class SandboxSessionLifecycle:
                         await self.wait_for_ready(existing_id, session_id)
                         logger.info(f"Resumed orphaned sandbox {sandbox_name} for session {session_id}")
                         needs_runtime_setup = True
-                    ip = await self._runtime.get_ip(existing_id, self._network_name)
                     sc = SessionContainer(
                         container_id=existing_id,
                         session_id=session_id,
                         sandbox_id=sandbox_id,
-                        ip_address=ip,
                         created_at=time.time(),
                         last_used=time.time(),
                         session_env=session_env,
@@ -410,10 +448,11 @@ class SandboxSessionLifecycle:
                     )
 
         try:
-            env = await self.build_session_proxy_env(session_id)
+            with span("sandbox", "session env"):
+                env = await self.build_session_proxy_env(session_id)
             command = self._sandbox_command(configure_proxy=True)
 
-            claimed = await self.claim_warm_sandbox(session_id, env)
+            claimed = await self.claim_warm_sandbox(session_id, env, inventory)
             if claimed is not None:
                 self.schedule_warm_pool_refill()
                 return claimed, False
@@ -433,7 +472,6 @@ class SandboxSessionLifecycle:
             )
             with span("sandbox", "create"):
                 container_id = await self._runtime.create_sandbox(sandbox_config)
-            ip = await self._runtime.get_ip(container_id, self._network_name)
             await self.wait_for_ready(container_id, session_id)
             await self.log_assignment(
                 container_id,
@@ -450,7 +488,6 @@ class SandboxSessionLifecycle:
             container_id=container_id,
             session_id=session_id,
             sandbox_id=sandbox_id,
-            ip_address=ip,
             created_at=time.time(),
             last_used=time.time(),
         )
@@ -458,7 +495,7 @@ class SandboxSessionLifecycle:
         if stashed_env:
             sc.session_env.update(stashed_env)
         self._state.sessions[session_id] = sc
-        logger.info(f"Created sandbox container {container_id[:12]} for session {session_id} (IP: {ip})")
+        logger.info(f"Created sandbox container {container_id[:12]} for session {session_id}")
         self.schedule_warm_pool_refill()
         return sc, True
 
@@ -471,9 +508,9 @@ class SandboxSessionLifecycle:
 
         # Serialize against claim_warm_sandbox so pool maintenance never resumes,
         # recreates, or destroys a pool entry while a claim is mid-flight.
-        async with self._warm_claim_lock:
+        async with self._pool_lock():
             wanted_hot = self._wanted_hot_repos()
-            pool = await self._runtime.list_pool_sandboxes()
+            pool = pool_members(await self._runtime.list_inventory())
             for sandbox_id, member in sorted(pool.items()):
                 if member.image != self._base_image:
                     await self._destroy_stale_warm_sandbox(sandbox_id, member)
@@ -484,7 +521,7 @@ class SandboxSessionLifecycle:
                     await self.ensure_warm_sandbox(sandbox_id)
             await self._discard_surplus_hot(wanted_hot)
 
-            pool = await self._runtime.list_pool_sandboxes()
+            pool = pool_members(await self._runtime.list_inventory())
             while len(pool) > target_size:
                 # Plain members go first: a hot one holds a clone that is ready for its user.
                 sandbox_id = max(pool, key=lambda sid: (sid not in self._hot, sid))
@@ -533,7 +570,7 @@ class SandboxSessionLifecycle:
                 missing.append(repo)
         if not missing:
             return []
-        pool = await self._runtime.list_pool_sandboxes()
+        pool = pool_members(await self._runtime.list_inventory())
         plain = [sid for sid, member in sorted(pool.items()) if not member.hot and sid not in self._hot]
         assigned: list[HotSandbox] = []
         for repo, sandbox_id in zip(missing, plain, strict=False):
@@ -550,7 +587,7 @@ class SandboxSessionLifecycle:
         Another pool pass may discard the member before or during the clone (its exec then finds no pod): the
         token is issued only while the member is tracked, and revoked once it no longer is.
         """
-        async with self._warm_claim_lock:
+        async with self._pool_lock():
             if self._hot.get(hot.sandbox_id) is not hot:
                 return
             token = self.pre_session_tokens.issue(hot.sandbox_id, hot.repo)
@@ -568,7 +605,7 @@ class SandboxSessionLifecycle:
         except ContainerGoneError:
             failure = "the sandbox went away"
         finally:
-            async with self._warm_claim_lock:
+            async with self._pool_lock():
                 if self._hot.get(hot.sandbox_id) is not hot:
                     self.pre_session_tokens.revoke(hot.sandbox_id)
                 elif failure is not None:
@@ -617,7 +654,8 @@ class SandboxSessionLifecycle:
         task.cancel()
         await asyncio.wait([task])
         # Cancelling the exec leaves `nix-store` running in the sandbox. The paths it finished stay.
-        await self._runtime.exec(hot.container_id, STOP_PREFETCH_COMMAND, timeout=10)
+        with span("sandbox", "prefetch stop"):
+            await self._runtime.exec(hot.container_id, STOP_PREFETCH_COMMAND, timeout=10)
 
     async def _destroy_stale_warm_sandbox(self, sandbox_id: str, member: PoolSandbox) -> None:
         """Destroy a pool member running an outdated image, for the refill to recreate.
@@ -630,12 +668,14 @@ class SandboxSessionLifecycle:
         )
         await self._destroy_pool_member(sandbox_id, member.container_id)
 
-    async def claim_warm_sandbox(self, session_id: str, env: dict[str, str]) -> SessionContainer | None:
+    async def claim_warm_sandbox(
+        self, session_id: str, env: dict[str, str], inventory: SandboxInventory | None = None
+    ) -> SessionContainer | None:
         """Attach an existing warm sandbox to *session_id* when supported by the runtime."""
         if self._warm_pool_size <= 0 or self._runtime.runtime_kind != "kubernetes":
             return None
         with span("sandbox", "warm claim") as claim:
-            claimed = await self._claim_from_pool(session_id, env)
+            claimed = await self._claim_from_pool(session_id, env, inventory)
             claim.attrs["claimed"] = claimed is not None
             claim.attrs["hot"] = claimed is not None and claimed[1]
         return claimed[0] if claimed else None
@@ -647,11 +687,17 @@ class SandboxSessionLifecycle:
         plain = [sid for sid, member in sorted(pool.items()) if not member.hot and sid not in self._hot]
         return own + plain
 
-    async def _claim_from_pool(self, session_id: str, env: dict[str, str]) -> tuple[SessionContainer, bool] | None:
+    async def _claim_from_pool(
+        self, session_id: str, env: dict[str, str], inventory: SandboxInventory | None
+    ) -> tuple[SessionContainer, bool] | None:
         """The claimed sandbox, and whether it was the user's hot one."""
-        async with self._warm_claim_lock:
+        async with self._pool_lock():
             assigned = {sc.sandbox_id for sc in self._state.sessions.values() if sc.sandbox_id}
-            pool = await self._runtime.list_pool_sandboxes()
+            if inventory is None or inventory.pool_generation != self._pool_generation:
+                # A pool pass or another claim held the lock since the listing, and may have changed the pool.
+                with span("sandbox", "pool listing"):
+                    inventory = await self.list_inventory()
+            pool = pool_members(inventory.listings)
             for sandbox_id in self._claim_candidates(session_id, pool):
                 member = pool[sandbox_id]
                 # Stale members are left for ensure_warm_pool to replace.
@@ -665,18 +711,16 @@ class SandboxSessionLifecycle:
                 try:
                     if hot is not None:
                         await self._stop_prefetch(hot)
-                    if not await self._runtime.is_running(container_id):
+                    if not member.running:
                         await self._runtime.resume_sandbox(sandbox_name, self._base_image)
                         await self.wait_for_ready(container_id, session_id)
                     claimed = await self._runtime.claim_warm_sandbox(sandbox_name, session_id)
                     if not claimed:
                         continue
-                    ip = await self._runtime.get_ip(container_id, self._network_name)
                     sc = SessionContainer(
                         container_id=container_id,
                         session_id=session_id,
                         sandbox_id=sandbox_id,
-                        ip_address=ip,
                         created_at=time.time(),
                         last_used=time.time(),
                         session_env=dict(env),
@@ -685,13 +729,9 @@ class SandboxSessionLifecycle:
                     if stashed_env:
                         sc.session_env.update(stashed_env)
                     self._state.sessions[session_id] = sc
-                    await self.log_assignment(
-                        container_id,
-                        sandbox_id=sandbox_id,
-                        session_id=session_id,
-                        event="claim",
+                    await self._prepare_claimed(
+                        container_id, session_id, sandbox_id, sc.session_env, hot=hot is not None
                     )
-                    await self._prepare_claimed(container_id, session_id, sc.session_env, hot=hot is not None)
                     logger.info(f"Claimed {'hot' if hot else 'warm'} sandbox {sandbox_name} for session {session_id}")
                     return sc, hot is not None
                 except BaseException:
@@ -713,13 +753,22 @@ class SandboxSessionLifecycle:
 
         return None
 
-    async def _prepare_claimed(self, container_id: str, session_id: str, env: dict[str, str], *, hot: bool) -> None:
+    async def _prepare_claimed(
+        self, container_id: str, session_id: str, sandbox_id: str, env: dict[str, str], *, hot: bool
+    ) -> None:
         """Set a claimed pool member up for its session in one exec: on Kubernetes each exec is a 0.2-0.5 s round trip.
 
-        The proxy; on a hot member, its clone switched to the session's credentials and pulled only when the
-        server's head moved, else a fresh clone; the commit hook; the git identity.
+        The assignment line in the pod's log; the proxy; on a hot member, its clone switched to the session's
+        credentials and pulled only when the server's head moved, else a fresh clone; the commit hook; the git
+        identity.
         """
-        steps = ["set -e", "setup-proxy.sh"]
+        assignment = self._assignment_line(sandbox_id=sandbox_id, session_id=session_id, event="claim")
+        steps = [
+            "set -e",
+            # A log line is no reason to give the sandbox up; the server logs the failure instead.
+            f"printf '%s\\n' {shlex.quote(assignment)} > /proc/1/fd/1 || echo '{self._LOG_FAILED_LINE}'",
+            "setup-proxy.sh",
+        ]
         if hot:
             steps += [
                 'git -C /workspace remote set-url origin "$GIT_REPO_URL"',
@@ -748,6 +797,8 @@ class SandboxSessionLifecycle:
                     f"Claim setup failed in sandbox for {session_id} (exit {result.exit_code}): {result.output}"
                 )
             printed = result.stdout.splitlines()
+            if self._LOG_FAILED_LINE in printed:
+                logger.warning(f"Failed to write sandbox assignment log for session {session_id} ({container_id[:12]})")
             setup.attrs["hot"] = hot
             setup.attrs["cloned"] = self._CLONED_LINE in printed
             if hot:

@@ -21,11 +21,11 @@ from carapace.sandbox.exec_flow import (
     SandboxExecState,
 )
 from carapace.sandbox.manager import SandboxManager
-from carapace.sandbox.runtime import ExecResult, PoolSandbox
+from carapace.sandbox.runtime import ExecResult
 from carapace.sandbox.session_lifecycle import SessionContainer
 from carapace.sandbox.skill_profile import KILLER_MARKER, SYNC_PID_FILE, SkillProfileSync
 from carapace.session.manager import SessionManager, SessionMeta
-from tests.runtime_mocks import make_runtime_mock
+from tests.runtime_mocks import make_runtime_mock, sandbox_listing
 
 _NEEDS = SkillNeeds(domains=[], credentials={}, oauth={}, tunnels=[])
 _IMAGE = "carapace-sandbox:latest"
@@ -279,9 +279,7 @@ async def test_the_sync_in_a_claimed_warm_sandbox_runs_with_the_session_env(tmp_
     runtime = make_runtime_mock()
     runtime.runtime_kind = "kubernetes"
     # A pool member's pod spec has no env: the session's NIX_CONFIG and proxy exist only in session_env.
-    runtime.list_pool_sandboxes = AsyncMock(
-        return_value={"warm-1": PoolSandbox(container_id="warm-pod-1", image=_IMAGE)}
-    )
+    runtime.list_inventory = AsyncMock(return_value=[sandbox_listing("warm-1", "warm-pod-1", image=_IMAGE)])
     runtime.claim_warm_sandbox = AsyncMock(return_value=True)
     runtime.exec = AsyncMock(side_effect=stub.exec)
     nix_config = "substituters = http://cache.carapace.internal"

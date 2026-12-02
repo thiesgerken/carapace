@@ -8,7 +8,7 @@ import pytest
 from docker.errors import NotFound
 
 from carapace.sandbox.docker import DockerRuntime
-from carapace.sandbox.runtime import SandboxConfig, SandboxListing
+from carapace.sandbox.runtime import SandboxConfig, SandboxListing, retained_session_ids
 
 
 def _make_runtime(data_dir: Path | None) -> DockerRuntime:
@@ -147,6 +147,7 @@ async def test_list_inventory_lists_containers_and_suspended_workspaces(tmp_path
     runtime._client.containers.list.return_value = [running, probe]
     for session_id in ("sess-1", "sess-2"):
         (tmp_path / "sessions" / session_id / "workspace").mkdir(parents=True)
+    (tmp_path / "sessions" / "sess-without-sandbox").mkdir(parents=True)
 
     listings = await runtime.list_inventory()
 
@@ -154,6 +155,7 @@ async def test_list_inventory_lists_containers_and_suspended_workspaces(tmp_path
         SandboxListing(
             sandbox_id="sess-1",
             name="carapace-sandbox-sess-1",
+            container_id="container-1",
             session_id="sess-1",
             pool=False,
             status="running",
@@ -163,6 +165,7 @@ async def test_list_inventory_lists_containers_and_suspended_workspaces(tmp_path
         SandboxListing(
             sandbox_id="sess-2",
             name="sessions/sess-2/workspace",
+            container_id=None,
             session_id="sess-2",
             pool=False,
             status="scaled_down",
@@ -170,31 +173,8 @@ async def test_list_inventory_lists_containers_and_suspended_workspaces(tmp_path
             created_at=None,
         ),
     ]
-
-
-@pytest.mark.asyncio
-async def test_list_pool_sandboxes_returns_empty_for_docker(tmp_path: Path) -> None:
-    runtime = _make_runtime(tmp_path)
-
-    sandboxes = await runtime.list_pool_sandboxes()
-
-    assert sandboxes == {}
-    runtime._client.containers.list.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_retained_sandbox_session_ids_includes_suspended_workspaces(tmp_path: Path) -> None:
-    runtime = _make_runtime(tmp_path)
-    running = MagicMock()
-    running.id = "container-1"
-    running.labels = {"carapace.session": "sess-running", "carapace.managed": "true"}
-    runtime._client.containers.list.return_value = [running]
-    (tmp_path / "sessions" / "sess-suspended" / "workspace").mkdir(parents=True)
-    (tmp_path / "sessions" / "sess-without-sandbox").mkdir(parents=True)
-
-    retained = await runtime.retained_sandbox_session_ids()
-
-    assert retained == {"sess-running", "sess-suspended"}
+    # A suspended sandbox is only its workspace, and still counts as one the session holds.
+    assert retained_session_ids(listings) == {"sess-1", "sess-2"}
 
 
 @pytest.mark.asyncio

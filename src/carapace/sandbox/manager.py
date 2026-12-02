@@ -23,8 +23,9 @@ from .exec_scope import RunningExec
 from .file_ops import SandboxFileOps
 from .hot import HOT_OFF, HotKnobs, PrefetchSkill, PreSessionTokens
 from .overview import SandboxOverviewEntry, sandbox_overview
-from .runtime import ContainerRuntime, ExecResult, SandboxStatus
+from .runtime import ContainerRuntime, ExecResult, SandboxListing, SandboxStatus, retained_session_ids
 from .session_lifecycle import (
+    SandboxInventory,
     SandboxSessionLifecycle,
     SandboxSessionLifecycleState,
     SessionContainer,
@@ -128,7 +129,6 @@ class SandboxManager:
             data_dir=data_dir,
             session_factory=session_factory,
             base_image=base_image,
-            network_name=network_name,
             server_host=server_host,
             idle_timeout=self._idle_timeout,
             proxy_port=proxy_port,
@@ -268,14 +268,18 @@ class SandboxManager:
         """Start or attach the sandbox and keep the persisted snapshot in sync. Requires the startup lock."""
         sc = self._sessions.get(session_id)
         needs_startup = sc is None or not await self._runtime.is_running(sc.container_id)
+        inventory: SandboxInventory | None = None
         if needs_startup:
-            await self._enforce_sandbox_limit(session_id)
+            # The one listing of this start: the limit, the orphan check and the warm claim all read it.
+            with span("sandbox", "listing"):
+                inventory = await self._session_lifecycle.list_inventory()
+            self._enforce_sandbox_limit(session_id, inventory.listings)
             self._save_transient_sandbox_snapshot(session_id, "pending")
 
         try:
             # A sandbox that is already up costs nothing worth a span on every exec.
             with span("sandbox", "ensure") if needs_startup or recreated else nullcontext():
-                ensured_sc = await self._attach_or_start(session_id, recreated=recreated)
+                ensured_sc = await self._attach_or_start(session_id, recreated=recreated, inventory=inventory)
         except BaseException as exc:
             if needs_startup:
                 try:
@@ -302,10 +306,10 @@ class SandboxManager:
 
     async def count_user_sandboxes(self, user: str) -> int:
         """Count the sandboxes *user* holds, running or suspended."""
-        retained = await self._runtime.retained_sandbox_session_ids()
+        retained = retained_session_ids(await self._runtime.list_inventory())
         return count_owned_sessions(self._session_factory, user, retained)
 
-    async def _enforce_sandbox_limit(self, session_id: str) -> None:
+    def _enforce_sandbox_limit(self, session_id: str, listings: list[SandboxListing]) -> None:
         """Refuse to give *session_id* a new sandbox once its owner is at the limit.
 
         A session that already holds a sandbox is resumed or recreated in place, which
@@ -314,9 +318,8 @@ class SandboxManager:
         """
         if self._max_sandboxes_per_user == 0:
             return
-        # Lists every sandbox: on Kubernetes an API round trip before each new sandbox.
         with span("sandbox", "limit check"):
-            retained = await self._runtime.retained_sandbox_session_ids()
+            retained = retained_session_ids(listings)
             if session_id in retained:
                 return
             count = count_owned_sessions(
@@ -327,9 +330,11 @@ class SandboxManager:
                 f"You have {count}/{self._max_sandboxes_per_user} sandboxes. Delete old sessions to start a new one."
             )
 
-    async def _attach_or_start(self, session_id: str, *, recreated: bool) -> SessionContainer:
+    async def _attach_or_start(
+        self, session_id: str, *, recreated: bool, inventory: SandboxInventory | None
+    ) -> SessionContainer:
         """Run the lifecycle and restore runtime-only state on a fresh runtime. Requires the startup lock."""
-        sc, needs_runtime_setup = await self._session_lifecycle.ensure_session(session_id)
+        sc, needs_runtime_setup = await self._session_lifecycle.ensure_session(session_id, inventory)
         if needs_runtime_setup or recreated:
             await self._session_lifecycle.setup_git_identity(sc.container_id, session_id)
         return sc
@@ -477,7 +482,7 @@ class SandboxManager:
             # a read-only status check. The container is already running, so this
             # re-attaches without booting and without touching the snapshot.
             async with self._get_startup_lock(session_id):
-                return await self._attach_or_start(session_id, recreated=False)
+                return await self._attach_or_start(session_id, recreated=False, inventory=None)
         return None
 
     async def sandbox_git_status(self, session_id: str, *, fetch: bool) -> SandboxGitStatus:

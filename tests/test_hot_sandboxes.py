@@ -22,11 +22,11 @@ from carapace.models.session import SessionState
 from carapace.sandbox.hot import HotKnobs, PrefetchSkill, PreSessionTokens, hot_assignments
 from carapace.sandbox.manager import SandboxManager
 from carapace.sandbox.prefetch import STOP_PREFETCH_COMMAND
-from carapace.sandbox.runtime import ContainerGoneError, ExecResult, PoolSandbox
+from carapace.sandbox.runtime import ContainerGoneError, ExecResult, SandboxListing
 from carapace.sandbox.state import users_by_recent_activity
 from carapace.session.manager import SessionManager, SessionMeta
 from carapace.spans import TurnTrace, attach
-from tests.runtime_mocks import make_runtime_mock
+from tests.runtime_mocks import make_runtime_mock, sandbox_listing
 
 _IMAGE = "carapace-sandbox:latest"
 _OK = ExecResult(stderr="", stdout="", exit_code=0, output="")
@@ -73,7 +73,9 @@ class FakePool:
     """The runtime's view of the warm pool: members, their hot label, and every exec with its env."""
 
     def __init__(self, *members: str) -> None:
-        self.members = {sandbox_id: PoolSandbox(container_id=f"{sandbox_id}-0", image=_IMAGE) for sandbox_id in members}
+        self.members = {
+            sandbox_id: sandbox_listing(sandbox_id, f"{sandbox_id}-0", image=_IMAGE) for sandbox_id in members
+        }
         self.execs: list[tuple[str, str, dict[str, str]]] = []
         self.fail: set[str] = set()
         # Commands containing one of these never finish, like a long substitution.
@@ -84,8 +86,8 @@ class FakePool:
         # Runs during an exec, e.g. another pool pass discarding the member mid-clone.
         self.during_exec: Callable[[], Awaitable[None]] | None = None
 
-    async def list_pool(self) -> dict[str, PoolSandbox]:
-        return {sid: member.model_copy() for sid, member in self.members.items()}
+    async def list_inventory(self) -> list[SandboxListing]:
+        return [member.model_copy() for member in self.members.values()]
 
     async def mark_hot(self, name: str) -> bool:
         sandbox_id = name.removeprefix("carapace-sandbox-")
@@ -126,7 +128,7 @@ def _manager(
 ) -> SandboxManager:
     runtime = make_runtime_mock()
     runtime.runtime_kind = "kubernetes"
-    runtime.list_pool_sandboxes = AsyncMock(side_effect=pool.list_pool)
+    runtime.list_inventory = AsyncMock(side_effect=pool.list_inventory)
     runtime.mark_hot_sandbox = AsyncMock(side_effect=pool.mark_hot)
     runtime.claim_warm_sandbox = AsyncMock(side_effect=pool.claim)
     runtime.destroy_sandbox = AsyncMock(side_effect=pool.destroy)
@@ -244,7 +246,8 @@ async def test_the_claim_takes_the_users_hot_sandbox_switches_it_to_the_session_
     assert sc is not None and sc.sandbox_id == "pool-aa"
     # One exec sets the claimed member up, with the session's credentials.
     ((_cid, setup, setup_env),) = pool.execs
-    assert setup.startswith("set -e\nsetup-proxy.sh\n")
+    assert "event=claim sandbox_id=pool-aa session_id=sess-1" in setup
+    assert "\nsetup-proxy.sh\n" in setup
     assert 'git -C /workspace remote set-url origin "$GIT_REPO_URL"' in setup
     assert setup_env["GIT_REPO_URL"] == env["GIT_REPO_URL"]
     assert mgr.pre_session_tokens.lookup("pool-aa", token) is None
@@ -380,7 +383,7 @@ async def test_the_claim_stops_the_prefetch_before_the_session_gets_the_sandbox(
     assert hot.prefetch is not None and hot.prefetch.cancelled()
     commands = [command for _cid, command, _env in pool.execs]
     assert commands[0] == STOP_PREFETCH_COMMAND
-    assert commands[1].startswith("set -e\nsetup-proxy.sh\n")
+    assert "\nsetup-proxy.sh\n" in commands[1]
     assert not any("nix-store" in command for command in commands)
 
 
@@ -444,10 +447,12 @@ async def test_no_token_is_issued_for_a_member_discarded_before_its_clone(tmp_pa
 
 
 class _LocalPod:
-    """Runs sandbox scripts with bash on this machine: /workspace maps into *root*, setup-proxy.sh does nothing."""
+    """Runs sandbox scripts with bash on this machine: /workspace maps into *root*, setup-proxy.sh does nothing,
+    and what goes to the pod's log lands in *log*."""
 
     def __init__(self, root: Path) -> None:
         self.workspace = root / "workspace"
+        self.log = root / "pod.log"
         bin_dir = root / "bin"
         bin_dir.mkdir(parents=True)
         (bin_dir / "setup-proxy.sh").write_text("#!/bin/sh\n")
@@ -458,7 +463,7 @@ class _LocalPod:
         proc = await asyncio.create_subprocess_exec(
             "bash",
             "-c",
-            command.replace("/workspace", str(self.workspace)),
+            command.replace("/workspace", str(self.workspace)).replace("/proc/1/fd/1", str(self.log)),
             env=self.env | (kwargs.get("env") or {}),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
@@ -485,7 +490,7 @@ async def _claim_setup(mgr: SandboxManager, pod: _LocalPod, *, hot: bool) -> dic
     root = trace.start("turn", "turn", parent_id=None, attrs={})
     env = {"GIT_REPO_URL": str(mgr._repo_for_session("sess-1").knowledge_dir), "CARAPACE_SESSION_ID": "sess-1"}
     with attach(trace, root.span_id):
-        await lifecycle._prepare_claimed("pool-aa-0", "sess-1", env, hot=hot)
+        await lifecycle._prepare_claimed("pool-aa-0", "sess-1", "pool-aa", env, hot=hot)
     (setup,) = [s for s in trace.spans.values() if s.name == "claim setup"]
     assert setup.status == "ok"
     return setup.attrs
@@ -528,6 +533,22 @@ async def test_a_plain_claim_clones_in_the_same_exec(tmp_path: Path, db_factory:
 
     assert attrs == {"hot": False, "cloned": True}
     assert (pod.workspace / "a.md").exists()
+    assert (pod.workspace / ".git" / "hooks" / "commit-msg").exists()
+    assert pod.log.read_text() == "carapace sandbox assignment event=claim sandbox_id=pool-aa session_id=sess-1\n"
+
+
+@pytest.mark.anyio
+async def test_a_claim_whose_assignment_log_fails_is_still_set_up(tmp_path: Path, db_factory: Any) -> None:
+    mgr = _manager(tmp_path, db_factory, FakePool("pool-aa"), repos=[])
+    server = mgr._repo_for_session("sess-1").knowledge_dir
+    pod = _LocalPod(tmp_path / "pod")
+    pod.git("init", "-qb", "main", cwd=server)
+    _commit(pod, server, "a.md")
+    pod.log.mkdir()
+
+    attrs = await _claim_setup(mgr, pod, hot=False)
+
+    assert attrs == {"hot": False, "cloned": True}
     assert (pod.workspace / ".git" / "hooks" / "commit-msg").exists()
 
 

@@ -18,6 +18,7 @@ def _listing(sandbox_id: str, **kwargs: object) -> SandboxListing:
     fields: dict[str, object] = {
         "sandbox_id": sandbox_id,
         "name": f"carapace-sandbox-{sandbox_id}",
+        "container_id": f"carapace-sandbox-{sandbox_id}-0",
         "session_id": sandbox_id,
         "pool": False,
         "status": "running",
