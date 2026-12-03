@@ -1,6 +1,21 @@
 # CHANGELOG
 
 
+## v0.219.5 (2026-12-03)
+
+### ⚡️ Improve performance
+
+- perf: keep the hot-sandbox prefetch out of live sessions' way
+- perf(credentials): keep vault reads in memory for 120 seconds
+
+### 🐛 Fix a bug
+
+- fix(credentials): keep no read that raced a vault write
+
+### 🔧 Add or update configuration files
+
+- feat(credentials): make the credential cache TTL configurable
+
 ## v0.219.4 (2026-12-03)
 
 ### ⚡️ Improve performance
