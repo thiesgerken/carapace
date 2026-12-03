@@ -560,3 +560,17 @@ body {
 }
 @keyframes tortoise-breathe { 50% { transform: scaleY(1.035); } }
 @keyframes tortoise-z { 0% { opacity: 0; transform: translate(0, 4px) scale(0.6); } 20% { opacity: 1; } 100% { opacity: 0; transform: translate(10px, -14px) scale(1.2); } }
+
+/* The home page tortoise (home-tortoise.tsx): still frames that blink, snore and steam a little. */
+.home-tortoise * { transform-box: fill-box; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .home-tortoise .eye { transform-origin: 50% 50%; animation: home-tortoise-blink 5s infinite; }
+  .home-tortoise .z { animation: home-tortoise-snore 3s ease-in-out infinite; }
+  .home-tortoise .z:nth-of-type(2) { animation-delay: 0.5s; }
+  .home-tortoise .z:nth-of-type(3) { animation-delay: 1s; }
+  .home-tortoise .steam { animation: home-tortoise-steam 2.4s ease-in-out infinite alternate; }
+}
+@keyframes home-tortoise-blink { 0%, 94%, 100% { transform: scaleY(1); } 96% { transform: scaleY(0.1); } }
+@keyframes home-tortoise-snore { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
+@keyframes home-tortoise-steam { from { transform: translateY(1px); opacity: 0.6; } to { transform: translateY(-2px); opacity: 0.9; } }

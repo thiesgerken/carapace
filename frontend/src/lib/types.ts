@@ -1416,26 +1416,6 @@ export interface PromptPreview {
 
 // Home
 
-export interface HomeOpenLoop {
-  /** Stable across reloads; what dismissing refers to. */
-  id: string;
-  text: string;
-  session_id: string;
-  session_title: string | null;
-  session_last_active: string;
-  week_key: string;
-}
-
-export interface HomeThisWeek {
-  /** The current week's sessions, or last week's digest while the week has none yet. */
-  source: "week_digest" | "sessions";
-  period_key: string;
-  /** `refs` are session ids. */
-  themes: { theme: string; refs: string[] }[];
-  highlights: string[];
-  sessions: { session_id: string; title: string | null; abstract: string }[];
-}
-
 export interface HomeNotices {
   /** Sessions with a pending approval or escalation, most recently active first. */
   pending_approvals: { session_id: string; session_title: string | null }[];
@@ -1446,8 +1426,5 @@ export interface HomeNotices {
 }
 
 export interface HomeData {
-  /** Newest first. */
-  open_loops: HomeOpenLoop[];
-  this_week: HomeThisWeek | null;
   notices: HomeNotices;
 }

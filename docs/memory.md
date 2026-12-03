@@ -283,8 +283,8 @@ Interactive sessions get it, including a persistent session a job runs in. Sessi
 
 ## Deletion and privacy
 
-- **Private sessions** never get tasks. A session that turns private after extraction has its extractions and its dismissed open loops purged on the next sweep (or when a queued task for it is dispatched).
-- **Deleted sessions**: their extractions, facts and dismissed open loops are deleted with them. Digests covering them turn stale, and the mirror removes their files.
+- **Private sessions** never get tasks. A session that turns private after extraction has its extractions purged on the next sweep (or when a queued task for it is dispatched).
+- **Deleted sessions**: their extractions and facts are deleted with them. Digests covering them turn stale, and the mirror removes their files.
 - A session's frozen memory block (see [In the agent's prompt](#in-the-agents-prompt)) keeps what it showed until that session is compacted, including text from sessions deleted since.
 - Digests can still contain text derived from a deleted or private session until they are regenerated. Stale digests are flagged in the Timeline, and regenerating takes one click.
 - **Job sessions** are excluded unless the job opts in with `memory_enabled`.
@@ -339,18 +339,15 @@ The list is sorted by last activity (when the task finished, started, was queued
 
 ### Home page
 
-The page without an open session (`/`) is where you pick things up:
+The page without an open session (`/`) stays minimal: a composer, a turtle and whatever needs attention.
 
-- **Composer:** pinned at the bottom where a session's composer sits, so the session takes over in place. Sending creates a session (with the options from the ▾ in the input row) and sends the message into it.
-- **Notice chips** under the composer, only when something needs attention:
+- **Composer:** sending creates a session (with the options from the ▾ in the input row) and sends the message into it. On a phone it is pinned at the bottom where a session's composer sits; on wider screens it sits in the middle of the page.
+- **Turtle:** one of a few illustrations of the carapace turtle with a caption, picked at random per visit. The time of day tilts the odds (coffee in the morning, a nap at night), but every pose can show up at any time.
+- **Notice chips** next to the composer, only when something needs attention:
   - pending approvals, linking to the most recently active waiting session;
   - failed memory tasks, linking to the Tasks tab filtered to failed;
   - outdated memory records;
   - a memory budget close to its limit (the actual or equivalent cost limit that is closest), linking to the memory settings.
-- **Open loops:** from the extractions of sessions active in the last 7 days, newest first, each with **Continue** into its session. The to-do circle on the left (**Done**) dismisses a loop; an inline **Undo** brings it back for a few seconds.
-- **This week:** the abstracts of the current week's sessions, or the themes and highlights of last week's digest while the week has no sessions yet. Links into that week's period view.
-
-All memory text on the page is rendered as plain text, and every link is built from session ids and period keys, never from the text. Without memory records, the page shows only the composer and a pointer to the Memory area.
 
 ### Settings
 
@@ -382,15 +379,7 @@ All endpoints live under `/api/memory`, are scoped to the authenticated user and
 
 Memory settings use the existing user-settings and platform-settings endpoints.
 
-`GET /api/home` sits outside `/api/memory` but uses the same scope, and feeds the home page:
-
-- the open loops of the current extractions of sessions active in the last 7 days, newest session first
-- the abstracts of the current week's sessions, or, while the week has none yet, last week's digest themes and highlights
-- notices: sessions waiting for an approval, failed tasks, outdated records, and the cost limit (actual or equivalent, day or month) that has used the largest share, once that share reaches 80%
-
-Private and foreign sessions are filtered on the session row at read time, so an extraction the sweep has not purged yet never shows up. Last week's digest is left out while it covers a session that is no longer visible.
-
-Open loops can be dismissed (`POST /api/home/open-loops/{id}/dismiss`, undone with `DELETE` on the same path; both idempotent and need write access). A loop's `id` hashes its session id and its text, with case and whitespace normalized. A dismissal therefore survives a re-extraction that keeps the loop's wording, but a reworded loop counts as new and shows up again. Dismissals live in `memory_dismissed_loops` and are only accepted for the user's current open loops.
+`GET /api/home` sits outside `/api/memory` but uses the same scope, and feeds the home page's notices: sessions waiting for an approval, failed tasks, outdated records, and the cost limit (actual or equivalent, day or month) that has used the largest share, once that share reaches 80%.
 
 ## Related docs
 

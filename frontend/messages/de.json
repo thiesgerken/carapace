@@ -817,21 +817,11 @@
         }
     },
     "home": {
-        "untitledSession": "Unbenannte Session",
-        "justNow": "gerade eben",
-        "noMemory": "Offene Punkte und der Überblick über die Woche erscheinen hier, sobald das <link>Gedächtnis</link> deine Sessions ausgewertet hat.",
-        "openLoops": {
-            "title": "Offene Punkte",
-            "empty": "Nichts offen.",
-            "continue": "Weitermachen",
-            "dismiss": "Erledigt",
-            "dismissed": "Erledigt: {text}",
-            "undo": "Rückgängig"
-        },
-        "thisWeek": {
-            "title": "Diese Woche",
-            "empty": "Für diese Woche ist noch nichts erfasst.",
-            "highlights": "Highlights"
+        "tortoise": {
+            "waiting": "Na, was steht an?",
+            "napping": "Kurzes Panzer-Nickerchen. Stups mich an.",
+            "reading": "Bisschen leichte Lektüre.",
+            "coffee": "Erst Kaffee. Dann deine To-do-Liste."
         },
         "notices": {
             "untitledSession": "Unbenannte Session",

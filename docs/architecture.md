@@ -404,7 +404,7 @@ This map describes the Python modules under `src/carapace/`. It is meant as a na
 | `server/history.py`       | Session history, LLM contexts and requests, turn list and turn timeline routes.                                                       |
 | `server/jobs.py`          | Job CRUD and run routes.                                                                                                              |
 | `server/knowledge.py`     | Knowledge repo browsing, skill builds, updates and config, credentials list, and artifact pages.                                      |
-| `server/home.py`          | Home page routes (`/api/home`): open loops and their dismissal, the week so far and notices from `MemoryService` and the engine's active sessions. |
+| `server/home.py`          | Home page route (`/api/home`): notices from `MemoryService` and the engine's active sessions.                                         |
 | `server/memory.py`        | Long-term memory routes (`/api/memory`): status, tasks, sessions, periods, facts; delegates to `MemoryService`.                       |
 | `server/notifications.py` | Notification subscription, test, and presence routes.                                                                                 |
 | `server/platform_settings.py` | Admin platform settings routes (model catalog, defaults, provider keys).                                                          |
