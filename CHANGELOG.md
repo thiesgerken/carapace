@@ -1,6 +1,17 @@
 # CHANGELOG
 
 
+## v0.219.6 (2026-12-03)
+
+### 🐛 Fix a bug
+
+- fix: cut read_skill's appended part, never its SKILL.md
+- fix: read_skill returns the whole SKILL.md
+
+### ✅ Add, update, or pass tests
+
+- test: the file list stays within read_skill's own output budget
+
 ## v0.219.5 (2026-12-03)
 
 ### ⚡️ Improve performance
