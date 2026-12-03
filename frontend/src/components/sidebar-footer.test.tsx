@@ -82,7 +82,7 @@ test("the account menu needs attention for a knowledge repo out of sync, a faile
 test("the account menu holds the navigation, marks the current route and closes on navigation", async () => {
   const restore = installDom();
   const originalFetch = globalThis.fetch;
-  // No knowledge remote: the sync row stays hidden.
+  // No knowledge remote: the Knowledge entry has no sync button.
   globalThis.fetch = withSkills(async () => new Response(JSON.stringify({ configured: false })));
   try {
     const navigated: string[] = [];

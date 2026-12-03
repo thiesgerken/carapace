@@ -78,6 +78,26 @@ export function accountNeedsAttention(git: GlobalGit, availableSkillUpdates: num
   return failure !== null || outOfSync || (availableSkillUpdates ?? 0) > 0;
 }
 
+/** What the Knowledge entry shows after its label: the failure of the last sync, or the counts while *showCounts*. */
+function KnowledgeSyncStatus({ git, showCounts }: { git: GlobalGit; showCounts: boolean }) {
+  const t = useTranslations();
+  const { failure } = knowledgeSyncState(git);
+  if (failure) {
+    return (
+      <span title={failure.detail || failure.errorLabel} className="truncate text-xs text-destructive">
+        {failure.errorLabel}
+      </span>
+    );
+  }
+  if (!showCounts) return null;
+  const counts = git.counts ?? { ahead: 0, behind: 0 };
+  return (
+    <span title={t("git.global.outOfSync", { behind: counts.behind ?? 0, ahead: counts.ahead ?? 0 })} className="shrink-0 text-xs">
+      <AheadBehind counts={counts} upToDateLabel={t("git.upToDate")} />
+    </span>
+  );
+}
+
 /** The bottom of the sidebar: the account row, whose menu holds the app navigation with knowledge sync and skill updates, the GitHub link and logout. */
 export function SidebarFooter({
   server,
@@ -105,11 +125,10 @@ export function SidebarFooter({
   const [open, setOpen] = useState(false);
   const [openings, setOpenings] = useState(0);
   const availableSkillUpdates = useAvailableSkillUpdates(server, openings);
-  const knowledgeSync = knowledgeSyncState(globalGit);
   const syncing = globalGit.busy !== null;
   // The opening in which a sync was started keeps showing the counts until the menu closes, so they visibly reach 0.
   const [syncOpening, setSyncOpening] = useState<number | null>(null);
-  const showKnowledgeCounts = knowledgeSync.outOfSync || syncing || syncOpening === openings;
+  const showKnowledgeCounts = knowledgeSyncState(globalGit).outOfSync || syncing || syncOpening === openings;
   const closeMenu = useCallback(() => setOpen(false), []);
   const accountName = currentUser?.display_name?.trim() || currentUser?.username || t("account.unknown");
 
@@ -176,21 +195,7 @@ export function SidebarFooter({
                       {availableSkillUpdates}
                     </span>
                   ) : null}
-                  {labelKey === "knowledge" && knowledgeSync.failure ? (
-                    <span
-                      title={knowledgeSync.failure.detail || knowledgeSync.failure.errorLabel}
-                      className="truncate text-xs text-destructive"
-                    >
-                      {knowledgeSync.failure.errorLabel}
-                    </span>
-                  ) : labelKey === "knowledge" && showKnowledgeCounts ? (
-                    <span
-                      title={t("git.global.outOfSync", { behind: globalGit.counts?.behind ?? 0, ahead: globalGit.counts?.ahead ?? 0 })}
-                      className="shrink-0 text-xs"
-                    >
-                      <AheadBehind counts={globalGit.counts ?? { ahead: 0, behind: 0 }} upToDateLabel={t("git.upToDate")} />
-                    </span>
-                  ) : null}
+                  {labelKey === "knowledge" ? <KnowledgeSyncStatus git={globalGit} showCounts={showKnowledgeCounts} /> : null}
                 </Link>
               );
               if (labelKey !== "knowledge" || globalGit.configured !== true) return link;
