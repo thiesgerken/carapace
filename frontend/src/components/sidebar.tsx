@@ -3,7 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Bot, Loader2, Lock, Mail, Pin, Save, Search, Star, X } from "lucide-react";
+import { Bot, Loader2, Lock, Mail, Pin, Search, Star, X } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { EmojiText } from "@/components/emoji-text";
 import { useAppLocale } from "@/components/locale-provider";
@@ -22,7 +22,6 @@ import {
   formatBytes,
   sandboxStatusIndicatorClass,
   sandboxStatusKey,
-  sessionHasKnowledgeChanges,
   splitOnMatches,
 } from "@/lib/utils";
 
@@ -395,14 +394,7 @@ export function Sidebar({
     const active = session.session_id === activeSessionId;
     const sandbox = sandboxSummary(session);
     const sandboxLabel = sandbox ? sandboxSummaryLabel(sandbox) : null;
-    const showPrivateIcon = session.attributes.private;
-    const showSavedIcon = !session.attributes.private
-      && !!session.knowledge_last_committed_at
-      && !sessionHasKnowledgeChanges(session);
-    const knowledgeLabel = showPrivateIcon ? tSidebar("privateSession") : tSidebar("knowledgeCommitted");
-    const channelLabel = session.channel_type !== "web" && session.channel_type !== "cli"
-      ? session.channel_type
-      : null;
+    const privateLabel = tSidebar("privateSession");
     const messageCountLabel = tSidebar("messageCount", { count: session.message_count });
     // Only the time gives way (min-w-0) when the line is too long: the other pieces keep their content width.
     const metaItems = [
@@ -413,15 +405,10 @@ export function Sidebar({
         <span className="sr-only">{messageCountLabel}</span>
       </span>,
       <span key="time" className="min-w-0 truncate">{formatTime(session.last_active)}</span>,
-      channelLabel ? <span key="channel">{channelLabel}</span> : null,
-      showPrivateIcon || showSavedIcon ? (
-        <span
-          key="knowledge"
-          className="inline-flex items-center"
-          title={showPrivateIcon ? knowledgeLabel : (session.knowledge_last_archive_path ?? knowledgeLabel)}
-        >
-          {showPrivateIcon ? <Lock className="mt-px h-3 w-3 shrink-0" /> : <Save className="mt-px h-3 w-3 shrink-0" />}
-          <span className="sr-only">{knowledgeLabel}</span>
+      session.attributes.private ? (
+        <span key="private" className="inline-flex items-center" title={privateLabel}>
+          <Lock className="mt-px h-3 w-3 shrink-0" />
+          <span className="sr-only">{privateLabel}</span>
         </span>
       ) : null,
     ].filter((item) => item !== null);
