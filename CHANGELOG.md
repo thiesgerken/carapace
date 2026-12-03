@@ -1,6 +1,16 @@
 # CHANGELOG
 
 
+## v0.220.0 (2026-12-03)
+
+### ✨ Introduce new features
+
+- feat(home): minimal home page with a tortoise instead of open loops
+
+### ♻️ Refactor code
+
+- refactor(ui): share the logo's tortoise geometry between both tortoises
+
 ## v0.219.9 (2026-12-03)
 
 ### 🐛 Fix a bug
