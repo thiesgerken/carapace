@@ -215,10 +215,10 @@ async def test_a_skill_with_only_instructions_points_at_its_files_in_the_sandbox
 
 @pytest.mark.anyio
 async def test_a_skill_md_longer_than_the_tool_output_limit_comes_back_whole(tmp_path: Path) -> None:
-    skill_md = "Use it well.\n" + "x" * 200 + "\nRun `forecast` last.\n"
+    skill_md = "Use it well.\n" + "x" * 400 + "\nRun `forecast` last.\n"
     build = _build("notes", "succeeded", files=("references/syntax.md",))
     deps = _deps(tmp_path, [dataclasses.replace(build, skill_md=skill_md)])
-    deps.config.agent.tool_output_max_chars = 100
+    deps.config.agent.tool_output_max_chars = 200
 
     result = await _read_skill(deps, "notes")
 
