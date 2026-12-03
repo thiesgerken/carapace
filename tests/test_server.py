@@ -5248,8 +5248,6 @@ def test_home_lists_only_the_users_sessions_awaiting_approval(
     client: TestClient, auth_headers, admin_auth_headers, monkeypatch
 ) -> None:
     memory = SimpleNamespace(
-        open_loops=lambda _user: [],
-        this_week=lambda _user: None,
         failed_task_count=lambda _user: 2,
         outdated_record_count=lambda _user: 0,
         budget_notice=lambda _user: None,
@@ -5268,8 +5266,6 @@ def test_home_lists_only_the_users_sessions_awaiting_approval(
 
     assert response.status_code == 200
     assert response.json() == {
-        "open_loops": [],
-        "this_week": None,
         "notices": {
             "pending_approvals": [{"session_id": mine, "session_title": None}],
             "failed_memory_tasks": 2,
@@ -5277,20 +5273,6 @@ def test_home_lists_only_the_users_sessions_awaiting_approval(
             "memory_budget": None,
         },
     }
-
-
-def test_home_open_loop_dismissal_routes(client: TestClient, auth_headers, monkeypatch) -> None:
-    calls: list[tuple[str, str, str]] = []
-    memory = SimpleNamespace(
-        dismiss_loop=lambda user, loop_id: calls.append(("dismiss", user, loop_id)) or loop_id == "known",
-        undismiss_loop=lambda user, loop_id: calls.append(("undismiss", user, loop_id)),
-    )
-    monkeypatch.setattr(srv, "_memory_service", memory, raising=False)
-
-    assert client.post("/api/home/open-loops/known/dismiss", headers=auth_headers).status_code == 204
-    assert client.post("/api/home/open-loops/unknown/dismiss", headers=auth_headers).status_code == 404
-    assert client.delete("/api/home/open-loops/unknown/dismiss", headers=auth_headers).status_code == 204
-    assert calls == [("dismiss", "thies", "known"), ("dismiss", "thies", "unknown"), ("undismiss", "thies", "unknown")]
 
 
 def test_artifact_sharing_revocation_and_token_rotation(client: TestClient, auth_headers: dict[str, str]) -> None:

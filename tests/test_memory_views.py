@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
@@ -13,7 +13,6 @@ from carapace.memory.models import (
     DigestLevel,
     DigestRecord,
     DigestResult,
-    DigestTheme,
     ExtractionResult,
     ExtractionState,
     Fact,
@@ -102,11 +101,9 @@ def _session(
     channel: str = "web",
     private: bool = False,
     events: bool = True,
-    last_active: datetime = NOW,
 ) -> str:
     state = sessions.create_session(channel, user=user, private=private)
     state.title = title
-    state.last_active = last_active
     sessions.save_state(state)
     if events:
         sessions.append_events(
@@ -144,7 +141,6 @@ def _extract(
     *,
     week: str = "2026-W37",
     prompt: str = CURRENT_PROMPT,
-    open_loops: tuple[str, ...] = (),
     model: str = LOW_MODEL,
 ) -> None:
     estimate = TaskEstimate(model=model, input_tokens=1, output_tokens_cap=1, equivalent_cost_usd=None)
@@ -172,7 +168,7 @@ def _extract(
     extraction = SessionExtraction(
         abstract=f"about {session_id}",
         outcomes=[],
-        open_loops=list(open_loops),
+        open_loops=[],
         on_my_mind=[],
         facts=[fact],
         friction=[],
@@ -189,9 +185,6 @@ def _digest(
     level: DigestLevel,
     key: str,
     coverage_source: list,
-    *,
-    on_my_mind: tuple[DigestTheme, ...] = (),
-    highlights: tuple[str, ...] = (),
 ) -> DigestRecord:
     kind = TaskKind.week_digest if level is DigestLevel.week else TaskKind.month_digest
     estimate = TaskEstimate(model="test:high", input_tokens=1, output_tokens_cap=1, equivalent_cost_usd=None)
@@ -204,8 +197,8 @@ def _digest(
         coverage_hash=coverage_hash(coverage),
         digest=PeriodDigest(
             summary=f"digest {key}",
-            on_my_mind=list(on_my_mind),
-            highlights=list(highlights),
+            on_my_mind=[],
+            highlights=[],
             open_loops=[],
             learned=[],
         ),
@@ -410,108 +403,6 @@ async def test_outdated_records_that_cannot_spawn_are_reported(listed):
 
 async def _no_sources(user: str, target: str, model: str) -> TaskEstimate:
     raise ValueError(f"week {target} has no current sources to digest")
-
-
-def test_home_open_loops_cover_the_last_week_newest_session_first(setup):
-    service, sessions, store = setup
-    days_ago = [_session(sessions, f"{days} days ago", last_active=NOW - timedelta(days=days)) for days in (3, 1, 8)]
-    turned_private = _session(sessions, "turned private")
-    for session_id, loops in zip([*days_ago, turned_private], [["c"], ["a", "b"], ["stale"], ["secret"]], strict=True):
-        _extract(store, session_id, week="2026-W39", open_loops=tuple(loops))
-    # The sweep purges its extraction later; until then the home page must not show it.
-    state = sessions.load_state(turned_private)
-    assert state is not None
-    state.attributes.private = True
-    sessions.save_state(state)
-
-    loops = service.open_loops("alice")
-
-    assert [(loop.text, loop.session_title) for loop in loops] == [
-        ("a", "1 days ago"),
-        ("b", "1 days ago"),
-        ("c", "3 days ago"),
-    ]
-    assert service.open_loops("bob") == []
-
-
-def test_home_dismissed_loops_stay_hidden_until_undone(setup):
-    service, sessions, store = setup
-    session_id = _session(sessions, "today")
-    _extract(store, session_id, week="2026-W39", open_loops=("Back up etcd.", "Call Anna."))
-    backup, call = (loop.id for loop in service.open_loops("alice"))
-
-    assert service.dismiss_loop("alice", backup)
-    assert service.dismiss_loop("alice", backup)  # idempotent
-    assert [loop.text for loop in service.open_loops("alice")] == ["Call Anna."]
-
-    assert not service.dismiss_loop("bob", call)  # not one of bob's loops
-    assert not service.dismiss_loop("alice", "0123456789abcdef")
-    service.undismiss_loop("bob", backup)  # owner-scoped: leaves alice's dismissal alone
-    assert [loop.id for loop in service.open_loops("alice")] == [call]
-
-    service.undismiss_loop("alice", backup)
-    service.undismiss_loop("alice", backup)  # idempotent
-    assert [loop.id for loop in service.open_loops("alice")] == [backup, call]
-
-    service.dismiss_loop("alice", call)
-    store.purge_extractions(session_id)
-    assert store.dismissed_loop_ids("alice") == set()
-
-
-def test_home_dismissal_survives_reextraction_only_with_the_same_text(setup):
-    service, sessions, store = setup
-    session_id = _session(sessions, "today")
-    _extract(store, session_id, week="2026-W39", open_loops=("Back up etcd.", "Call Anna."))
-    for loop in service.open_loops("alice"):
-        service.dismiss_loop("alice", loop.id)
-
-    _extract(store, session_id, week="2026-W39", open_loops=("back up  etcd.", "Call Anna about the move."))
-
-    assert [loop.text for loop in service.open_loops("alice")] == ["Call Anna about the move."]
-
-
-def test_home_this_week_shows_the_current_weeks_sessions_before_last_weeks_digest(setup):
-    service, sessions, store = setup
-    assert service.this_week("alice") is None
-
-    _extract(store, _session(sessions, "last week"), week="2026-W38")
-    theme = DigestTheme(theme="Talos upgrade", refs=["s1"])
-    coverage = store.current_extractions("alice", "2026-W38")
-    _digest(store, DigestLevel.week, "2026-W38", coverage, on_my_mind=(theme,), highlights=("Upgraded.",))
-
-    digest_week = service.this_week("alice")
-    assert digest_week is not None
-    assert (digest_week.source, digest_week.period_key) == ("week_digest", "2026-W38")
-    assert (digest_week.themes, digest_week.highlights, digest_week.sessions) == ([theme], ["Upgraded."], [])
-
-    _extract(store, _session(sessions, "monday"), week="2026-W39")
-    _extract(store, _session(sessions, "hidden", private=True), week="2026-W39")
-
-    sessions_week = service.this_week("alice")
-    assert sessions_week is not None
-    assert (sessions_week.source, sessions_week.period_key) == ("sessions", "2026-W39")
-    assert [s.title for s in sessions_week.sessions] == ["monday"]
-
-
-@pytest.mark.parametrize("change", ["private", "deleted"])
-def test_home_this_week_skips_a_digest_covering_a_session_no_longer_visible(setup, change):
-    service, sessions, store = setup
-    kept, gone = _session(sessions, "kept"), _session(sessions, "gone")
-    for session_id in (kept, gone):
-        _extract(store, session_id, week="2026-W38")
-    _digest(store, DigestLevel.week, "2026-W38", store.current_extractions("alice", "2026-W38"))
-    assert service.this_week("alice") is not None
-
-    # Until the sweep purges it, a private session's extraction and the digest stay current.
-    if change == "private":
-        state = sessions.load_state(gone)
-        assert state is not None
-        state.attributes.private = True
-        sessions.save_state(state)
-    else:
-        assert sessions.delete_session(gone)
-
-    assert service.this_week("alice") is None
 
 
 @pytest.mark.parametrize(

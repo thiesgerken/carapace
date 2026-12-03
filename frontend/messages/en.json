@@ -817,21 +817,11 @@
         }
     },
     "home": {
-        "untitledSession": "Untitled session",
-        "justNow": "just now",
-        "noMemory": "Open loops and this week's picture show up here once <link>memory</link> has processed your sessions.",
-        "openLoops": {
-            "title": "Open loops",
-            "empty": "Nothing left open.",
-            "continue": "Continue",
-            "dismiss": "Done",
-            "dismissed": "Done: {text}",
-            "undo": "Undo"
-        },
-        "thisWeek": {
-            "title": "This week",
-            "empty": "Nothing recorded for this week yet.",
-            "highlights": "Highlights"
+        "tortoise": {
+            "waiting": "Shell we begin?",
+            "napping": "Resting my shell. Poke me.",
+            "reading": "Catching up on some light reading.",
+            "coffee": "Coffee first. Then your to-do list."
         },
         "notices": {
             "untitledSession": "Untitled session",

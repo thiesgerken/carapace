@@ -386,31 +386,6 @@ class MemoryStatus(MemoryApiModel):
     outdated: TaskKindCounts
 
 
-class OpenLoop(MemoryApiModel):
-    id: str
-    text: str
-    session_id: str
-    session_title: str | None
-    session_last_active: datetime
-    week_key: str
-
-
-class ThisWeekSession(MemoryApiModel):
-    session_id: str
-    title: str | None
-    abstract: str
-
-
-class ThisWeek(MemoryApiModel):
-    """Last week's digest once it exists, else the current week's sessions."""
-
-    source: Literal["week_digest", "sessions"]
-    period_key: str
-    themes: list[DigestTheme]
-    highlights: list[str]
-    sessions: list[ThisWeekSession]
-
-
 type CostMetric = Literal["cost", "equivalent_cost"]
 type BudgetWindowName = Literal["day", "month"]
 
