@@ -1,6 +1,12 @@
 # CHANGELOG
 
 
+## v0.219.7 (2026-12-03)
+
+### 🐛 Fix a bug
+
+- fix: open attended job notifications at the final answer
+
 ## v0.219.6 (2026-12-03)
 
 ### 🐛 Fix a bug
