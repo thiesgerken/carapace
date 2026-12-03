@@ -3,19 +3,16 @@
 import { useState, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
 
+import { TORTOISE_COLORS, TORTOISE_EYE, TORTOISE_HEAD, TORTOISE_LEGS, TORTOISE_PLATES, TORTOISE_RIM, TORTOISE_SHELL, TORTOISE_TAIL } from "@/components/tortoise-shape";
 import { cn } from "@/lib/utils";
 
 export type HomeTortoisePose = "waiting" | "napping" | "reading" | "coffee";
 
-// The logo's colours (public/icon.svg). This is an illustration like the logo, so it keeps them in both themes.
-const EYE = "#163f50";
-const SHELL = "#236b86";
-const PLATE = "#2f96ad";
-const SKIN = "#53b8c8";
+// An illustration like the logo, so it keeps the logo's colours in both themes.
+const { eye: EYE, shell: SHELL, plate: PLATE, skin: SKIN } = TORTOISE_COLORS;
 const PAGE = "#f3fafb";
 const PAGE_SHADE = "#dcf0f4";
 
-const HEAD = "M115 70Q126 69 132 58L134 53Q138 47 145 48Q157 49 158 59Q159 69 148 71L139 72Q131 86 116 89Z";
 const SMILE = "M149.5 64Q153.5 67.5 157.5 63.5";
 
 /**
@@ -60,9 +57,9 @@ const POSES: Record<HomeTortoisePose, { head: ReactNode; props?: ReactNode }> = 
   waiting: {
     head: (
       <>
-        <path fill={SKIN} d={HEAD} />
+        <path fill={SKIN} d={TORTOISE_HEAD} />
         <g className="eye">
-          <circle fill={EYE} cx="148" cy="56" r="2.6" />
+          <circle fill={EYE} {...TORTOISE_EYE} r="2.6" />
           <circle fill="#fff" cx="148.9" cy="55.1" r="0.9" />
         </g>
         <Smile />
@@ -87,10 +84,10 @@ const POSES: Record<HomeTortoisePose, { head: ReactNode; props?: ReactNode }> = 
   reading: {
     head: (
       <g transform="rotate(26 122 78)">
-        <path fill={SKIN} d={HEAD} />
-        <circle className="eye" fill={EYE} cx="149" cy="57" r="2.2" />
-        <circle cx="149" cy="57" r="5" fill="#fff" fillOpacity="0.3" stroke={EYE} strokeWidth="1.4" />
-        <path d="M144 56.5H137M154 57H157" stroke={EYE} strokeWidth="1.4" strokeLinecap="round" />
+        <path fill={SKIN} d={TORTOISE_HEAD} />
+        <circle className="eye" fill={EYE} {...TORTOISE_EYE} />
+        <circle cx={TORTOISE_EYE.cx} cy={TORTOISE_EYE.cy} r="5" fill="#fff" fillOpacity="0.3" stroke={EYE} strokeWidth="1.4" />
+        <path d="M143 55.5H136M153 56H156" stroke={EYE} strokeWidth="1.4" strokeLinecap="round" />
       </g>
     ),
     props: (
@@ -105,8 +102,8 @@ const POSES: Record<HomeTortoisePose, { head: ReactNode; props?: ReactNode }> = 
   coffee: {
     head: (
       <g transform="rotate(-4 122 78)">
-        <path fill={SKIN} d={HEAD} />
-        <ClosedEye x={148} y={56} />
+        <path fill={SKIN} d={TORTOISE_HEAD} />
+        <ClosedEye x={TORTOISE_EYE.cx} y={TORTOISE_EYE.cy} />
         <Smile />
       </g>
     ),
@@ -127,17 +124,17 @@ function HomeTortoiseArt({ pose, className }: { pose: HomeTortoisePose; classNam
   return (
     // Every pose shares the viewBox, so the caption below never moves.
     <svg viewBox="8 22 194 86" aria-hidden="true" data-pose={pose} className={cn("home-tortoise", className)}>
-      <path fill={SHELL} d="M49 80 59 85 55 99H43L42 95ZM100 81 111 84 119 98H106L99 93Z" />
-      <path fill={SKIN} d="M31 77 13 85Q11 87 16 87L29 85ZM35 80 52 84 45 94 44 100Q44 104 40 104H28Q24 104 26 100L30 89ZM102 80 119 80 121 92 128 100Q131 104 126 104H114Q111 104 109 100Z" />
+      <path fill={SHELL} d={TORTOISE_LEGS.farHind} />
+      <path fill={SHELL} d={TORTOISE_LEGS.farFore} />
+      <path fill={SKIN} d={TORTOISE_TAIL} />
+      <path fill={SKIN} d={TORTOISE_LEGS.nearHind} />
+      <path fill={SKIN} d={TORTOISE_LEGS.nearFore} />
       {head}
-      <path fill={SHELL} d="M24 77C27 48 45 26 74 25C101 24 122 43 129 75L128 84Q107 94 75 94Q44 94 23 85Z" />
+      <path fill={SHELL} d={TORTOISE_SHELL} />
       <g fill={PLATE}>
-        <path d="M57 36Q75 26 93 34L101 44 91 56 69 55 55 43Z" />
-        <path d="M50 39 62 57 54 76 32 76Q36 53 50 39Z" />
-        <path d="M68 61 91 62 105 77 101 83 62 83 59 78Z" />
-        <path d="M103 40Q116 52 121 75L111 77 98 59 107 47Z" />
+        {TORTOISE_PLATES.map((plate) => <path key={plate} d={plate} />)}
       </g>
-      <path fill={SKIN} d="M29 82 53 82 57 88Q42 87 29 82ZM61 88 104 88 107 84 121 81Q101 91 76 91Z" />
+      <path fill={SKIN} d={TORTOISE_RIM} />
       {props}
     </svg>
   );
