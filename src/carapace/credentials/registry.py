@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import assert_never
@@ -45,10 +46,23 @@ class UnknownBackendError(KeyError):
 
 
 class CredentialRegistry:
-    """Routes ``<backend-name>/<identifier>`` vault paths to the correct backend."""
+    """Routes ``<backend-name>/<identifier>`` vault paths to the correct backend.
 
-    def __init__(self) -> None:
+    One registry belongs to one user (the server builds a new one when the user's credential config changes), so
+    its cache of backend reads is that user's alone and starts empty with every config.
+    """
+
+    def __init__(self, *, cache_ttl_seconds: float = 0, clock: Callable[[], float] = time.monotonic) -> None:
         self._backends: dict[str, VaultBackend] = {}
+        # Only the backend read is cached: the gate, the sentinel and the exec's grant still decide every request
+        # before it reaches the registry. 0 keeps nothing, so every read goes to the vault.
+        self._cache_ttl_seconds = cache_ttl_seconds
+        self._clock = clock
+        self._values: dict[tuple[str, CredentialValueKind], tuple[float, str]] = {}
+        self._metadata: dict[str, tuple[float, CredentialMetadata]] = {}
+        # Bumped by every write. A read that was in flight across a write may carry the old value, so it is
+        # returned but not kept: an OAuth blob cached from before its refresh would hand out a spent refresh token.
+        self._writes = 0
 
     def register(self, name: str, backend: VaultBackend) -> None:
         self._backends[name] = backend
@@ -76,15 +90,36 @@ class CredentialRegistry:
 
     async def fetch(self, vault_path: str, kind: CredentialValueKind = "password") -> str:
         backend, identifier = self._resolve(vault_path)
-        return await backend.fetch(identifier) if kind == "password" else await backend.fetch(identifier, kind)
+        return await self._cached(
+            self._values,
+            (vault_path, kind),
+            lambda: backend.fetch(identifier) if kind == "password" else backend.fetch(identifier, kind),
+        )
 
     async def write(self, vault_path: str, value: str) -> None:
         backend, identifier = self._resolve(vault_path)
         await backend.write(identifier, value)
+        self._writes += 1
+        for key in [key for key in self._values if key[0] == vault_path]:
+            del self._values[key]
+        self._metadata.pop(vault_path, None)
 
     async def fetch_metadata(self, vault_path: str) -> CredentialMetadata:
         backend, identifier = self._resolve(vault_path)
-        return await backend.fetch_metadata(identifier)
+        return await self._cached(self._metadata, vault_path, lambda: backend.fetch_metadata(identifier))
+
+    async def _cached[K, V](self, cache: dict[K, tuple[float, V]], key: K, read: Callable[[], Awaitable[V]]) -> V:
+        """*key*'s entry while it is fresh, otherwise a backend read. Expired entries leave memory on every call."""
+        now = self._clock()
+        for stale in [k for k, (expires, _) in cache.items() if expires <= now]:
+            del cache[stale]
+        if key in cache:
+            return cache[key][1]
+        writes = self._writes
+        value = await read()
+        if self._cache_ttl_seconds and self._writes == writes:
+            cache[key] = (self._clock() + self._cache_ttl_seconds, value)
+        return value
 
     @property
     def backend_names(self) -> list[str]:
@@ -108,6 +143,8 @@ class CredentialRegistry:
 
     async def close(self) -> None:
         """Close all managed credential backends."""
+        self._values.clear()
+        self._metadata.clear()
         for backend in self._backends.values():
             await backend.close()
 
@@ -153,7 +190,7 @@ async def build_credential_registry(
     is_file_backend_allowed = (
         file_credential_backend_allowed_from_env() if file_backend_allowed is None else file_backend_allowed
     )
-    registry = CredentialRegistry()
+    registry = CredentialRegistry(cache_ttl_seconds=config.cache_ttl_seconds)
     for name, cfg in config.backends.items():
         match cfg:
             case FileCredentialBackendConfig():

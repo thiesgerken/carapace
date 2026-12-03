@@ -1992,6 +1992,15 @@ def test_user_settings_rejects_file_credentials_when_disabled(client, auth_heade
     assert "disabled" in resp.json()["detail"]
 
 
+def test_user_settings_keeps_the_credential_cache_ttl_when_a_save_sends_only_backends(client, auth_headers):
+    srv._auth_store.update_user("thies", {"config": UserConfig(credentials={"cache_ttl_seconds": 0})})
+
+    resp = client.patch("/api/user/settings", headers=auth_headers, json={"credentials": {"backends": {}}})
+
+    assert resp.status_code == 200
+    assert srv._auth_store.get_user("thies").config.credentials.cache_ttl_seconds == 0
+
+
 def test_user_settings_preserves_unchanged_file_credentials_when_disabled(client, auth_headers, monkeypatch):
     monkeypatch.delenv("CARAPACE_ALLOW_FILE_CREDENTIAL_BACKEND", raising=False)
     srv._auth_store.update_user(
@@ -3935,6 +3944,74 @@ def test_sandbox_fetch_credential_outside_an_exec_is_refused(client, auth_header
     assert (resp.status_code, resp.text) == (403, ORPHANED_REQUEST_REJECTION)
     sentinel.evaluate_credential_access.assert_not_awaited()
     mock_reg.fetch.assert_not_awaited()
+
+
+def _file_credentials(
+    monkeypatch, tmp_path: Path, username: str, secret: str, *, file_name: str, cache_ttl_seconds: int = 120
+) -> None:
+    """*username*'s credential backend `dev`: a secrets file of its own, holding `token`."""
+    monkeypatch.setenv("CARAPACE_ALLOW_FILE_CREDENTIAL_BACKEND", "true")
+    (tmp_path / file_name).write_text(f"token={secret}\n")
+    credentials = {
+        "backends": {"dev": FileCredentialBackendConfig(path=file_name)},
+        "cache_ttl_seconds": cache_ttl_seconds,
+    }
+    srv._auth_store.update_user(username, {"config": UserConfig(credentials=credentials)})
+
+
+def _sandbox_fetch(sid: str, verdict: SentinelVerdict) -> httpx.Response:
+    active = srv._engine.get_or_activate(sid)
+    active.sentinel = MagicMock()
+    active.sentinel.evaluate_credential_access = AsyncMock(return_value=verdict)
+    _running_exec("demo-sync")
+    return TestClient(sandbox_app).get("/credentials/dev/token", headers=_sandbox_basic_auth(sid))
+
+
+_ALLOW = SentinelVerdict(decision="allow", explanation="fits")
+
+
+def test_sandbox_fetch_credential_cache_is_per_user(client, auth_headers, monkeypatch, tmp_path):
+    srv._auth_store.create_user(username="ada", password="correct-horse-battery", display_name="Ada")
+    _file_credentials(monkeypatch, tmp_path, "thies", "thies-secret", file_name="thies.env")
+    _file_credentials(monkeypatch, tmp_path, "ada", "ada-secret", file_name="ada.env")
+    thies_sid = client.post("/api/sessions", headers=auth_headers).json()["session_id"]
+    ada_sid = client.post("/api/sessions", headers=_headers_for_user("ada")).json()["session_id"]
+
+    assert _sandbox_fetch(thies_sid, _ALLOW).text == "thies-secret"
+    assert _sandbox_fetch(ada_sid, _ALLOW).text == "ada-secret"
+
+
+def test_sandbox_fetch_credential_cached_value_still_passes_the_sentinel(client, auth_headers, monkeypatch, tmp_path):
+    _file_credentials(monkeypatch, tmp_path, "thies", "thies-secret", file_name="thies.env")
+    first_sid = client.post("/api/sessions", headers=auth_headers).json()["session_id"]
+    second_sid = client.post("/api/sessions", headers=auth_headers).json()["session_id"]
+    assert _sandbox_fetch(first_sid, _ALLOW).text == "thies-secret"
+
+    resp = _sandbox_fetch(second_sid, SentinelVerdict(decision="deny", explanation="Not for this task."))
+
+    assert (resp.status_code, resp.text) == (403, "Sentinel denied this operation. Not for this task.")
+
+
+def test_sandbox_fetch_credential_cache_ends_with_the_users_credential_config(
+    client, auth_headers, monkeypatch, tmp_path
+):
+    _file_credentials(monkeypatch, tmp_path, "thies", "old-secret", file_name="old.env")
+    sid = client.post("/api/sessions", headers=auth_headers).json()["session_id"]
+    assert _sandbox_fetch(sid, _ALLOW).text == "old-secret"
+
+    _file_credentials(monkeypatch, tmp_path, "thies", "new-secret", file_name="new.env")
+
+    assert _sandbox_fetch(sid, _ALLOW).text == "new-secret"
+
+
+def test_sandbox_fetch_credential_cache_ends_when_only_its_ttl_changes(client, auth_headers, monkeypatch, tmp_path):
+    _file_credentials(monkeypatch, tmp_path, "thies", "old-secret", file_name="thies.env")
+    sid = client.post("/api/sessions", headers=auth_headers).json()["session_id"]
+    assert _sandbox_fetch(sid, _ALLOW).text == "old-secret"
+
+    _file_credentials(monkeypatch, tmp_path, "thies", "new-secret", file_name="thies.env", cache_ttl_seconds=0)
+
+    assert _sandbox_fetch(sid, _ALLOW).text == "new-secret"
 
 
 def _gate_setup(monkeypatch, sid: str, verdict: SentinelVerdict, *, command: str | None = "example-sync"):

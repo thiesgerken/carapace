@@ -591,6 +591,9 @@ async def update_user_settings(
 
     if "credentials" in body.model_fields_set:
         credentials = body.credentials or CredentialsConfig()
+        # The settings page edits backends only; a save from there keeps the TTL the user set elsewhere.
+        if "cache_ttl_seconds" not in credentials.model_fields_set:
+            credentials.cache_ttl_seconds = original_config.credentials.cache_ttl_seconds
         _assert_credentials_supported(original_config.credentials, credentials)
         next_config.credentials = _credentials_with_preserved_backend_passwords(user.username, credentials)
 

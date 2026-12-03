@@ -89,7 +89,7 @@ Hidden credentials are treated as not found.
 
 ## Skill-declared credentials
 
-A skill declares the credentials its commands need as credential slots in its flake (see [skill-flakes.md](skill-flakes.md#credential-slots)), not in its `SKILL.md`, and `skills/config.json` binds each slot to a vault path. The generated wrapper asks for everything the command needs with `cgate request` before it starts; `cgate` then fetches each bound credential with `ccred get` and exports it. A slot without a binding stops the command with a hint how to bind it. Nothing is cached on the server and nothing is injected from outside: the values reach the sandbox only through `ccred`, reviewed per `exec`.
+A skill declares the credentials its commands need as credential slots in its flake (see [skill-flakes.md](skill-flakes.md#credential-slots)), not in its `SKILL.md`, and `skills/config.json` binds each slot to a vault path. The generated wrapper asks for everything the command needs with `cgate request` before it starts; `cgate` then fetches each bound credential with `ccred get` and exports it. A slot without a binding stops the command with a hint how to bind it. Nothing is injected from outside: the values reach the sandbox only through `ccred`, reviewed per `exec`. The server keeps what it read from the vault in memory for a short while ([Server-side cache](#server-side-cache)), so a command that starts again does not wait for the vault.
 
 A command that needs a credential in a file writes it itself (`ccred get <vault_path> -o <file>`) and removes it when done.
 
@@ -139,6 +139,15 @@ These endpoints are served on the sandbox API port (`8322`) and require Basic au
 - Every first request in an `exec` goes to the sentinel, which may allow, deny, or escalate to the user.
 - **No running exec**: a request from a process an earlier `exec` left behind is refused without a review. A decision that comes back after its `exec` ended is not granted either.
 - The first request per credential and `exec` is reviewed and recorded: visible in the UI (sentinel-allowed green, user-approved purple, denied red), appended to the session action log as `credential_access` and to the audit log. Repeats of an approved request within the same `exec` are not recorded again.
+
+## Server-side cache
+
+A skill command fetches its credentials every time it starts, and a Bitwarden read takes about a second. So the server keeps each value it read from a backend (per vault path and form: password, login, JSON) and each entry's metadata in memory for `cache_ttl_seconds` (in the user's `credentials` config, default 120). `cache_ttl_seconds: 0` turns the cache off, so every read goes to the vault; a negative value fails validation.
+
+- The cache stands in for the backend read only. The sentinel review, the per-`exec` grant and the session's authentication run on every request as before, so a cached value reaches only an `exec` that the vault read itself would have reached.
+- It belongs to one user: each user has a registry of their own, and the server builds a new one, with an empty cache, whenever the user's credential settings change (a backend added or removed, exposure rules edited, the TTL changed).
+- Nothing reaches disk or the logs. Expired entries leave memory with the next read, and a write through carapace (an OAuth token refresh) drops the entry it changed. A read that was still waiting for the vault when a write happened is returned but not kept, since it may carry the value from before the write.
+- The trade-off: an entry changed or deleted in the vault itself can still be served until its TTL runs out, and a value read within the TTL sits in the server's memory, not only in the vault's.
 
 ## Security notes
 
