@@ -56,6 +56,15 @@ def _log_subjects_as_bullets(subjects_stdout: str) -> str:
     return "\n".join(f"• {line}" for line in lines)
 
 
+def trust_repo(repo_dir: Path) -> tuple[str, ...]:
+    """Git options that trust *repo_dir* although another user owns it (e.g. a bind-mounted host dir).
+
+    Per invocation, not in the global config: one server process serves several users' repos, and
+    outside a container the global config is the operator's ~/.gitconfig.
+    """
+    return ("-c", f"safe.directory={repo_dir.resolve()}")
+
+
 class ConcurrentChangeError(RuntimeError):
     """A file changed between reading it and committing a new version of it."""
 
@@ -102,6 +111,7 @@ class GitStore:
         env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
         proc = await asyncio.create_subprocess_exec(
             "git",
+            *trust_repo(self.repo_dir),
             *args,
             cwd=cwd or self.repo_dir,
             stdout=asyncio.subprocess.PIPE,
@@ -122,11 +132,6 @@ class GitStore:
     async def ensure_repo(self) -> None:
         """Initialise the Git repo if it doesn't exist yet and install hooks."""
         self.repo_dir.mkdir(parents=True, exist_ok=True)
-
-        # Mark the repo directory as safe so git doesn't reject it when the
-        # current user differs from the directory owner (e.g. bind-mounted
-        # host dirs in Docker).
-        await self._run("config", "--global", "--replace-all", "safe.directory", str(self.repo_dir))
 
         git_dir = self.repo_dir / ".git"
         if not git_dir.exists():

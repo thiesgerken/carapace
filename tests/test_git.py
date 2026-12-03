@@ -18,6 +18,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from carapace.builder.skills_head import object_id
 from carapace.git.http import GitHttpHandler, GitPrincipal
 from carapace.git.store import GitStore, _parse_last_commits
 
@@ -1063,3 +1064,23 @@ def test_parse_last_commits_keeps_full_and_short_hash():
     commit = _parse_last_commits(out, "skills/")["web"]
 
     assert (commit.hash, commit.short) == (full, "aaa1111")
+
+
+@needs_git
+async def test_repos_of_another_owner_stay_usable_without_global_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    global_config = tmp_path / "gitconfig"
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(global_config))
+    # Git's own test switch: every repo looks owned by someone else, as with a bind-mounted host dir.
+    monkeypatch.setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
+    stores = [GitStore(tmp_path / name) for name in ("alice", "bob")]
+
+    for store in stores:
+        await store.ensure_repo()
+    for store in stores:
+        (store.repo_dir / "note.md").write_text(store.repo_dir.name)
+        assert await store.commit(["note.md"], "add note")
+        assert await object_id(store.repo_dir, "HEAD:note.md")
+
+    assert not global_config.exists()
