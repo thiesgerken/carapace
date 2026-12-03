@@ -165,8 +165,9 @@ async def test_each_repos_builds_and_update_checks_carry_its_owners_credential(r
     builder = FakeBuilder()
     builds = SkillBuilds(cast(BuilderClient, builder), owners.get)
 
+    await builds.ensure_built(repo)
+    await builds.ensure_built(other)
     await _settled(builds, repo)
-    await _settled(builds, other)
     await builds.updates.wait(repo)
     await builds.updates.wait(other)
 

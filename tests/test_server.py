@@ -183,12 +183,13 @@ def _setup_server(tmp_path, monkeypatch, db_factory):
     def knowledge_repo_for_session(session_id: str):
         return srv._knowledge_repo_registry.get_for_user(session_mgr.load_meta(session_id).user)
 
+    srv._skill_builds = SkillBuilds(None, no_fetch_credentials)
     srv._engine = SessionEngine(
         config=config,
         data_dir=tmp_path,
         session_mgr=session_mgr,
         sandbox_mgr=sandbox_mgr,
-        skill_builds=SkillBuilds(None, no_fetch_credentials),
+        skill_builds=srv._skill_builds,
         skill_usage=SkillUsageStore(db_factory),
         credential_registry_for_session=credential_registry_for_session,
         knowledge_repo_for_session=knowledge_repo_for_session,
