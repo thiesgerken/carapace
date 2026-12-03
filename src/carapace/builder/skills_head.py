@@ -7,6 +7,7 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..git.store import trust_repo
 from ..skills import ListedSkill, SkillsFlakeError, parse_skills_lock
 
 
@@ -104,6 +105,7 @@ async def object_id(repo_dir: Path, spec: str) -> str:
     """The Git object *spec* names, or empty when it does not exist."""
     process = await asyncio.create_subprocess_exec(
         "git",
+        *trust_repo(repo_dir),
         "-C",
         str(repo_dir),
         "rev-parse",
@@ -130,7 +132,13 @@ async def is_directory(repo_dir: Path, tree: str, path: str) -> bool:
 
 async def _git(repo_dir: Path, *args: str) -> bytes:
     process = await asyncio.create_subprocess_exec(
-        "git", "-C", str(repo_dir), *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+        "git",
+        *trust_repo(repo_dir),
+        "-C",
+        str(repo_dir),
+        *args,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
     )
     stdout, stderr = await process.communicate()
     if process.returncode != 0:
