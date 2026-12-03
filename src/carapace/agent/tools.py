@@ -232,12 +232,16 @@ def _emit_tool_result(
     streams: ExecStreams | None = None,
     footer: str | None = None,
     skill_icon: str | None = None,
+    header: str | None = None,
 ) -> str:
     """Apply configured output limit, notify subscribers, and return the string passed to the model.
 
-    *footer* goes below the cut output, so the limit never drops it. *skill_icon* goes to the UI only.
+    *header* goes above and *footer* below the cut output, so the limit never drops them. *skill_icon* goes
+    to the UI only.
     """
     limited = truncate_tool_output(result, ctx.deps.config.agent.tool_output_max_chars)
+    if header is not None:
+        limited = "\n\n".join(part for part in (header, limited) if part)
     if footer is not None:
         limited += f"\n{footer}"
     _notify_result(ctx, tool_name, limited, exit_code, files, streams, skill_icon)
@@ -627,9 +631,10 @@ def create_agent(deps: Deps) -> Agent[Deps, str | TaskDone | TaskFailed | Deferr
         # Several git calls into the knowledge repo, uncached.
         with span("skill", "skill sources"):
             sources, config_error = await _skills_at_head(ctx)
-        parts = (instructions.rstrip(), sources.get(skill_name, ""), commands, config_error)
+        parts = (sources.get(skill_name, ""), commands, config_error)
         text = "\n\n".join(part for part in parts if part)
-        return _emit_tool_result(ctx, "read_skill", text, skill_icon=build.icon)
+        # The agent needs the whole SKILL.md: its end often lists the commands and files to use.
+        return _emit_tool_result(ctx, "read_skill", text, skill_icon=build.icon, header=instructions.rstrip())
 
     # --- Filesystem (sandboxed — runs inside the sandbox container) ---
 

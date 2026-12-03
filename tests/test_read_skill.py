@@ -214,6 +214,38 @@ async def test_a_skill_with_only_instructions_points_at_its_files_in_the_sandbox
 
 
 @pytest.mark.anyio
+async def test_a_skill_md_longer_than_the_tool_output_limit_comes_back_whole(tmp_path: Path) -> None:
+    skill_md = "Use it well.\n" + "x" * 400 + "\nRun `forecast` last.\n"
+    build = _build("notes", "succeeded", files=("references/syntax.md",))
+    deps = _deps(tmp_path, [dataclasses.replace(build, skill_md=skill_md)])
+    deps.config.agent.tool_output_max_chars = 200
+
+    result = await _read_skill(deps, "notes")
+
+    assert result == (
+        f"{skill_md.rstrip()}\n\nThe skill has no commands.\n\n"
+        f"# Files\n\nThe skill's files are read-only at {_SKILL_DIR}:\n- references/syntax.md"
+    )
+
+
+@pytest.mark.anyio
+async def test_a_long_tools_listing_is_still_cut_below_the_whole_skill_md(tmp_path: Path) -> None:
+    skill_md = "Use it well.\n" + "x" * 200 + "\n"
+    deps = _deps(tmp_path, [dataclasses.replace(_build("tracker", "succeeded", tracker=_TRACKER), skill_md=skill_md)])
+    deps.config.agent.tool_output_max_chars = 100
+    tools = "search\tFind issues by text\n" * 20 + "last\tThe end of the listing\n"
+    cast(Any, deps.sandbox).exec_command = AsyncMock(
+        return_value=ExecResult(stderr="", stdout=tools, exit_code=0, output=tools)
+    )
+
+    result = await _read_skill(deps, "tracker")
+
+    assert result.startswith(f"{skill_md.rstrip()}\n\n")
+    assert "[Output truncated:" in result
+    assert "The end of the listing" not in result
+
+
+@pytest.mark.anyio
 async def test_a_build_without_skill_md_says_why(tmp_path: Path) -> None:
     no_text = SkillBuild(
         skill="weather",

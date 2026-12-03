@@ -52,7 +52,7 @@ The agent calls `read_skill(skill_name)` before it uses a skill. Reading activat
 
 `read_skill` returns:
 
-- the full `SKILL.md`, from the build,
+- the full `SKILL.md`, from the build, never cut to `agent.tool_output_max_chars` (its end often names the commands and files to use; the rest of the result is cut as usual),
 - the skill's commands with their descriptions and what each one asks for when it starts (domains, credentials, OAuth tokens), read from the build's [manifest](skill-flakes.md#the-manifest), so resolved for this instance's settings,
 - whether the commands are on `PATH`; if not, why: the build failed (with the end of its log), the builder is unavailable, two activated skills expose the same command name, or the profile sync failed,
 - where the skill's other files (scripts, references) are in the sandbox: the skill directory's store path, read-only, with the list of files,
