@@ -1,6 +1,12 @@
 # CHANGELOG
 
 
+## v0.219.9 (2026-12-03)
+
+### 🐛 Fix a bug
+
+- fix: trust knowledge repos per git call, not in the global config
+
 ## v0.219.8 (2026-12-03)
 
 ### ⬆️ Upgrade dependencies
