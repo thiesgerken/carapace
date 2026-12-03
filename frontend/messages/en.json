@@ -118,6 +118,7 @@
             "update": {
                 "apply": "Update",
                 "applying": "Updating…",
+                "building": "Building…",
                 "unchecked": "Not checked",
                 "current": "Up to date",
                 "available": "Update available",

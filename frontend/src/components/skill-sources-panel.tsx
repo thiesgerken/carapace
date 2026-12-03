@@ -132,6 +132,8 @@ export function SkillSourcesPanel({ server, initiallyOpen }: { server: string; i
     setOverrides(Object.fromEntries(batch.map(([name, update]) => [name, updatedOverride(update)])));
     try {
       setSources(await applySkillUpdates(server, batch.map(([name]) => name)));
+      // The update re-keys the skills: their builds start now, and the config follows them until they are done.
+      await reloadConfig();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -175,6 +177,7 @@ export function SkillSourcesPanel({ server, initiallyOpen }: { server: string; i
                 <UpdateVerdict
                   update={skill.update}
                   applying={override !== undefined}
+                  building={skillConfig?.enabled === true && skillConfig.state === "building"}
                   disabled={updating}
                   onApply={() => void apply([listed])}
                 />

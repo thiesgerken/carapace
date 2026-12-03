@@ -159,7 +159,7 @@ export function SkillView({ server, name, onUninstalled }: { server: string; nam
                     {skill.locked_rev || skill.locked_at ? <Rev rev={skill.locked_rev} at={skill.locked_at} /> : tList("local")}
                   </span>
                   <span aria-hidden="true" className="text-muted-foreground">·</span>
-                  <UpdateVerdict update={skill.update} applying={applying} onApply={apply} />
+                  <UpdateVerdict update={skill.update} applying={applying} building={skill.build.state === "building"} onApply={apply} />
                 </div>
               </div>
             </section>

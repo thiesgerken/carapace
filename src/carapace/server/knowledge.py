@@ -545,7 +545,7 @@ async def update_skills(
     async with lock:
         try:
             pending = await server._skill_builds.updates.pending_update(root, request.names)
-            await handle.git_store.commit_replacing(
+            commit = await handle.git_store.commit_replacing(
                 {"skills/flake.lock": pending.lock_text},
                 unchanged={"skills": pending.base_tree},
                 message=pending.message,
@@ -553,6 +553,8 @@ async def update_skills(
             )
         except (UpdateRefusedError, ConcurrentChangeError) as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+        # The tree of this commit, not of HEAD: a push landing in between must still get its own check.
+        server._skill_builds.updates.applied(root, request.names, await object_id(root, f"{commit}:skills"))
         # Builds start in the background: the lock covers the commit and the push, not the builds.
         await server._after_push(user.username)
     return await skill_sources(server._skill_builds, root)

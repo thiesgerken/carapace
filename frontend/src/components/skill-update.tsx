@@ -21,15 +21,20 @@ export function Rev({ rev, at }: { rev: string | null; at: string | null }) {
   );
 }
 
-/** The last update check's verdict on a skill, with the Update button when one is available. */
+/**
+ * The last update check's verdict on a skill, with the Update button when one is available. While the skill builds, an
+ * applied update is not done yet: that shows instead of a verdict with nothing to do.
+ */
 export function UpdateVerdict({
   update,
   applying,
+  building = false,
   disabled = false,
   onApply,
 }: {
   update: KnowledgeSkillUpdate | null;
   applying: boolean;
+  building?: boolean;
   /** Another update is in flight. */
   disabled?: boolean;
   onApply: () => void;
@@ -41,8 +46,9 @@ export function UpdateVerdict({
     available: { icon: <ArrowUpCircle className="h-3.5 w-3.5" />, cls: "text-primary", label: t("available") },
     outdated: { icon: <CircleAlert className="h-3.5 w-3.5" />, cls: "text-warning", label: t("outdated") },
     failed: { icon: <CircleAlert className="h-3.5 w-3.5" />, cls: "text-destructive", label: t("failed") },
+    building: { icon: <Loader2 className="h-3.5 w-3.5 animate-spin" />, cls: "text-muted-foreground", label: t("building") },
   };
-  const style = states[update?.state ?? "unchecked"];
+  const style = states[building && update?.state !== "available" ? "building" : (update?.state ?? "unchecked")];
   // Wraps as needed, so it fits a narrow table cell as well as the end of a meta line.
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
