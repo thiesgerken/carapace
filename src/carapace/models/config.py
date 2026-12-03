@@ -247,6 +247,7 @@ class AgentConfig(ConfigModel):
     sentinel_timeout_seconds: int = Field(default=600, ge=1)
 
     # Cap string length returned to the model (and mirrored to tool_result_callback). 0 = no limit.
+    # read_skill is exempt: a cut SKILL.md loses the commands and files its end names.
     tool_output_max_chars: int = 16_000
 
     @model_validator(mode="after")

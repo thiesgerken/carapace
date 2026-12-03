@@ -232,12 +232,14 @@ def _emit_tool_result(
     streams: ExecStreams | None = None,
     footer: str | None = None,
     skill_icon: str | None = None,
+    truncate: bool = True,
 ) -> str:
     """Apply configured output limit, notify subscribers, and return the string passed to the model.
 
     *footer* goes below the cut output, so the limit never drops it. *skill_icon* goes to the UI only.
+    *truncate* False returns *result* whole.
     """
-    limited = truncate_tool_output(result, ctx.deps.config.agent.tool_output_max_chars)
+    limited = truncate_tool_output(result, ctx.deps.config.agent.tool_output_max_chars) if truncate else result
     if footer is not None:
         limited += f"\n{footer}"
     _notify_result(ctx, tool_name, limited, exit_code, files, streams, skill_icon)
@@ -629,7 +631,8 @@ def create_agent(deps: Deps) -> Agent[Deps, str | TaskDone | TaskFailed | Deferr
             sources, config_error = await _skills_at_head(ctx)
         parts = (instructions.rstrip(), sources.get(skill_name, ""), commands, config_error)
         text = "\n\n".join(part for part in parts if part)
-        return _emit_tool_result(ctx, "read_skill", text, skill_icon=build.icon)
+        # The agent needs the whole SKILL.md: its end often lists the commands and files to use.
+        return _emit_tool_result(ctx, "read_skill", text, skill_icon=build.icon, truncate=False)
 
     # --- Filesystem (sandboxed — runs inside the sandbox container) ---
 
