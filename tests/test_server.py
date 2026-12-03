@@ -5952,7 +5952,7 @@ def test_a_skill_update_is_committed_as_the_user_and_pushed(
     monkeypatch.setattr(srv, "_skill_builds", builds, raising=False)
     pending = PendingUpdate(base_tree="f" * 40, lock_text="{}\n", message="⬆️ skills: update tracker")
     monkeypatch.setattr(builds.updates, "pending_update", AsyncMock(return_value=pending))
-    monkeypatch.setattr(builds.updates, "applied", MagicMock())
+    monkeypatch.setattr(builds.updates, "mark_applied", MagicMock())
     after_push = AsyncMock()
     monkeypatch.setattr(srv, "_after_push", after_push)
     git_store = srv._knowledge_repo_registry.get_for_user("thies").git_store
@@ -5969,7 +5969,7 @@ def test_a_skill_update_is_committed_as_the_user_and_pushed(
         message="⬆️ skills: update tracker",
         author="Thies <thies@carapace>",
     )
-    builds.updates.applied.assert_called_once()
+    builds.updates.mark_applied.assert_called_once()
     after_push.assert_awaited_once_with("thies")
 
 
@@ -6050,7 +6050,7 @@ def test_a_skill_update_while_another_runs_is_a_conflict_at_once(
     builds = SkillBuilds(None, no_fetch_credentials)
     monkeypatch.setattr(srv, "_skill_builds", builds, raising=False)
     monkeypatch.setattr(srv, "_after_push", AsyncMock())
-    monkeypatch.setattr(builds.updates, "applied", MagicMock())
+    monkeypatch.setattr(builds.updates, "mark_applied", MagicMock())
     pending = PendingUpdate(base_tree="f" * 40, lock_text="{}\n", message="⬆️ skills: update tracker")
 
     async def run() -> tuple[httpx.Response, httpx.Response]:

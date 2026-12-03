@@ -35,7 +35,7 @@ export function UpdateVerdict({
   update: KnowledgeSkillUpdate | null;
   applying: boolean;
   building?: boolean;
-  /** Another update is in flight. */
+  /** Another update, or an update check, is in flight. */
   disabled?: boolean;
   onApply: () => void;
 }) {

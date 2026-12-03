@@ -372,6 +372,26 @@ test("update all takes a group's updates, or every update, in one request; meanw
   }
 });
 
+test("while a check runs, no update is offered: the server would refuse it", async () => {
+  const restore = installDom();
+  const originalFetch = globalThis.fetch;
+  const requests: string[] = [];
+  globalThis.fetch = serve(() => ({ ...twoUpdates, checking: true }), async () => Response.json(twoUpdates), requests);
+  try {
+    const view = await renderPanel();
+    await click(header(view.container, "tracker"));
+    const update = Array.from(rowOf(view.container, "tracker").querySelectorAll("button")).find((b) => b.textContent?.trim() === "Update");
+
+    assert.equal(update?.disabled, true);
+    assert.ok(updateAllButtons(view.container).length > 0);
+    assert.ok(updateAllButtons(view.container).every((button) => button.disabled));
+    await view.unmount();
+  } finally {
+    globalThis.fetch = originalFetch;
+    restore();
+  }
+});
+
 test("a refused update puts its row back as it was and shows the server's reason", async () => {
   const restore = installDom();
   const originalFetch = globalThis.fetch;
