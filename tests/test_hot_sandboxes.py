@@ -319,7 +319,10 @@ async def test_a_ready_hot_sandbox_prefetches_through_the_builder_cache_with_its
         f"{_WEATHER.store_paths[0]} > /dev/null",
     ]
     env = fetch[-1][2]
-    assert env["NIX_CONFIG"] == "substituters = http://cache.carapace.internal"
+    # The shared settings, then one path over one connection at a time, so live sessions keep the proxy and CPU.
+    assert env["NIX_CONFIG"] == (
+        "substituters = http://cache.carapace.internal\nmax-substitution-jobs = 1\nhttp-connections = 1"
+    )
     proxy = urlsplit(env["http_proxy"])
     assert (proxy.username, proxy.hostname, proxy.port) == ("pool-aa", "10.0.0.1", 3128)
     assert mgr.pre_session_tokens.lookup("pool-aa", proxy.password or "") is not None

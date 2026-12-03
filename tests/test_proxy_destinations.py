@@ -7,7 +7,7 @@ import base64
 import contextlib
 import ipaddress
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -313,9 +313,13 @@ class _ClientWriter(_Writer):
         return None
 
 
-def _pre_session_proxy(approval: AsyncMock) -> ProxyServer:
+def _no_session_token(_sid: str, _tok: str) -> bool:
+    return False
+
+
+def _pre_session_proxy(approval: AsyncMock, verify_session_token: Any = _no_session_token) -> ProxyServer:
     return ProxyServer(
-        verify_session_token=lambda _sid, _tok: False,
+        verify_session_token=verify_session_token,
         verify_pre_session_token=lambda sid, tok: (sid, tok) == ("pool-1", "pre-token"),
         get_allowed_domains=lambda _sid: {"pypi.org"},
         attach_sandbox_call=lambda _sid: contextlib.nullcontext(),
@@ -346,10 +350,17 @@ async def test_a_pre_session_token_reaches_the_builder_cache(monkeypatch: pytest
 
     monkeypatch.setattr("carapace.sandbox.proxy.asyncio.open_connection", open_connection)
 
-    writer = await _send(_pre_session_proxy(_approval(True)), f"GET http://cache.carapace.internal{NARINFO} HTTP/1.1")
+    verify_session_token = MagicMock(return_value=False)
+
+    writer = await _send(
+        _pre_session_proxy(_approval(True), verify_session_token),
+        f"GET http://cache.carapace.internal{NARINFO} HTTP/1.1",
+    )
 
     assert b"".join(remote.writes).startswith(f"GET {NARINFO} HTTP/1.1\r\n".encode())
     assert b"".join(writer.writes).endswith(b"ok")
+    # Its pool id has no session token: looking for one would ask the DB, once per request of a prefetch burst.
+    verify_session_token.assert_not_called()
 
 
 @pytest.mark.parametrize(

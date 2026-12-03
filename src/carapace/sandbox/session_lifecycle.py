@@ -141,6 +141,9 @@ class SandboxSessionLifecycle:
     def hot_sandboxes(self) -> dict[str, HotSandbox]:
         return dict(self._hot)
 
+    def prefetches_running(self) -> int:
+        return sum(1 for hot in self._hot.values() if hot.prefetch is not None and not hot.prefetch.done())
+
     def schedule_warm_pool_refill(self) -> None:
         """Replenish the warm pool in the background without blocking session start."""
         if self._runtime.runtime_kind != "kubernetes":
@@ -624,7 +627,9 @@ class SandboxSessionLifecycle:
         # Pre-session tokens reach only the builder cache through the proxy, which is all a substitution needs.
         token = self.pre_session_tokens.issue(hot.sandbox_id, hot.repo)
         env = {
-            "NIX_CONFIG": await self._nix_config(),
+            # One path, over one connection, at a time: the prefetch has no hurry, and sessions share the server's
+            # proxy, the builder cache and the node's CPU with it. Later lines override the shared settings.
+            "NIX_CONFIG": f"{await self._nix_config()}\nmax-substitution-jobs = 1\nhttp-connections = 1",
             "http_proxy": f"http://{hot.sandbox_id}:{token}@{self._server_host}:{self._proxy_port}",
         }
 

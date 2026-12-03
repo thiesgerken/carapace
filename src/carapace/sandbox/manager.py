@@ -16,7 +16,7 @@ from ..database.engine import SessionFactory
 from ..knowledge import KnowledgeRepoHandle, KnowledgeRepoResolver
 from ..models.git import GitActionResult, SandboxGitStatus
 from ..security.context import ApprovalSource, ApprovalVerdict, BoundaryEvaluation
-from ..spans import span
+from ..spans import annotate, span
 from . import file_ops
 from .exec_flow import SandboxExecCoordinator, SandboxExecState
 from .exec_scope import RunningExec
@@ -411,9 +411,15 @@ class SandboxManager:
         self, session_id: str, command: str, timeout: int = 3600, *, tool_call_id: str | None
     ) -> ExecResult:
         """Run a command in the sandbox for the agent tool call *tool_call_id* (None for no call)."""
+        prefetches = self._session_lifecycle.prefetches_running()
         result = await self._exec(
             session_id, command, timeout=timeout, tool_call_id=tool_call_id, workdir=self._KNOWLEDGE_WORKDIR
         )
+        # A hot sandbox's prefetch shares the server's proxy, the builder cache and maybe the node with the command:
+        # say so where a slow command is looked at. Sampled at both ends, which catches a prefetch that spans either.
+        if prefetches := max(prefetches, self._session_lifecycle.prefetches_running()):
+            annotate(prefetches=prefetches)
+            logger.info(f"Command in session {session_id} ran while {prefetches} hot sandbox(es) prefetched")
         if result.exit_code != 0:
             logger.debug(f"Command failed in session {session_id} (exit {result.exit_code}): {command}")
         return result.for_agent()
