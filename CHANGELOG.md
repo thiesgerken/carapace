@@ -1,6 +1,12 @@
 # CHANGELOG
 
 
+## v0.219.8 (2026-12-03)
+
+### ⬆️ Upgrade dependencies
+
+- chore: upgrade cachix/cachix-action action to v18.0.0
+
 ## v0.219.7 (2026-12-03)
 
 ### 🐛 Fix a bug
