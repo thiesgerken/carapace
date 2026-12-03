@@ -92,6 +92,9 @@ class CredentialsConfig(ConfigModel):
     """Top-level credential configuration with named backends."""
 
     backends: dict[str, CredentialBackendConfig] = {}
+    # How long the server keeps a value or metadata it read from a backend. A skill command fetches its credentials
+    # every time it starts, and a Bitwarden read takes about a second. 0 turns the cache off.
+    cache_ttl_seconds: int = Field(default=120, ge=0)
 
     @model_validator(mode="after")
     def _validate_backend_names(self) -> CredentialsConfig:

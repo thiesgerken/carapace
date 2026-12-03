@@ -1991,6 +1991,15 @@ def test_user_settings_rejects_file_credentials_when_disabled(client, auth_heade
     assert "disabled" in resp.json()["detail"]
 
 
+def test_user_settings_keeps_the_credential_cache_ttl_when_a_save_sends_only_backends(client, auth_headers):
+    srv._auth_store.update_user("thies", {"config": UserConfig(credentials={"cache_ttl_seconds": 0})})
+
+    resp = client.patch("/api/user/settings", headers=auth_headers, json={"credentials": {"backends": {}}})
+
+    assert resp.status_code == 200
+    assert srv._auth_store.get_user("thies").config.credentials.cache_ttl_seconds == 0
+
+
 def test_user_settings_preserves_unchanged_file_credentials_when_disabled(client, auth_headers, monkeypatch):
     monkeypatch.delenv("CARAPACE_ALLOW_FILE_CREDENTIAL_BACKEND", raising=False)
     srv._auth_store.update_user(
@@ -3936,12 +3945,17 @@ def test_sandbox_fetch_credential_outside_an_exec_is_refused(client, auth_header
     mock_reg.fetch.assert_not_awaited()
 
 
-def _file_credentials(monkeypatch, tmp_path: Path, username: str, secret: str, *, file_name: str) -> None:
+def _file_credentials(
+    monkeypatch, tmp_path: Path, username: str, secret: str, *, file_name: str, cache_ttl_seconds: int = 120
+) -> None:
     """*username*'s credential backend `dev`: a secrets file of its own, holding `token`."""
     monkeypatch.setenv("CARAPACE_ALLOW_FILE_CREDENTIAL_BACKEND", "true")
     (tmp_path / file_name).write_text(f"token={secret}\n")
-    backends = {"dev": FileCredentialBackendConfig(path=file_name)}
-    srv._auth_store.update_user(username, {"config": UserConfig(credentials={"backends": backends})})
+    credentials = {
+        "backends": {"dev": FileCredentialBackendConfig(path=file_name)},
+        "cache_ttl_seconds": cache_ttl_seconds,
+    }
+    srv._auth_store.update_user(username, {"config": UserConfig(credentials=credentials)})
 
 
 def _sandbox_fetch(sid: str, verdict: SentinelVerdict) -> httpx.Response:
@@ -3985,6 +3999,16 @@ def test_sandbox_fetch_credential_cache_ends_with_the_users_credential_config(
     assert _sandbox_fetch(sid, _ALLOW).text == "old-secret"
 
     _file_credentials(monkeypatch, tmp_path, "thies", "new-secret", file_name="new.env")
+
+    assert _sandbox_fetch(sid, _ALLOW).text == "new-secret"
+
+
+def test_sandbox_fetch_credential_cache_ends_when_only_its_ttl_changes(client, auth_headers, monkeypatch, tmp_path):
+    _file_credentials(monkeypatch, tmp_path, "thies", "old-secret", file_name="thies.env")
+    sid = client.post("/api/sessions", headers=auth_headers).json()["session_id"]
+    assert _sandbox_fetch(sid, _ALLOW).text == "old-secret"
+
+    _file_credentials(monkeypatch, tmp_path, "thies", "new-secret", file_name="thies.env", cache_ttl_seconds=0)
 
     assert _sandbox_fetch(sid, _ALLOW).text == "new-secret"
 

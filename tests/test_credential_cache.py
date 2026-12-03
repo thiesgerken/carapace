@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 from typing import cast
 
 import pytest
+from pydantic import ValidationError
 
 from carapace.credentials.protocol import VaultBackend
-from carapace.credentials.registry import CREDENTIAL_CACHE_TTL_SECONDS, CredentialRegistry
-from carapace.models.credentials import CredentialMetadata, CredentialValueKind
+from carapace.credentials.registry import CredentialRegistry, build_credential_registry
+from carapace.models.credentials import CredentialMetadata, CredentialsConfig, CredentialValueKind
+
+TTL = CredentialsConfig().cache_ttl_seconds
 
 
 class _Clock:
@@ -49,7 +53,7 @@ class _Vault:
 
 def _registry(clock: _Clock) -> tuple[CredentialRegistry, _Vault]:
     vault = _Vault()
-    registry = CredentialRegistry(clock=clock)
+    registry = CredentialRegistry(cache_ttl_seconds=TTL, clock=clock)
     registry.register("dev", cast(VaultBackend, vault))
     return registry, vault
 
@@ -61,7 +65,7 @@ async def test_a_value_read_within_the_ttl_comes_from_memory_and_a_later_one_fro
 
     assert await registry.fetch("dev/token") == "first"
     vault.secrets["token"] = "second"
-    clock.now += CREDENTIAL_CACHE_TTL_SECONDS - 1
+    clock.now += TTL - 1
 
     assert await registry.fetch("dev/token") == "first"
     assert vault.reads == 1
@@ -132,8 +136,25 @@ async def test_expired_values_leave_memory_on_the_next_read() -> None:
     clock = _Clock()
     registry, _ = _registry(clock)
     await registry.fetch("dev/token")
-    clock.now += CREDENTIAL_CACHE_TTL_SECONDS
+    clock.now += TTL
 
     await registry.fetch("dev/token", "json")
 
     assert ("dev/token", "password") not in registry._values
+
+
+@pytest.mark.asyncio
+async def test_a_ttl_of_zero_reads_the_vault_every_time(tmp_path: Path) -> None:
+    registry = await build_credential_registry(CredentialsConfig(cache_ttl_seconds=0), tmp_path)
+    vault = _Vault()
+    registry.register("dev", cast(VaultBackend, vault))
+
+    await registry.fetch("dev/token")
+    await registry.fetch("dev/token")
+
+    assert vault.reads == 2
+
+
+def test_a_negative_ttl_is_rejected() -> None:
+    with pytest.raises(ValidationError):
+        CredentialsConfig(cache_ttl_seconds=-1)

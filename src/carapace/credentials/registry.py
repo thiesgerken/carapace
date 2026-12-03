@@ -23,10 +23,6 @@ from .file import FileVaultBackend
 from .protocol import UnsupportedCredentialValueKindError, VaultBackend
 
 FILE_CREDENTIAL_BACKEND_ENV = "CARAPACE_ALLOW_FILE_CREDENTIAL_BACKEND"
-# How long a value or metadata read from a backend stays in memory. A skill command fetches its credentials every
-# time it starts, and a Bitwarden read takes about a second. Only the backend read is cached: the gate, the sentinel
-# and the exec's grant still decide every request before it reaches the registry.
-CREDENTIAL_CACHE_TTL_SECONDS = 120.0
 _TRUE_ENV_VALUES = {"1", "true", "yes", "on"}
 _FALSE_ENV_VALUES = {"", "0", "false", "no", "off"}
 
@@ -56,8 +52,11 @@ class CredentialRegistry:
     its cache of backend reads is that user's alone and starts empty with every config.
     """
 
-    def __init__(self, *, clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(self, *, cache_ttl_seconds: float = 0, clock: Callable[[], float] = time.monotonic) -> None:
         self._backends: dict[str, VaultBackend] = {}
+        # Only the backend read is cached: the gate, the sentinel and the exec's grant still decide every request
+        # before it reaches the registry. 0 keeps nothing, so every read goes to the vault.
+        self._cache_ttl_seconds = cache_ttl_seconds
         self._clock = clock
         self._values: dict[tuple[str, CredentialValueKind], tuple[float, str]] = {}
         self._metadata: dict[str, tuple[float, CredentialMetadata]] = {}
@@ -118,8 +117,8 @@ class CredentialRegistry:
             return cache[key][1]
         writes = self._writes
         value = await read()
-        if self._writes == writes:
-            cache[key] = (self._clock() + CREDENTIAL_CACHE_TTL_SECONDS, value)
+        if self._cache_ttl_seconds and self._writes == writes:
+            cache[key] = (self._clock() + self._cache_ttl_seconds, value)
         return value
 
     @property
@@ -191,7 +190,7 @@ async def build_credential_registry(
     is_file_backend_allowed = (
         file_credential_backend_allowed_from_env() if file_backend_allowed is None else file_backend_allowed
     )
-    registry = CredentialRegistry()
+    registry = CredentialRegistry(cache_ttl_seconds=config.cache_ttl_seconds)
     for name, cfg in config.backends.items():
         match cfg:
             case FileCredentialBackendConfig():
