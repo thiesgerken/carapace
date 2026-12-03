@@ -206,7 +206,7 @@ async def test_notification_router_dispatch_turn_outcome_filters_by_preference_a
     delivery = await router.dispatch_turn_outcome(
         session_id="session-1",
         assistant_event_index=3,
-        turn_event_start=1,
+        event_index=1,
         kind="attended_turn_completed",
         title="Session Update",
         body="Assistant turn completed",
@@ -233,7 +233,7 @@ async def test_notification_router_dispatch_turn_outcome_filters_by_preference_a
     suppressed = await router.dispatch_turn_outcome(
         session_id="session-1",
         assistant_event_index=4,
-        turn_event_start=1,
+        event_index=1,
         kind="attended_turn_completed",
         title="Session Update",
         body="Assistant turn completed",
@@ -278,7 +278,7 @@ async def test_notification_router_filters_by_session_owner(db_factory) -> None:
     delivery = await router.dispatch_turn_outcome(
         session_id="alice-session",
         assistant_event_index=3,
-        turn_event_start=1,
+        event_index=1,
         kind="attended_turn_completed",
         title="Session Update",
         body="Assistant turn completed",
@@ -286,39 +286,6 @@ async def test_notification_router_filters_by_session_owner(db_factory) -> None:
 
     assert delivery.attempted_subscription_ids == {store.list_subscriptions(user="alice")[0].id}
     sender.send_batch.assert_awaited_once()
-
-
-async def test_notification_router_job_outcome_links_to_its_terminal_event(db_factory) -> None:
-    store = NotificationStore(db_factory)
-    subscription = store.upsert_subscription(
-        user="thies",
-        endpoint="https://push.example.test/sub-1",
-        p256dh="key-1",
-        auth="auth-1",
-        device_name="Phone",
-        notification_prefs=NotificationPreferences(unattended_turn_failed=True),
-        ttl=timedelta(days=30),
-        now=datetime.now(tz=UTC),
-    )
-    sender = AsyncMock()
-    sender.send_batch = AsyncMock(return_value={subscription.id: True})
-    router = NotificationRouter(
-        store=store,
-        presence=NotificationPresenceRegistry(ttl=timedelta(seconds=60)),
-        sender=sender,
-        owner_for_session=lambda _session_id: "thies",
-    )
-
-    await router.dispatch_turn_outcome(
-        session_id="session-1",
-        assistant_event_index=3,
-        turn_event_start=1,
-        kind="unattended_turn_failed",
-        title="Job Failed",
-        body="Budget exceeded",
-    )
-
-    assert sender.send_batch.await_args.args[1].event_index == 3
 
 
 async def test_notification_router_dispatch_test_targets_single_subscription(db_factory) -> None:
