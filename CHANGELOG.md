@@ -1,6 +1,25 @@
 # CHANGELOG
 
 
+## v0.219.4 (2026-12-03)
+
+### ⚡️ Improve performance
+
+- perf: keep check hashes stable across release commits
+- perf: run the pytest check in parallel with pytest-xdist
+
+### 🐛 Fix a bug
+
+- fix: find version contexts without a regex over the lock files
+
+### 👷 Add or update CI build system
+
+- ci: let same-repository PRs push to Cachix
+
+### ✅ Add, update, or pass tests
+
+- test: make three order- and timing-dependent tests deterministic
+
 ## v0.219.3 (2026-12-02)
 
 ### ⚡️ Improve performance
