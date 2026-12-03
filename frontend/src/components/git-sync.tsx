@@ -249,7 +249,7 @@ export function SandboxGitControls({
   );
 }
 
-// B2: backend per-user repo ↔ external remote. Shown by the sidebar's sync row and
+// B2: backend per-user repo ↔ external remote. Shown by the account menu's Knowledge entry and
 // the knowledge browser's panel.
 
 /**
@@ -308,7 +308,7 @@ export function useGlobalGit(server: string, token: string): GlobalGit {
     return () => clearTimeout(id);
   }, [refresh]);
 
-  // Several of these hooks are mounted at once (the sidebar sync row, the knowledge
+  // Several of these hooks are mounted at once (the account menu, the knowledge
   // browser). A refresh, pull or push from any of them changes what all of them should
   // show, so they re-read status together instead of the others going stale until remount.
   useEffect(() => {

@@ -542,6 +542,7 @@
     "account": {
         "menu": "Account menu",
         "openMenu": "Open account menu",
+        "needsAttention": "Knowledge out of sync or skill updates available",
         "unknown": "Unknown user",
         "logout": "Log out"
     },
