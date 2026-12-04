@@ -7,8 +7,7 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, WebSocket
-from loguru import logger
+from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
 
 from ..auth import UserIdentity
@@ -75,9 +74,8 @@ async def _forward(websocket: WebSocket, queue: asyncio.Queue[SessionUpserted]) 
         event = await queue.get()
         try:
             await websocket.send_json(event.model_dump(mode="json"))
-        except Exception as exc:
+        except WebSocketDisconnect:
             # The client went away; the receive loop sees the disconnect and ends the socket.
-            logger.debug(f"Session list send failed: {exc}")
             return
 
 

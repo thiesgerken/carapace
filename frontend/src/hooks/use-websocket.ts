@@ -15,12 +15,14 @@ const STABLE_CONNECTION_MS = 5000;
 /**
  * A session WebSocket that reconnects on its own. *onReconnect* runs when a connection opens after an
  * earlier one dropped: whatever the server sent in between is lost, so the caller catches up then.
+ * *onOpen* runs on every open, the first one included.
  */
 export function useWebSocket<Message = ServerMessage>(
   url: string | null,
   onMessage: (msg: Message) => void,
   onDisconnect?: () => void,
   onReconnect?: () => void,
+  onOpen?: () => void,
 ) {
   const [status, setStatus] = useState<Status>("disconnected");
   const wsRef = useRef<WebSocket | null>(null);
@@ -30,6 +32,8 @@ export function useWebSocket<Message = ServerMessage>(
   useEffect(() => { onMessageRef.current = onMessage; }, [onMessage]);
   useEffect(() => { onDisconnectRef.current = onDisconnect; }, [onDisconnect]);
   useEffect(() => { onReconnectRef.current = onReconnect; }, [onReconnect]);
+  const onOpenRef = useRef(onOpen);
+  useEffect(() => { onOpenRef.current = onOpen; }, [onOpen]);
   const everOpenedRef = useRef(false);
   const retriesRef = useRef(0);
   const unmountedRef = useRef(false);
@@ -65,6 +69,7 @@ export function useWebSocket<Message = ServerMessage>(
       setStatus("connected");
       if (everOpenedRef.current) onReconnectRef.current?.();
       everOpenedRef.current = true;
+      onOpenRef.current?.();
       // Do NOT reset retries here: a connection that opens then immediately
       // drops must keep backing off. Reset happens in onclose once the socket
       // has stayed open past STABLE_CONNECTION_MS.

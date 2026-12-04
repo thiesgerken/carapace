@@ -426,8 +426,8 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
     }
   }, [refreshingSessions, server, sessionListCursor, sessionListHasMore, showArchivedSessions, token]);
 
-  // Status changes of every session (a reply, a turn starting, an approval) arrive here. A reconnect
-  // reloads the list: whatever was pushed while the socket was down is lost.
+  // Status changes of every session (a reply, a turn starting, an approval) arrive here. Every open of
+  // the socket reloads the list: whatever was pushed before it opened, or while it was down, is lost.
   const sessionEventsTicket = useWebSocketTicket(server, token, connected);
   const onSessionUpserted = useCallback((event: SessionUpserted) => {
     setSessions((current) =>
@@ -440,6 +440,7 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
   useWebSocket<SessionUpserted>(
     connected && sessionEventsTicket ? sessionEventsUrl(server, sessionEventsTicket) : null,
     onSessionUpserted,
+    undefined,
     undefined,
     reloadSessions,
   );
