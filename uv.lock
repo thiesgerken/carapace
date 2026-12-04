@@ -383,45 +383,38 @@ name = "carapace"
 version = "0.222.1"
 source = { editable = "." }
 dependencies = [
-    { name = "httpx" },
-    { name = "python-dotenv" },
-    { name = "rich" },
-    { name = "typer" },
-    { name = "websockets" },
-]
-
-[package.optional-dependencies]
-builder = [
     { name = "fastapi" },
+    { name = "httpx" },
     { name = "loguru" },
     { name = "python-multipart" },
     { name = "uvicorn", extra = ["standard"] },
 ]
+
+[package.optional-dependencies]
 server = [
     { name = "alembic" },
     { name = "croniter" },
     { name = "docker" },
-    { name = "fastapi" },
     { name = "genai-prices" },
     { name = "httpx2" },
     { name = "joserfc" },
     { name = "kr8s" },
     { name = "logfire", extra = ["httpx"] },
-    { name = "loguru" },
     { name = "psycopg", extra = ["binary"] },
     { name = "pwdlib", extra = ["argon2"] },
     { name = "pydantic-ai" },
     { name = "pydantic-settings" },
-    { name = "python-multipart" },
+    { name = "python-dotenv" },
     { name = "pywebpush" },
     { name = "pyyaml" },
     { name = "redis" },
     { name = "regex" },
+    { name = "rich" },
     { name = "sqlalchemy" },
     { name = "tenacity" },
     { name = "tiktoken" },
+    { name = "typer" },
     { name = "types-docker" },
-    { name = "uvicorn", extra = ["standard"] },
 ]
 
 [package.dev-dependencies]
@@ -442,38 +435,33 @@ requires-dist = [
     { name = "alembic", marker = "extra == 'server'", specifier = ">=1.18,<2" },
     { name = "croniter", marker = "extra == 'server'", specifier = ">=7,<8" },
     { name = "docker", marker = "extra == 'server'", specifier = ">=7,<8" },
-    { name = "fastapi", marker = "extra == 'builder'", specifier = ">=0.115,<1" },
-    { name = "fastapi", marker = "extra == 'server'", specifier = ">=0.115,<1" },
+    { name = "fastapi", specifier = ">=0.115,<1" },
     { name = "genai-prices", marker = "extra == 'server'", specifier = ">=0.0.53" },
     { name = "httpx", specifier = ">=0.28,<1" },
     { name = "httpx2", marker = "extra == 'server'", specifier = ">=2.12,<3" },
     { name = "joserfc", marker = "extra == 'server'", specifier = ">=1.6.5" },
     { name = "kr8s", marker = "extra == 'server'", specifier = ">=0.20,<1" },
     { name = "logfire", extras = ["httpx"], marker = "extra == 'server'", specifier = ">=6,<7" },
-    { name = "loguru", marker = "extra == 'builder'", specifier = ">=0.7.3" },
-    { name = "loguru", marker = "extra == 'server'", specifier = ">=0.7.3" },
+    { name = "loguru", specifier = ">=0.7.3" },
     { name = "psycopg", extras = ["binary"], marker = "extra == 'server'", specifier = ">=3.3,<4" },
     { name = "pwdlib", extras = ["argon2"], marker = "extra == 'server'", specifier = ">=0.3.0" },
     { name = "pydantic-ai", marker = "extra == 'server'", specifier = ">=2.54,<3" },
     { name = "pydantic-settings", marker = "extra == 'server'", specifier = ">=2,<3" },
-    { name = "python-dotenv", specifier = ">=1.2,<2" },
-    { name = "python-multipart", marker = "extra == 'builder'", specifier = ">=0.0.20,<1" },
-    { name = "python-multipart", marker = "extra == 'server'", specifier = ">=0.0.20,<1" },
+    { name = "python-dotenv", marker = "extra == 'server'", specifier = ">=1.2,<2" },
+    { name = "python-multipart", specifier = ">=0.0.20,<1" },
     { name = "pywebpush", marker = "extra == 'server'", specifier = ">=2,<3" },
     { name = "pyyaml", marker = "extra == 'server'", specifier = ">=6,<7" },
     { name = "redis", marker = "extra == 'server'", specifier = ">=8,<9" },
     { name = "regex", marker = "extra == 'server'", specifier = ">=2024.11" },
-    { name = "rich", specifier = ">=15,<16" },
+    { name = "rich", marker = "extra == 'server'", specifier = ">=15,<16" },
     { name = "sqlalchemy", marker = "extra == 'server'", specifier = ">=2.1,<2.2" },
     { name = "tenacity", marker = "extra == 'server'", specifier = ">=9,<10" },
     { name = "tiktoken", marker = "extra == 'server'", specifier = ">=0.8,<1" },
-    { name = "typer", specifier = ">=0.23,<1" },
+    { name = "typer", marker = "extra == 'server'", specifier = ">=0.23,<1" },
     { name = "types-docker", marker = "extra == 'server'", specifier = ">=7.1.0.20260518" },
-    { name = "uvicorn", extras = ["standard"], marker = "extra == 'builder'", specifier = ">=0.40,<1" },
-    { name = "uvicorn", extras = ["standard"], marker = "extra == 'server'", specifier = ">=0.40,<1" },
-    { name = "websockets", specifier = ">=17,<18" },
+    { name = "uvicorn", extras = ["standard"], specifier = ">=0.40,<1" },
 ]
-provides-extras = ["server", "builder"]
+provides-extras = ["server"]
 
 [package.metadata.requires-dev]
 dev = [

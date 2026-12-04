@@ -1,7 +1,4 @@
-"""Names of the spans that clients match on (see "Span names clients match on" in docs/websocket-session.md).
-
-Kept free of server dependencies, so the thin CLI client can import it.
-"""
+"""Names of the spans that clients match on (see "Span names clients match on" in docs/websocket-session.md)."""
 
 from __future__ import annotations
 

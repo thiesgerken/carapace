@@ -12,7 +12,6 @@ from ..api_keys import Access, Scope
 from ..auth import UserIdentity
 from ..models.session import SessionBudget
 from ..models.tooling import ToolResult, normalize_tool_call_args
-from ..notifications.models import NotificationClientType
 from ..notifications.vapid import derive_vapid_public_key
 from ..security.context import ApprovalSource, ApprovalVerdict
 from ..spans import SpanNotice
@@ -360,11 +359,10 @@ async def chat_ws(
     # session: that would suppress the notifications the user needs to answer them.
     ws_source_id = None if observe else (client_id.strip() if client_id else "") or f"ws:{uuid.uuid4().hex}"
     if ws_source_id is not None:
-        ws_client_type: NotificationClientType = "cli" if current_state.channel_type == "cli" else "web"
         await _set_notification_presence(
             session_id=session_id,
             source_id=ws_source_id,
-            client_type=ws_client_type,
+            client_type="web",
             focus_state="visible",
         )
 

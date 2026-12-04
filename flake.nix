@@ -193,8 +193,8 @@
           skill-bundled-run =
             let
               bundled = bundledSkills.${system};
-              # Answers like Carapace with the settings a wrapper exports (`cgate request --command`).
-              cgate = p.pkgs.writeShellScriptBin "cgate" "echo export CARAPACE_HOST=carapace.example.com";
+              # Grants the request (`cgate request --command`); none of these commands has settings to export.
+              cgate = p.pkgs.writeShellScriptBin "cgate" "true";
               ccred = p.pkgs.writeShellScriptBin "ccred" "echo demo-secret";
             in
             p.pkgs.runCommand "skill-bundled-run" { nativeBuildInputs = [ cgate ccred ]; } ''
@@ -204,7 +204,6 @@
               shows_usage ${bundled.skill-bundled-wikipedia}/bin/wiki-fetch
               shows_usage ${bundled.skill-bundled-web}/bin/web_search
               shows_usage ${bundled.skill-bundled-web}/bin/web_fetch
-              shows_usage ${bundled.skill-bundled-carapace}/bin/carapace
               touch $out
             '';
           helm =
