@@ -34,7 +34,7 @@ def _run_with_connection(connection: Connection) -> None:
 
 
 def run_migrations_online() -> None:
-    # Reuse a connection supplied by the app (engine.begin()) when present.
+    # Reuse the connection the app supplies (database/engine.py, migration_connection) when present.
     connection = config.attributes.get("connection")
     if connection is not None:
         _run_with_connection(connection)
