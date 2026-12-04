@@ -36,17 +36,24 @@ def upgrade() -> None:
     matrix = _sessions.c.channel_type == "matrix"
     session_ids = bind.scalars(sa.select(_sessions.c.session_id).where(matrix)).all()
     bind.execute(_sessions.delete().where(matrix))
-    if session_ids:
-        # Their directories under sessions/ are files, out of a migration's reach.
-        logger.warning(
-            f"Dropped {len(session_ids)} Matrix session(s); remove sessions/<id> for: {', '.join(session_ids)}"
-        )
 
     # UserConfig forbids unknown keys, and Matrix was the only channel under "channels".
+    matrix_users = 0
     for username, config in bind.execute(sa.select(_users.c.username, _users.c.config)).all():
         if "channels" in config:
+            matrix_users += 1
             remaining = {key: value for key, value in config.items() if key != "channels"}
             bind.execute(_users.update().where(_users.c.username == username).values(config=remaining))
+
+    # Files are out of a migration's reach, so the operator removes them.
+    leftovers = [f"$CARAPACE_DATA_DIR/sessions/{session_id}" for session_id in session_ids]
+    if matrix_users:
+        leftovers.append("$CARAPACE_DATA_DIR/matrix_token.yaml (if present)")
+    if leftovers:
+        logger.warning(
+            "Matrix channel removed. Nothing reads these paths any more, so they are safe to delete: "
+            + ", ".join(leftovers)
+        )
 
 
 def downgrade() -> None:

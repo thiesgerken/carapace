@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 from alembic import command
+from loguru import logger
 from sqlalchemy import JSON, Connection, String, column, insert, select, table, update
 
 from carapace.database.engine import _alembic_config, create_engine_and_factory
@@ -30,7 +31,7 @@ def _insert_session(conn: Connection, session_id: str, channel_type: str) -> Non
     conn.execute(insert(SessionEventRow), [{"session_id": session_id, "seq": 0, "data": {"role": "user"}}])
 
 
-def test_the_migration_drops_matrix_sessions_with_their_rows_and_every_users_matrix_settings(tmp_path) -> None:
+def test_the_migration_drops_matrix_sessions_and_settings_and_names_the_files_left_behind(tmp_path) -> None:
     engine, _ = create_engine_and_factory(DatabaseConfig(url=f"sqlite+pysqlite:///{tmp_path}/m.db"))
     cfg = _alembic_config(str(engine.url))
     with engine.begin() as conn:
@@ -40,11 +41,21 @@ def test_the_migration_drops_matrix_sessions_with_their_rows_and_every_users_mat
         _insert_session(conn, "matrix-room", "matrix")
         _insert_session(conn, "web-chat", "web")
 
-        command.upgrade(cfg, "0023")
+        warnings: list[str] = []
+        sink = logger.add(warnings.append, level="WARNING", format="{message}")
+        try:
+            command.upgrade(cfg, "0023")
+        finally:
+            logger.remove(sink)
 
         assert conn.scalars(select(SessionRow.session_id)).all() == ["web-chat"]
         assert conn.scalars(select(SessionEventRow.session_id)).all() == ["web-chat"]
         config = conn.scalar(select(_raw_users.c.config))
         assert "channels" not in config
         UserConfig.model_validate(config)
+        [warning] = warnings
+        assert "safe to delete" in warning
+        assert "$CARAPACE_DATA_DIR/sessions/matrix-room" in warning
+        assert "web-chat" not in warning
+        assert "matrix_token.yaml" in warning
     engine.dispose()
