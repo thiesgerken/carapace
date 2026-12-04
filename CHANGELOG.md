@@ -1,6 +1,12 @@
 # CHANGELOG
 
 
+## v0.222.1 (2026-12-04)
+
+### 🐛 Fix a bug
+
+- fix(home): keep the tortoise's head on its neck in the reading and coffee poses
+
 ## v0.222.0 (2026-12-04)
 
 ### ✨ Introduce new features
