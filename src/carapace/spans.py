@@ -22,6 +22,15 @@ from pydantic_ai.capabilities.abstract import AbstractCapability, ValidatedToolA
 from pydantic_ai.messages import ToolCallPart
 from pydantic_ai.tools import AgentDepsT, RunContext, ToolDefinition
 
+# Names of spans that clients match on, so part of the protocol (see "Span names clients match on" in
+# docs/websocket-session.md).
+# `skill`: `read_skill` waits for a skill's build.
+SKILL_BUILD_WAIT_SPAN = "build wait"
+# `skill`: the sandbox's skill profile gets the built commands.
+SKILL_PROFILE_SYNC_SPAN = "profile sync"
+# `wait`: a call queued behind another command holding the session's exec lock.
+EXEC_LOCK_WAIT_SPAN = "exec lock"
+
 SpanStatus = Literal["running", "ok", "error", "interrupted"]
 SpanAttr = str | int | float | bool
 

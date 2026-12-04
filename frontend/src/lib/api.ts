@@ -921,7 +921,6 @@ export async function postInteractivePresence(
   body: {
     session_id: string;
     source_id: string;
-    client_type: "web";
     focus_state: "visible" | "hidden" | "inactive";
   },
   options?: { keepalive?: boolean },
@@ -943,7 +942,6 @@ export async function postNotificationSubscriptionPresence(
   subscriptionId: string,
   body: {
     session_id: string;
-    client_type: "web";
     focus_state: "visible" | "hidden" | "inactive";
   },
   options?: { keepalive?: boolean },

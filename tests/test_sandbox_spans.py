@@ -28,8 +28,7 @@ from carapace.sandbox.runtime import ExecResult
 from carapace.sandbox.skill_profile import SkillProfileSync
 from carapace.security.context import BoundaryEvaluation, SessionSecurity
 from carapace.session.manager import SessionManager, SessionMeta
-from carapace.span_names import EXEC_LOCK_WAIT_SPAN
-from carapace.spans import Span, TurnTrace, attach, attach_sandbox_call, current_span_ref, span
+from carapace.spans import EXEC_LOCK_WAIT_SPAN, Span, TurnTrace, attach, attach_sandbox_call, current_span_ref, span
 from carapace.usage import UsageTracker
 from carapace.ws_models import EscalationResponse
 from tests.runtime_mocks import make_runtime_mock

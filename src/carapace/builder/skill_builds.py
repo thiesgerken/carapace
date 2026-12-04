@@ -22,8 +22,7 @@ from loguru import logger
 from pydantic import BaseModel, ValidationError
 
 from ..models.skills import SkillInfo
-from ..span_names import SKILL_BUILD_WAIT_SPAN
-from ..spans import span
+from ..spans import SKILL_BUILD_WAIT_SPAN, span
 from .client import BuilderClient, BuilderSystemMismatchError
 from .models import BuildResult, FetchCredential, SkillDeclarations
 from .skill_updates import FetchCredentials, SkillUpdates

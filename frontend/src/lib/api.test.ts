@@ -137,7 +137,6 @@ test("postNotificationSubscriptionPresence rejects failed heartbeats", async () 
         "sub-1",
         {
           session_id: "session-1",
-          client_type: "web",
           focus_state: "visible",
         },
       ),

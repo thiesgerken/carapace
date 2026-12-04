@@ -82,7 +82,6 @@ test("useSessionPresence sends visible, hidden, and inactive heartbeats includin
     assert.deepEqual(fetchCalls[0]?.body, {
       session_id: "session-1",
       source_id: "tab-1",
-      client_type: "web",
       focus_state: "visible",
     });
     assert.equal(
@@ -91,7 +90,6 @@ test("useSessionPresence sends visible, hidden, and inactive heartbeats includin
     );
     assert.deepEqual(fetchCalls[1]?.body, {
       session_id: "session-1",
-      client_type: "web",
       focus_state: "visible",
     });
 

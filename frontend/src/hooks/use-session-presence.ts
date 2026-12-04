@@ -32,7 +32,6 @@ export function useSessionPresence(
           {
             session_id: sessionId,
             source_id: sourceId,
-            client_type: "web",
             focus_state: focusState,
           },
           options,
@@ -46,7 +45,6 @@ export function useSessionPresence(
             subscriptionId,
             {
               session_id: sessionId,
-              client_type: "web",
               focus_state: focusState,
             },
             options,

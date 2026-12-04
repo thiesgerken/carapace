@@ -9,7 +9,6 @@ from pydantic import BaseModel, field_validator
 from ..api_keys import Access, Scope
 from ..auth import UserIdentity
 from ..notifications.models import (
-    NotificationClientType,
     NotificationFocusState,
     NotificationPreferences,
     NotificationSubscription,
@@ -61,7 +60,6 @@ class NotificationTestResponse(BaseModel):
 
 class NotificationPresenceRequest(BaseModel):
     session_id: str
-    client_type: NotificationClientType
     focus_state: NotificationFocusState
 
     @field_validator("session_id", mode="before")
@@ -116,7 +114,6 @@ async def _set_notification_presence(
     *,
     session_id: str,
     source_id: str,
-    client_type: NotificationClientType,
     focus_state: NotificationFocusState,
     now: datetime | None = None,
 ) -> None:
@@ -126,7 +123,6 @@ async def _set_notification_presence(
     server._notification_presence.update_presence(
         session_id=session_id,
         source_id=source_id,
-        client_type=client_type,
         focus_state=focus_state,
         now=now,
     )
@@ -221,7 +217,6 @@ async def update_notification_presence(
     await _set_notification_presence(
         session_id=request.session_id,
         source_id=subscription_id,
-        client_type=request.client_type,
         focus_state=request.focus_state,
         now=now,
     )
@@ -238,7 +233,6 @@ async def update_interactive_presence(
     await _set_notification_presence(
         session_id=request.session_id,
         source_id=request.source_id,
-        client_type=request.client_type,
         focus_state=request.focus_state,
     )
     return {"heartbeat_received": True}

@@ -1922,7 +1922,6 @@ def test_notification_presence_updates_registry(client, auth_headers):
         headers=auth_headers,
         json={
             "session_id": session_id,
-            "client_type": "web",
             "focus_state": "visible",
         },
     )
@@ -1941,7 +1940,6 @@ def test_interactive_presence_endpoint_updates_registry(client, auth_headers):
         json={
             "session_id": session_id,
             "source_id": "web-tab-1",
-            "client_type": "web",
             "focus_state": "visible",
         },
     )
@@ -1960,7 +1958,6 @@ def test_interactive_presence_inactive_removes_registry_entry(client, auth_heade
         json={
             "session_id": session_id,
             "source_id": "web-tab-1",
-            "client_type": "web",
             "focus_state": "visible",
         },
     )
@@ -1971,7 +1968,6 @@ def test_interactive_presence_inactive_removes_registry_entry(client, auth_heade
         json={
             "session_id": session_id,
             "source_id": "web-tab-1",
-            "client_type": "web",
             "focus_state": "inactive",
         },
     )
@@ -1996,7 +1992,6 @@ def test_interactive_presence_clears_pending_notifications(client, auth_headers)
         json={
             "session_id": sid,
             "source_id": "web-tab-1",
-            "client_type": "web",
             "focus_state": "visible",
         },
     )
@@ -4115,7 +4110,7 @@ def test_the_session_list_shows_live_status_and_presence_reads_a_reply(client, a
     client.post(
         "/api/notifications/presence",
         headers=auth_headers,
-        json={"session_id": sid, "source_id": "web-tab-1", "client_type": "web", "focus_state": "visible"},
+        json={"session_id": sid, "source_id": "web-tab-1", "focus_state": "visible"},
     )
     assert status() == {"needs_you": False, "running": False, "unread": False}
 

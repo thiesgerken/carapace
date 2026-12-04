@@ -10,8 +10,7 @@ from typing import Protocol
 from loguru import logger
 
 from ..security.context import ApprovalSource, ApprovalVerdict, BoundaryEvaluation
-from ..span_names import EXEC_LOCK_WAIT_SPAN
-from ..spans import span
+from ..spans import EXEC_LOCK_WAIT_SPAN, span
 from .exec_scope import RunningExec
 from .runtime import ContainerGoneError, ContainerRuntime, ExecResult
 from .session_lifecycle import SessionContainer
