@@ -12,7 +12,7 @@ import { Sidebar } from "./sidebar";
 const lastActive = new Date().toISOString();
 const session: SessionInfo = {
   session_id: "demo-1",
-  channel_type: "matrix",
+  channel_type: "web",
   channel_ref: null,
   created_at: "2026-11-26T08:00:00Z",
   last_active: lastActive,

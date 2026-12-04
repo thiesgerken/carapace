@@ -1,10 +1,7 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
-from pathlib import Path
 from typing import Annotated, Any
 
-import yaml
 from fastapi import APIRouter, Depends, HTTPException
 from loguru import logger
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
@@ -18,28 +15,14 @@ from ..models.credentials import (
     CredentialsConfig,
     FileCredentialBackendConfig,
 )
-from ..models.matrix import MatrixChannelConfig, MatrixTokensFile
 from ..models.session import SessionBudget
 from ..models.user import UserConfig, UserDefaultModelsConfig, UserGitConfig, UserMemoryConfig, validate_timezone
 from ..user_defaults import effective_memory_model
 from .auth import require
-from .runtime import MatrixChannelState, MatrixChannelStatus
 from .state import server_module
 
 server = server_module()
 router = APIRouter()
-
-
-@dataclass(frozen=True)
-class MatrixTokenFileBackup:
-    path: Path
-    content: str | None
-
-    def restore(self) -> None:
-        if self.content is None:
-            self.path.unlink(missing_ok=True)
-            return
-        self.path.write_text(self.content, encoding="utf-8")
 
 
 class SettingsModel(BaseModel):
@@ -123,19 +106,6 @@ class PublicCredentialsSettings(SettingsModel):
     backends: dict[str, PublicFileCredentialBackend | PublicBitwardenCredentialBackend] = {}
 
 
-class PublicMatrixSettings(SettingsModel):
-    enabled: bool
-    homeserver: str
-    user_id: str
-    device_name: str
-    password_set: bool = False
-    token_set: bool = False
-    allowed_rooms: list[str] = []
-    allowed_users: list[str] = []
-    status: MatrixChannelStatus
-    error: str | None = None
-
-
 class PublicGitSettings(SettingsModel):
     remote: str
     branch: str
@@ -150,7 +120,6 @@ class PublicUserSettings(SettingsModel):
     default_budget: SessionBudget
     timezone: str
     memory: UserMemoryConfig
-    matrix: PublicMatrixSettings
     credentials: PublicCredentialsSettings
     git: PublicGitSettings
 
@@ -160,34 +129,6 @@ class UserSettingsResponse(SettingsModel):
     server_defaults: ServerDefaults
     available_models: list[dict[str, Any]]
     settings: PublicUserSettings
-
-
-class MatrixSettingsPatch(SettingsModel):
-    enabled: bool | None = None
-    homeserver: str | None = None
-    user_id: str | None = None
-    device_name: str | None = None
-    password: str | None = None
-    clear_password: bool = False
-    token: str | None = None
-    clear_token: bool = False
-    allowed_rooms: list[str] | None = None
-    allowed_users: list[str] | None = None
-
-    @field_validator("homeserver", "user_id", "device_name", "password", "token", mode="before")
-    @classmethod
-    def _normalize_string(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        normalized = value.strip()
-        return normalized or None
-
-    @field_validator("allowed_rooms", "allowed_users", mode="before")
-    @classmethod
-    def _normalize_string_list(cls, value: list[str] | None) -> list[str] | None:
-        if value is None:
-            return None
-        return [item.strip() for item in value if item.strip()]
 
 
 class GitSettingsPatch(SettingsModel):
@@ -238,7 +179,6 @@ class UserSettingsPatch(SettingsModel):
     default_budget: SessionBudget | None = None
     timezone: str | None = None
     memory: UserMemoryConfig | None = None
-    matrix: MatrixSettingsPatch | None = None
     credentials: CredentialsConfig | None = None
     git: GitSettingsPatch | None = None
 
@@ -299,21 +239,6 @@ def _public_credentials(config: CredentialsConfig) -> PublicCredentialsSettings:
     return PublicCredentialsSettings(backends=backends)
 
 
-def _public_matrix(config: MatrixChannelConfig, state: MatrixChannelState) -> PublicMatrixSettings:
-    return PublicMatrixSettings(
-        enabled=config.enabled,
-        homeserver=config.homeserver,
-        user_id=config.user_id,
-        device_name=config.device_name,
-        password_set=config.password is not None,
-        token_set=config.token is not None,
-        allowed_rooms=list(config.allowed_rooms),
-        allowed_users=list(config.allowed_users),
-        status=state.status,
-        error=state.error,
-    )
-
-
 def _public_git(config: UserGitConfig) -> PublicGitSettings:
     return PublicGitSettings(
         remote=config.remote,
@@ -321,48 +246,6 @@ def _public_git(config: UserGitConfig) -> PublicGitSettings:
         author=config.author,
         token_set=config.token is not None,
     )
-
-
-def _matrix_token_path() -> Path | None:
-    engine = getattr(server, "_engine", None)
-    session_mgr = getattr(engine, "session_mgr", None)
-    sessions_dir = getattr(session_mgr, "sessions_dir", None)
-    if not isinstance(sessions_dir, Path):
-        return None
-    return sessions_dir.parent / "matrix_token.yaml"
-
-
-def _matrix_password_replaces_token(patch: MatrixSettingsPatch | None) -> bool:
-    if patch is None:
-        return False
-    return "password" in patch.model_fields_set and patch.password is not None
-
-
-def _clear_persisted_matrix_token(username: str, config: UserConfig) -> MatrixTokenFileBackup | None:
-    token_path = _matrix_token_path()
-    if token_path is None or not token_path.exists():
-        return None
-
-    raw_content = token_path.read_text(encoding="utf-8")
-    try:
-        tokens_file = MatrixTokensFile.model_validate(yaml.safe_load(raw_content) or {})
-    except Exception as exc:
-        logger.warning(f"Matrix: could not update persisted token file before password login: {exc}")
-        return None
-
-    remaining = tokens_file.without_tokens_of(username, config.channels.matrix.user_id or None)
-    if len(remaining.tokens) == len(tokens_file.tokens):
-        return None
-
-    backup = MatrixTokenFileBackup(path=token_path, content=raw_content)
-    if remaining.tokens:
-        token_path.write_text(
-            yaml.safe_dump(remaining.model_dump(mode="json", exclude_none=True)),
-            encoding="utf-8",
-        )
-    else:
-        token_path.unlink(missing_ok=True)
-    return backup
 
 
 def _available_model_ids() -> set[str]:
@@ -426,19 +309,6 @@ async def _invalidate_user_credential_registry(username: str) -> None:
     await registry.close()
 
 
-async def _reload_matrix_settings(username: str, config: UserConfig) -> None:
-    manager = getattr(server, "_matrix_channel_manager", None)
-    if manager is None:
-        raise HTTPException(status_code=503, detail="Matrix runtime is not initialized")
-    try:
-        await manager.reload_user(username, config)
-    except HTTPException:
-        raise
-    except Exception as exc:
-        logger.exception(f"Matrix settings reload failed for user {username!r}")
-        raise HTTPException(status_code=500, detail=f"Matrix settings reload failed: {exc}") from exc
-
-
 async def _reload_git_settings(username: str, config: UserGitConfig) -> None:
     runtime = getattr(server, "_knowledge_git_runtime", None)
     if runtime is None:
@@ -456,14 +326,8 @@ async def _rollback_settings_runtime(
     username: str,
     config: UserConfig,
     *,
-    matrix_changed: bool,
     git_changed: bool,
 ) -> None:
-    if matrix_changed:
-        # The new config already failed with a 500. The restored one gets startup semantics: if
-        # it fails to start too (e.g. homeserver outage), keep retrying in the background
-        # instead of leaving the channel dead until the next restart.
-        await server._matrix_channel_manager.reload_user_with_retry(username, config)
     if git_changed:
         try:
             await _reload_git_settings(username, config.git)
@@ -499,37 +363,10 @@ def _settings_response(username: str) -> UserSettingsResponse:
             default_budget=config.budgets,
             timezone=config.timezone,
             memory=config.memory,
-            matrix=_public_matrix(config.channels.matrix, server._matrix_channel_manager.state_for_user(username)),
             credentials=_public_credentials(config.credentials),
             git=_public_git(config.git),
         ),
     )
-
-
-def _apply_matrix_patch(config: UserConfig, patch: MatrixSettingsPatch) -> None:
-    matrix = config.channels.matrix.model_copy(deep=True)
-    fields = patch.model_fields_set
-    if "enabled" in fields and patch.enabled is not None:
-        matrix.enabled = patch.enabled
-    if "homeserver" in fields:
-        matrix.homeserver = patch.homeserver or ""
-    if "user_id" in fields:
-        matrix.user_id = patch.user_id or ""
-    if "device_name" in fields:
-        matrix.device_name = patch.device_name or "carapace"
-    if patch.clear_password:
-        matrix.password = None
-    elif "password" in fields:
-        matrix.password = patch.password
-    if patch.clear_token:
-        matrix.token = None
-    elif "token" in fields:
-        matrix.token = patch.token
-    if "allowed_rooms" in fields:
-        matrix.allowed_rooms = patch.allowed_rooms or []
-    if "allowed_users" in fields:
-        matrix.allowed_users = patch.allowed_users or []
-    config.channels.matrix = MatrixChannelConfig.model_validate(matrix.model_dump(mode="python"))
 
 
 def _apply_git_patch(config: UserConfig, patch: GitSettingsPatch) -> None:
@@ -586,9 +423,6 @@ async def update_user_settings(
     if "memory" in body.model_fields_set:
         next_config.memory = body.memory or UserMemoryConfig()
 
-    if body.matrix is not None:
-        _apply_matrix_patch(next_config, body.matrix)
-
     if "credentials" in body.model_fields_set:
         credentials = body.credentials or CredentialsConfig()
         # The settings page edits backends only; a save from there keeps the TTL the user set elsewhere.
@@ -601,25 +435,9 @@ async def update_user_settings(
         _apply_git_patch(next_config, body.git)
 
     credentials_changed = original_config.credentials != next_config.credentials
-    matrix_defaults_changed = (
-        original_config.default_models != next_config.default_models or original_config.budgets != next_config.budgets
-    )
-    matrix_changed = original_config.channels.matrix != next_config.channels.matrix or (
-        next_config.channels.matrix.enabled and matrix_defaults_changed
-    )
     git_changed = original_config.git != next_config.git
 
     runtime_errors: list[HTTPException] = []
-    matrix_token_backup = (
-        _clear_persisted_matrix_token(user.username, next_config)
-        if _matrix_password_replaces_token(body.matrix)
-        else None
-    )
-    if matrix_changed:
-        try:
-            await _reload_matrix_settings(user.username, next_config)
-        except HTTPException as exc:
-            runtime_errors.append(exc)
     if git_changed:
         try:
             await _reload_git_settings(user.username, next_config.git)
@@ -627,12 +445,9 @@ async def update_user_settings(
             runtime_errors.append(exc)
 
     if runtime_errors:
-        if matrix_token_backup is not None:
-            matrix_token_backup.restore()
         await _rollback_settings_runtime(
             user.username,
             original_config,
-            matrix_changed=matrix_changed,
             git_changed=git_changed,
         )
         detail = "; ".join(error.detail for error in runtime_errors)
@@ -641,12 +456,9 @@ async def update_user_settings(
     try:
         _auth_store().update_user(user.username, {"config": next_config})
     except ValueError as exc:
-        if matrix_token_backup is not None:
-            matrix_token_backup.restore()
         await _rollback_settings_runtime(
             user.username,
             original_config,
-            matrix_changed=matrix_changed,
             git_changed=git_changed,
         )
         raise HTTPException(status_code=400, detail=str(exc)) from exc

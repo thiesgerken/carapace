@@ -182,7 +182,7 @@ The chart no longer accepts application `config.yaml` through Helm values and do
 
 - **Settings** -> **Admin** -> **Platform** for model catalog, default models, OpenAI-compatible base URLs, OpenRouter API keys, reasoning options, and default budgets.
 - **Settings** -> **Admin** -> **Users** for local users, roles, passwords, and assignment of existing data.
-- **Settings** -> **Account** for per-user model defaults, ChatGPT subscription login for `openai-codex` models, Matrix, Git, and credential backends.
+- **Settings** -> **Account** for per-user model defaults, ChatGPT subscription login for `openai-codex` models, Git, and credential backends.
 - **Settings** -> **Jobs** for saved jobs and schedules.
 
 The model catalog and the scalar `agent`/`sessions` settings edited in **Platform** are stored in the database (`models` + `platform_settings` tables). A fresh database starts **empty**; until an admin configures the catalog the server runs on the built-in default models. The admin UI is the source of truth.

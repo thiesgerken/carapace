@@ -31,8 +31,6 @@ server = [
     "genai-prices>=0.0.53",
     "docker>=7,<8",
     "loguru>=0.7.3",
-    "matrix-nio>=0.25,<1",
-    "markdown>=3,<4",
     "kr8s>=0.20,<1",
     "tiktoken>=0.8,<1",
     # Grapheme clusters (`\X`), which the stdlib's re lacks: a skill's icon is one.

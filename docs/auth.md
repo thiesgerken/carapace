@@ -35,9 +35,6 @@ alice:
           basic_auth:
             username: alice
             password: user-specific-random-proxy-password
-    channels:
-      matrix:
-        enabled: false
     git: {}
     default_models:
       agent: anthropic:claude-sonnet-4-6

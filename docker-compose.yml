@@ -25,7 +25,6 @@ services:
       - CARAPACE_TOKEN=${CARAPACE_TOKEN}
       - CARAPACE_LOG_LEVEL=${CARAPACE_LOG_LEVEL:-debug}
       - CARAPACE_RESET_ASSETS=false
-      - CARAPACE_MATRIX_PASSWORD=${CARAPACE_MATRIX_PASSWORD:-}
       - CARAPACE_GIT_TOKEN=${CARAPACE_GIT_TOKEN:-}
       - CARAPACE_CACHE_REDIS_URL=redis://redis:6379/0
       # SQL backend. Migrations run automatically on startup.

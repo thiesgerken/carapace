@@ -157,8 +157,8 @@ def test_fork_session_copies_transcript_and_security_context(tmp_path: Path, db_
 
     source = engine.session_mgr.create_session(
         user="thies",
-        channel_type="matrix",
-        channel_ref="!room:example.com",
+        channel_type="job",
+        channel_ref="job:nightly",
         private=True,
     )
     sid = source.session_id

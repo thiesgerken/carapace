@@ -1,4 +1,4 @@
-"""How ``/usage`` output presents actual and equivalent cost; shared by the CLI and the Matrix channel.
+"""How ``/usage`` output presents actual and equivalent cost; used by the CLI.
 
 Kept free of server dependencies: the CLI client imports it.
 """

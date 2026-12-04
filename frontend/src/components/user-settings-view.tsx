@@ -12,7 +12,6 @@ import {
   type AvailableModelInfo,
   type CredentialBackendSettingsInfo,
   type CredentialsSettingsInfo,
-  type MatrixSettingsInfo,
   type MemoryBudgetSettings,
   type MemorySettingsInfo,
   type UserDefaultModelsSettings,
@@ -34,8 +33,6 @@ interface UserSettingsDraft {
   budget: Record<keyof Required<SessionBudgetSettings>, string>;
   timezone: string;
   memory: MemoryDraft;
-  matrix: MatrixSettingsInfo;
-  matrixPassword: string;
   credentials: CredentialBackendDraft[];
   git: {
     remote: string;
@@ -339,8 +336,6 @@ export function draftFromSettings(response: UserSettingsResponseInfo): UserSetti
     },
     timezone: response.settings.timezone,
     memory: memoryDraftFromSettings(response.settings.memory),
-    matrix: response.settings.matrix,
-    matrixPassword: "",
     credentials: credentialDraftsFromSettings(response.settings.credentials),
     git: response.settings.git,
     gitToken: "",
@@ -436,10 +431,6 @@ function comparableDraft(draft: UserSettingsDraft): unknown {
     default_budget: comparableBudget(draft.budget),
     timezone: draft.timezone.trim(),
     memory: comparableMemory(draft.memory),
-    matrix: {
-      ...draft.matrix,
-      password_changed: draft.matrixPassword.length > 0,
-    },
     credentials: comparableCredentialsFromDraft(draft.credentials),
     git: {
       remote: draft.git.remote,
@@ -459,10 +450,6 @@ function comparableSettings(settings: UserSettingsResponseInfo): unknown {
     default_budget: comparableBudget(defaultBudgetBaseline(settings)),
     timezone: settings.settings.timezone,
     memory: comparableMemory(memoryDraftFromSettings(settings.settings.memory)),
-    matrix: {
-      ...settings.settings.matrix,
-      password_changed: false,
-    },
     credentials: comparableCredentialsFromSettings(settings.settings.credentials),
     git: {
       ...settings.settings.git,
@@ -533,10 +520,6 @@ export function buildUserSettingsPatch(
     );
   }
 
-  if (draft.matrix.enabled && !draft.matrix.password_set && !draft.matrix.token_set && !draft.matrixPassword.trim()) {
-    throw new Error(t("errors.matrixPasswordRequired"));
-  }
-
   const body: UserSettingsPatchInput = {
     agent_name: draft.agentName.trim(),
     agent_icon: draft.agentIcon.trim(),
@@ -551,15 +534,6 @@ export function buildUserSettingsPatch(
     },
     timezone: draft.timezone.trim(),
     memory: memoryFromDraft(draft.memory, t),
-    matrix: {
-      enabled: draft.matrix.enabled,
-      homeserver: draft.matrix.homeserver,
-      user_id: draft.matrix.user_id,
-      device_name: draft.matrix.device_name,
-      allowed_rooms: draft.matrix.allowed_rooms,
-      allowed_users: draft.matrix.allowed_users,
-      ...(draft.matrixPassword ? { password: draft.matrixPassword, clear_token: true } : {}),
-    },
     git: {
       remote: draft.git.remote,
       branch: draft.git.branch,
@@ -662,11 +636,6 @@ export function UserSettingsView({ server, token }: { server: string; token: str
   function updateDraft(patch: Partial<UserSettingsDraft>): void {
     setNotice(null);
     setDraft((current) => current ? { ...current, ...patch } : current);
-  }
-
-  function updateMatrix(patch: Partial<MatrixSettingsInfo>): void {
-    setNotice(null);
-    setDraft((current) => current ? { ...current, matrix: { ...current.matrix, ...patch } } : current);
   }
 
   function updateCredentialBackend(id: string, patch: Partial<CredentialBackendDraft>): void {
@@ -970,57 +939,8 @@ export function UserSettingsView({ server, token }: { server: string; token: str
             )}
           </div>
         </Section>
-
-        <Section title={t("sections.matrix")}>
-          <div className="space-y-4">
-            <MatrixChannelStatusNotice status={settings.settings.matrix.status} error={settings.settings.matrix.error} t={t} />
-            <SwitchRow checked={draft.matrix.enabled} label={t("fields.enabled")} onCheckedChange={(enabled) => updateMatrix({ enabled })} />
-            {draft.matrix.enabled ? (
-              <div className="grid gap-4 md:grid-cols-2">
-                <TextInput label={t("fields.homeserver")} value={draft.matrix.homeserver} onChange={(homeserver) => updateMatrix({ homeserver })} />
-                <TextInput label={t("fields.userId")} value={draft.matrix.user_id} onChange={(user_id) => updateMatrix({ user_id })} />
-                <TextInput label={t("fields.deviceName")} value={draft.matrix.device_name} onChange={(device_name) => updateMatrix({ device_name })} />
-                <WriteOnlyPasswordInput
-                  label={t("fields.password")}
-                  configured={draft.matrix.password_set}
-                  configuredLabel={t("status.configured")}
-                  notSetLabel={t("status.notSet")}
-                  value={draft.matrixPassword}
-                  name="matrix-credential-secret"
-                  disablePasswordManager
-                  onValueChange={(matrixPassword) => updateDraft({ matrixPassword })}
-                />
-                <FreeInputMultiSelect label={t("fields.allowedRooms")} values={draft.matrix.allowed_rooms} placeholder={t("placeholders.addRoom")} removeTitle={t("actions.remove")} removeAriaLabel={(value) => t("actions.removeValue", { value })} onChange={(allowed_rooms) => updateMatrix({ allowed_rooms })} />
-                <FreeInputMultiSelect label={t("fields.allowedUsers")} values={draft.matrix.allowed_users} placeholder={t("placeholders.addUser")} removeTitle={t("actions.remove")} removeAriaLabel={(value) => t("actions.removeValue", { value })} onChange={(allowed_users) => updateMatrix({ allowed_users })} />
-              </div>
-            ) : null}
-          </div>
-        </Section>
       </div>
     </form>
-  );
-}
-
-export function MatrixChannelStatusNotice({
-  status,
-  error,
-  t,
-}: Pick<MatrixSettingsInfo, "status" | "error"> & { t: Translate }) {
-  // The enabled switch already tells a disabled channel apart, so only the runtime outcome is shown.
-  if (status === "disabled") return null;
-  const failed = status === "failed";
-  return (
-    <div className="space-y-1.5">
-      <span
-        className={cn(
-          "inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium",
-          failed ? "bg-destructive/10 text-destructive" : "bg-success/10 text-success",
-        )}
-      >
-        {failed ? t("matrixStatus.failed") : t("matrixStatus.running")}
-      </span>
-      {failed && error ? <p className="break-words text-sm text-destructive">{error}</p> : null}
-    </div>
   );
 }
 
