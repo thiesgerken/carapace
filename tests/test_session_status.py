@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from carapace.models.session import SessionStatus
 from carapace.session.engine import SessionEngine
-from tests.session_helpers import _drain_background_tasks, _make_engine, _patch_sentinel, _until
+from tests.session_helpers import _drain_background_tasks, _make_engine, _patch_sentinel
 
 
 def _recording_engine(tmp_path: Path, db_factory: Any) -> tuple[SessionEngine, list[SessionStatus]]:
@@ -18,6 +18,14 @@ def _recording_engine(tmp_path: Path, db_factory: Any) -> tuple[SessionEngine, l
     seen: list[SessionStatus] = []
     engine._on_session_change = lambda sid: seen.append(engine.session_statuses([sid])[sid])
     return engine, seen
+
+
+async def _run_turn(engine: SessionEngine, sid: str) -> None:
+    """Submit a message and wait for its turn task to finish."""
+    await engine.submit_message(sid, "hello")
+    task = engine.get_or_activate(sid).agent_task
+    assert task is not None
+    await task
 
 
 def test_a_reply_is_unread_until_the_user_reads_it(tmp_path: Path, db_factory) -> None:
@@ -55,21 +63,18 @@ def test_a_turn_announces_running_then_an_unread_reply(tmp_path: Path, db_factor
         engine, seen = _recording_engine(tmp_path, db_factory)
         sid = engine.session_mgr.create_session(user="thies").session_id
         active = engine.get_or_activate(sid)
-        release = asyncio.Event()
+        seen_while_running: list[SessionStatus] = []
 
-        async def _held_turn(*_a: Any, **_kw: Any) -> tuple[list[Any], str, str, None]:
-            await release.wait()
+        async def _turn(*_a: Any, **_kw: Any) -> tuple[list[Any], str, str, None]:
+            seen_while_running.extend(seen)
             return [], "ok", "", None
 
-        with patch("carapace.session.engine.run_agent_turn", new=_held_turn):
-            await engine.submit_message(sid, "hello")
-            await _until(lambda: seen)
-            assert seen == [SessionStatus(running=True)]
-            release.set()
-            await _until(lambda: len(seen) == 2)
+        with patch("carapace.session.engine.run_agent_turn", new=_turn):
+            await _run_turn(engine, sid)
         await _drain_background_tasks(active)
 
-        assert seen[1] == SessionStatus(unread=True)
+        assert seen_while_running == [SessionStatus(running=True)]
+        assert seen == [SessionStatus(running=True), SessionStatus(unread=True)]
 
     with _patch_sentinel():
         asyncio.run(_run())
@@ -90,11 +95,10 @@ def test_a_reply_the_user_watches_land_is_read(tmp_path: Path, db_factory) -> No
             return [], "ok", "", None
 
         with patch("carapace.session.engine.run_agent_turn", new=_turn):
-            await engine.submit_message(sid, "hello")
-            await _until(lambda: len(seen) == 2)
+            await _run_turn(engine, sid)
         await _drain_background_tasks(active)
 
-        assert seen[1] == SessionStatus()
+        assert seen == [SessionStatus(running=True), SessionStatus()]
         engine._notification_router.is_session_actively_handled.assert_called_with(sid)
 
     with _patch_sentinel():
@@ -108,8 +112,15 @@ def test_an_escalation_announces_needs_you_until_answered(tmp_path: Path, db_fac
         active = engine.get_or_activate(sid)
         escalate = engine._make_escalation_cb(active)
 
+        announced = asyncio.Event()
+
+        def _record(session_id: str) -> None:
+            seen.append(engine.session_statuses([session_id])[session_id])
+            announced.set()
+
+        engine._on_session_change = _record
         task = asyncio.create_task(escalate(sid, "example.com", {"kind": "domain_access", "command": "curl"}))
-        await _until(lambda: seen)
+        await announced.wait()
         assert seen == [SessionStatus(needs_you=True)]
 
         request_id = active.pending_escalations[0]["request_id"]
