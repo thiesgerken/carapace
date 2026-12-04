@@ -543,6 +543,7 @@
     "account": {
         "menu": "Kontomenü",
         "openMenu": "Kontomenü öffnen",
+        "needsAttention": "Wissen nicht synchron oder Skill-Updates verfügbar",
         "unknown": "Unbekannter Benutzer",
         "logout": "Abmelden"
     },

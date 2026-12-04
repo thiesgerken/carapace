@@ -65,44 +65,40 @@ function useAvailableSkillUpdates(server: string, openings: number): number | nu
   return count;
 }
 
-/** Shown only while the knowledge repo needs attention: out of sync with its remote, mid-sync, or after a failed sync. */
-function KnowledgeSyncRow({ git, onNavigate }: { git: GlobalGit; onNavigate: () => void }) {
-  const t = useTranslations();
-  const behind = git.counts?.behind ?? 0;
-  const ahead = git.counts?.ahead ?? 0;
-  const syncing = git.busy !== null;
+/** A failed sync (or status read) wins over the counts, which only matter while they are not both 0. */
+function knowledgeSyncState(git: GlobalGit): { failure: GlobalGit["outcome"]; outOfSync: boolean } {
   const failure = git.outcome && !git.outcome.ok ? git.outcome : null;
-  if (!syncing && !failure && (git.configured !== true || (behind === 0 && ahead === 0))) return null;
+  const outOfSync = git.configured === true && ((git.counts?.behind ?? 0) > 0 || (git.counts?.ahead ?? 0) > 0);
+  return { failure, outOfSync };
+}
+
+/** Whether the closed account menu hides something to do: a knowledge sync or skill updates. */
+export function accountNeedsAttention(git: GlobalGit, availableSkillUpdates: number | null): boolean {
+  const { failure, outOfSync } = knowledgeSyncState(git);
+  return failure !== null || outOfSync || (availableSkillUpdates ?? 0) > 0;
+}
+
+/** What the Knowledge entry shows after its label: the failure of the last sync, or the counts while *showCounts*. */
+function KnowledgeSyncStatus({ git, showCounts }: { git: GlobalGit; showCounts: boolean }) {
+  const t = useTranslations();
+  const { failure } = knowledgeSyncState(git);
+  if (failure) {
+    return (
+      <span title={failure.detail || failure.errorLabel} className="truncate text-xs text-destructive">
+        {failure.errorLabel}
+      </span>
+    );
+  }
+  if (!showCounts) return null;
+  const counts = git.counts ?? { ahead: 0, behind: 0 };
   return (
-    <div className="flex h-8 items-center gap-2 px-2 text-xs text-muted-foreground">
-      <Link
-        href="/knowledge"
-        onClick={onNavigate}
-        title={failure ? failure.detail || failure.errorLabel : t("git.global.outOfSync", { behind, ahead })}
-        className="flex min-w-0 flex-1 items-center gap-2 rounded-md transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      >
-        <span className="shrink-0">{t("navigation.knowledge")}</span>
-        {failure ? (
-          <span className="truncate text-destructive">{failure.errorLabel}</span>
-        ) : (
-          <AheadBehind counts={{ ahead, behind }} upToDateLabel={t("git.upToDate")} />
-        )}
-      </Link>
-      <button
-        type="button"
-        onClick={git.sync}
-        disabled={syncing || git.loading}
-        title={t("git.global.sync")}
-        aria-label={t("git.global.sync")}
-        className="rounded-md p-1 transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
-      >
-        {syncing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
-      </button>
-    </div>
+    <span title={t("git.global.outOfSync", { behind: counts.behind ?? 0, ahead: counts.ahead ?? 0 })} className="shrink-0 text-xs">
+      <AheadBehind counts={counts} upToDateLabel={t("git.upToDate")} />
+    </span>
   );
 }
 
-/** The bottom of the sidebar: the knowledge sync row and the account row, whose menu holds the app navigation, the GitHub link and logout. */
+/** The bottom of the sidebar: the account row, whose menu holds the app navigation with knowledge sync and skill updates, the GitHub link and logout. */
 export function SidebarFooter({
   server,
   token,
@@ -129,6 +125,10 @@ export function SidebarFooter({
   const [open, setOpen] = useState(false);
   const [openings, setOpenings] = useState(0);
   const availableSkillUpdates = useAvailableSkillUpdates(server, openings);
+  const syncing = globalGit.busy !== null;
+  // The opening in which a sync was started keeps showing the counts until the menu closes, so they visibly reach 0.
+  const [syncOpening, setSyncOpening] = useState<number | null>(null);
+  const showKnowledgeCounts = knowledgeSyncState(globalGit).outOfSync || syncing || syncOpening === openings;
   const closeMenu = useCallback(() => setOpen(false), []);
   const accountName = currentUser?.display_name?.trim() || currentUser?.username || t("account.unknown");
 
@@ -137,7 +137,6 @@ export function SidebarFooter({
   return (
     // Below md the drawer is fixed to the viewport, so the body's safe-area padding does not reach it.
     <div className="px-3 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] md:pb-2">
-      <KnowledgeSyncRow git={globalGit} onNavigate={onNavigate} />
       <div ref={menuRef} className="relative">
         <button
           type="button"
@@ -154,7 +153,13 @@ export function SidebarFooter({
             {accountInitial(currentUser)}
           </span>
           <span className="min-w-0 flex-1 truncate font-medium">{accountName}</span>
-          {/* What the closed menu hides but should not wait for it: a stale frontend. */}
+          {/* What the closed menu hides but should not wait for it: something to do, and a stale frontend. */}
+          {accountNeedsAttention(globalGit, availableSkillUpdates) ? (
+            <span title={t("account.needsAttention")} className="flex shrink-0 items-center">
+              <span aria-hidden="true" className="h-2 w-2 rounded-full bg-primary" />
+              <span className="sr-only">{t("account.needsAttention")}</span>
+            </span>
+          ) : null}
           {versionMismatch(frontendVersion, backendVersion) ? (
             <VersionBadge frontendVersion={frontendVersion} backendVersion={backendVersion} textClassName="sr-only" />
           ) : null}
@@ -168,7 +173,7 @@ export function SidebarFooter({
           >
             {NAV_ITEMS.map(({ href, labelKey, icon: Icon }) => {
               const active = isActiveRoute(pathname, href);
-              return (
+              const link = (
                 <Link
                   key={href}
                   role="menuitem"
@@ -178,7 +183,7 @@ export function SidebarFooter({
                     onNavigate();
                   }}
                   aria-current={active ? "page" : undefined}
-                  className={cn(menuItemClassName, active && "bg-primary/10 hover:bg-primary/10")}
+                  className={cn(menuItemClassName, "min-w-0", active && "bg-primary/10 hover:bg-primary/10")}
                 >
                   <Icon className={cn("h-4 w-4 shrink-0", active ? "text-primary" : "text-muted-foreground")} />
                   <span className="flex-1">{t(`navigation.${labelKey}`)}</span>
@@ -190,7 +195,29 @@ export function SidebarFooter({
                       {availableSkillUpdates}
                     </span>
                   ) : null}
+                  {labelKey === "knowledge" ? <KnowledgeSyncStatus git={globalGit} showCounts={showKnowledgeCounts} /> : null}
                 </Link>
+              );
+              if (labelKey !== "knowledge" || globalGit.configured !== true) return link;
+              // The sync button sits beside the link, not in it: no button inside an <a>. It leaves the menu open.
+              return (
+                <div key={href} className="flex items-center gap-1">
+                  {link}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setSyncOpening(openings);
+                      globalGit.sync();
+                    }}
+                    disabled={syncing || globalGit.loading}
+                    title={t("git.global.sync")}
+                    aria-label={t("git.global.sync")}
+                    className="shrink-0 rounded-md p-2 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {syncing ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
+                  </button>
+                </div>
               );
             })}
             <div role="separator" className="my-1 h-px bg-border" />
