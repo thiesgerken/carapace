@@ -275,7 +275,7 @@ async def test_sessions_list_only_listed_sessions_with_their_state(listed):
         (SessionMemoryFilter(week="2026-W37"), {"current", "outdated"}),
         (SessionMemoryFilter(task_status=[TaskStatus.pending]), {"pending"}),
         (SessionMemoryFilter(model=LOW_MODEL), {"current", "outdated"}),
-        (SessionMemoryFilter(channel="matrix"), set()),
+        (SessionMemoryFilter(channel="email"), set()),
     ],
 )
 async def test_session_filters(listed, session_filter: SessionMemoryFilter, expected: set[str]):

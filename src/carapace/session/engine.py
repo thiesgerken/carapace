@@ -122,7 +122,7 @@ class SessionEngine(
     """Central session lifecycle manager.
 
     Owns all in-memory session state, security sessions, and agent execution.
-    Channels (WebSocket, Matrix, …) subscribe to events and submit messages
+    Channels (the WebSocket) subscribe to events and submit messages
         through this class. Agent turns survive transport disconnects, and LLM
         concurrency is bounded by a shared semaphore.
 

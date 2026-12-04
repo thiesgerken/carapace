@@ -457,7 +457,7 @@ export function AdminUsersPage({ embedded = false, server: serverProp, currentUs
                     <input
                       value={createDraft.roles}
                       onChange={(event) => setCreateDraft((draft) => ({ ...draft, roles: event.target.value }))}
-                      placeholder="admin, matrix"
+                      placeholder="admin"
                       className={inputClassName}
                     />
                   </Field>
@@ -515,7 +515,7 @@ export function AdminUsersPage({ embedded = false, server: serverProp, currentUs
                     <input
                       value={editDraft.roles}
                       onChange={(event) => setEditDraft((draft) => draft ? { ...draft, roles: event.target.value } : draft)}
-                      placeholder="admin, matrix"
+                      placeholder="admin"
                       className={inputClassName}
                     />
                   </Field>

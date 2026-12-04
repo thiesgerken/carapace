@@ -47,7 +47,7 @@ This starts:
 - **Skill builder**, which builds skill flakes for the server ([builder](builder.md)); its Nix store lives in the `builder-nix` volume
 - **Sandbox image** is pulled with the other images
 
-Log in to the web UI as `admin` with the `CARAPACE_TOKEN` value, then open **Settings** -> **Admin** -> **Users** to create your normal user. carapace is multi-user by default: sessions, jobs, notification subscriptions, Matrix channels, Git remotes, model defaults, and credential backends are owned by the authenticated user. You can also use the admin API after logging in and storing the session cookie:
+Log in to the web UI as `admin` with the `CARAPACE_TOKEN` value, then open **Settings** -> **Admin** -> **Users** to create your normal user. carapace is multi-user by default: sessions, jobs, notification subscriptions, Git remotes, model defaults, and credential backends are owned by the authenticated user. You can also use the admin API after logging in and storing the session cookie:
 
 ```bash
 curl -c carapace.cookies -X POST http://localhost:3001/api/auth/login \
@@ -88,7 +88,7 @@ Most first-run configuration lives in the web UI:
 
 - **Settings** -> **Admin** -> **Models** manages the model catalog, platform default agent/sentinel/title models, OpenAI-compatible base URLs, OpenRouter API keys, reasoning options, and default session budget.
 - **Settings** -> **Admin** -> **Users** manages local users, roles, passwords, profile fields, enabled/disabled state, and assignment of existing single-user data.
-- **Settings** -> **Account** manages each user's default models and budget, ChatGPT subscription for `openai-codex` models ([details](chatgpt-subscription.md)), Matrix channel, Git remote, and credential backends.
+- **Settings** -> **Account** manages each user's default models and budget, ChatGPT subscription for `openai-codex` models ([details](chatgpt-subscription.md)), Git remote, and credential backends.
 - **Settings** -> **Jobs** manages saved jobs and schedules.
 
 There is no `config.yaml`: operator/bootstrap config comes from environment variables (`CARAPACE_DATA_DIR`, `CARAPACE_DATABASE_URL`, `CARAPACE_AUTH_COOKIE__SECURE`, …) and platform settings live in the database, edited through Settings. The UI keeps write-only secrets out of API responses.
@@ -168,28 +168,7 @@ Notes:
 - Delivery also requires at least one client subscription registered through the `/api/notifications/*` endpoints.
 - Notification subscriptions are grouped by the authenticated username.
 
-## 5. Connect Matrix (optional)
-
-Create a Matrix account for carapace on your homeserver, then open **Settings** -> **Account** -> **Matrix** for the owning carapace user. Enable Matrix and fill in homeserver, user id, password, allowed rooms, and allowed users. The backing user config looks like this:
-
-```yaml
-channels:
-  matrix:
-    enabled: true
-    homeserver: https://matrix.example.com
-    user_id: "@carapace:example.com"
-    password: "change-me"
-    allowed_rooms:
-      - "!roomid:example.com"
-    allowed_users:
-      - "@you:example.com"
-```
-
-carapace starts one Matrix channel per enabled user config, joins the allowed rooms, and responds to messages from allowed users. Sessions are created per-room and owned by that user.
-
-`allowed_rooms` and `allowed_users` are mandatory — without them the bot ignores all messages. This prevents accidental exposure if someone invites the bot to a public room.
-
-## 6. Set up credentials
+## 5. Set up credentials
 
 carapace can fetch credentials from a password manager on demand. The agent does not have blanket access — every credential request is evaluated by the sentinel agent for the `exec` it comes from, and escalated to you when the sentinel is unsure. Credentials are intended to be consumed inside the sandbox (exported by a skill command's wrapper or fetched with `ccred`) and must never be echoed or logged. Two backends are available.
 
@@ -296,7 +275,7 @@ users:
             #   - "deadbeef-..."
 ```
 
-## 7. Test the bundled web skill (optional)
+## 6. Test the bundled web skill (optional)
 
 This is a good smoke test for the credential flow you just set up.
 
@@ -314,7 +293,7 @@ You can get a Brave Search API key at <https://brave.com/search/api/>.
 
 Once that is in place, ask the agent to search the web with the `web` skill. If the search succeeds, you have verified the credential lookup and its approval.
 
-## 8. Personalise
+## 7. Personalise
 
 Edit the workspace files in your own knowledge repo to shape carapace's behaviour. With the default config, user `alice` would edit files under `data/knowledges/alice/`:
 

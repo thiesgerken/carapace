@@ -1,25 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { NextIntlClientProvider, useTranslations } from "next-intl";
-import { renderToStaticMarkup } from "react-dom/server";
 
-import messages from "../../messages/en.json";
-import type { MatrixChannelStatus, UserSettingsResponseInfo } from "@/lib/api";
+import type { UserSettingsResponseInfo } from "@/lib/api";
 import type { SessionBudgetSettings } from "@/lib/types";
-import { MatrixChannelStatusNotice, buildUserSettingsPatch, draftFromSettings } from "./user-settings-view";
-
-function TranslatedMatrixStatus({ status, error }: { status: MatrixChannelStatus; error: string | null }) {
-  const t = useTranslations("accountSettings");
-  return <MatrixChannelStatusNotice status={status} error={error} t={t} />;
-}
-
-function matrixStatusMarkup(status: MatrixChannelStatus, error: string | null = null): string {
-  return renderToStaticMarkup(
-    <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
-      <TranslatedMatrixStatus status={status} error={error} />
-    </NextIntlClientProvider>,
-  );
-}
+import { buildUserSettingsPatch, draftFromSettings } from "./user-settings-view";
 
 function userSettingsResponse(
   defaultBudget: SessionBudgetSettings,
@@ -60,18 +44,6 @@ function userSettingsResponse(
           input_tokens_per_month: null,
         },
         prompt_budget_tokens: null,
-      },
-      matrix: {
-        enabled: false,
-        homeserver: "",
-        user_id: "",
-        device_name: "carapace",
-        password_set: false,
-        token_set: false,
-        allowed_rooms: [],
-        allowed_users: [],
-        status: "disabled",
-        error: null,
       },
       credentials: {
         backends: {
@@ -120,8 +92,6 @@ test("buildUserSettingsPatch omits unchanged credentials when file backends are 
       },
       promptBudget: "",
     },
-    matrix: settings.settings.matrix,
-    matrixPassword: "",
     credentials: [
       {
         id: "credential-backend-1",
@@ -172,8 +142,6 @@ test("buildUserSettingsPatch keeps default models the view does not edit", () =>
       },
       promptBudget: "",
     },
-    matrix: settings.settings.matrix,
-    matrixPassword: "",
     credentials: [],
     git: settings.settings.git,
     gitToken: "",
@@ -205,8 +173,6 @@ test("buildUserSettingsPatch sends memory settings, keeping a zero limit and cle
       },
       promptBudget: "0",
     },
-    matrix: settings.settings.matrix,
-    matrixPassword: "",
     credentials: [],
     git: settings.settings.git,
     gitToken: "",
@@ -257,22 +223,4 @@ test("an existing user default budget is not prefilled", () => {
   const draft = draftFromSettings(userSettingsResponse({ tool_calls: 3 }, { autonomous_tool_calls: 100 }));
 
   assert.equal(draft.budget.autonomous_tool_calls, "");
-});
-
-test("the Matrix status shows a failed start with its error", () => {
-  const markup = matrixStatusMarkup("failed", "Matrix initial sync failed: None: unknown error");
-
-  assert.match(markup, /Failed to start/);
-  assert.match(markup, /Matrix initial sync failed: None: unknown error/);
-});
-
-test("the Matrix status shows a running channel without an error", () => {
-  const markup = matrixStatusMarkup("running");
-
-  assert.match(markup, /Running/);
-  assert.doesNotMatch(markup, /Failed to start/);
-});
-
-test("the Matrix status stays hidden for a disabled channel", () => {
-  assert.equal(matrixStatusMarkup("disabled"), "");
 });

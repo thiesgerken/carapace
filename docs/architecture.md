@@ -8,7 +8,6 @@ This document describes carapace's high-level architecture, component responsibi
 flowchart TB
     subgraph channels [Channels]
         WebUI["Web Frontend (Next.js)"]
-        MatrixCh[Matrix Channel]
     end
 
     subgraph carapace [carapace Core]
@@ -54,7 +53,6 @@ flowchart TB
 
     WebUI --> Server
     Server --> SessionEngine
-    MatrixCh --> SessionEngine
     SessionEngine <--> SessionMgr
     SessionEngine --> AgentLoop
     AgentLoop <--> Agent
@@ -90,8 +88,8 @@ This is the smaller system diagram used in the README.
 
 ```mermaid
 flowchart TD
-    CLI["CLI Client"] & WebUI["Web UI (Next.js)"] & Matrix["Matrix Channel"]
-    CLI & WebUI & Matrix -->|"REST + WebSocket / nio"| Server["FastAPI Server"]
+    CLI["CLI Client"] & WebUI["Web UI (Next.js)"]
+    CLI & WebUI -->|"REST + WebSocket"| Server["FastAPI Server"]
 
     Server --> Engine[Session Engine]
     Engine --> Agent[Pydantic AI Agent]
@@ -125,7 +123,7 @@ rendering constraints, navigation risk, and authoring workflow.
 
 ### Session Engine
 
-The central coordinator. Receives inbound messages from all channel subscribers (WebSocket, Matrix), manages session lifecycle, routes approval requests, runs agent turns, and broadcasts results back to subscribers. `session/engine.py` is the lifecycle and dependency-wiring facade; model selection, slash commands, approvals, transcript helpers, turn execution, and usage/budget logic live in focused `session/` modules. See [sessions-and-channels.md](sessions-and-channels.md).
+The central coordinator. Receives inbound messages from all channel subscribers (WebSocket), manages session lifecycle, routes approval requests, runs agent turns, and broadcasts results back to subscribers. `session/engine.py` is the lifecycle and dependency-wiring facade; model selection, slash commands, approvals, transcript helpers, turn execution, and usage/budget logic live in focused `session/` modules. See [sessions-and-channels.md](sessions-and-channels.md).
 
 ### Memory Service
 
@@ -176,7 +174,7 @@ An LLM-powered agent that evaluates actions against the natural-language `SECURI
 
 ### Approval Gate
 
-When the sentinel escalates a boundary request or a push, the session engine sends a structured approval request (domain access, credential or up-front request, git push) to all session subscribers (WebSocket clients, Matrix rooms) and waits for a response (approve/deny). The request includes the sentinel's explanation. The agent loop's own approval requests come only from the autonomy limit.
+When the sentinel escalates a boundary request or a push, the session engine sends a structured approval request (domain access, credential or up-front request, git push) to all session subscribers (WebSocket clients) and waits for a response (approve/deny). The request includes the sentinel's explanation. The agent loop's own approval requests come only from the autonomy limit.
 
 ### Skill Catalog
 
@@ -227,7 +225,7 @@ This map describes the Python modules under `src/carapace/`. It is meant as a na
 | `span_names.py` | Span names clients match on (dependency-free for the CLI).                                   |
 | `spans.py`     | Timing spans of a running turn (`TurnTrace`, `span()`, `attach_sandbox_call`).                |
 | `usage.py`     | Usage tracking, cost estimation, budget gauges, and LLM request activity records.             |
-| `usage_display.py` | How `/usage` presents actual and equivalent cost, for the CLI and the Matrix channel.     |
+| `usage_display.py` | How `/usage` presents actual and equivalent cost, for the CLI.                           |
 | `user_defaults.py` | A user's effective default models and budgets for new sessions, jobs and memory.          |
 | `usernames.py` | Username normalization.                                                                       |
 | `ws_models.py` | WebSocket protocol models and client-message parser.                                          |
@@ -250,11 +248,6 @@ This map describes the Python modules under `src/carapace/`. It is meant as a na
 | Module                          | Responsibility                                                                 |
 | ------------------------------- | ------------------------------------------------------------------------------ |
 | `channels/__init__.py`          | Channel adapter namespace.                                                     |
-| `channels/matrix/__init__.py`   | Matrix channel package facade.                                                 |
-| `channels/matrix/approval.py`   | Matrix approval tracking and decision constants.                               |
-| `channels/matrix/channel.py`    | Matrix client lifecycle, sync loop, and message dispatch into `SessionEngine`. |
-| `channels/matrix/formatting.py` | Matrix-safe text and event formatting helpers.                                 |
-| `channels/matrix/subscriber.py` | `SessionSubscriber` implementation that sends engine events to Matrix rooms.   |
 
 ### Credentials package
 
@@ -321,7 +314,6 @@ This map describes the Python modules under `src/carapace/`. It is meant as a na
 | `models/credentials.py` | Credential metadata, declarations, and registry protocol models.       |
 | `models/git.py`         | Git status and action result models for the UI.                        |
 | `models/jobs.py`        | Scheduled job configuration models.                                    |
-| `models/matrix.py`      | Matrix channel configuration and token file models.                    |
 | `models/session.py`     | Session state, attributes, budgets, job-run context, and audit models. |
 | `models/skills.py`      | Skill catalog and carapace-specific skill metadata models.             |
 | `models/tooling.py`     | Tool callback/result types and tool-argument normalization.            |
@@ -409,11 +401,11 @@ This map describes the Python modules under `src/carapace/`. It is meant as a na
 | `server/notifications.py` | Notification subscription, test, and presence routes.                                                                                 |
 | `server/platform_settings.py` | Admin platform settings routes (model catalog, defaults, provider keys).                                                          |
 | `server/prompts.py`       | Prompt preview route (`/api/prompts/preview`).                                                                                        |
-| `server/runtime.py`       | Per-user knowledge Git runtime and Matrix channel management.                                                                         |
+| `server/runtime.py`       | Per-user knowledge Git runtime.                                                                                                       |
 | `server/session_sandbox.py` | Sandbox usage, start, stop, wipe, upload and sent-file download routes.                                                             |
 | `server/sessions.py`      | Session CRUD, search, fork, knowledge commit, usage, artifacts, and sandbox/knowledge git routes.                                     |
 | `server/state.py`         | Helper for extracted route modules to access the mutable `carapace.server` facade.                                                    |
-| `server/user_settings.py` | User settings routes (credential backends, Matrix, git, default models).                                                              |
+| `server/user_settings.py` | User settings routes (credential backends, git, default models).                                                                      |
 | `server/websocket.py`     | Chat WebSocket route, `WebSocketSubscriber`, and small web-facing metadata/model routes.                                              |
 
 ### Session package
@@ -536,7 +528,7 @@ agent:
 
 `max_parallel_llm` sizes the pool of LLM slots that sessions share: agent model requests, sentinel reviews, title generation, and compaction summaries each take a slot for the duration of one request. Tool runs and waits for approvals and escalations hold no slot, so the number of concurrently running turns is not limited by it. The memory worker runs its tasks in a separate pool of the same size, so the server can have up to twice that many LLM requests in flight.
 
-Admins can update the model catalog, platform defaults, provider keys, and default session budget from the web UI. Users can override the default agent, sentinel, and title models plus their own default session budget from **Settings** -> **Account**. Those defaults apply to newly created web, Matrix, and non-persistent job sessions; existing sessions keep their current model overrides and budget.
+Admins can update the model catalog, platform defaults, provider keys, and default session budget from the web UI. Users can override the default agent, sentinel, and title models plus their own default session budget from **Settings** -> **Account**. Those defaults apply to newly created web and non-persistent job sessions; existing sessions keep their current model overrides and budget.
 
 OpenRouter is exposed as its own model provider. It uses Pydantic AI's `OpenRouterProvider`, including `OPENROUTER_API_KEY`, `OPENROUTER_APP_URL`, and `OPENROUTER_APP_TITLE` environment variable fallback. Example row:
 

@@ -321,19 +321,6 @@ class SessionManager:
                 snippets[session_id] = snippet
         return snippets
 
-    def find_session(self, channel_type: str, channel_ref: str) -> str | None:
-        stmt = (
-            select(SessionRow.session_id)
-            .where(
-                SessionRow.channel_type == channel_type,
-                SessionRow.channel_ref == channel_ref,
-            )
-            .order_by(SessionRow.last_active.desc())
-            .limit(1)
-        )
-        with self._session_factory() as db:
-            return db.scalars(stmt).first()
-
     def find_sessions(self, channel_type: str, channel_ref: str) -> list[str]:
         stmt = (
             select(SessionRow.session_id)

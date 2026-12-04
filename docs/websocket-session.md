@@ -151,7 +151,7 @@ server defines them in `src/carapace/span_names.py`; the web UI matches them in
 
 | `kind` | `name` | Meaning | Matched by |
 | --- | --- | --- | --- |
-| `skill` | `build wait` | `read_skill` waits for a skill's build (`SKILL_BUILD_WAIT_SPAN`) | web UI (card label, waiting line), CLI and Matrix (announce the wait) |
+| `skill` | `build wait` | `read_skill` waits for a skill's build (`SKILL_BUILD_WAIT_SPAN`) | web UI (card label, waiting line), CLI (announces the wait) |
 | `skill` | `profile sync` | the sandbox's skill profile gets the activated skills' commands (`SKILL_PROFILE_SYNC_SPAN`) | web UI (card label, waiting line) |
 | `wait` | `exec lock` | a call queued behind another command holding the sandbox (`EXEC_LOCK_WAIT_SPAN`) | web UI (card label, waiting line; the Debug view doesn't count it as waiting for you) |
 

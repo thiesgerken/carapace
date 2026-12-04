@@ -115,7 +115,7 @@ from .notifications import _set_notification_presence as _set_notification_prese
 from .notifications import router as notifications_router
 from .platform_settings import router as platform_settings_router
 from .prompts import router as prompts_router
-from .runtime import KnowledgeGitConfig, KnowledgeGitRuntime, MatrixChannelHandle, MatrixChannelManager
+from .runtime import KnowledgeGitConfig, KnowledgeGitRuntime
 from .session_events import publish_session_change
 from .session_events import router as session_events_router
 from .session_sandbox import router as session_sandbox_router
@@ -143,7 +143,6 @@ _destinations: DestinationPolicy
 _git_handler: GitHttpHandler
 _knowledge_repo_registry: KnowledgeRepoRegistry
 _knowledge_git_runtime: KnowledgeGitRuntime
-_matrix_channel_manager: MatrixChannelManager
 _user_credential_registries: dict[str, tuple[str, CredentialRegistry]]
 _session_archive: SessionArchiveService
 _session_list_cache: SessionListCache
@@ -493,7 +492,6 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
         _git_handler, \
         _knowledge_repo_registry, \
         _knowledge_git_runtime, \
-        _matrix_channel_manager, \
         _user_credential_registries, \
         _session_archive, \
         _session_list_cache, \
@@ -865,33 +863,9 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
     )
     catalogs_task.add_done_callback(_log_loop_crash)
 
-    def matrix_channel_factory(username: str, user_config: UserConfig) -> MatrixChannelHandle:
-        from ..channels.matrix import MatrixChannel
-
-        return MatrixChannel(
-            config=user_config.channels.matrix,
-            full_config=_config,
-            session_mgr=session_mgr,
-            sandbox_mgr=_sandbox_mgr,
-            engine=_engine,
-            owner_user=username,
-            owner_config=user_config,
-            presence_registry=_notification_presence,
-        )
-
-    _matrix_channel_manager = MatrixChannelManager(matrix_channel_factory)
-    for username, stored_user in sorted(_auth_store.load_users().users.items()):
-        if stored_user.enabled and stored_user.config.channels.matrix.enabled:
-            await _matrix_channel_manager.reload_user_with_retry(username, stored_user.config)
-
     logger.info(
         f"carapace server ready — model={_config.agent.model}, "
         f"user_repos={len(user_git_configs)}, proxy_port={proxy_port}"
-        + (
-            f", matrix=on ({_matrix_channel_manager.channel_count} user channel(s))"
-            if _matrix_channel_manager.channel_count
-            else ""
-        )
     )
     yield
     logger.info("Server shutting down…")
@@ -905,7 +879,6 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
     roots_task.cancel()
     updates_task.cancel()
     catalogs_task.cancel()
-    await _matrix_channel_manager.stop_all()
     sandbox_server.should_exit = True
     internal_server.should_exit = True
     sandbox_task.cancel()
@@ -997,8 +970,6 @@ def _setup_logging(level: str = "INFO") -> None:
         "websockets",
         "websockets.server",
         "urllib3",
-        "nio",
-        "markdown.core",
     ):
         logging.getLogger(name).setLevel(logging.WARNING)
 

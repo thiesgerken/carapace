@@ -19,7 +19,6 @@ from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
-import yaml
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from loguru import logger
@@ -72,7 +71,6 @@ from carapace.models.credentials import (
 )
 from carapace.models.git import SessionArtifactChange
 from carapace.models.jobs import JobDefinition
-from carapace.models.matrix import MatrixTokenFile, MatrixTokensFile
 from carapace.models.session import SessionBudget, SessionStatus
 from carapace.models.user import UserConfig
 from carapace.notifications.presence import NotificationPresenceRegistry
@@ -90,7 +88,7 @@ from carapace.sandbox.stats import SandboxStats, StatsSample
 from carapace.sandbox.tunnels import ExecEndedError, Tunnel
 from carapace.security.context import CredentialAccessEntry, SentinelVerdict, SessionSecurity, SkillCommandOrigin
 from carapace.server import app, sandbox_app
-from carapace.server.runtime import KnowledgeGitRuntime, MatrixChannelHandle, MatrixChannelManager
+from carapace.server.runtime import KnowledgeGitRuntime
 from carapace.server.session_events import hub as session_events_hub
 from carapace.server.session_events import publish_session_change
 from carapace.session import SessionEngine, SessionManager, sent_files
@@ -130,10 +128,6 @@ class _FakeSessionListCache:
 
     def invalidate_sync(self) -> None:
         self._entries.clear()
-
-
-def _unexpected_matrix_channel(_username: str, _config: UserConfig) -> MatrixChannelHandle:
-    raise AssertionError("tests must stub Matrix channel starts")
 
 
 @pytest.fixture(autouse=True)
@@ -182,7 +176,6 @@ def _setup_server(tmp_path, monkeypatch, db_factory):
         repo_registry=srv._knowledge_repo_registry,
         sandbox_mgr=sandbox_mgr,
     )
-    srv._matrix_channel_manager = MatrixChannelManager(_unexpected_matrix_channel)
 
     def knowledge_repo_for_session(session_id: str):
         return srv._knowledge_repo_registry.get_for_user(session_mgr.load_meta(session_id).user)
@@ -788,15 +781,6 @@ def _patch_lifespan_dependencies(tmp_path, monkeypatch, *, stub_model_factory: b
         def __init__(self, **_kwargs) -> None:
             pass
 
-    class _FakeMatrixChannelManager:
-        channel_count = 0
-
-        def __init__(self, _factory) -> None:
-            pass
-
-        async def stop_all(self) -> None:
-            return None
-
     sandbox_mgr = MagicMock(spec=SandboxManager)
     sandbox_mgr.verify_session_token.return_value = True
     sandbox_mgr.cleanup_all = AsyncMock()
@@ -816,7 +800,6 @@ def _patch_lifespan_dependencies(tmp_path, monkeypatch, *, stub_model_factory: b
     monkeypatch.setattr(srv, "SessionArchiveService", _FakeSessionArchiveService)
     monkeypatch.setattr(srv, "JobsStore", lambda _data_dir: MagicMock())
     monkeypatch.setattr(srv, "JobsScheduler", lambda _store: MagicMock())
-    monkeypatch.setattr(srv, "MatrixChannelManager", _FakeMatrixChannelManager)
     monkeypatch.setattr(srv, "_jobs_scheduler_loop", AsyncMock())
 
     return sandbox_mgr
@@ -979,42 +962,6 @@ async def test_lifespan_starts_without_provider_credentials(tmp_path, monkeypatc
     sandbox_mgr.cleanup_all.assert_awaited_once()
 
 
-@pytest.mark.anyio
-async def test_lifespan_survives_a_failing_matrix_channel_start(tmp_path, monkeypatch):
-    # Regression for #422: an unreachable homeserver crash-looped the whole server at startup.
-    sandbox_mgr = _patch_lifespan_dependencies(tmp_path, monkeypatch)
-
-    class _UnreachableHomeserverChannel:
-        async def start(self) -> None:
-            raise RuntimeError("Matrix initial sync failed: None: unknown error")
-
-        async def stop(self) -> None:
-            return None
-
-    def auth_store_with_matrix_user(*args, **kwargs) -> AuthStore:
-        store = AuthStore(*args, **kwargs)
-        store.create_user(
-            username="thies",
-            password="secret",
-            config=UserConfig.model_validate({"channels": {"matrix": {"enabled": True}}}),
-        )
-        return store
-
-    monkeypatch.setattr(srv, "AuthStore", auth_store_with_matrix_user)
-    monkeypatch.setattr(
-        srv,
-        "MatrixChannelManager",
-        lambda _factory: MatrixChannelManager(lambda _username, _config: _UnreachableHomeserverChannel()),
-    )
-
-    async with srv._lifespan(app):
-        state = srv._matrix_channel_manager.state_for_user("thies")
-        assert state.status == "failed"
-        assert state.error == "Matrix initial sync failed: None: unknown error"
-
-    sandbox_mgr.cleanup_all.assert_awaited_once()
-
-
 def test_admin_user_create_returns_http_error_when_git_bootstrap_fails(client, admin_auth_headers, monkeypatch):
     runtime = MagicMock()
     runtime.apply_user_config = AsyncMock(side_effect=RuntimeError("pull failed"))
@@ -1062,7 +1009,7 @@ def test_admin_user_config_patch_does_not_reload_git_when_git_config_is_unchange
     resp = client.patch(
         "/api/admin/users/ada",
         headers=admin_auth_headers,
-        json={"config": {"channels": {"matrix": {"enabled": True}}}},
+        json={"config": {"timezone": "UTC"}},
     )
 
     assert resp.status_code == 200
@@ -1550,15 +1497,6 @@ def test_user_settings_redacts_write_only_fields(client, auth_headers):
                             }
                         }
                     },
-                    "channels": {
-                        "matrix": {
-                            "enabled": True,
-                            "homeserver": "https://matrix.example.test",
-                            "user_id": "@carapace:example.test",
-                            "password": "matrix-password",
-                            "token": "matrix-token",
-                        }
-                    },
                     "git": {
                         "remote": "https://gitea.example.test/thies/knowledge.git",
                         "token": "git-token",
@@ -1572,35 +1510,10 @@ def test_user_settings_redacts_write_only_fields(client, auth_headers):
 
     assert resp.status_code == 200
     settings = resp.json()["settings"]
-    assert settings["matrix"]["password_set"] is True
-    assert settings["matrix"]["token_set"] is True
-    assert "password" not in settings["matrix"]
-    assert "token" not in settings["matrix"]
     assert settings["git"]["token_set"] is True
     assert "token" not in settings["git"]
     basic_auth = settings["credentials"]["backends"]["vault"]["basic_auth"]
     assert basic_auth == {"username": "thies", "password_set": True}
-
-
-def test_user_settings_expose_matrix_channel_start_error(client, auth_headers, monkeypatch):
-    class _FailingChannel:
-        async def start(self) -> None:
-            raise RuntimeError("Matrix initial sync failed: None: unknown error")
-
-        async def stop(self) -> None:
-            return None
-
-    manager = MatrixChannelManager(lambda _username, _config: _FailingChannel())
-    with pytest.raises(RuntimeError):
-        asyncio.run(
-            manager.reload_user("thies", UserConfig.model_validate({"channels": {"matrix": {"enabled": True}}}))
-        )
-    monkeypatch.setattr(srv, "_matrix_channel_manager", manager)
-
-    matrix = client.get("/api/user/settings", headers=auth_headers).json()["settings"]["matrix"]
-
-    assert matrix["status"] == "failed"
-    assert matrix["error"] == "Matrix initial sync failed: None: unknown error"
 
 
 def test_user_settings_apply_defaults_to_new_sessions(client, auth_headers):
@@ -1665,14 +1578,6 @@ def test_user_settings_full_unchanged_patch_does_not_reload_runtimes(client, aut
         json={
             "default_models": {},
             "default_budget": {},
-            "matrix": {
-                "enabled": False,
-                "homeserver": "",
-                "user_id": "",
-                "device_name": "carapace",
-                "allowed_rooms": [],
-                "allowed_users": [],
-            },
             "credentials": {"backends": {}},
             "git": {
                 "remote": "",
@@ -1748,49 +1653,6 @@ def test_user_settings_allows_multiple_enabled_users_to_configure_git(client, ad
     runtime.apply_user_config.assert_awaited_once()
 
 
-def test_user_settings_default_changes_reload_enabled_matrix(client, auth_headers, monkeypatch):
-    srv._auth_store.update_user(
-        "thies",
-        {"config": UserConfig.model_validate({"channels": {"matrix": {"enabled": True}}})},
-    )
-    reload_user_mock = AsyncMock()
-    monkeypatch.setattr(srv._matrix_channel_manager, "reload_user", reload_user_mock)
-
-    resp = client.patch(
-        "/api/user/settings",
-        headers=auth_headers,
-        json={"default_budget": {"tool_calls": 5}},
-    )
-
-    assert resp.status_code == 200
-    reload_user_mock.assert_awaited_once()
-
-
-def test_user_settings_attempts_git_reload_when_matrix_reload_fails(client, auth_headers, monkeypatch):
-    reload_user_mock = AsyncMock(side_effect=HTTPException(status_code=500, detail="matrix failed"))
-    monkeypatch.setattr(srv._matrix_channel_manager, "reload_user", reload_user_mock)
-    restore_mock = AsyncMock()
-    monkeypatch.setattr(srv._matrix_channel_manager, "reload_user_with_retry", restore_mock)
-    runtime = MagicMock()
-    runtime.apply_user_config = AsyncMock()
-    monkeypatch.setattr(srv, "_knowledge_git_runtime", runtime, raising=False)
-
-    resp = client.patch(
-        "/api/user/settings",
-        headers=auth_headers,
-        json={
-            "matrix": {"enabled": True},
-            "git": {"remote": "https://git.example.test/thies/knowledge.git"},
-        },
-    )
-
-    assert resp.status_code == 500
-    assert "matrix failed" in resp.json()["detail"]
-    reload_user_mock.assert_awaited_once()
-    restore_mock.assert_awaited_once()
-    assert runtime.apply_user_config.await_count == 2
-
-
 def test_user_settings_does_not_persist_git_when_reload_fails(client, auth_headers, monkeypatch):
     runtime = MagicMock()
     runtime.apply_user_config = AsyncMock(side_effect=HTTPException(status_code=500, detail="git failed"))
@@ -1807,181 +1669,6 @@ def test_user_settings_does_not_persist_git_when_reload_fails(client, auth_heade
     user = srv._auth_store.get_user("thies")
     assert user is not None
     assert user.config.git.remote == ""
-
-
-def test_user_settings_does_not_persist_matrix_when_reload_fails(client, auth_headers, monkeypatch):
-    reload_user_mock = AsyncMock(side_effect=HTTPException(status_code=500, detail="matrix failed"))
-    monkeypatch.setattr(srv._matrix_channel_manager, "reload_user", reload_user_mock)
-    restore_mock = AsyncMock()
-    monkeypatch.setattr(srv._matrix_channel_manager, "reload_user_with_retry", restore_mock)
-
-    resp = client.patch(
-        "/api/user/settings",
-        headers=auth_headers,
-        json={"matrix": {"enabled": True}},
-    )
-
-    assert resp.status_code == 500
-    assert "matrix failed" in resp.json()["detail"]
-    user = srv._auth_store.get_user("thies")
-    assert user is not None
-    assert user.config.channels.matrix.enabled is False
-    restored_username, restored_config = restore_mock.await_args.args
-    assert restored_username == "thies"
-    assert restored_config.channels.matrix.enabled is False
-
-
-def test_user_settings_matrix_password_clears_persisted_token_before_reload(client, auth_headers, monkeypatch):
-    token_file = srv._engine.session_mgr.sessions_dir.parent / "matrix_token.yaml"
-    token_file.write_text(
-        yaml.safe_dump(
-            MatrixTokensFile(
-                tokens=[
-                    MatrixTokenFile(
-                        access_token="old-token",
-                        device_id="OLD",
-                        user_id="@carapace:example.test",
-                        user="thies",
-                    )
-                ]
-            ).model_dump(mode="json")
-        ),
-        encoding="utf-8",
-    )
-    srv._auth_store.update_user(
-        "thies",
-        {
-            "config": UserConfig.model_validate(
-                {
-                    "channels": {
-                        "matrix": {
-                            "enabled": True,
-                            "homeserver": "https://matrix.example.test",
-                            "user_id": "@carapace:example.test",
-                            "password": "old-password",
-                        }
-                    }
-                }
-            )
-        },
-    )
-
-    async def reload_user(_username: str, _config: UserConfig) -> None:
-        assert not token_file.exists()
-
-    reload_user_mock = AsyncMock(side_effect=reload_user)
-    monkeypatch.setattr(srv._matrix_channel_manager, "reload_user", reload_user_mock)
-
-    resp = client.patch(
-        "/api/user/settings",
-        headers=auth_headers,
-        json={"matrix": {"password": "new-password", "clear_token": True}},
-    )
-
-    assert resp.status_code == 200
-    assert not token_file.exists()
-    reload_user_mock.assert_awaited_once()
-
-
-def test_user_settings_matrix_password_keeps_other_users_persisted_tokens(client, auth_headers, monkeypatch):
-    token_file = srv._engine.session_mgr.sessions_dir.parent / "matrix_token.yaml"
-    ada_token = MatrixTokenFile(access_token="ada-token", device_id="ADA", user_id="@ada-bot:example.test", user="ada")
-    token_file.write_text(
-        yaml.safe_dump(
-            MatrixTokensFile(
-                tokens=[
-                    MatrixTokenFile(
-                        access_token="old-token",
-                        device_id="OLD",
-                        user_id="@carapace:example.test",
-                        user="thies",
-                    ),
-                    ada_token,
-                ]
-            ).model_dump(mode="json")
-        ),
-        encoding="utf-8",
-    )
-    srv._auth_store.update_user(
-        "thies",
-        {
-            "config": UserConfig.model_validate(
-                {
-                    "channels": {
-                        "matrix": {
-                            "enabled": True,
-                            "homeserver": "https://matrix.example.test",
-                            "user_id": "@carapace:example.test",
-                            "password": "old-password",
-                        }
-                    }
-                }
-            )
-        },
-    )
-    monkeypatch.setattr(srv._matrix_channel_manager, "reload_user", AsyncMock())
-
-    resp = client.patch(
-        "/api/user/settings",
-        headers=auth_headers,
-        json={"matrix": {"password": "new-password", "clear_token": True}},
-    )
-
-    assert resp.status_code == 200
-    stored = MatrixTokensFile.model_validate(yaml.safe_load(token_file.read_text(encoding="utf-8")))
-    assert stored.tokens == [ada_token]
-
-
-def test_user_settings_matrix_password_restores_persisted_token_on_reload_failure(
-    client,
-    auth_headers,
-    monkeypatch,
-):
-    token_file = srv._engine.session_mgr.sessions_dir.parent / "matrix_token.yaml"
-    token_content = yaml.safe_dump(
-        MatrixTokensFile(
-            tokens=[
-                MatrixTokenFile(
-                    access_token="old-token",
-                    device_id="OLD",
-                    user_id="@carapace:example.test",
-                    user="thies",
-                )
-            ]
-        ).model_dump(mode="json")
-    )
-    token_file.write_text(token_content, encoding="utf-8")
-    srv._auth_store.update_user(
-        "thies",
-        {
-            "config": UserConfig.model_validate(
-                {
-                    "channels": {
-                        "matrix": {
-                            "enabled": True,
-                            "homeserver": "https://matrix.example.test",
-                            "user_id": "@carapace:example.test",
-                            "password": "old-password",
-                        }
-                    }
-                }
-            )
-        },
-    )
-    reload_user_mock = AsyncMock(side_effect=HTTPException(status_code=500, detail="matrix failed"))
-    monkeypatch.setattr(srv._matrix_channel_manager, "reload_user", reload_user_mock)
-    restore_mock = AsyncMock()
-    monkeypatch.setattr(srv._matrix_channel_manager, "reload_user_with_retry", restore_mock)
-
-    resp = client.patch(
-        "/api/user/settings",
-        headers=auth_headers,
-        json={"matrix": {"password": "new-password", "clear_token": True}},
-    )
-
-    assert resp.status_code == 500
-    assert token_file.read_text(encoding="utf-8") == token_content
-    reload_user_mock.assert_awaited()
 
 
 def test_user_settings_rejects_file_credentials_when_disabled(client, auth_headers, monkeypatch):
@@ -3251,8 +2938,8 @@ def test_fork_session_creates_new_session_from_turn(client, auth_headers):
     sid = create_resp.json()["session_id"]
     state = srv._engine.session_mgr.load_state(sid)
     state.title = "Fork me"
-    state.channel_type = "matrix"
-    state.channel_ref = "!room:example.com"
+    state.channel_type = "job"
+    state.channel_ref = "job:nightly"
     srv._engine.session_mgr.save_state(state)
     srv._engine.session_mgr.append_events(
         sid,

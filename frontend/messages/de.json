@@ -554,10 +554,6 @@
             "configured": "konfiguriert",
             "notSet": "nicht gesetzt"
         },
-        "matrixStatus": {
-            "running": "Läuft",
-            "failed": "Start fehlgeschlagen"
-        },
         "notices": {
             "saved": "Gespeichert."
         },
@@ -571,7 +567,6 @@
             "fileBackendDisabled": "Dateibasierte Zugangsdaten-Backends sind auf diesem Server deaktiviert",
             "basicAuthUsernameRequired": "Basic-Auth-Benutzername ist für {name} erforderlich",
             "basicAuthPasswordRequired": "Basic-Auth-Passwort ist für {name} erforderlich",
-            "matrixPasswordRequired": "Matrix-Passwort ist erforderlich, wenn Matrix aktiviert ist",
             "budgetWholeNumber": "{field} muss eine nicht negative ganze Zahl sein.",
             "budgetNumber": "{field} muss eine nicht negative Zahl sein."
         },
@@ -580,7 +575,6 @@
             "defaultModels": "Standardmodelle",
             "chatgpt": "ChatGPT-Abo",
             "defaultBudgets": "Standardbudgets",
-            "matrix": "Matrix",
             "credentials": "Zugangsdaten",
             "gitRemote": "Git-Remote",
             "memory": "Gedächtnis"
@@ -598,13 +592,6 @@
             "equivalentCostUsdHint": "Listenpreis, inklusive Abo-Nutzung, die nicht pro Token abgerechnet wird.",
             "toolCalls": "Tool-Aufrufe",
             "autonomousToolCalls": "Autonomie-Limit (Tool-Aufrufe ohne dich)",
-            "enabled": "Aktiviert",
-            "homeserver": "Homeserver",
-            "userId": "Benutzer-ID",
-            "deviceName": "Gerätename",
-            "password": "Passwort",
-            "allowedRooms": "Erlaubte Räume",
-            "allowedUsers": "Erlaubte Benutzer",
             "remote": "Remote",
             "branch": "Branch",
             "author": "Autor",
@@ -637,8 +624,6 @@
             "serverDefaultTokens": "Serverstandard ({tokens})"
         },
         "placeholders": {
-            "addRoom": "Raum hinzufügen, Enter oder Komma",
-            "addUser": "Benutzer hinzufügen, Enter oder Komma",
             "addIdentifier": "Kennung hinzufügen, Enter oder Komma"
         },
         "tooltips": {
