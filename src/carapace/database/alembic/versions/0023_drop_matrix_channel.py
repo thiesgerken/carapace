@@ -33,26 +33,30 @@ def upgrade() -> None:
     # SQLite only honours it with the pragma on, which the app engine sets on every connection.
     if bind.dialect.name == "sqlite" and not bind.exec_driver_sql("PRAGMA foreign_keys").scalar():
         raise RuntimeError("Dropping Matrix sessions needs PRAGMA foreign_keys=ON; run the migration through the app")
-    matrix = _sessions.c.channel_type == "matrix"
-    session_ids = bind.scalars(sa.select(_sessions.c.session_id).where(matrix)).all()
-    bind.execute(_sessions.delete().where(matrix))
+    is_matrix = _sessions.c.channel_type == "matrix"
+    session_ids = bind.scalars(sa.select(_sessions.c.session_id).where(is_matrix)).all()
+    bind.execute(_sessions.delete().where(is_matrix))
 
-    # UserConfig forbids unknown keys, and Matrix was the only channel under "channels".
-    matrix_users = 0
+    # UserConfig forbids unknown keys, and Matrix was the only channel under "channels". The old model
+    # saved it with every config, so only a homeserver or an enabled channel means Matrix was set up.
+    matrix_configured = False
     for username, config in bind.execute(sa.select(_users.c.username, _users.c.config)).all():
         if "channels" in config:
-            matrix_users += 1
+            matrix = config["channels"].get("matrix", {})
+            matrix_configured = matrix_configured or bool(matrix.get("enabled") or matrix.get("homeserver"))
             remaining = {key: value for key, value in config.items() if key != "channels"}
             bind.execute(_users.update().where(_users.c.username == username).values(config=remaining))
 
-    # Files are out of a migration's reach, so the operator removes them.
+    # Files are out of a migration's reach, so the operator removes them. Archived transcripts in the
+    # knowledge repos stay: they are the owners' records, not Matrix state.
     leftovers = [f"$CARAPACE_DATA_DIR/sessions/{session_id}" for session_id in session_ids]
-    if matrix_users:
+    if matrix_configured:
         leftovers.append("$CARAPACE_DATA_DIR/matrix_token.yaml (if present)")
     if leftovers:
         logger.warning(
             "Matrix channel removed. Nothing reads these paths any more, so they are safe to delete: "
             + ", ".join(leftovers)
+            + ". Archives of the dropped sessions in knowledge repos are kept."
         )
 
 

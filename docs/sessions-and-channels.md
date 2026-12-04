@@ -10,7 +10,7 @@ Each session has a `SessionState` (`models/session.py`), stored in the `state` c
 class SessionState(BaseModel):
     session_id: str
     channel_type: str           # "web" | "cli" | "job"
-    channel_ref: str | None     # channel-specific ID (room_id, etc.)
+    channel_ref: str | None     # job:<id> for job sessions, else None
     title: str | None           # auto-generated after first messages
     agent_model_name: str | None
     sentinel_model_name: str | None
