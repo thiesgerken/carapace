@@ -24,6 +24,7 @@ const session: SessionInfo = {
   disabled_rules: [],
   message_count: 3,
   sandbox: { exists: true, status: "running", storage_present: true, last_measured_used_bytes: 77 * 1024 * 1024 },
+  status: { needs_you: false, running: false, unread: false },
 };
 
 test("a session row is a title and one meta line, with its actions behind a ⋯ menu that never opens the row", async () => {
@@ -61,9 +62,8 @@ test("a session row is a title and one meta line, with its actions behind a ⋯ 
     const row = view.container.querySelector('[role="button"][aria-pressed]')!;
     const [titleLine, metaLine] = Array.from(row.children);
     assert.equal(titleLine.textContent, "Plan the gardenPinned session");
-    // The message count is followed by its screen reader label. Channel and knowledge state are left to the
-    // session header, so neither "matrix" nor a committed-knowledge label shows up here.
-    assert.equal(metaLine.textContent, "77 MB·33 messages·just now");
+    // Channel, knowledge state, sandbox and message count are left to the session header.
+    assert.equal(metaLine.textContent, "just now");
 
     const trigger = row.querySelector('button[aria-haspopup="menu"]')!;
     await runInAct(() => {
@@ -138,6 +138,56 @@ test("the header's magnifier opens the search row focused; Escape or its X close
     assert.equal(document.activeElement, toggle);
     await click(toggle);
     assert.equal(input()!.value, "");
+    await view.unmount();
+  } finally {
+    globalThis.fetch = originalFetch;
+    restore();
+  }
+});
+
+test("a row shows one icon for its most pressing state: needs you, then running, then unread", async () => {
+  const restore = installDom();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(JSON.stringify({ configured: false }))) as typeof fetch;
+  const withStatus = (id: string, status: Partial<SessionInfo["status"]>): SessionInfo => ({
+    ...session,
+    session_id: id,
+    title: id,
+    attributes: { ...session.attributes, pinned: false },
+    status: { ...session.status, ...status },
+  });
+  try {
+    const view = await renderReact(
+      <PathnameContext.Provider value="/">
+        <LocaleProvider>
+          <NextIntlClientProvider locale="en" messages={english} timeZone="UTC">
+            <Sidebar
+              server=""
+              token="demo"
+              sessions={[
+                withStatus("waiting", { needs_you: true, running: true, unread: true }),
+                withStatus("busy", { running: true, unread: true }),
+                withStatus("answered", { unread: true }),
+                withStatus("quiet", {}),
+              ]}
+              activeSessionId={null}
+              onSelect={() => {}}
+              onNew={() => {}}
+              onNavigate={() => {}}
+              onUpdateAttributes={async () => session}
+              onSetArchived={async () => {}}
+              archivingSessionIds={[]}
+              onDelete={async () => {}}
+              onDisconnect={() => {}}
+              githubUrl="https://github.com/thiesgerken/carapace"
+            />
+          </NextIntlClientProvider>
+        </LocaleProvider>
+      </PathnameContext.Provider>,
+    );
+    const titleLines = Array.from(view.container.querySelectorAll('[role="button"][aria-pressed]'))
+      .map((row) => row.children[0].textContent);
+    assert.deepEqual(titleLines, ["waitingNeeds you", "busyRunning", "answeredNew reply", "quiet"]);
     await view.unmount();
   } finally {
     globalThis.fetch = originalFetch;

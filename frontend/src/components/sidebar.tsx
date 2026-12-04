@@ -3,7 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Bot, Loader2, Lock, Mail, Pin, Search, Star, X } from "lucide-react";
+import { Bot, Loader2, Lock, Pin, Search, Star, TriangleAlert, X } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { EmojiText } from "@/components/emoji-text";
 import { useAppLocale } from "@/components/locale-provider";
@@ -15,15 +15,8 @@ import { agentIcon } from "@/hooks/use-brand";
 import { overlayArchiving } from "@/hooks/use-delayed-archive";
 import { useSessionSearch, type SessionSearchMode } from "@/hooks/use-session-search";
 import type { AuthUserInfo } from "@/lib/api";
-import type { SandboxUsage, SessionAttributesPatch, SessionInfo, SessionSandboxSnapshot, SessionSearchHit } from "@/lib/types";
-import {
-  canArchiveSession,
-  cn,
-  formatBytes,
-  sandboxStatusIndicatorClass,
-  sandboxStatusKey,
-  splitOnMatches,
-} from "@/lib/utils";
+import type { SandboxUsage, SessionAttributesPatch, SessionInfo, SessionSearchHit, SessionStatus } from "@/lib/types";
+import { canArchiveSession, cn, splitOnMatches } from "@/lib/utils";
 
 interface SidebarProps {
   server: string;
@@ -60,19 +53,6 @@ type SessionGroup = {
   sortValue: number;
 };
 
-function sandboxSummary(session: SessionInfo): SessionSandboxSnapshot | null {
-  const sandbox = session.sandbox;
-  if (!sandbox || sandbox.status === "missing") return null;
-  return sandbox;
-}
-
-function sandboxSummaryLabel(sandbox: SessionSandboxSnapshot): string | null {
-  if (typeof sandbox.last_measured_used_bytes === "number") {
-    return formatBytes(sandbox.last_measured_used_bytes);
-  }
-  return null;
-}
-
 function shouldConfirmDestructiveAction(event: { shiftKey: boolean }, confirmation: string): boolean {
   return event.shiftKey || window.confirm(confirmation);
 }
@@ -90,6 +70,29 @@ function RowIndicator({ label, className, children }: { label: string; className
       <span className="sr-only">{label}</span>
     </span>
   );
+}
+
+/** One icon for the most pressing of the session's states: needs you, then running, then unread. */
+function SessionStatusIndicator({ status }: { status: SessionStatus }) {
+  const t = useTranslations("sidebar.status");
+  if (status.needs_you) {
+    return <RowIndicator label={t("needsYou")} className="text-warning"><TriangleAlert /></RowIndicator>;
+  }
+  if (status.running) {
+    return (
+      <RowIndicator label={t("running")} className="text-muted-foreground">
+        <Loader2 className="animate-spin" />
+      </RowIndicator>
+    );
+  }
+  if (status.unread) {
+    return (
+      <RowIndicator label={t("unread")} className="h-3.5 w-3.5 items-center justify-center">
+        <span className="h-2 w-2 rounded-full bg-primary" />
+      </RowIndicator>
+    );
+  }
+  return null;
 }
 
 const SEARCH_MODES: readonly SessionSearchMode[] = ["title", "fulltext"];
@@ -392,26 +395,7 @@ export function Sidebar({
   /** `snippet` is the match excerpt of a fulltext search hit, shown under the title. */
   function renderSessionRow(session: SessionInfo, snippet?: string | null) {
     const active = session.session_id === activeSessionId;
-    const sandbox = sandboxSummary(session);
-    const sandboxLabel = sandbox ? sandboxSummaryLabel(sandbox) : null;
     const privateLabel = tSidebar("privateSession");
-    const messageCountLabel = tSidebar("messageCount", { count: session.message_count });
-    // Only the time gives way (min-w-0) when the line is too long: the other pieces keep their content width.
-    const metaItems = [
-      sandboxLabel ? <span key="size">{sandboxLabel}</span> : null,
-      <span key="messages" className="inline-flex items-center gap-1" title={messageCountLabel}>
-        <span>{session.message_count}</span>
-        <Mail className="mt-px h-3 w-3 shrink-0" />
-        <span className="sr-only">{messageCountLabel}</span>
-      </span>,
-      <span key="time" className="min-w-0 truncate">{formatTime(session.last_active)}</span>,
-      session.attributes.private ? (
-        <span key="private" className="inline-flex items-center" title={privateLabel}>
-          <Lock className="mt-px h-3 w-3 shrink-0" />
-          <span className="sr-only">{privateLabel}</span>
-        </span>
-      ) : null,
-    ].filter((item) => item !== null);
     const selectSession = (): void => {
       onNavigate();
       onSelect(session.session_id);
@@ -450,6 +434,7 @@ export function Sidebar({
               <span className="font-mono">{session.session_id}</span>
             )}
           </div>
+          <SessionStatusIndicator status={session.status} />
           {session.attributes.unattended ? (
             <RowIndicator label={tSidebar("unattendedSession")} className="text-muted-foreground"><Bot /></RowIndicator>
           ) : null}
@@ -466,15 +451,13 @@ export function Sidebar({
           </div>
         ) : null}
         <div className="mt-0.5 flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap text-xs text-muted-foreground">
-          {sandbox ? (
-            <span
-              title={t(`chatView.sandbox.status.${sandboxStatusKey(sandbox.status)}`)}
-              className={cn("h-1.5 w-1.5 shrink-0 rounded-full", sandboxStatusIndicatorClass(sandbox.status))}
-            />
+          <span className="min-w-0 truncate">{formatTime(session.last_active)}</span>
+          {session.attributes.private ? (
+            <span className="inline-flex items-center" title={privateLabel}>
+              <Lock className="mt-px h-3 w-3 shrink-0" />
+              <span className="sr-only">{privateLabel}</span>
+            </span>
           ) : null}
-          {metaItems.flatMap((item, index) => (
-            index === 0 ? [item] : [<span key={`separator-${index}`} aria-hidden="true">·</span>, item]
-          ))}
         </div>
         <SessionRowMenu
           className="absolute right-1.5 top-1/2 -translate-y-1/2 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 has-focus-visible:opacity-100 data-open:opacity-100 pointer-coarse:opacity-100"

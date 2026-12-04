@@ -73,7 +73,7 @@ from carapace.models.credentials import (
 from carapace.models.git import SessionArtifactChange
 from carapace.models.jobs import JobDefinition
 from carapace.models.matrix import MatrixTokenFile, MatrixTokensFile
-from carapace.models.session import SessionBudget
+from carapace.models.session import SessionBudget, SessionStatus
 from carapace.models.user import UserConfig
 from carapace.notifications.presence import NotificationPresenceRegistry
 from carapace.notifications.store import NotificationStore
@@ -91,6 +91,8 @@ from carapace.sandbox.tunnels import ExecEndedError, Tunnel
 from carapace.security.context import CredentialAccessEntry, SentinelVerdict, SessionSecurity, SkillCommandOrigin
 from carapace.server import app, sandbox_app
 from carapace.server.runtime import KnowledgeGitRuntime, MatrixChannelHandle, MatrixChannelManager
+from carapace.server.session_events import hub as session_events_hub
+from carapace.server.session_events import publish_session_change
 from carapace.session import SessionEngine, SessionManager, sent_files
 from carapace.session.archive import SessionArchiveResult, SessionArchiveService
 from carapace.skill_usage import SkillUsageStore
@@ -196,6 +198,7 @@ def _setup_server(tmp_path, monkeypatch, db_factory):
         credential_registry_for_session=credential_registry_for_session,
         knowledge_repo_for_session=knowledge_repo_for_session,
         memory_block_for=lambda _user, _state: "",
+        on_session_change=publish_session_change,
     )
     srv._session_archive = SessionArchiveService(
         session_mgr=session_mgr,
@@ -4411,6 +4414,48 @@ def test_ws_stale_cookie_falls_through_to_api_key(client, auth_headers):
     stale_cookie = {"cookie": f"{srv._config.auth.cookie.name}=not-a-valid-token"}
     with client.websocket_connect(f"/api/chat/{sid}?api_key={secret}", headers=stale_cookie) as ws:
         _consume_status(ws)
+
+
+def test_the_session_list_shows_live_status_and_presence_reads_a_reply(client, auth_headers):
+    sid = client.post("/api/sessions", headers=auth_headers, json={"channel_type": "web"}).json()["session_id"]
+    srv._engine.session_mgr.record_reply(sid, read=False)
+
+    def status() -> dict[str, bool]:
+        items = client.get("/api/sessions", headers=auth_headers).json()["items"]
+        return next(item["status"] for item in items if item["session_id"] == sid)
+
+    assert status() == {"needs_you": False, "running": False, "unread": True}
+    client.post(
+        "/api/notifications/presence",
+        headers=auth_headers,
+        json={"session_id": sid, "source_id": "web-tab-1", "client_type": "web", "focus_state": "visible"},
+    )
+    assert status() == {"needs_you": False, "running": False, "unread": False}
+
+
+def test_a_status_change_reaches_the_owners_session_list(client, auth_headers):
+    sid = client.post("/api/sessions", headers=auth_headers, json={"channel_type": "web"}).json()["session_id"]
+    srv._engine.session_mgr.record_reply(sid, read=False)
+
+    with session_events_hub.subscribe("thies") as mine, session_events_hub.subscribe("someone-else") as theirs:
+        srv._engine.mark_read(sid)
+        event = mine.get_nowait()
+
+        assert theirs.empty()
+    assert event.type == "session_upserted"
+    assert event.session.session_id == sid
+    assert event.session.status == SessionStatus()
+
+
+def test_the_session_list_socket_subscribes_until_the_client_leaves(client, auth_headers):
+    ticket = client.post("/api/auth/ws-ticket", headers=auth_headers).json()["ticket"]
+
+    with client.websocket_connect(f"/api/sessions/events?ticket={ticket}"):
+        pass
+
+    assert not session_events_hub.has_subscribers("thies")
+    with pytest.raises(Exception), client.websocket_connect("/api/sessions/events"):  # noqa: B017
+        pass
 
 
 def test_ws_api_key_read_only_rejected(client, auth_headers):

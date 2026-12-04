@@ -83,6 +83,7 @@ class SessionApprovalMixin:
 
         async def _broadcast(self, active: ActiveSession, method: str, *args: Any, **kwargs: Any) -> None: ...
         async def _clear_pending_notification(self, active: ActiveSession, session_id: str, notif_id: str) -> None: ...
+        def _session_changed(self, session_id: str) -> None: ...
         def llm_request_recording(self, active: ActiveSession) -> AbstractContextManager[Any, bool | None]: ...
         def _assert_llm_budget_available(self, active: ActiveSession) -> None: ...
         def _remaining_aux_usage_limits(self, active: ActiveSession) -> UsageLimits | None: ...
@@ -189,6 +190,7 @@ class SessionApprovalMixin:
                 active.escalation_waiters.waiting(request_id) as answer,
             ):
                 await self._announce_escalation(active, session_id, request_id, notif_id, subject, kind, cmd, context)
+                self._session_changed(session_id)
                 response = await answer
             # An answer can resolve the future just before the turn closes the request (as denied)
             # and this waiter resumes only afterwards: the closure wins.
@@ -201,6 +203,7 @@ class SessionApprovalMixin:
                     session_id, [_escalation_response_event(request_id, subject, kind, cmd, context, response)]
                 )
             active.pending_escalations = [p for p in active.pending_escalations if p["request_id"] != request_id]
+            self._session_changed(session_id)
             await self._clear_pending_notification(active, session_id, notif_id)
             if response is None:
                 return None

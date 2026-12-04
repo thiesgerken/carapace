@@ -111,6 +111,10 @@ class SessionRow(Base):
     archived: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
     pinned: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
     favorite: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    # Read tracking, outside the state blob: a presence heartbeat marking a session read must not
+    # race a running turn that saves its whole state. Unread while last_reply_at > last_read_at.
+    last_reply_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
+    last_read_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
     # Full session state (attributes, budget, model names, approved operations, knowledge
     # bookkeeping); the scalar columns above are queryable projections kept in sync on write.
     # Nullable only for the rare owner-before-state placeholder (see SessionManager.save_meta).

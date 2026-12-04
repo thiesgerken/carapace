@@ -34,7 +34,7 @@ from ..llm import ModelFactory, SlotLimitedModel
 from ..models.compaction import SessionCompaction
 from ..models.config import Config
 from ..models.credentials import CredentialRegistryProtocol
-from ..models.session import MemorySnapshot, SessionAttributes, SessionFork, SessionState
+from ..models.session import MemorySnapshot, SessionAttributes, SessionFork, SessionState, SessionStatus
 from ..models.skills import SkillInfo
 from ..models.tooling import ToolCallCallback, ToolResult
 from ..notifications.router import NotificationRouter
@@ -99,6 +99,10 @@ def _user_prompts(events: list[dict[str, Any]]) -> list[str]:
     return [event["content"] for event in events if is_turn_prompt_event(event)]
 
 
+def _awaits_user(active: ActiveSession) -> bool:
+    return bool(active.pending_approval_requests or active.pending_escalations)
+
+
 def _rewind_entry(kept_events: list[dict[str, Any]], removed_events: list[dict[str, Any]]) -> RewindEntry:
     kept_prompts = _user_prompts(kept_events)
     return RewindEntry(
@@ -143,6 +147,7 @@ class SessionEngine(
         memory_block_for: Callable[[str, SessionState], str],
         model_factory: ModelFactory | None = None,
         notification_router: NotificationRouter | None = None,
+        on_session_change: Callable[[str], None] | None = None,
     ) -> None:
         self._config = config
         self._data_dir = data_dir
@@ -156,6 +161,8 @@ class SessionEngine(
         # (owner, session state) -> the memory block for the session's agent prompt.
         self._memory_block_for = memory_block_for
         self._notification_router = notification_router
+        # Hears every change of a session's status (see session_statuses), for the live session list.
+        self._on_session_change = on_session_change
         self._active: dict[str, ActiveSession] = {}
         self._llm_semaphore = asyncio.Semaphore(config.agent.max_parallel_llm)
         self._provider_compaction_rejected = set()
@@ -355,12 +362,35 @@ class SessionEngine(
 
     def sessions_awaiting_approval(self, owner: str) -> list[SessionState]:
         """*owner*'s sessions whose running turn is parked on an approval or escalation, latest first."""
-        waiting = [
-            active.state
-            for active in self._active.values()
-            if active.owner == owner and (active.pending_approval_requests or active.pending_escalations)
-        ]
+        waiting = [active.state for active in self._active.values() if active.owner == owner and _awaits_user(active)]
         return sorted(waiting, key=lambda state: state.last_active, reverse=True)
+
+    def session_statuses(self, session_ids: list[str]) -> dict[str, SessionStatus]:
+        unread = self._session_mgr.unread_sessions(session_ids)
+        statuses: dict[str, SessionStatus] = {}
+        for session_id in session_ids:
+            active = self._active.get(session_id)
+            statuses[session_id] = SessionStatus(
+                needs_you=active is not None and _awaits_user(active),
+                running=self.is_agent_running(session_id),
+                unread=session_id in unread,
+            )
+        return statuses
+
+    def mark_read(self, session_id: str) -> None:
+        if self._session_mgr.mark_read(session_id):
+            self._session_changed(session_id)
+
+    def _record_reply(self, session_id: str) -> None:
+        """A reply the user watches land is read at once; any other one waits for them."""
+        watched = self._notification_router is not None and self._notification_router.is_session_actively_handled(
+            session_id
+        )
+        self._session_mgr.record_reply(session_id, read=watched)
+
+    def _session_changed(self, session_id: str) -> None:
+        if self._on_session_change is not None:
+            self._on_session_change(session_id)
 
     def _sync_active_session_policy(self, active: ActiveSession) -> None:
         if active.security is not None:

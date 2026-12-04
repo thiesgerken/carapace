@@ -128,6 +128,10 @@ class SessionTurnHost(Protocol):
     _sandbox_mgr: SandboxManager
     _notification_router: NotificationRouter | None
 
+    def _session_changed(self, session_id: str) -> None: ...
+
+    def _record_reply(self, session_id: str) -> None: ...
+
     async def _broadcast(
         self,
         active: ActiveSession,
@@ -226,6 +230,7 @@ class SessionTurnMixin(SessionTurnHost):
         trace = TurnTrace(turn_id, on_change=partial(self._broadcast_span, active))
         root = trace.start("turn", "turn", parent_id=None, attrs={"prompt": _truncate_for_log(user_input, 60)})
         active.turn_trace = trace
+        self._session_changed(session_id)
         status: SpanStatus = "error"
         try:
             with attach(trace, root.span_id):
@@ -239,6 +244,9 @@ class SessionTurnMixin(SessionTurnHost):
             trace.end(root, status)
             self._session_mgr.save_turn_spans(session_id, turn_id, trace.close())
             active.turn_trace = None
+            # Every turn ends in a reply: the answer, or the error or interruption that stopped it.
+            self._record_reply(session_id)
+            self._session_changed(session_id)
 
     def _broadcast_span(self, active: ActiveSession, notice: SpanNotice) -> None:
         # Scheduled, not awaited: a span boundary must not wait on slow subscribers.
@@ -593,6 +601,7 @@ class SessionTurnMixin(SessionTurnHost):
             ],
         )
         active.pending_approval_requests.append(req.model_dump())
+        self._session_changed(session_id)
         await self._broadcast(active, "on_approval_request", req)
 
     def _append_approval_response_events(
@@ -640,6 +649,7 @@ class SessionTurnMixin(SessionTurnHost):
                 remaining.discard(msg.tool_call_id)
         self._append_approval_response_events(session_id, results, responses)
         active.pending_approval_requests.clear()
+        self._session_changed(session_id)
         return results
 
     async def _refresh_sandbox_snapshot_after_turn(self, session_id: str) -> None:

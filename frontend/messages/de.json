@@ -1795,7 +1795,11 @@
         "time": {
             "justNow": "gerade eben"
         },
-        "messageCount": "{count, plural, one {# Nachricht} other {# Nachrichten}}",
+        "status": {
+            "needsYou": "Wartet auf dich",
+            "running": "Läuft",
+            "unread": "Neue Antwort"
+        },
         "unattendedSession": "Unbeaufsichtigte Session",
         "privateSession": "Private Session",
         "pinnedSession": "Angeheftete Session",

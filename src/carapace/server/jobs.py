@@ -15,7 +15,7 @@ from ..models.jobs import JobDefinition, JobDefinitionInput, JobsFile
 from ..models.session import SessionJobRunContext
 from ..user_defaults import apply_job_model_defaults, effective_user_budget
 from .auth import require
-from .sessions import SessionInfo, _session_info_from_state, archive_session
+from .sessions import SessionInfo, archive_session, session_info
 from .state import server_module
 
 server = server_module()
@@ -158,7 +158,7 @@ async def _run_job_definition(
     refreshed = server._engine.session_mgr.load_state(state.session_id)
     if refreshed is None:
         raise HTTPException(status_code=404, detail="Session not found")
-    session = _session_info_from_state(refreshed, include_message_count=True)
+    session = session_info(refreshed)
     return JobRunResult(
         job_id=job.id,
         session_id=refreshed.session_id,
