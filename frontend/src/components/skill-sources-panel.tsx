@@ -81,6 +81,8 @@ export function SkillSourcesPanel({ server, initiallyOpen }: { server: string; i
   // The skills of the update in flight, at most one at a time: the server refuses a second one per repo.
   const [overrides, setOverrides] = useState<Record<string, UpdateOverride>>({});
   const updating = Object.keys(overrides).length > 0;
+  // The server refuses an update while a check runs: the check would overwrite what the update did.
+  const updateBlocked = updating || sources?.checking === true;
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set(initiallyOpen ? [initiallyOpen] : []));
   const [installing, setInstalling] = useState(false);
   const { config, error: configError, saving, save, reload: reloadConfig } = useSkillsConfig(server);
@@ -132,6 +134,8 @@ export function SkillSourcesPanel({ server, initiallyOpen }: { server: string; i
     setOverrides(Object.fromEntries(batch.map(([name, update]) => [name, updatedOverride(update)])));
     try {
       setSources(await applySkillUpdates(server, batch.map(([name]) => name)));
+      // The update re-keys the skills: their builds start now, and the config follows them until they are done.
+      await reloadConfig();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -175,7 +179,8 @@ export function SkillSourcesPanel({ server, initiallyOpen }: { server: string; i
                 <UpdateVerdict
                   update={skill.update}
                   applying={override !== undefined}
-                  disabled={updating}
+                  building={skillConfig?.enabled === true && skillConfig.state === "building"}
+                  disabled={updateBlocked}
                   onApply={() => void apply([listed])}
                 />
               </div>
@@ -239,7 +244,7 @@ export function SkillSourcesPanel({ server, initiallyOpen }: { server: string; i
           {sources.checking ? t("checking") : t("check")}
         </button>
         {withUpdates(sources.skills).length > 0 ? (
-          <UpdateAllButton variant="primary" disabled={updating} onClick={() => void apply(sources.skills)} />
+          <UpdateAllButton variant="primary" disabled={updateBlocked} onClick={() => void apply(sources.skills)} />
         ) : null}
       </div>
       {installing ? (
@@ -267,7 +272,7 @@ export function SkillSourcesPanel({ server, initiallyOpen }: { server: string; i
             }
             action={
               withUpdates(group.skills).length > 0 ? (
-                <UpdateAllButton variant="quiet" disabled={updating} onClick={() => void apply(group.skills)} />
+                <UpdateAllButton variant="quiet" disabled={updateBlocked} onClick={() => void apply(group.skills)} />
               ) : null
             }
           >

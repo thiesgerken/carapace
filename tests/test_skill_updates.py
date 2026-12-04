@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import json
 import subprocess
@@ -322,18 +323,22 @@ async def test_a_repo_without_skills_flake_has_no_check(tmp_path: Path) -> None:
     assert updates.latest(tmp_path) is None
 
 
-async def _available(repo: Path) -> SkillUpdates:
-    """A check that found tracker moved; the builder's lock also re-locked notes, as Nix does."""
+def _tracker_update_answer(repo: Path) -> dict[str, InputUpdate]:
+    """The builder's answer when tracker moved; its lock also re-locked notes, as Nix does."""
     lock = json.loads((repo / "skills" / "flake.lock").read_text())
     updated = copy.deepcopy(lock)
     updated["nodes"]["tracker"]["locked"]["rev"] = _NEW_REV
     updated["nodes"]["notes"]["inputs"] = {"extra": "extra"}
     updated["nodes"]["extra"] = {"locked": {"type": "github", "owner": "x", "repo": "extra", "rev": "5" * 40}}
-    answer = {
+    return {
         "notes": InputUpdate(lock=json.dumps(lock)),
         "tracker": InputUpdate(lock=json.dumps(updated), skill_dir_changed=True),
     }
-    updates = SkillUpdates(cast(BuilderClient, FakeBuilder(answer)), no_fetch_credentials)
+
+
+async def _available(repo: Path) -> SkillUpdates:
+    """A check that found tracker moved."""
+    updates = SkillUpdates(cast(BuilderClient, FakeBuilder(_tracker_update_answer(repo))), no_fetch_credentials)
     await _checked(updates, repo)
     return updates
 
@@ -418,6 +423,38 @@ async def test_a_lock_that_changed_after_the_check_is_not_overwritten(repo: Path
     # And once HEAD's skills/ moved on, the old check no longer offers the update at all.
     with pytest.raises(UpdateRefusedError, match="check for updates again"):
         await updates.pending_update(repo, ["tracker"])
+
+
+class _HeldBuilder(FakeBuilder):
+    """Answers a check only while *release* is set."""
+
+    def __init__(self, answer: dict[str, InputUpdate]) -> None:
+        super().__init__(answer)
+        self.release = asyncio.Event()
+        self.release.set()
+
+    async def check_updates(
+        self, archive: bytes, inputs: list[str], credential: FetchCredential | None
+    ) -> UpdatedLocks:
+        await self.release.wait()
+        return await super().check_updates(archive, inputs, credential)
+
+
+@pytest.mark.anyio
+async def test_no_update_while_a_check_runs(repo: Path) -> None:
+    builder = _HeldBuilder(_tracker_update_answer(repo))
+    updates = SkillUpdates(cast(BuilderClient, builder), no_fetch_credentials)
+    await _checked(updates, repo)
+    # The next check read HEAD before any update: stored afterwards, it would offer the update again.
+    builder.release.clear()
+    updates.start(repo)
+
+    with pytest.raises(UpdateRefusedError, match="check is running"):
+        await updates.pending_update(repo, ["tracker"])
+
+    builder.release.set()
+    await updates.wait(repo)
+    assert (await updates.pending_update(repo, ["tracker"])).message.startswith("⬆️ skills: update tracker")
 
 
 @pytest.mark.anyio

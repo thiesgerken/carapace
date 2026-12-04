@@ -12,7 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
@@ -230,6 +230,9 @@ class SkillUpdates:
         """
         if not names:
             raise UpdateRefusedError("No skill to update.")
+        # A running check read HEAD before this commit: stored after mark_applied, it would offer the update again.
+        if self.running(repo_dir):
+            raise UpdateRefusedError("An update check is running; update when it is done.")
         check = self._checks.get(repo_dir)
         names = sorted(set(names))
         found = check.skills if check is not None else {}
@@ -244,6 +247,23 @@ class SkillUpdates:
         for name in names:
             lock = graft(lock, check.locks[name], name)
         return PendingUpdate(base_tree=head.tree, lock_text=_lock_json(lock), message=_update_message(updates))
+
+    def mark_applied(self, repo_dir: Path, names: Iterable[str], skills_tree: str) -> None:
+        """The updates of *names* were committed, giving skills/ the tree *skills_tree*: they are current now.
+
+        Every other verdict still holds, since an update grafts only its own skills' inputs. So the check covers the
+        new tree: the push after the commit starts no check, and the other updates can still be applied.
+        """
+        check = self._checks[repo_dir]
+        done = set(names)
+        self._checks[repo_dir] = replace(
+            check,
+            skills_tree=skills_tree,
+            skills={
+                name: SkillUpdate(state="current") if name in done else update for name, update in check.skills.items()
+            },
+            locks={name: lock for name, lock in check.locks.items() if name not in done},
+        )
 
     async def wait(self, repo_dir: Path) -> None:
         if (task := self._running.get(repo_dir)) is not None:

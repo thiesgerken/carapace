@@ -278,6 +278,57 @@ test("an update shows its skill updated at once, in the collapsed header too, an
   }
 });
 
+test("an applied update shows Building… until the skill's new build is done, following the build meanwhile", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const restore = installDom();
+  const originalFetch = globalThis.fetch;
+  const requests: string[] = [];
+  let buildState: "succeeded" | "building" = "succeeded";
+  const config = (): KnowledgeSkillsConfig => ({
+    base: "",
+    skills: [{ name: "tracker", enabled: true, state: buildState, detail: "", settings: [], credentials: [] }],
+  });
+  const list = { ...checked, skills: [checked.skills[0]] };
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = new URL(String(input)).pathname;
+    requests.push(`${init?.method ?? "GET"} ${path}`);
+    if (path.endsWith("/config")) return Response.json(config());
+    if (path.endsWith("/skills/update")) {
+      // The commit re-keys the skill: its new build starts with the push.
+      buildState = "building";
+      return Response.json(updated(list, "tracker"));
+    }
+    return Response.json(list);
+  }) as typeof fetch;
+  const flush = async () => {
+    for (let i = 0; i < 5; i++) await flushReact();
+  };
+  try {
+    const view = await renderPanel();
+    await flush();
+    await click(header(view.container, "tracker"));
+    const tracker = () => rowOf(view.container, "tracker");
+    await click(Array.from(tracker().querySelectorAll("button")).find((b) => b.textContent?.trim() === "Update")!);
+    await flush();
+
+    assert.match(tracker().textContent ?? "", /Building…/);
+    assert.doesNotMatch(tracker().textContent ?? "", /Up to date|Update available/);
+    assert.ok(header(view.container, "tracker").querySelector('[role="img"][aria-label="Building"]'));
+
+    buildState = "succeeded";
+    await runInAct(() => t.mock.timers.tick(2000));
+    await flush();
+
+    assert.match(tracker().textContent ?? "", /Up to date/);
+    assert.doesNotMatch(tracker().textContent ?? "", /Building…/);
+    assert.deepEqual(requests.filter((request) => request.endsWith("/config")).length, 3);
+    await view.unmount();
+  } finally {
+    globalThis.fetch = originalFetch;
+    restore();
+  }
+});
+
 const updateAllButtons = (container: HTMLElement) =>
   Array.from(container.querySelectorAll("button")).filter((b) => b.textContent?.trim() === "Update all");
 
@@ -314,6 +365,26 @@ test("update all takes a group's updates, or every update, in one request; meanw
     // Every update that is left, which is zebra's alone now.
     assert.deepEqual(requests.at(-1), "POST /api/knowledge/skills/update zebra");
     assert.equal(updateAllButtons(view.container).length, 0);
+    await view.unmount();
+  } finally {
+    globalThis.fetch = originalFetch;
+    restore();
+  }
+});
+
+test("while a check runs, no update is offered: the server would refuse it", async () => {
+  const restore = installDom();
+  const originalFetch = globalThis.fetch;
+  const requests: string[] = [];
+  globalThis.fetch = serve(() => ({ ...twoUpdates, checking: true }), async () => Response.json(twoUpdates), requests);
+  try {
+    const view = await renderPanel();
+    await click(header(view.container, "tracker"));
+    const update = Array.from(rowOf(view.container, "tracker").querySelectorAll("button")).find((b) => b.textContent?.trim() === "Update");
+
+    assert.equal(update?.disabled, true);
+    assert.ok(updateAllButtons(view.container).length > 0);
+    assert.ok(updateAllButtons(view.container).every((button) => button.disabled));
     await view.unmount();
   } finally {
     globalThis.fetch = originalFetch;

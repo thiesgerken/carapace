@@ -40,16 +40,18 @@ from carapace.builder.client import BuilderClient
 from carapace.builder.models import (
     CredentialSlotDeclaration,
     FetchCredential,
+    InputUpdate,
     InstallPreview,
     SettingDeclaration,
     SkillDeclarations,
     SkillInstall,
     SkillUninstall,
+    UpdatedLocks,
 )
 from carapace.builder.skill_builds import RetryRefusedError, SkillBuild, SkillBuilds, SkillCommand, SkillNeeds
 from carapace.builder.skill_catalogs import CARAPACE_CATALOG, SkillCatalogs
 from carapace.builder.skill_installs import SkillInstalls
-from carapace.builder.skill_updates import PendingUpdate, UpdateRefusedError, no_fetch_credentials
+from carapace.builder.skill_updates import PendingUpdate, SkillUpdates, UpdateRefusedError, no_fetch_credentials
 from carapace.codex_auth import CodexAccounts, CodexCredentialStore
 from carapace.config import build_config, resolve_user_knowledge_dir
 from carapace.credentials import BitwardenBackend, CredentialBackendError, CredentialRegistry, UnknownBackendError
@@ -5950,6 +5952,7 @@ def test_a_skill_update_is_committed_as_the_user_and_pushed(
     monkeypatch.setattr(srv, "_skill_builds", builds, raising=False)
     pending = PendingUpdate(base_tree="f" * 40, lock_text="{}\n", message="⬆️ skills: update tracker")
     monkeypatch.setattr(builds.updates, "pending_update", AsyncMock(return_value=pending))
+    monkeypatch.setattr(builds.updates, "mark_applied", MagicMock())
     after_push = AsyncMock()
     monkeypatch.setattr(srv, "_after_push", after_push)
     git_store = srv._knowledge_repo_registry.get_for_user("thies").git_store
@@ -5966,7 +5969,69 @@ def test_a_skill_update_is_committed_as_the_user_and_pushed(
         message="⬆️ skills: update tracker",
         author="Thies <thies@carapace>",
     )
+    builds.updates.mark_applied.assert_called_once()
     after_push.assert_awaited_once_with("thies")
+
+
+class _MovedUpstreamsBuilder:
+    """A builder whose update check finds a new rev of tracker and of news, each changing its directory."""
+
+    def __init__(self, lock: dict[str, Any]) -> None:
+        self.moved = json.loads(json.dumps(lock))
+        self.moved["nodes"]["tracker"]["locked"]["rev"] = "b" * 40
+        self.moved["nodes"]["news"]["locked"]["rev"] = "c" * 40
+
+    async def check_updates(
+        self, archive: bytes, inputs: list[str], credential: FetchCredential | None
+    ) -> UpdatedLocks:
+        return UpdatedLocks(
+            inputs={name: InputUpdate(lock=json.dumps(self.moved), skill_dir_changed=True) for name in inputs}
+        )
+
+
+def test_an_applied_skill_update_is_current_at_once_and_leaves_the_others_applicable(
+    client: TestClient, auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _committed_skills(["weather"], ["news", "tracker"], []).resolve()
+    # The server commits as git's committer; a test run has no global identity to fall back on.
+    for key, value in (("user.name", "carapace"), ("user.email", "carapace@example.com")):
+        subprocess.run(["git", "-C", str(root), "config", key, value], check=True)
+    handle = srv._knowledge_repo_registry.get_for_user("thies")
+    # A real repo: the check, the commit and the tree the check covers must agree.
+    real_repo = dataclasses.replace(handle, git_store=GitStore(root))
+    monkeypatch.setitem(srv._knowledge_repo_registry._handles, "thies", real_repo)
+    builder = _MovedUpstreamsBuilder(json.loads((root / "skills" / "flake.lock").read_text()))
+    builds = SkillBuilds(None, no_fetch_credentials)
+    builds.updates = SkillUpdates(cast(BuilderClient, builder), no_fetch_credentials)
+    monkeypatch.setattr(srv, "_skill_builds", builds, raising=False)
+
+    # What the real one does first: ensure_built starts a check when skills/ moved past the last one.
+    async def after_push(_owner: str) -> None:
+        await builds.ensure_built(root)
+
+    monkeypatch.setattr(srv, "_after_push", after_push)
+
+    async def check() -> None:
+        builds.updates.start(root)
+        await builds.updates.wait(root)
+
+    asyncio.run(check())
+
+    def states(response: httpx.Response) -> dict[str, str]:
+        assert response.status_code == 200, response.text
+        return {skill["name"]: skill["update"]["state"] for skill in response.json()["skills"]}
+
+    first = client.post("/api/knowledge/skills/update", json={"names": ["tracker"]}, headers=auth_headers)
+
+    assert states(first) == {"news": "available", "tracker": "current", "weather": "current"}
+    assert first.json()["checking"] is False
+
+    second = client.post("/api/knowledge/skills/update", json={"names": ["news"]}, headers=auth_headers)
+
+    assert states(second) == {"news": "current", "tracker": "current", "weather": "current"}
+    assert second.json()["checking"] is False
+    lock = json.loads((root / "skills" / "flake.lock").read_text())
+    assert (lock["nodes"]["tracker"]["locked"]["rev"], lock["nodes"]["news"]["locked"]["rev"]) == ("b" * 40, "c" * 40)
 
 
 def test_a_skill_update_that_cannot_be_applied_is_a_conflict(
@@ -5988,6 +6053,7 @@ def test_a_skill_update_while_another_runs_is_a_conflict_at_once(
     builds = SkillBuilds(None, no_fetch_credentials)
     monkeypatch.setattr(srv, "_skill_builds", builds, raising=False)
     monkeypatch.setattr(srv, "_after_push", AsyncMock())
+    monkeypatch.setattr(builds.updates, "mark_applied", MagicMock())
     pending = PendingUpdate(base_tree="f" * 40, lock_text="{}\n", message="⬆️ skills: update tracker")
 
     async def run() -> tuple[httpx.Response, httpx.Response]:
