@@ -1,6 +1,36 @@
 # CHANGELOG
 
 
+## v0.222.2 (2026-12-04)
+
+### 🐛 Fix a bug
+
+- fix(database): migrate SQLite with foreign keys off so table rebuilds don't cascade
+- fix(database): hint at the Matrix token file only where Matrix was set up
+
+### ♻️ Refactor code
+
+- refactor(sessions): record a session's origin instead of a channel
+- refactor: collapse what the Matrix and CLI removal left single-purpose
+
+### ➕ Add a dependency
+
+- build: declare pydantic in the base dependencies
+
+### 🔥 Remove code or files
+
+- feat(cli): remove the CLI client and the carapace skill
+- feat(channels): remove the Matrix channel
+- chore: start removing the Matrix channel and the CLI client
+
+### 💡 Add or update comments in source code
+
+- docs(database): name the connection the app hands Alembic
+
+### 🔊 Add or update logs
+
+- feat(database): name the files the Matrix migration leaves behind
+
 ## v0.222.1 (2026-12-04)
 
 ### 🐛 Fix a bug
