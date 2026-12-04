@@ -1795,7 +1795,11 @@
         "time": {
             "justNow": "just now"
         },
-        "messageCount": "{count, plural, one {# message} other {# messages}}",
+        "status": {
+            "needsYou": "Needs you",
+            "running": "Running",
+            "unread": "New reply"
+        },
         "unattendedSession": "Unattended session",
         "privateSession": "Private session",
         "pinnedSession": "Pinned session",

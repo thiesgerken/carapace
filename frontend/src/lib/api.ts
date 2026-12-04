@@ -1844,6 +1844,11 @@ export function wsUrl(
   return `${base}/api/chat/${sessionId}${query ? `?${query}` : ""}`;
 }
 
+export function sessionEventsUrl(server: string, ticket: string): string {
+  const base = server.replace("http://", "ws://").replace("https://", "wss://");
+  return `${base}/api/sessions/events?${new URLSearchParams({ ticket })}`;
+}
+
 export interface KnowledgeEntry {
   name: string;
   type: "file" | "dir";

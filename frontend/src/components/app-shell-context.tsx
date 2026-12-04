@@ -13,11 +13,13 @@ import {
   getSession,
   listSessions,
   logout,
+  sessionEventsUrl,
   updateSession,
   type AuthUserInfo,
 } from "@/lib/api";
 import { type NewSessionOptions } from "@/components/new-session-button";
 import { overlayArchiving, useDelayedArchive, type DelayedArchive } from "@/hooks/use-delayed-archive";
+import { useWebSocket, useWebSocketTicket } from "@/hooks/use-websocket";
 import {
   clearChatDraft,
   clearConnection,
@@ -28,7 +30,7 @@ import {
   saveConnection,
   saveShowArchivedSessionsPreference,
 } from "@/lib/storage";
-import type { SandboxUsage, SessionInfo } from "@/lib/types";
+import type { SandboxUsage, SessionInfo, SessionUpserted } from "@/lib/types";
 import { useTranslations } from "next-intl";
 
 const SESSION_PAGE_SIZE = 50;
@@ -63,6 +65,19 @@ function mergeSessions(
     );
   }
   return sortSessions([...merged.values()]);
+}
+
+/** A pushed session row, merged in like a loaded one; dropped when the list hides its archive state. */
+export function upsertSession(
+  current: SessionInfo[],
+  session: SessionInfo,
+  pending: Map<string, SessionInfo["sandbox"]>,
+  showArchivedSessions: boolean,
+): SessionInfo[] {
+  if (session.attributes.archived && !showArchivedSessions) {
+    return current.filter((entry) => entry.session_id !== session.session_id);
+  }
+  return mergeSessions(current, [session], pending);
 }
 
 function compareSessions(left: SessionInfo, right: SessionInfo): number {
@@ -410,6 +425,24 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
       }
     }
   }, [refreshingSessions, server, sessionListCursor, sessionListHasMore, showArchivedSessions, token]);
+
+  // Status changes of every session (a reply, a turn starting, an approval) arrive here. A reconnect
+  // reloads the list: whatever was pushed while the socket was down is lost.
+  const sessionEventsTicket = useWebSocketTicket(server, token, connected);
+  const onSessionUpserted = useCallback((event: SessionUpserted) => {
+    setSessions((current) =>
+      upsertSession(current, event.session, pendingSandboxUpdatesRef.current, showArchivedSessions),
+    );
+  }, [showArchivedSessions]);
+  const reloadSessions = useCallback(() => {
+    void loadInitialSessions(server, token, showArchivedSessions);
+  }, [loadInitialSessions, server, showArchivedSessions, token]);
+  useWebSocket<SessionUpserted>(
+    connected && sessionEventsTicket ? sessionEventsUrl(server, sessionEventsTicket) : null,
+    onSessionUpserted,
+    undefined,
+    reloadSessions,
+  );
 
   const onShowArchivedSessionsChange = useCallback((nextShowArchivedSessions: boolean) => {
     saveShowArchivedSessionsPreference(nextShowArchivedSessions);

@@ -167,6 +167,22 @@ export interface SessionInfo {
   total_cost_usd?: number | null;
   total_equivalent_cost_usd?: number | null;
   sandbox?: SessionSandboxSnapshot | null;
+  status: SessionStatus;
+}
+
+/** Independent flags; the sidebar row shows one icon for the first set: needs you, running, unread. */
+export interface SessionStatus {
+  /** A running turn waits on the user's approval. */
+  needs_you: boolean;
+  running: boolean;
+  /** The agent replied after the user last looked at the session. */
+  unread: boolean;
+}
+
+/** What `/api/sessions/events` pushes: a session's list row as it is now. */
+export interface SessionUpserted {
+  type: "session_upserted";
+  session: SessionInfo;
 }
 
 export interface SessionLatestJobRun {

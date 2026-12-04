@@ -16,9 +16,9 @@ const STABLE_CONNECTION_MS = 5000;
  * A session WebSocket that reconnects on its own. *onReconnect* runs when a connection opens after an
  * earlier one dropped: whatever the server sent in between is lost, so the caller catches up then.
  */
-export function useWebSocket(
+export function useWebSocket<Message = ServerMessage>(
   url: string | null,
-  onMessage: (msg: ServerMessage) => void,
+  onMessage: (msg: Message) => void,
   onDisconnect?: () => void,
   onReconnect?: () => void,
 ) {
@@ -101,7 +101,7 @@ export function useWebSocket(
     ws.onmessage = (event) => {
       if (wsRef.current !== ws) return; // stale
       try {
-        const msg = JSON.parse(event.data) as ServerMessage;
+        const msg = JSON.parse(event.data) as Message;
         onMessageRef.current(msg);
       } catch {
         // ignore unparseable messages
@@ -141,11 +141,15 @@ export function useWebSocket(
   return { status, send };
 }
 
-/** A fresh ticket for opening a session WebSocket; null while it loads or when the request fails. */
-export function useWebSocketTicket(server: string, token: string): string | null {
+/**
+ * A fresh ticket for opening a session WebSocket; null while it loads, when the request fails, or while
+ * not *enabled*.
+ */
+export function useWebSocketTicket(server: string, token: string, enabled = true): string | null {
   const key = `${server}\n${token}`;
   const [issued, setIssued] = useState<{ key: string; ticket: string | null } | null>(null);
   useEffect(() => {
+    if (!enabled) return;
     let cancelled = false;
     getWebSocketTicket(server, token)
       .then((ticket) => {
@@ -157,7 +161,7 @@ export function useWebSocketTicket(server: string, token: string): string | null
     return () => {
       cancelled = true;
     };
-  }, [server, token, key]);
+  }, [enabled, server, token, key]);
   // A ticket for another server or token reads as still loading.
-  return issued?.key === key ? issued.ticket : null;
+  return enabled && issued?.key === key ? issued.ticket : null;
 }
