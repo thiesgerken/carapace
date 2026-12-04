@@ -5993,6 +5993,9 @@ def test_an_applied_skill_update_is_current_at_once_and_leaves_the_others_applic
     client: TestClient, auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root = _committed_skills(["weather"], ["news", "tracker"], []).resolve()
+    # The server commits as git's committer; a test run has no global identity to fall back on.
+    for key, value in (("user.name", "carapace"), ("user.email", "carapace@example.com")):
+        subprocess.run(["git", "-C", str(root), "config", key, value], check=True)
     handle = srv._knowledge_repo_registry.get_for_user("thies")
     # A real repo: the check, the commit and the tree the check covers must agree.
     real_repo = dataclasses.replace(handle, git_store=GitStore(root))
