@@ -9,12 +9,14 @@ import type { SessionInfo } from "@/lib/types";
 import { LocaleProvider } from "./locale-provider";
 import { Sidebar } from "./sidebar";
 
+const lastActive = new Date().toISOString();
 const session: SessionInfo = {
   session_id: "demo-1",
-  channel_type: "web",
+  channel_type: "matrix",
   channel_ref: null,
   created_at: "2026-11-26T08:00:00Z",
-  last_active: new Date().toISOString(),
+  last_active: lastActive,
+  knowledge_last_committed_at: lastActive,
   title: "Plan the garden",
   attributes: { private: false, archived: false, pinned: true, favorite: false, unattended: false, ask_mode: false, yolo_mode: false },
   budget: {},
@@ -59,7 +61,8 @@ test("a session row is a title and one meta line, with its actions behind a ⋯ 
     const row = view.container.querySelector('[role="button"][aria-pressed]')!;
     const [titleLine, metaLine] = Array.from(row.children);
     assert.equal(titleLine.textContent, "Plan the gardenPinned session");
-    // The message count is followed by its screen reader label.
+    // The message count is followed by its screen reader label. Channel and knowledge state are left to the
+    // session header, so neither "matrix" nor a committed-knowledge label shows up here.
     assert.equal(metaLine.textContent, "77 MB·33 messages·just now");
 
     const trigger = row.querySelector('button[aria-haspopup="menu"]')!;

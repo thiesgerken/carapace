@@ -1798,7 +1798,6 @@
         "privateSession": "Private Session",
         "pinnedSession": "Angeheftete Session",
         "favoriteSession": "Favorisierte Session",
-        "knowledgeCommitted": "Alle Änderungen ins Wissens-Repository übernommen",
         "confirm": {
             "deleteSession": "Diese Session löschen? Chatverlauf und Sandbox-Status werden entfernt.",
             "deleteUnpushed": "Diese Session hat {count, plural, one {# Commit} other {# Commits}}, die noch nicht ins Wissens-Repository gepusht wurden. Beim Löschen gehen sie verloren. Trotzdem löschen?"

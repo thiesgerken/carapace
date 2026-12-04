@@ -1798,7 +1798,6 @@
         "privateSession": "Private session",
         "pinnedSession": "Pinned session",
         "favoriteSession": "Favorite session",
-        "knowledgeCommitted": "All changes committed to knowledge",
         "confirm": {
             "deleteSession": "Delete this session? Chat history and sandbox state will be removed.",
             "deleteUnpushed": "This session has {count, plural, one {# commit} other {# commits}} not yet pushed to your knowledge repo. Deleting it will discard them. Delete anyway?"
