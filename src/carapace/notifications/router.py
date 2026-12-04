@@ -87,6 +87,9 @@ class NotificationRouter:
         self._sender = sender
         self._owner_for_session = owner_for_session
 
+    def is_session_actively_handled(self, session_id: str) -> bool:
+        return self._presence.is_session_actively_handled(session_id)
+
     async def dispatch_escalation(
         self,
         *,

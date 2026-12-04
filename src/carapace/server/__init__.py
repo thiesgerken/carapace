@@ -116,6 +116,8 @@ from .notifications import router as notifications_router
 from .platform_settings import router as platform_settings_router
 from .prompts import router as prompts_router
 from .runtime import KnowledgeGitConfig, KnowledgeGitRuntime, MatrixChannelHandle, MatrixChannelManager
+from .session_events import publish_session_change
+from .session_events import router as session_events_router
 from .session_sandbox import router as session_sandbox_router
 from .sessions import router as sessions_router
 from .skill_catalogs import router as skill_catalogs_router
@@ -707,6 +709,7 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
         memory_block_for=lambda user, state: _memory_service.session_prompt_block(user, state).text,
         model_factory=_model_factory,
         notification_router=_notification_router,
+        on_session_change=publish_session_change,
     )
     # A restart kills turns without running their finalization, so their open approval
     # requests are closed here, before any channel or job can activate a session.
@@ -1115,6 +1118,7 @@ router.include_router(platform_settings_router)
 router.include_router(user_settings_router)
 router.include_router(codex_auth_router)
 router.include_router(websocket_router)
+router.include_router(session_events_router)
 router.include_router(auth_router)
 router.include_router(api_keys_router)
 app.include_router(router)

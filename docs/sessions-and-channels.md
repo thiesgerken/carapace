@@ -46,7 +46,7 @@ Sessions are stored in carapace's database (`database/models.py`), one table per
 
 | Table                  | Contents                                                                                                  |
 | ---------------------- | --------------------------------------------------------------------------------------------------------- |
-| `sessions`             | Session metadata (`SessionState`, plus queryable columns such as owner, title, archived) and the latest sandbox snapshot |
+| `sessions`             | Session metadata (`SessionState`, plus queryable columns such as owner, title, archived), read tracking (see [Session status](#session-status)) and the latest sandbox snapshot |
 | `session_history`      | Raw Pydantic AI message history used as model conversation state                                          |
 | `session_events`       | User-facing session transcript and event stream (messages, tool calls/results, approvals, slash commands) |
 | `session_usage`        | Token usage breakdown by model                                                                            |
@@ -135,6 +135,18 @@ The web UI also exposes turn-level controls on completed assistant turns:
 - **Fork** creates a new session from a chosen event boundary. The copy records its origin in `SessionState.forked_from`: the source session id and how many leading events it inherited. Resetting the copy to before that point lowers the count, since what follows is then the copy's own.
 
 Retry and reset are WebSocket actions; fork is a REST action.
+
+### Session status
+
+Every `SessionInfo` the API returns carries a `status` with three independent flags. The web UI's sidebar shows one icon per row for the first one set:
+
+- `needs_you`: the running turn waits on the user's answer to an approval or escalation (warning triangle)
+- `running`: a turn is running (spinner)
+- `unread`: the agent replied after the user last looked at the session (dot)
+
+Every turn ends in a reply: its answer, or the error or interruption that stopped it. A reply is unread unless the session is actively handled (see [presence](notifications.md#presence-model)) when it lands, whatever channel started the turn. A presence heartbeat that marks the session active marks it read. Both timestamps (`last_reply_at`, `last_read_at`) are columns of the `sessions` table, written apart from the session state, so marking a session read never races a turn saving its state. Running and needs-you come from the engine's in-memory state, so `GET /api/sessions` lays the live status over its cached page.
+
+Status changes reach the web UI over `/api/sessions/events`, a WebSocket per user (same authentication as `/api/chat/{session_id}`). On a turn's start and end, an approval or escalation being raised or answered, and a session being marked read, it pushes the session's row: `{"type": "session_upserted", "session": SessionInfo}`. That is metadata only, never messages. The socket only pushes; a client reloads the list on every reconnect, so events it missed while disconnected don't matter. The push hub is in-process, like the engine state behind it.
 
 ### Session budgets
 
@@ -260,6 +272,8 @@ The primary interactive channel. A Next.js web app connects to the carapace serv
 | `/api/jobs`     | `GET` / `POST` | List or create jobs                                       |
 
 **WebSocket protocol** (`/api/chat/{session_id}`):
+
+The session list's own socket, `/api/sessions/events`, is described under [Session status](#session-status).
 
 Message `type` values, JSON fields, authentication, and what the server sends on a **fresh connect** (including replay of pending approvals and escalations) are documented in **[websocket-session.md](websocket-session.md)**.
 

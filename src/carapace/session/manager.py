@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 import secrets
 import shutil
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -14,9 +14,9 @@ import yaml
 from loguru import logger
 from pydantic import BaseModel, field_validator
 from pydantic_ai import ModelMessage
-from sqlalchemy import ColumnElement, and_, case, delete, exists, func, or_, select
+from sqlalchemy import ColumnElement, and_, case, delete, exists, func, or_, select, update
 
-from ..database.engine import SessionFactory
+from ..database.engine import SessionFactory, affected_rows
 from ..database.models import (
     SandboxTokenRow,
     SessionAuditRow,
@@ -132,6 +132,13 @@ def _state_columns(state: SessionState) -> dict[str, Any]:
         "favorite": state.attributes.favorite,
         "state": state,
     }
+
+
+def _unread() -> ColumnElement[bool]:
+    return and_(
+        SessionRow.last_reply_at.is_not(None),
+        or_(SessionRow.last_read_at.is_(None), SessionRow.last_read_at < SessionRow.last_reply_at),
+    )
 
 
 def _span_from_row(row: SessionSpanRow) -> Span:
@@ -374,6 +381,30 @@ class SessionManager:
                 for key, value in columns.items():
                     setattr(row, key, value)
         self._notify_change()
+
+    # --- Read tracking ---
+
+    def record_reply(self, session_id: str, *, read: bool) -> None:
+        """The agent replied just now; *read* when the user watched the reply land."""
+        now = datetime.now(tz=UTC)
+        values = {"last_reply_at": now, "last_read_at": now} if read else {"last_reply_at": now}
+        with self._session_factory.begin() as db:
+            db.execute(update(SessionRow).where(SessionRow.session_id == session_id).values(**values))
+
+    def mark_read(self, session_id: str) -> bool:
+        """Mark the session's latest reply read; ``False`` (and nothing written) when it already was."""
+        with self._session_factory.begin() as db:
+            result = db.execute(
+                update(SessionRow)
+                .where(SessionRow.session_id == session_id, _unread())
+                .values(last_read_at=datetime.now(tz=UTC))
+            )
+        return affected_rows(result) > 0
+
+    def unread_sessions(self, session_ids: Iterable[str]) -> set[str]:
+        stmt = select(SessionRow.session_id).where(SessionRow.session_id.in_(list(session_ids)), _unread())
+        with self._session_factory() as db:
+            return set(db.scalars(stmt).all())
 
     def _notify_change(self) -> None:
         if self._on_change is not None:

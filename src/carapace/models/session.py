@@ -97,6 +97,17 @@ class SessionFork(BaseModel):
     event_count: int
 
 
+class SessionStatus(BaseModel):
+    """What a session list row shows besides the session's metadata. Independent flags: which one
+    wins the row's single icon is the client's choice."""
+
+    # A running turn waits on the user's approval or escalation answer.
+    needs_you: bool = False
+    running: bool = False
+    # The agent replied after the user last looked at the session.
+    unread: bool = False
+
+
 class SessionState(BaseModel):
     session_id: str
     channel_type: str = "cli"

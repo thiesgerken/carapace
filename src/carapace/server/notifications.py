@@ -132,6 +132,7 @@ async def _set_notification_presence(
     )
     if server._notification_presence.is_session_actively_handled(session_id, now=now):
         await server._engine.clear_pending_notifications(session_id)
+        server._engine.mark_read(session_id)
 
 
 @router.get("/notifications/subscriptions", response_model=list[NotificationSubscriptionResponse])

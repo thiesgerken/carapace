@@ -15,7 +15,7 @@ from ..artifacts import artifact_index, artifact_title
 from ..auth import UserIdentity
 from ..models.compaction import CompactionPreview
 from ..models.git import GitActionResult, GlobalGitStatus, SandboxGitStatus
-from ..models.session import SessionAttributes, SessionBudget, SessionJobRunContext, SessionState
+from ..models.session import SessionAttributes, SessionBudget, SessionJobRunContext, SessionState, SessionStatus
 from ..sandbox.state import SessionSandboxSnapshot
 from ..session.transcript import is_turn_terminal_event
 from ..session.usage_budget import BUDGET_METRIC_FIELDS, parse_budget_limit
@@ -140,12 +140,14 @@ class SessionInfo(BaseModel):
     total_cost_usd: float | None = None
     total_equivalent_cost_usd: float | None = None
     sandbox: SessionSandboxSnapshot | None = None
+    status: SessionStatus
 
     @classmethod
     def from_state(
         cls,
         state: SessionState,
         *,
+        status: SessionStatus,
         message_count: int = 0,
         total_cost: CostSplit | None = None,
         sandbox: SessionSandboxSnapshot | None = None,
@@ -171,6 +173,7 @@ class SessionInfo(BaseModel):
             total_cost_usd=float(total_cost.actual) if total_cost is not None else None,
             total_equivalent_cost_usd=float(total_cost.equivalent) if total_cost is not None else None,
             sandbox=sandbox,
+            status=status,
         )
 
 
@@ -223,15 +226,22 @@ def _parse_session_cursor(cursor: str | None) -> int:
     return offset
 
 
-def _session_info_from_state(state: SessionState, *, include_message_count: bool) -> SessionInfo:
+def _session_info_from_state(state: SessionState, *, include_message_count: bool, status: SessionStatus) -> SessionInfo:
     message_count = _session_message_count(state.session_id) if include_message_count else 0
     sandbox = server._engine.session_mgr.load_sandbox_snapshot(state.session_id)
     return SessionInfo.from_state(
         state,
+        status=status,
         message_count=message_count,
         total_cost=_session_total_cost(state.session_id),
         sandbox=sandbox,
     )
+
+
+def session_info(state: SessionState) -> SessionInfo:
+    """Everything the UI shows about one session, its live status included."""
+    status = server._engine.session_statuses([state.session_id])[state.session_id]
+    return _session_info_from_state(state, include_message_count=True, status=status)
 
 
 def _session_total_cost(session_id: str) -> CostSplit:
@@ -252,8 +262,12 @@ async def _list_session_page(
         states, has_more = server._engine.session_mgr.list_session_states_page(
             user=user.username, include_archived=include_archived, offset=offset, limit=limit
         )
+        # The cache keeps no status: it changes without a save. The live one is laid over it below.
         page = SessionListPage(
-            items=[_session_info_from_state(state, include_message_count=include_message_count) for state in states],
+            items=[
+                _session_info_from_state(state, include_message_count=include_message_count, status=SessionStatus())
+                for state in states
+            ],
             next_cursor=str(offset + limit) if has_more else None,
             has_more=has_more,
         )
@@ -267,7 +281,11 @@ async def _list_session_page(
         limit=limit,
         loader=load_page,
     )
-    return SessionListPage.model_validate(cached)
+    page = SessionListPage.model_validate(cached)
+    statuses = server._engine.session_statuses([item.session_id for item in page.items])
+    for item in page.items:
+        item.status = statuses[item.session_id]
+    return page
 
 
 @router.post("/sessions", response_model=SessionInfo)
@@ -288,7 +306,7 @@ async def create_session(
     )
     apply_user_model_defaults(state, user.config)
     server._engine.session_mgr.save_state(state)
-    return SessionInfo.from_state(state)
+    return SessionInfo.from_state(state, status=SessionStatus())
 
 
 @router.get("/sessions", response_model=SessionListPage)
@@ -318,9 +336,12 @@ def search_sessions(
     matches = server._engine.session_mgr.search_sessions(
         user=user.username, query=q, fulltext=fulltext, limit=_SEARCH_LIMIT
     )
+    statuses = server._engine.session_statuses([match.state.session_id for match in matches])
     return [
         SessionSearchHit(
-            session=_session_info_from_state(match.state, include_message_count=True),
+            session=_session_info_from_state(
+                match.state, include_message_count=True, status=statuses[match.state.session_id]
+            ),
             snippet=match.snippet,
         )
         for match in matches
@@ -331,14 +352,7 @@ def search_sessions(
 async def get_session(
     session_id: str, user: Annotated[UserIdentity, Depends(require(Scope.sessions, Access.read))]
 ) -> SessionInfo:
-    state = _load_owned_state(session_id, user)
-    sandbox = server._engine.session_mgr.load_sandbox_snapshot(session_id)
-    return SessionInfo.from_state(
-        state,
-        message_count=_session_message_count(session_id),
-        total_cost=_session_total_cost(session_id),
-        sandbox=sandbox,
-    )
+    return session_info(_load_owned_state(session_id, user))
 
 
 async def archive_session(session_id: str) -> None:
@@ -485,13 +499,7 @@ async def update_session(
         await server._engine.update_session_budget(session_id, budget_limits)
         state = _load_owned_state(session_id, user)
 
-    sandbox = server._engine.session_mgr.load_sandbox_snapshot(session_id)
-    return SessionInfo.from_state(
-        state,
-        message_count=_session_message_count(session_id),
-        total_cost=_session_total_cost(session_id),
-        sandbox=sandbox,
-    )
+    return session_info(state)
 
 
 @router.post("/sessions/{session_id}/fork", response_model=SessionInfo)
@@ -519,11 +527,7 @@ async def fork_session(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    return SessionInfo.from_state(
-        forked,
-        message_count=_session_message_count(forked.session_id),
-        total_cost=_session_total_cost(forked.session_id),
-    )
+    return session_info(forked)
 
 
 @router.post("/sessions/{session_id}/knowledge/commit", response_model=SessionArchiveCommitResponse)
@@ -547,14 +551,8 @@ async def commit_session_knowledge(
     fresh = server._engine.session_mgr.load_state(session_id)
     if fresh is None:
         raise HTTPException(status_code=404, detail="Session not found")
-    sandbox = server._engine.session_mgr.load_sandbox_snapshot(session_id)
     return SessionArchiveCommitResponse(
-        session=SessionInfo.from_state(
-            fresh,
-            message_count=_session_message_count(session_id),
-            total_cost=_session_total_cost(session_id),
-            sandbox=sandbox,
-        ),
+        session=session_info(fresh),
         committed=result.committed,
         archive_path=result.archive_path,
         committed_at=result.committed_at.isoformat() if result.committed_at else None,
