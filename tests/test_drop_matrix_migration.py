@@ -6,7 +6,7 @@ from alembic import command
 from loguru import logger
 from sqlalchemy import JSON, Connection, String, column, insert, select, table, update
 
-from carapace.database.engine import _alembic_config, create_engine_and_factory
+from carapace.database.engine import _alembic_config, create_engine_and_factory, migration_connection
 from carapace.database.models import SessionEventRow, SessionRow, User
 from carapace.models.config import DatabaseConfig
 from carapace.models.session import SessionState
@@ -62,7 +62,7 @@ def _insert_session(conn: Connection, session_id: str, channel_type: str) -> Non
 def test_the_migration_drops_matrix_sessions_and_settings_and_names_the_files_left_behind(tmp_path) -> None:
     engine, _ = create_engine_and_factory(DatabaseConfig(url=f"sqlite+pysqlite:///{tmp_path}/m.db"))
     cfg = _alembic_config(str(engine.url))
-    with engine.begin() as conn:
+    with migration_connection(engine) as conn:
         cfg.attributes["connection"] = conn
         command.upgrade(cfg, "0022")
         _insert_user_with_matrix(conn, "thies")
@@ -88,7 +88,7 @@ def test_the_migration_drops_matrix_sessions_and_settings_and_names_the_files_le
 def test_the_migration_stays_quiet_where_matrix_was_never_set_up(tmp_path) -> None:
     engine, _ = create_engine_and_factory(DatabaseConfig(url=f"sqlite+pysqlite:///{tmp_path}/m.db"))
     cfg = _alembic_config(str(engine.url))
-    with engine.begin() as conn:
+    with migration_connection(engine) as conn:
         cfg.attributes["connection"] = conn
         command.upgrade(cfg, "0022")
         _insert_user_without_matrix(conn, "ada")

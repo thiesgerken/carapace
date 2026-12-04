@@ -26,7 +26,10 @@ _sessions_before_0024 = table(
 
 
 def insert_session_before_0024(conn: Connection, row: dict[str, Any]) -> None:
-    """*row* with a channel_type (and optionally channel_ref); a model `state` is stored as its JSON."""
+    """*row* with a channel_type (and optionally channel_ref); a model `state` is stored as its JSON, and a
+    None one is left out, since sa.JSON would store it as JSON null rather than NULL."""
     state = row.get("state")
-    stored = row | {"state": state.model_dump(mode="json") if isinstance(state, BaseModel) else state}
+    stored = {key: value for key, value in row.items() if key != "state"}
+    if state is not None:
+        stored["state"] = state.model_dump(mode="json") if isinstance(state, BaseModel) else state
     conn.execute(insert(_sessions_before_0024), [{"archived": False, "pinned": False, "favorite": False} | stored])

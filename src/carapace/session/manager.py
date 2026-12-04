@@ -206,30 +206,12 @@ class SessionManager:
             return SessionMeta(user=row.user)
 
     def save_meta(self, session_id: str, meta: SessionMeta) -> None:
-        (self.sessions_dir / session_id).mkdir(parents=True, exist_ok=True)
-        now = datetime.now(tz=UTC)
+        """Set the owner of a session whose state is saved."""
         with self._session_factory.begin() as db:
             row = db.get(SessionRow, session_id)
-            if row is not None:
-                row.user = meta.user
-                return
-            # No state persisted yet — create a placeholder row carrying just the owner. Job sessions get
-            # their state at creation, so a placeholder can only be a user session.
-            db.add(
-                SessionRow(
-                    session_id=session_id,
-                    user=meta.user,
-                    origin="user",
-                    job_id=None,
-                    title=None,
-                    created_at=now,
-                    last_active=now,
-                    archived=False,
-                    pinned=False,
-                    favorite=False,
-                    state=None,
-                )
-            )
+            if row is None:
+                raise FileNotFoundError(f"Session {session_id} has no saved state to own")
+            row.user = meta.user
 
     def is_owned_by(self, session_id: str, user: str) -> bool:
         return self.load_meta(session_id).user == user

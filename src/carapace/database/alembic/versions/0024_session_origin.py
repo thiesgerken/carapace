@@ -43,11 +43,11 @@ def _origin(channel_type: str, channel_ref: str | None) -> tuple[str, str | None
     return "job", channel_ref.removeprefix(_JOB_REF_PREFIX)
 
 
-def _rewrite_state(state: dict | None, drop: tuple[str, ...], values: dict[str, str | None]) -> dict | None:
-    # Placeholder rows have no state yet; the columns alone describe them.
+def _state_update(state: dict | None, drop: tuple[str, ...], values: dict[str, str | None]) -> dict[str, dict]:
+    """The `state` to write, if the row has one: writing None through sa.JSON would store JSON null, not NULL."""
     if state is None:
-        return None
-    return {key: value for key, value in state.items() if key not in drop} | values
+        return {}
+    return {"state": {key: value for key, value in state.items() if key not in drop} | values}
 
 
 def upgrade() -> None:
@@ -69,7 +69,7 @@ def upgrade() -> None:
             .values(
                 origin=origin,
                 job_id=job_id,
-                state=_rewrite_state(state, ("channel_type", "channel_ref"), {"origin": origin, "job_id": job_id}),
+                **_state_update(state, ("channel_type", "channel_ref"), {"origin": origin, "job_id": job_id}),
             )
         )
 
@@ -103,7 +103,7 @@ def downgrade() -> None:
             .values(
                 channel_type=channel_type,
                 channel_ref=channel_ref,
-                state=_rewrite_state(
+                **_state_update(
                     state, ("origin", "job_id"), {"channel_type": channel_type, "channel_ref": channel_ref}
                 ),
             )

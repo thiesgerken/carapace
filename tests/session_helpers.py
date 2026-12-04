@@ -25,6 +25,7 @@ from carapace.sandbox.manager import SandboxManager
 from carapace.security.context import ApprovalSource, ApprovalVerdict
 from carapace.security.sentinel import Sentinel
 from carapace.session import SessionEngine, SessionManager
+from carapace.session.manager import SessionMeta
 from carapace.session.types import ActiveSession, SessionSubscriber
 from carapace.skill_usage import SkillUsageStore
 from carapace.spans import SpanNotice
@@ -286,3 +287,9 @@ def _make_engine(
         memory_block_for=memory_block_for,
         model_factory=lambda _name, *, user: TestModel(),
     )
+
+
+def owned_session(sessions: SessionManager, session_id: str, user: str) -> None:
+    """A saved user session owned by *user*, which is all the session store has to hold for sandbox tests."""
+    sessions.save_state(SessionState.now(origin="user", session_id=session_id))
+    sessions.save_meta(session_id, SessionMeta(user=user))

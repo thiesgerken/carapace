@@ -27,12 +27,12 @@ from carapace.sandbox.proxy import ProxyServer
 from carapace.sandbox.runtime import ExecResult
 from carapace.sandbox.skill_profile import SkillProfileSync
 from carapace.security.context import BoundaryEvaluation, SessionSecurity
-from carapace.session.manager import SessionManager, SessionMeta
+from carapace.session.manager import SessionManager
 from carapace.spans import EXEC_LOCK_WAIT_SPAN, Span, TurnTrace, attach, attach_sandbox_call, current_span_ref, span
 from carapace.usage import UsageTracker
 from carapace.ws_models import EscalationResponse
 from tests.runtime_mocks import make_runtime_mock
-from tests.session_helpers import _make_engine, _patch_sentinel
+from tests.session_helpers import _make_engine, _patch_sentinel, owned_session
 
 
 def _trace() -> tuple[TurnTrace, Span]:
@@ -162,7 +162,7 @@ async def test_exec_tool_records_its_command_and_exit_code(tmp_path: Path) -> No
 
 
 def _manager(tmp_path: Path, db_factory, *, max_sandboxes_per_user: int = 0) -> SandboxManager:
-    SessionManager(db_factory, tmp_path).save_meta("s1", SessionMeta(user="thies"))
+    owned_session(SessionManager(db_factory, tmp_path), "s1", "thies")
     runtime = make_runtime_mock()
     runtime.logs = AsyncMock(return_value="carapace sandbox ready")
     handle = KnowledgeRepoHandle(

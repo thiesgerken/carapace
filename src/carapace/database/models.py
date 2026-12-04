@@ -130,7 +130,7 @@ class SessionRow(Base):
     last_read_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
     # Full session state (attributes, budget, model names, approved operations, knowledge
     # bookkeeping); the scalar columns above are queryable projections kept in sync on write.
-    # Nullable only for the rare owner-before-state placeholder (see SessionManager.save_meta).
+    # Nullable: a database may still hold owner-only rows without a state.
     state: Mapped[SessionState | None] = mapped_column(PydanticJson(SessionState), nullable=True)
     # Latest sandbox/container status snapshot for this session (UI display).
     sandbox_snapshot: Mapped[SessionSandboxSnapshot | None] = mapped_column(

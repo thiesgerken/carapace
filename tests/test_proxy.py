@@ -30,15 +30,16 @@ from carapace.sandbox.runtime import (
 from carapace.sandbox.session_lifecycle import SessionContainer
 from carapace.sandbox.skill_profile import SkillProfileSync
 from carapace.security.context import BoundaryEvaluation
-from carapace.session.manager import SessionManager, SessionMeta
+from carapace.session.manager import SessionManager
 from tests.runtime_mocks import NO_LEFTOVER_PROCESSES, fake_dns, make_runtime_mock, sandbox_listing
+from tests.session_helpers import owned_session
 
 
 def _seed_session_row(session_factory, data_dir: Path, *session_ids: str) -> None:
     """Create minimal `sessions` rows so snapshot/token FK constraints are satisfied."""
     mgr = SessionManager(session_factory, data_dir)
     for session_id in session_ids:
-        mgr.save_meta(session_id, SessionMeta(user="thies"))
+        owned_session(mgr, session_id, "thies")
 
 
 def _sandbox_manager(

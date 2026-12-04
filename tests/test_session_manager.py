@@ -21,6 +21,7 @@ from carapace.security.context import (
     normalize_optional_message,
 )
 from carapace.session import SessionManager
+from carapace.session.manager import SessionMeta
 from carapace.usage import LlmRequestState
 
 
@@ -341,3 +342,8 @@ def test_the_database_refuses_a_job_session_without_its_job(tmp_path: Path, db_f
 
     with pytest.raises(IntegrityError), db_factory.begin() as db:
         db.execute(update(SessionRow).where(SessionRow.session_id == sid).values(job_id=None))
+
+
+def test_owning_a_session_without_saved_state_is_a_caller_bug(tmp_path: Path, db_factory) -> None:
+    with pytest.raises(FileNotFoundError, match="no saved state"):
+        SessionManager(db_factory, tmp_path).save_meta("missing", SessionMeta(user="thies"))

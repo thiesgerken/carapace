@@ -203,5 +203,5 @@ The web client also posts REST presence heartbeats alongside the WebSocket conne
 ## Related docs
 
 - [quickstart.md](quickstart.md) for deployment and config setup
-- [sessions.md](sessions.md) for session semantics and channel behavior
+- [sessions.md](sessions.md) for session semantics and status
 - [websocket-session.md](websocket-session.md) for WebSocket transport details

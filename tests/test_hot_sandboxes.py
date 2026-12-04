@@ -27,9 +27,10 @@ from carapace.sandbox.manager import SandboxManager
 from carapace.sandbox.prefetch import STOP_PREFETCH_COMMAND
 from carapace.sandbox.runtime import ContainerGoneError, ExecResult, SandboxListing
 from carapace.sandbox.state import users_by_recent_activity
-from carapace.session.manager import SessionManager, SessionMeta
+from carapace.session.manager import SessionManager
 from carapace.spans import TurnTrace, attach
 from tests.runtime_mocks import make_runtime_mock, sandbox_listing
+from tests.session_helpers import owned_session
 
 _IMAGE = "carapace-sandbox:latest"
 _OK = ExecResult(stderr="", stdout="", exit_code=0, output="")
@@ -65,7 +66,7 @@ def test_users_are_ordered_by_their_most_recent_session(tmp_path: Path, db_facto
     sessions = SessionManager(db_factory, tmp_path)
     now = datetime.now(tz=UTC)
     for session_id, user, age in [("s1", "ada", 1), ("s2", "thies", 3), ("s3", "ada", 30), ("s4", "bob", 10)]:
-        sessions.save_meta(session_id, SessionMeta(user=user))
+        owned_session(sessions, session_id, user)
         state = SessionState.now(origin="user", session_id=session_id)
         sessions.save_state(state.model_copy(update={"last_active": now - timedelta(days=age)}))
 
@@ -586,7 +587,7 @@ async def test_a_replaced_pod_commits_finds_its_skills_and_reaches_the_proxy_wit
     # #550: Kubernetes replaces a claimed sandbox's pod under the same name. carapace does not notice and sets
     # nothing up again; the next command still has to commit as the session, find its skill and use the proxy.
     mgr = _manager(tmp_path, db_factory, FakePool("pool-aa"), repos=[])
-    SessionManager(db_factory, tmp_path).save_meta("sess-1", SessionMeta(user="thies"))
+    owned_session(SessionManager(db_factory, tmp_path), "sess-1", "thies")
     server = mgr._repo_for_session("sess-1").knowledge_dir
     pod = _LocalPod(tmp_path / "pod")
     pod.git("init", "-qb", "main", cwd=server)

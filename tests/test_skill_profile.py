@@ -24,8 +24,9 @@ from carapace.sandbox.manager import SandboxManager
 from carapace.sandbox.runtime import ExecResult
 from carapace.sandbox.session_lifecycle import SessionContainer
 from carapace.sandbox.skill_profile import KILLER_MARKER, SYNC_PID_FILE, SkillProfileSync
-from carapace.session.manager import SessionManager, SessionMeta
+from carapace.session.manager import SessionManager
 from tests.runtime_mocks import make_runtime_mock, sandbox_listing
+from tests.session_helpers import owned_session
 
 _NEEDS = SkillNeeds(domains=[], credentials={}, oauth={}, tunnels=[])
 _IMAGE = "carapace-sandbox:latest"
@@ -207,7 +208,7 @@ async def test_command_not_found_points_at_read_skill_or_at_a_running_sync() -> 
 
 
 def _sandbox_manager(tmp_path: Path, db_factory: Any, runtime: Any, **kwargs: Any) -> SandboxManager:
-    SessionManager(db_factory, tmp_path).save_meta("s1", SessionMeta(user="thies"))
+    owned_session(SessionManager(db_factory, tmp_path), "s1", "thies")
     runtime.logs = AsyncMock(return_value="carapace sandbox ready")
     return SandboxManager(
         runtime=runtime,
