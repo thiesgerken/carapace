@@ -13,6 +13,7 @@ import type {
   MemorySessionRow,
   MemoryTaskSpawnRequest,
   MemoryStatus,
+  SessionOrigin,
   MemoryTask,
   MemoryTaskFilter,
   MemoryTaskKind,
@@ -208,7 +209,7 @@ export interface SessionFilterForm {
   outdatedReason: MemoryOutdatedReason | "";
   taskStatus: MemoryTaskStatus | "";
   model: string;
-  channel: string;
+  origin: SessionOrigin | "";
 }
 
 export function toSessionFilter(form: SessionFilterForm): MemorySessionFilter {
@@ -218,7 +219,7 @@ export function toSessionFilter(form: SessionFilterForm): MemorySessionFilter {
     outdated_reason: form.state === "outdated" && form.outdatedReason ? form.outdatedReason : null,
     task_status: form.taskStatus ? [form.taskStatus] : null,
     model: form.model || null,
-    channel: form.channel || null,
+    origin: form.origin || null,
   };
 }
 

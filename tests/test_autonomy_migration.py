@@ -7,10 +7,11 @@ from alembic import command
 from sqlalchemy import JSON, Connection, String, column, insert, select, table, update
 
 from carapace.database.engine import _alembic_config, create_engine_and_factory
-from carapace.database.models import PlatformSettingRow, SessionRow, User
+from carapace.database.models import PlatformSettingRow, User
 from carapace.models.config import DatabaseConfig
 from carapace.models.session import SessionBudget, SessionState
 from carapace.models.user import UserConfig
+from tests.migration_helpers import insert_session_before_0024
 
 _raw_users = table("users", column("username", String), column("config", JSON))
 _raw_sessions = table("sessions", column("session_id", String), column("state", JSON))
@@ -66,20 +67,12 @@ def test_migration_gives_installs_the_default_autonomy_limit_and_strips_it_on_do
         agent = conn.scalar(select(PlatformSettingRow.data).where(PlatformSettingRow.key == "agent"))
         upgraded_budgets = _user_budgets(conn)
 
-        state = SessionState.now(session_id="s1")
+        state = SessionState.now(origin="user", session_id="s1")
         state.budget = SessionBudget(tool_calls=5, autonomous_tool_calls=20)
-        conn.execute(
-            insert(SessionRow),
-            [
-                {
-                    "session_id": "s1",
-                    "user": "own_budget",
-                    "channel_type": "web",
-                    "created_at": now,
-                    "last_active": now,
-                    "state": state,
-                }
-            ],
+        insert_session_before_0024(
+            conn,
+            {"session_id": "s1", "user": "own_budget", "channel_type": "web", "created_at": now, "last_active": now}
+            | {"state": state},
         )
         # Like the users above: a session from 0009 has no keys of later revisions.
         stored = conn.scalar(select(_raw_sessions.c.state))

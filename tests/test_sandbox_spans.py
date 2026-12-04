@@ -27,13 +27,12 @@ from carapace.sandbox.proxy import ProxyServer
 from carapace.sandbox.runtime import ExecResult
 from carapace.sandbox.skill_profile import SkillProfileSync
 from carapace.security.context import BoundaryEvaluation, SessionSecurity
-from carapace.session.manager import SessionManager, SessionMeta
-from carapace.span_names import EXEC_LOCK_WAIT_SPAN
-from carapace.spans import Span, TurnTrace, attach, attach_sandbox_call, current_span_ref, span
+from carapace.session.manager import SessionManager
+from carapace.spans import EXEC_LOCK_WAIT_SPAN, Span, TurnTrace, attach, attach_sandbox_call, current_span_ref, span
 from carapace.usage import UsageTracker
 from carapace.ws_models import EscalationResponse
 from tests.runtime_mocks import make_runtime_mock
-from tests.session_helpers import _make_engine, _patch_sentinel
+from tests.session_helpers import _make_engine, _patch_sentinel, owned_session
 
 
 def _trace() -> tuple[TurnTrace, Span]:
@@ -90,7 +89,7 @@ async def test_the_proxys_domain_check_nests_under_the_exec_that_made_it() -> No
 def test_a_domain_decision_waiting_on_the_user_is_a_wait_inside_the_domain_check(tmp_path: Path, db_factory) -> None:
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         active = engine.get_or_activate(sid)
         trace, root = _trace()
         exec_span = trace.start("exec", "exec", parent_id=root.span_id, attrs={})
@@ -130,7 +129,7 @@ def _deps(tmp_path: Path, sandbox: SandboxManager) -> Deps:
         config=Config.model_validate({}),
         data_dir=tmp_path,
         knowledge_dir=tmp_path,
-        session_state=SessionState.now(session_id="s1", unattended=False),
+        session_state=SessionState.now(origin="user", session_id="s1", unattended=False),
         sandbox=sandbox,
         security=SessionSecurity("s1", unattended=False),
         git_store=MagicMock(spec=GitStore),
@@ -163,7 +162,7 @@ async def test_exec_tool_records_its_command_and_exit_code(tmp_path: Path) -> No
 
 
 def _manager(tmp_path: Path, db_factory, *, max_sandboxes_per_user: int = 0) -> SandboxManager:
-    SessionManager(db_factory, tmp_path).save_meta("s1", SessionMeta(user="thies"))
+    owned_session(SessionManager(db_factory, tmp_path), "s1", "thies")
     runtime = make_runtime_mock()
     runtime.logs = AsyncMock(return_value="carapace sandbox ready")
     handle = KnowledgeRepoHandle(

@@ -108,10 +108,15 @@ class SessionStatus(BaseModel):
     unread: bool = False
 
 
+# Who started the session: the user (web UI or API), or a job run.
+SessionOrigin = Literal["user", "job"]
+
+
 class SessionState(BaseModel):
     session_id: str
-    channel_type: str = "cli"
-    channel_ref: str | None = None
+    origin: SessionOrigin
+    # The job a job session runs for; set exactly for those.
+    job_id: str | None = None
     title: str | None = None
     agent_model_name: str | None = None
     sentinel_model_name: str | None = None
@@ -139,13 +144,19 @@ class SessionState(BaseModel):
     # clock on both sides, so clock skew cannot make a fresh measurement look stale.
     compacted_through: datetime | None = None
 
+    @model_validator(mode="after")
+    def _job_id_for_job_sessions(self) -> SessionState:
+        if (self.origin == "job") != (self.job_id is not None):
+            raise ValueError(f"a {self.origin} session must {'have' if self.origin == 'job' else 'not have'} a job_id")
+        return self
+
     @classmethod
     def now(
         cls,
         *,
         session_id: str,
-        channel_type: str = "cli",
-        channel_ref: str | None = None,
+        origin: SessionOrigin,
+        job_id: str | None = None,
         title: str | None = None,
         private: bool = False,
         unattended: bool = False,
@@ -156,8 +167,8 @@ class SessionState(BaseModel):
         ts = datetime.now(tz=UTC)
         return cls(
             session_id=session_id,
-            channel_type=channel_type,
-            channel_ref=channel_ref,
+            origin=origin,
+            job_id=job_id,
             title=title,
             attributes=SessionAttributes(
                 private=private,

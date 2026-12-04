@@ -70,19 +70,14 @@ Each presence entry includes:
 
 - `session_id`
 - `source_id`
-- `client_type`: `web`, `matrix`, or `cli`
 - `focus_state`: `visible`, `hidden`, or `inactive`
 - `last_activity`
 
-A session is considered actively handled when at least one presence entry is active:
-
-- web: `focus_state == visible`
-- cli: any state other than `inactive`
-- matrix: any recent room activity
+A session is considered actively handled when at least one presence entry has `focus_state == visible`.
 
 Presence uses a TTL (`notifications.presence_ttl_seconds`, default `60`). Stale entries are ignored.
 
-Presence also decides whether a session is unread in the web UI's session list: a reply that lands while the session is actively handled is read at once, and a heartbeat that marks it active marks its last reply read. See [session status](sessions-and-channels.md#session-status).
+Presence also decides whether a session is unread in the web UI's session list: a reply that lands while the session is actively handled is read at once, and a heartbeat that marks it active marks its last reply read. See [session status](sessions.md#session-status).
 
 ## Suppression and clear behavior
 
@@ -95,7 +90,6 @@ Pending notification ids are cleared when the session becomes active again, incl
 - a new user message in the session
 - a web presence heartbeat that marks the session active
 - a websocket reconnect that marks the session active
-- Matrix activity that marks the session active again
 - escalation resolution
 
 ## Delivery behavior
@@ -187,7 +181,6 @@ Notification subscription and presence endpoints use the same auth as the rest o
 Presence request fields:
 
 - `session_id`
-- `client_type`
 - `focus_state`
 - `source_id` for `/api/notifications/presence`
 
@@ -210,5 +203,5 @@ The web client also posts REST presence heartbeats alongside the WebSocket conne
 ## Related docs
 
 - [quickstart.md](quickstart.md) for deployment and config setup
-- [sessions-and-channels.md](sessions-and-channels.md) for session semantics and channel behavior
+- [sessions.md](sessions.md) for session semantics and status
 - [websocket-session.md](websocket-session.md) for WebSocket transport details

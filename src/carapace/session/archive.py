@@ -167,8 +167,8 @@ class SessionArchiveService:
             committed_at = datetime.now(tz=UTC)
             session_payload = {
                 "session_id": current_state.session_id,
-                "channel_type": current_state.channel_type,
-                "channel_ref": current_state.channel_ref,
+                "origin": current_state.origin,
+                "job_id": current_state.job_id,
                 "title": current_state.title,
                 "attributes": current_state.attributes.model_dump(mode="json"),
                 "created_at": current_state.created_at.isoformat(),

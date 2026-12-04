@@ -60,7 +60,7 @@ def _deps(tmp_path: Path, exec_result: ExecResult, results: list[ToolResult], *,
         config=Config.model_validate({"agent": {"tool_output_max_chars": max_chars}}),
         data_dir=tmp_path,
         knowledge_dir=tmp_path,
-        session_state=SessionState.now(session_id="s1", unattended=False),
+        session_state=SessionState.now(origin="user", session_id="s1", unattended=False),
         sandbox=sandbox,
         security=SessionSecurity("s1", unattended=False),
         git_store=MagicMock(spec=GitStore),
@@ -172,7 +172,7 @@ def test_the_session_saves_and_sends_the_streams_skill_icon_and_duration_of_a_re
 
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         sub = _FakeSubscriber()
         engine.subscribe(sid, sub)
 

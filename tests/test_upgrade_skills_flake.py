@@ -117,17 +117,19 @@ def test_an_existing_repo_gets_its_skills_listed(repo: Path, tmp_path: Path) -> 
     assert '# drafts = {\n    #   url = "path:./drafts";' in flake
     # Copies changed only in their configuration become inputs; ferret's description changed too, so it stays.
     bundled = 'url = "github:thiesgerken/carapace?dir=src/carapace/assets/skills'
-    assert f'carapace-cli = {{\n      {bundled}/carapace";' in flake
     assert f'web = {{\n      {bundled}/web";' in flake
+    assert "carapace-cli" not in flake
     assert 'ferret = {\n      url = "path:./ferret";' in flake
     assert not (repo / "skills" / "carapace").exists() and not (repo / "skills" / "web").exists()
     assert "skills/ferret: stays a local skill, because you changed more than its configuration." in result.stdout
+    # The bundled carapace skill is gone, so even a configured copy is removed.
+    assert "skills/carapace: removed, Carapace no longer ships this skill" in result.stdout
     # Its flake declares no settings yet, so config.json only turns it off; the values are printed instead.
     assert (
         '"ferret": {"credentials": {"FERRET_API_KEY": "vault/ferret-api-key"}, "settings": {"FERRET_URL": "https://ferret.home.test/mcp"}}'
         in result.stdout
     )
-    assert flake.count('inputs.carapace.follows = "carapace";') == 8
+    assert flake.count('inputs.carapace.follows = "carapace";') == 7
     # Skills without a flake get one; a flake without src gets it.
     assert (
         'name = "notes";\n          description = "TODO: describe the skill";\n          src = ./.;'
@@ -148,11 +150,6 @@ def test_an_existing_repo_gets_its_skills_listed(repo: Path, tmp_path: Path) -> 
     assert "A\tskills/config.json" in staged
     # Their configuration moved from the flakes; web was disabled, so it stays off with its binding.
     assert json.loads((repo / "skills" / "config.json").read_text()) == {
-        "carapace-cli": {
-            "credentials": {"CARAPACE_API_KEY": "bw/carapace-key"},
-            "enable": True,
-            "settings": {"CARAPACE_HOST": "carapace.home.test"},
-        },
         "ferret": {"enable": False},
         "web": {"credentials": {"BRAVE_API_KEY": "vault/brave-api-key"}, "enable": False},
     }
@@ -254,8 +251,8 @@ def test_a_bundled_copy_left_at_its_placeholders_is_off(tmp_path: Path) -> None:
     result = _run(repo, tmp_path)
 
     assert result.returncode == 0, result.stderr
-    assert _config(repo)["carapace-cli"] == {"enable": False}
-    assert "skills/carapace: not configured yet (missing: CARAPACE_HOST CARAPACE_API_KEY)" in result.stdout
+    assert _config(repo)["ferret"] == {"credentials": {"FERRET_API_KEY": "vault/ferret-api-key"}, "enable": False}
+    assert "skills/ferret: not configured yet (missing: FERRET_URL)" in result.stdout
 
 
 def test_ferret_configured_in_its_flake_becomes_an_input_with_its_endpoint(tmp_path: Path) -> None:
@@ -278,15 +275,20 @@ def test_ferret_configured_in_its_flake_becomes_an_input_with_its_endpoint(tmp_p
 
 def test_a_value_it_cannot_read_keeps_the_copy(tmp_path: Path) -> None:
     repo = _bootstrapped(tmp_path)
-    _edit(repo, "carapace/flake.nix", 'server = "carapace.example.com";', 'server = "carapace" + ".home.test";')
-    _git(repo, "commit", "-qam", "computed server")
+    _edit(
+        repo,
+        "ferret/flake.nix",
+        'url = "https://ferret.example.invalid/mcp";',
+        'url = "https://" + "ferret.home.test/mcp";',
+    )
+    _git(repo, "commit", "-qam", "computed endpoint")
 
     result = _run(repo, tmp_path)
 
     assert result.returncode == 0, result.stderr
-    assert (repo / "skills" / "carapace" / "flake.nix").is_file()
-    assert _config(repo)["carapace-cli"] == {"enable": False}
-    assert "flake.nix does not have these lines as shipped: server." in result.stdout
+    assert (repo / "skills" / "ferret" / "flake.nix").is_file()
+    assert _config(repo)["ferret"] == {"enable": False}
+    assert "flake.nix does not have these lines as shipped: url." in result.stdout
 
 
 def test_changes_that_a_reset_undid_do_not_count(tmp_path: Path) -> None:
@@ -306,12 +308,12 @@ def test_changes_that_a_reset_undid_do_not_count(tmp_path: Path) -> None:
 
 def test_a_copy_from_before_skill_flakes_becomes_the_input(tmp_path: Path) -> None:
     repo = _bootstrapped(tmp_path)
-    (repo / "skills" / "carapace" / "flake.nix").unlink()
+    (repo / "skills" / "web" / "flake.nix").unlink()
     _git(repo, "commit", "-qam", "a pre-flake copy has no flake")
 
     result = _run(repo, tmp_path)
 
     assert result.returncode == 0, result.stderr
-    assert not (repo / "skills" / "carapace").exists()
-    assert _config(repo)["carapace-cli"] == {"enable": False}
+    assert not (repo / "skills" / "web").exists()
+    assert _config(repo)["web"] == {"enable": False}
     assert not list((repo / "skills").glob("**/*.new"))

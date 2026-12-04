@@ -122,7 +122,7 @@ class SessionEngine(
     """Central session lifecycle manager.
 
     Owns all in-memory session state, security sessions, and agent execution.
-    Channels (WebSocket, Matrix, …) subscribe to events and submit messages
+    Channels (the WebSocket) subscribe to events and submit messages
         through this class. Agent turns survive transport disconnects, and LLM
         concurrency is bounded by a shared semaphore.
 
@@ -609,8 +609,6 @@ class SessionEngine(
         session_id: str,
         *,
         event_index: int,
-        channel_type: str,
-        channel_ref: str = "",
         unattended: bool | None = None,
         ask_mode: bool | None = None,
         yolo_mode: bool | None = None,
@@ -642,8 +640,9 @@ class SessionEngine(
             deep=True,
             update={
                 "session_id": forked_session_id,
-                "channel_type": channel_type,
-                "channel_ref": channel_ref or None,
+                # The user forks, so even a job run's fork is the user's session.
+                "origin": "user",
+                "job_id": None,
                 "title": f"{source_state.title} (Copy)" if source_state.title else None,
                 "created_at": now,
                 "last_active": now,

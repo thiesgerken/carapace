@@ -18,12 +18,6 @@
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.carapace.follows = "carapace";
     };
-    # `carapace` is the helpers' input, so the skill in skills/carapace is listed as carapace-cli.
-    carapace-cli = {
-      url = "github:thiesgerken/carapace?dir=src/carapace/assets/skills/carapace";
-      inputs.nixpkgs.follows = "nixpkgs";
-      inputs.carapace.follows = "carapace";
-    };
     create-skill = {
       url = "github:thiesgerken/carapace?dir=src/carapace/assets/skills/create-skill";
       inputs.nixpkgs.follows = "nixpkgs";

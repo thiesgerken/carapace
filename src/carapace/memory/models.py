@@ -7,6 +7,7 @@ from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
 
+from ..models.session import SessionOrigin
 from ..usage import cost_split
 
 # --- Enums ---
@@ -433,7 +434,7 @@ class SessionMemoryFilter(MemoryApiModel):
     state: list[ExtractionState] | None = None
     task_status: list[TaskStatus] | None = None
     model: str | None = None
-    channel: str | None = None
+    origin: SessionOrigin | None = None
     # Matched against the current extraction's projection columns, for bulk respawns.
     outdated_reason: OutdatedReason | None = None
 
@@ -546,7 +547,7 @@ class ExtractionSummary(MemoryApiModel):
 class SessionMemoryRow(MemoryApiModel):
     session_id: str
     title: str | None
-    channel_type: str
+    origin: SessionOrigin
     created_at: datetime
     # From the current extraction or the open task; None until the session was first spawned.
     week_key: str | None

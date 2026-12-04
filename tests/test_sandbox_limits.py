@@ -12,8 +12,9 @@ from carapace.knowledge import KnowledgeRepoHandle
 from carapace.sandbox.manager import SandboxLimitError, SandboxManager
 from carapace.sandbox.runtime import SandboxListing
 from carapace.sandbox.state import load_sandbox_snapshot
-from carapace.session.manager import SessionManager, SessionMeta
+from carapace.session.manager import SessionManager
 from tests.runtime_mocks import make_runtime_mock, sandbox_listing
+from tests.session_helpers import owned_session
 
 
 def _manager(tmp_path: Path, db_factory, *, retained: set[str], max_per_user: int) -> SandboxManager:
@@ -58,8 +59,8 @@ def _manager(tmp_path: Path, db_factory, *, retained: set[str], max_per_user: in
 def seeded_sessions(tmp_path: Path, db_factory) -> None:
     sessions = SessionManager(db_factory, tmp_path)
     for session_id in ("thies-1", "thies-2", "thies-new"):
-        sessions.save_meta(session_id, SessionMeta(user="thies"))
-    sessions.save_meta("other-1", SessionMeta(user="other"))
+        owned_session(sessions, session_id, "thies")
+    owned_session(sessions, "other-1", "other")
 
 
 # Retained: two of thies' sessions, another user's, and an unclaimed warm-pool member.

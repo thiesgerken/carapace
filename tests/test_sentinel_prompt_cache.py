@@ -86,7 +86,7 @@ async def test_every_sentinel_request_extends_the_previous_one(tmp_path: Path, d
     (tmp_path / "skills" / "moneta").mkdir(parents=True)
     (tmp_path / "skills" / "moneta" / "SKILL.md").write_text("# Moneta\n")
     model = _RecordingModel()
-    session_id = SessionManager(db_factory, tmp_path).create_session(user="thies").session_id
+    session_id = SessionManager(db_factory, tmp_path).create_session("user", user="thies").session_id
     security = _restarted(session_id, db_factory)
     sentinel = _sentinel(tmp_path, model)
 

@@ -1,6 +1,6 @@
-# Sessions and Channels
+# Sessions
 
-Sessions are the core abstraction in carapace. They are decoupled from any specific channel — a session is a conversation context with its own security state. Channels create and interact with sessions, but don't own them.
+Sessions are the core abstraction in carapace. A session is a conversation context with its own security state, decoupled from any client: the web UI, the HTTP API and jobs create and drive sessions, but don't own them.
 
 ## Session model
 
@@ -9,8 +9,8 @@ Each session has a `SessionState` (`models/session.py`), stored in the `state` c
 ```python
 class SessionState(BaseModel):
     session_id: str
-    channel_type: str           # "web" | "cli" | "matrix" | "job"
-    channel_ref: str | None     # channel-specific ID (room_id, etc.)
+    origin: SessionOrigin       # "user" (web UI or API) | "job"
+    job_id: str | None          # the job a job session runs for; set exactly for those
     title: str | None           # auto-generated after first messages
     agent_model_name: str | None
     sentinel_model_name: str | None
@@ -37,7 +37,7 @@ Each session also has an `ActiveSession` in-memory object (when loaded) that hol
 - `SessionSecurity` — action log, audit trail, sentinel evaluation count
 - `Sentinel` — LLM sentinel agent with shadow conversation
 - `UsageTracker` — token usage with cost tracking
-- Subscriber list — connected WebSocket/Matrix clients
+- Subscriber list — connected WebSocket clients
 - Approval queues — for tool and proxy domain approvals
 
 ## Session persistence
@@ -46,7 +46,7 @@ Sessions are stored in carapace's database (`database/models.py`), one table per
 
 | Table                  | Contents                                                                                                  |
 | ---------------------- | --------------------------------------------------------------------------------------------------------- |
-| `sessions`             | Session metadata (`SessionState`, plus queryable columns such as owner, title, archived), read tracking (see [Session status](#session-status)) and the latest sandbox snapshot |
+| `sessions`             | Session metadata (`SessionState`, plus queryable columns such as owner, origin, job id, title, archived; a check constraint keeps `job_id` set exactly for job sessions), read tracking (see [Session status](#session-status)) and the latest sandbox snapshot |
 | `session_history`      | Raw Pydantic AI message history used as model conversation state                                          |
 | `session_events`       | User-facing session transcript and event stream (messages, tool calls/results, approvals, slash commands) |
 | `session_usage`        | Token usage breakdown by model                                                                            |
@@ -144,7 +144,7 @@ Every `SessionInfo` the API returns carries a `status` with three independent fl
 - `running`: a turn is running (spinner)
 - `unread`: the agent replied after the user last looked at the session (dot)
 
-Every turn ends in a reply: its answer, or the error or interruption that stopped it. A reply is unread unless the session is actively handled (see [presence](notifications.md#presence-model)) when it lands, whatever channel started the turn. A presence heartbeat that marks the session active marks it read. Both timestamps (`last_reply_at`, `last_read_at`) are columns of the `sessions` table, written apart from the session state, so marking a session read never races a turn saving its state. Running and needs-you come from the engine's in-memory state, so `GET /api/sessions` lays the live status over its cached page.
+Every turn ends in a reply: its answer, or the error or interruption that stopped it. A reply is unread unless the session is actively handled (see [presence](notifications.md#presence-model)) when it lands, whoever started the turn. A presence heartbeat that marks the session active marks it read. Both timestamps (`last_reply_at`, `last_read_at`) are columns of the `sessions` table, written apart from the session state, so marking a session read never races a turn saving its state. Running and needs-you come from the engine's in-memory state, so `GET /api/sessions` lays the live status over its cached page.
 
 Status changes reach the web UI over `/api/sessions/events`, a WebSocket per user (same authentication as `/api/chat/{session_id}`). On a turn's start and end, an approval or escalation being raised or answered, and a session being marked read, it pushes the session's row: `{"type": "session_upserted", "session": SessionInfo}`. That is metadata only, never messages. The socket only pushes; a client reloads the list on every reconnect, so events it missed while disconnected don't matter. The push hub is in-process, like the engine state behind it.
 
@@ -189,8 +189,8 @@ Sentinel approvals and unreviewed tool calls never reset it. Once the limit stop
 
 On reaching the limit:
 
-- **Attended sessions** pause. Every call over the limit asks for approval with "Autonomy limit reached (N tool calls without you)", through the normal approval cards (web, CLI, Matrix). Allowing at least one card of a batch resets the streak, and the allowed calls run as if the limit had not been hit: "continue" is no verdict on the call itself, so it is not recorded as a user decision in the sentinel's action log. A denied card tells the model "Autonomy limit reached. Stop calling tools and report what you have." If the user allowed none of the autonomy cards of a batch, the next tool call ends the turn with a budget stop (`/budget autonomy N`), whatever else the user decided in that batch.
-- **Unattended sessions** (`attributes.unattended`, the default for jobs) have no one to ask: every call of the batch that crosses the limit is denied with the same wrap-up instruction, so a job still ends with a report. The next tool call ends the turn with a budget stop. Jobs with `persistent_session_id` and Matrix sessions are attended and pause instead.
+- **Attended sessions** pause. Every call over the limit asks for approval with "Autonomy limit reached (N tool calls without you)", through the normal approval cards in the web UI. Allowing at least one card of a batch resets the streak, and the allowed calls run as if the limit had not been hit: "continue" is no verdict on the call itself, so it is not recorded as a user decision in the sentinel's action log. A denied card tells the model "Autonomy limit reached. Stop calling tools and report what you have." If the user allowed none of the autonomy cards of a batch, the next tool call ends the turn with a budget stop (`/budget autonomy N`), whatever else the user decided in that batch.
+- **Unattended sessions** (`attributes.unattended`, the default for jobs) have no one to ask: every call of the batch that crosses the limit is denied with the same wrap-up instruction, so a job still ends with a report. The next tool call ends the turn with a budget stop. Jobs with `persistent_session_id` are attended and pause instead.
 
 There is no timeout on the pause, and a pending autonomy approval is closed like any other approval when the server restarts. The streak lives in memory on the active session; a restart resets it. The chat input shows it as the "Autonomy" gauge.
 
@@ -214,18 +214,18 @@ Short version:
 
 - subscriptions live in the `notification_subscriptions` table
 - delivery is filtered by per-device preferences and suppressed while a session is actively handled
-- active handling is driven by shared web, CLI, and Matrix presence
+- active handling is driven by web presence
 - pending notifications are cleared again when the user returns to the session
 
 ---
 
-## Channel system
+## Clients
 
-Channels are adapters that connect external systems to carapace sessions. They implement the `SessionSubscriber` protocol, which defines callbacks for receiving streamed tokens, tool call info, approval requests, and other events.
+A client follows a session through the `SessionSubscriber` protocol, which defines callbacks for receiving streamed tokens, tool call info, approval requests, and other events.
 
 ### Web Frontend (WebSocket)
 
-The primary interactive channel. A Next.js web app connects to the carapace server via WebSocket.
+The interactive client. A Next.js web app connects to the carapace server via WebSocket.
 
 **REST API:**
 
@@ -281,43 +281,11 @@ The web UI authenticates with a `ticket` query parameter from `POST /api/auth/ws
 
 For presence tracking, the frontend also posts REST heartbeats and may attach a stable `client_id` query parameter to the WebSocket so reconnects map back to the same interactive client.
 
-### Matrix Channel
-
-Connects carapace to Matrix rooms using [matrix-nio](https://github.com/matrix-nio/matrix-nio). One session per room.
-
-Features:
-
-- Reactions for quick approvals (✅ to approve, ❌ to deny)
-- Slash commands for session control (including `/reset`)
-- Per-room session mapping
-- Configurable allowed rooms and users
-- Matrix activity feeds the same active-session presence registry used for notification suppression and clearing
-
-Configuration is per user, under `config.channels.matrix` in the user record:
-
-```yaml
-channels:
-  matrix:
-    enabled: true
-    homeserver: https://matrix.example.com
-    user_id: "@carapace:example.com"
-    device_name: carapace
-    allowed_rooms: []
-    allowed_users:
-      - "@me:example.com"
-```
-
-At server startup, a channel that fails to start (unreachable homeserver, failed login or initial sync) does not stop the server. carapace logs the error, keeps that channel stopped, and retries in the background with exponential backoff (5 seconds, doubling up to 5 minutes) until it starts. **Settings** -> **Account** -> **Matrix** shows the channel's state (running, or failed with the last error), so a broken channel can be fixed or disabled there. Saving the Matrix settings stays strict: if the channel does not start with the new settings, the save fails and the previous settings stay in place. If the previous settings do not start either (for example during a homeserver outage), they get the same background retry.
-
-If the homeserver invalidates the channel's access token while it runs (`M_UNKNOWN_TOKEN`), the channel logs in again with the configured password and keeps syncing. Without a password it stops syncing until the Matrix settings are saved with one.
-
-> **Note**: The Matrix channel currently uses plain-text messaging (no E2EE).
-
 ---
 
 ## Slash commands
 
-Slash commands are the user's control interface for managing sessions. Interactive channels share most commands, with a few transport-specific exceptions.
+Slash commands are the user's control interface for managing sessions. Most commands work in any session; a few depend on the WebSocket.
 
 ### Common interactive commands
 
@@ -346,16 +314,6 @@ Pulling from and pushing to an external Git remote are not slash commands; the w
 
 The WebSocket protocol also supports non-slash turn controls for retry and reset. See [websocket-session.md](websocket-session.md).
 
-### Matrix-only commands
-
-| Command             | Effect                                                                          |
-| ------------------- | ------------------------------------------------------------------------------- |
-| `/reset`            | Create a new session for the room (clears history, credentials, security state) |
-| `/allow` / `/yes`   | Approve the pending operation (alternative to ✅ reaction)                      |
-| `/deny` / `/no`     | Deny the pending operation (alternative to ❌ reaction)                         |
-| `/stop` / `/cancel` | Cancel the running agent turn                                                   |
-| `/verbose`          | Toggle tool call display in the room                                            |
-
 ---
 
 ## Approval gate
@@ -363,10 +321,10 @@ The WebSocket protocol also supports non-slash turn controls for retry and reset
 The approval gate holds tool calls over the [autonomy limit](#autonomy-limit) for the user. Tool calls are never escalated by the sentinel; its escalations of boundary requests and pushes have their own messages (domain access, credential access, git push). The flow:
 
 1. Agent loop receives `DeferredToolRequests` (tools that need approval)
-2. `ApprovalRequest` is broadcast to all session subscribers (WebSocket clients, Matrix rooms)
+2. `ApprovalRequest` is broadcast to all session subscribers (WebSocket clients)
 3. The request includes the reason ("Autonomy limit reached (N tool calls without you)"), tool name, and arguments
 4. Agent loop blocks waiting on the approval queue
-5. User approves or denies via the frontend UI, reaction, or slash command
+5. User approves or denies in the web UI
 6. `ApprovalResponse` is routed back through the approval queue
 7. Agent resumes with the approved tools (denied tools receive a `ToolDenied` message)
 

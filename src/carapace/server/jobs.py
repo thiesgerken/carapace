@@ -87,12 +87,10 @@ async def _run_job_definition(
             raise_job_conflict("Job owner was not found")
         # Snapshot prior-run sessions before creating the new one, so a concurrent run's
         # freshly-created session can't end up in the archive set.
-        previous_session_ids = (
-            server._engine.session_mgr.find_sessions("job", f"job:{job.id}") if job.archive_previous_sessions else []
-        )
+        previous_session_ids = server._engine.session_mgr.job_sessions(job.id) if job.archive_previous_sessions else []
         state = server._engine.session_mgr.create_session(
-            channel_type="job",
-            channel_ref=f"job:{job.id}",
+            "job",
+            job.id,
             budget=effective_user_budget(server._engine.config, job_user.config),
             user=job.user,
             private=job.private,

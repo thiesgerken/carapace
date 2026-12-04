@@ -36,6 +36,7 @@ from carapace.memory.prompts import SESSION_EXTRACT
 from carapace.memory.service import MemoryService
 from carapace.memory.store import MemoryStore
 from carapace.models.config import Config
+from carapace.models.session import SessionOrigin
 from carapace.models.user import MemoryBudget, UserConfig, UserMemoryConfig
 from carapace.session import SessionManager
 
@@ -98,11 +99,11 @@ def _session(
     title: str,
     *,
     user: str = "alice",
-    channel: str = "web",
+    origin: SessionOrigin = "user",
     private: bool = False,
     events: bool = True,
 ) -> str:
-    state = sessions.create_session(channel, user=user, private=private)
+    state = sessions.create_session(origin, "nightly" if origin == "job" else None, user=user, private=private)
     state.title = title
     sessions.save_state(state)
     if events:
@@ -232,7 +233,7 @@ def listed(setup):
     )
     _session(sessions, "private", private=True)
     _session(sessions, "legacy", events=False)
-    _session(sessions, "job", channel="job")
+    _session(sessions, "job", origin="job")
     _session(sessions, "bobs", user="bob")
     return service, store, {"current": current, "outdated": outdated, "pending": pending, "new": new}
 
@@ -275,7 +276,7 @@ async def test_sessions_list_only_listed_sessions_with_their_state(listed):
         (SessionMemoryFilter(week="2026-W37"), {"current", "outdated"}),
         (SessionMemoryFilter(task_status=[TaskStatus.pending]), {"pending"}),
         (SessionMemoryFilter(model=LOW_MODEL), {"current", "outdated"}),
-        (SessionMemoryFilter(channel="matrix"), set()),
+        (SessionMemoryFilter(origin="user"), {"current", "outdated", "pending", "new"}),
     ],
 )
 async def test_session_filters(listed, session_filter: SessionMemoryFilter, expected: set[str]):

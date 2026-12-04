@@ -1,7 +1,7 @@
 """Channel-agnostic agent turn runner.
 
 Separates the core agent/approval loop from transport-specific code
-(WebSocket, Matrix, etc.).  Callers inject two async callbacks:
+(the WebSocket).  Callers inject two async callbacks:
 
 - ``send_approval_request`` — called for each tool call held at the autonomy limit,
   passing the structured :class:`~carapace.ws_models.ApprovalRequest`.

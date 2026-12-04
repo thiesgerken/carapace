@@ -211,7 +211,7 @@ async def test_an_escalated_upfront_request_with_domains_only_asks_the_user() ->
 def test_an_escalated_upfront_request_reaches_the_user_with_its_domains(tmp_path: Path, db_factory: Any) -> None:
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         active = engine.get_or_activate(sid)
         subscriber = MagicMock(spec=SessionSubscriber)
         engine.subscribe(sid, subscriber)

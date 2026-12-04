@@ -56,7 +56,7 @@ def _deps(tmp_path: Path, *, model_id: str, vision: bool, results: list[ToolResu
         config=_config(vision_default=vision),
         data_dir=tmp_path,
         knowledge_dir=tmp_path,
-        session_state=SessionState.now(session_id="s1", unattended=False),
+        session_state=SessionState.now(origin="user", session_id="s1", unattended=False),
         sandbox=sandbox,
         security=SessionSecurity("s1", unattended=False),
         git_store=MagicMock(spec=GitStore),

@@ -59,7 +59,7 @@ _TOOL_CALL_BUDGET_MESSAGE = (
 def test_submit_message_budget_exceeded_persists_history(tmp_path: Path, db_factory):
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session(user="thies", budget=SessionBudget(input_tokens=1_000))
+        state = engine.session_mgr.create_session("user", user="thies", budget=SessionBudget(input_tokens=1_000))
         sid = state.session_id
         sub = _FakeSubscriber()
         engine.subscribe(sid, sub)
@@ -107,7 +107,7 @@ def test_budget_blocked_turn_leaves_earlier_tool_calls_alone(tmp_path: Path, db_
 
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         earlier_turn: list[dict[str, Any]] = [
             {"role": "user", "content": "push it"},
             {"role": "tool_call", "tool": "exec", "args": {"command": "git push"}, "detail": "run", "tool_id": "e1"},
@@ -143,7 +143,7 @@ def test_budget_blocked_turn_leaves_earlier_tool_calls_alone(tmp_path: Path, db_
 def test_handle_slash_command_models_returns_available_only(tmp_path: Path, db_factory):
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         engine.get_or_activate(sid)
 
         async def _run() -> None:
@@ -160,7 +160,7 @@ def test_handle_slash_command_models_returns_available_only(tmp_path: Path, db_f
 def test_submit_message_unexpected_output_marks_terminal_error(tmp_path: Path, db_factory):
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         sub = _FakeSubscriber()
         engine.subscribe(sid, sub)
 
@@ -196,7 +196,7 @@ def test_submit_message_unexpected_output_marks_terminal_error(tmp_path: Path, d
 def test_generate_title_skips_when_budget_exhausted(tmp_path: Path, db_factory):
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session(user="thies", budget=SessionBudget(input_tokens=100))
+        state = engine.session_mgr.create_session("user", user="thies", budget=SessionBudget(input_tokens=100))
         active = engine.get_or_activate(state.session_id)
         active.usage_tracker.models["test-model"] = ModelUsage(input_tokens=120)
 
@@ -213,7 +213,7 @@ def test_generate_title_skips_when_budget_exhausted(tmp_path: Path, db_factory):
 def test_generate_title_persists_usage_and_broadcasts_usage(tmp_path: Path, db_factory):
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session(user="thies", budget=SessionBudget(cost_usd=Decimal("5.00")))
+        state = engine.session_mgr.create_session("user", user="thies", budget=SessionBudget(cost_usd=Decimal("5.00")))
         sid = state.session_id
         active = engine.get_or_activate(sid)
         sub = _FakeSubscriber()
@@ -245,7 +245,7 @@ def test_generate_title_persists_usage_and_broadcasts_usage(tmp_path: Path, db_f
 def test_generate_title_records_titler_request_log(tmp_path: Path, db_factory):
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session(user="thies")
+        state = engine.session_mgr.create_session("user", user="thies")
         sid = state.session_id
         active = engine.get_or_activate(sid)
         started_at = datetime.now(tz=UTC)
@@ -323,7 +323,7 @@ def test_generate_title_untracked_is_invisible(tmp_path: Path, db_factory):
 
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         active = engine.get_or_activate(sid)
         sub = _FakeSubscriber()
         engine.subscribe(sid, sub)
@@ -350,7 +350,7 @@ def test_generate_title_tracked_emits_activity(tmp_path: Path, db_factory):
 
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         active = engine.get_or_activate(sid)
         sub = _FakeSubscriber()
         engine.subscribe(sid, sub)
@@ -372,7 +372,7 @@ def test_generate_title_tracked_emits_activity(tmp_path: Path, db_factory):
 def test_handle_slash_command_inactive_session(tmp_path: Path, db_factory):
     """handle_slash_command returns None for a session that isn't active."""
     engine = _make_engine(tmp_path, session_factory=db_factory)
-    state = engine.session_mgr.create_session(user="thies")
+    state = engine.session_mgr.create_session("user", user="thies")
 
     async def _run() -> None:
         assert await engine.handle_slash_command(state.session_id, "/session") is None
@@ -384,7 +384,7 @@ def test_handle_slash_command_reload(tmp_path: Path, db_factory):
     """handle_slash_command /reload calls reset_session and returns success."""
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session(user="thies")
+        state = engine.session_mgr.create_session("user", user="thies")
         sid = state.session_id
         engine.get_or_activate(sid)
 
@@ -402,7 +402,7 @@ def test_handle_slash_command_model_sets_all_three(tmp_path: Path, db_factory):
     """``/model NAME`` applies the same id to agent, sentinel, and title."""
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session(user="thies")
+        state = engine.session_mgr.create_session("user", user="thies")
         sid = state.session_id
         active = engine.get_or_activate(sid)
 
@@ -425,7 +425,7 @@ def test_handle_slash_command_model_target_sets_only_requested_role(tmp_path: Pa
     """``/model sentinel NAME`` mirrors target-first slash commands like ``/budget``."""
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session(user="thies")
+        state = engine.session_mgr.create_session("user", user="thies")
         sid = state.session_id
         active = engine.get_or_activate(sid)
 
@@ -445,7 +445,7 @@ def test_handle_slash_command_model_compaction_target(tmp_path: Path, db_factory
     """``/model compaction NAME`` overrides only the compaction model and feeds the engine."""
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session(user="thies")
+        state = engine.session_mgr.create_session("user", user="thies")
         sid = state.session_id
         active = engine.get_or_activate(sid)
 
@@ -466,7 +466,7 @@ def test_handle_slash_command_model_all_alias_sets_all_three(tmp_path: Path, db_
     """``/model all NAME`` explicitly targets the all-model path."""
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session(user="thies")
+        state = engine.session_mgr.create_session("user", user="thies")
         sid = state.session_id
         active = engine.get_or_activate(sid)
 
@@ -488,7 +488,7 @@ def test_handle_slash_command_model_role_fallback_is_not_supported(tmp_path: Pat
     """Legacy ``/model-role`` aliases are no longer accepted."""
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session(user="thies")
+        state = engine.session_mgr.create_session("user", user="thies")
         sid = state.session_id
         engine.get_or_activate(sid)
 
@@ -503,7 +503,7 @@ def test_handle_slash_command_model_role_fallback_is_not_supported(tmp_path: Pat
 def test_model_overrides_persist_across_restart(tmp_path: Path, db_factory) -> None:
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session(user="thies")
+        state = engine.session_mgr.create_session("user", user="thies")
         sid = state.session_id
         engine.get_or_activate(sid)
 
@@ -544,7 +544,7 @@ def test_default_agent_model_is_built_once_per_session(tmp_path: Path, db_factor
     # every build opens its own HTTP client, and _build_deps runs once per turn.
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session(user="thies")
+        state = engine.session_mgr.create_session("user", user="thies")
         active = engine.get_or_activate(state.session_id)
         first = engine._build_deps(active)
         second = engine._build_deps(active)
@@ -565,8 +565,8 @@ def test_agent_model_is_built_for_the_session_owner(tmp_path: Path, db_factory) 
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
         engine._model_factory = factory
-        thies = engine.get_or_activate(engine.session_mgr.create_session(user="thies").session_id)
-        ada = engine.get_or_activate(engine.session_mgr.create_session(user="ada").session_id)
+        thies = engine.get_or_activate(engine.session_mgr.create_session("user", user="thies").session_id)
+        ada = engine.get_or_activate(engine.session_mgr.create_session("user", user="ada").session_id)
         thies_model = _unwrapped_agent_model(engine._build_deps(thies))
         ada_model = _unwrapped_agent_model(engine._build_deps(ada))
 
@@ -577,8 +577,8 @@ def test_agent_model_is_built_for_the_session_owner(tmp_path: Path, db_factory) 
 def test_reset_user_models_only_drops_that_users_models(tmp_path: Path, db_factory) -> None:
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        thies = engine.get_or_activate(engine.session_mgr.create_session(user="thies").session_id)
-        ada = engine.get_or_activate(engine.session_mgr.create_session(user="ada").session_id)
+        thies = engine.get_or_activate(engine.session_mgr.create_session("user", user="thies").session_id)
+        ada = engine.get_or_activate(engine.session_mgr.create_session("user", user="ada").session_id)
         engine._build_deps(thies)
         ada_model = _unwrapped_agent_model(engine._build_deps(ada))
 
@@ -592,7 +592,7 @@ def test_reset_user_models_only_drops_that_users_models(tmp_path: Path, db_facto
 def test_apply_platform_model_config_invalidates_cached_override_agent_model(tmp_path: Path, db_factory) -> None:
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session(user="thies")
+        state = engine.session_mgr.create_session("user", user="thies")
         active = engine.get_or_activate(state.session_id)
         cached_model = TestModel()
         active.agent_model_name = "openai:gpt-4o"
@@ -616,7 +616,7 @@ def test_apply_platform_model_config_refreshes_active_sentinel_factory(tmp_path:
         return TestModel()
 
     engine._model_factory = old_factory
-    state = engine.session_mgr.create_session(user="thies")
+    state = engine.session_mgr.create_session("user", user="thies")
     active = engine.get_or_activate(state.session_id)
     assert active.sentinel is not None
 
@@ -649,7 +649,7 @@ def test_apply_platform_model_config_refreshes_active_sentinel_factory(tmp_path:
 def test_apply_platform_model_config_clears_stale_active_sentinel_override(tmp_path: Path, db_factory) -> None:
     with _patch_sentinel() as sentinel_cls, patch("carapace.session.engine.logger.warning") as warning_mock:
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session(user="thies")
+        state = engine.session_mgr.create_session("user", user="thies")
         active = engine.get_or_activate(state.session_id)
         assert active.sentinel is not None
 
@@ -686,7 +686,7 @@ def test_apply_platform_model_config_clears_stale_active_sentinel_override(tmp_p
 def test_invalid_model_overrides_fall_back_on_restart(tmp_path: Path, db_factory) -> None:
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session(user="thies")
+        state = engine.session_mgr.create_session("user", user="thies")
 
     state.agent_model_name = "openai:missing-agent"
     state.sentinel_model_name = "openai:missing-sentinel"
@@ -915,7 +915,7 @@ def test_save_user_message_on_failure_appends_cancelled_parallel_tool_returns(tm
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
 
-    sid = engine.session_mgr.create_session(user="thies").session_id
+    sid = engine.session_mgr.create_session("user", user="thies").session_id
     latest_messages = [
         ModelRequest(parts=[UserPromptPart(content="hello")]),
         ModelResponse(
@@ -968,7 +968,7 @@ def test_save_user_message_on_failure_appends_cancelled_parallel_tool_results(tm
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
 
-    sid = engine.session_mgr.create_session(user="thies").session_id
+    sid = engine.session_mgr.create_session("user", user="thies").session_id
     engine.session_mgr.save_events(
         sid,
         [
@@ -1024,7 +1024,7 @@ def test_save_user_message_on_failure_appends_cancelled_parallel_tool_results(tm
 def test_disabled_model_override_errors_instead_of_falling_back(tmp_path: Path, db_factory) -> None:
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session(user="thies")
+        state = engine.session_mgr.create_session("user", user="thies")
 
     state.agent_model_name = "openai:gpt-4o"
     engine.session_mgr.save_state(state)
@@ -1051,7 +1051,7 @@ def test_disabled_model_override_errors_instead_of_falling_back(tmp_path: Path, 
 def test_only_the_third_message_title_run_gets_the_current_title(tmp_path: Path, db_factory):
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session(user="thies")
+        state = engine.session_mgr.create_session("user", user="thies")
         active = engine.get_or_activate(state.session_id)
         active.state.title = "📓 Diary"
         exchange = [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "ok"}]

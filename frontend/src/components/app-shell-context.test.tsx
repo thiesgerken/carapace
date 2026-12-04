@@ -7,8 +7,8 @@ import { upsertSession } from "./app-shell-context";
 function session(id: string, overrides: Partial<SessionInfo> = {}): SessionInfo {
   return {
     session_id: id,
-    channel_type: "web",
-    channel_ref: null,
+    origin: "user",
+    job_id: null,
     created_at: "2026-12-01T08:00:00Z",
     last_active: "2026-12-01T08:00:00Z",
     title: id,

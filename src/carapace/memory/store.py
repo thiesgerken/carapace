@@ -86,7 +86,6 @@ class SessionCandidate:
 
     state: SessionState
     title: str | None
-    channel_type: str
     created_at: datetime
     # From the current extraction, else the latest task; None until the session was first spawned.
     week_key: str | None
@@ -589,7 +588,6 @@ class MemoryStore:
             select(
                 SessionRow.state,
                 SessionRow.title,
-                SessionRow.channel_type,
                 SessionRow.created_at,
                 week_key,
                 extraction.id,
@@ -874,7 +872,6 @@ def _runs_with(model: str, default_models: Mapping[TaskKind, str]) -> ColumnElem
 def _session_candidate(
     state: SessionState | None,
     title: str | None,
-    channel_type: str,
     created_at: datetime,
     week_key: str | None,
     extraction_id: int | None,
@@ -894,7 +891,6 @@ def _session_candidate(
     return SessionCandidate(
         state=state,
         title=title,
-        channel_type=channel_type,
         created_at=created_at,
         week_key=week_key,
         extraction_id=extraction_id,
@@ -931,8 +927,8 @@ def _session_clauses(
         clauses.append(task_status.in_([s.value for s in session_filter.task_status]))
     if session_filter.model:
         clauses.append(extraction.model == session_filter.model)
-    if session_filter.channel:
-        clauses.append(SessionRow.channel_type == session_filter.channel)
+    if session_filter.origin:
+        clauses.append(SessionRow.origin == session_filter.origin)
     return clauses
 
 

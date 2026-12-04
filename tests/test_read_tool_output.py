@@ -35,7 +35,7 @@ def _deps(tmp_path: Path) -> Deps:
         config=Config(),
         data_dir=tmp_path,
         knowledge_dir=tmp_path,
-        session_state=SessionState.now(session_id="s1"),
+        session_state=SessionState.now(origin="user", session_id="s1"),
         sandbox=MagicMock(spec=SandboxManager),
         security=SessionSecurity("s1"),
         git_store=MagicMock(spec=GitStore),

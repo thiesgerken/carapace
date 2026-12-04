@@ -15,7 +15,14 @@ from ..artifacts import artifact_index, artifact_title
 from ..auth import UserIdentity
 from ..models.compaction import CompactionPreview
 from ..models.git import GitActionResult, GlobalGitStatus, SandboxGitStatus
-from ..models.session import SessionAttributes, SessionBudget, SessionJobRunContext, SessionState, SessionStatus
+from ..models.session import (
+    SessionAttributes,
+    SessionBudget,
+    SessionJobRunContext,
+    SessionOrigin,
+    SessionState,
+    SessionStatus,
+)
 from ..sandbox.state import SessionSandboxSnapshot
 from ..session.transcript import is_turn_terminal_event
 from ..session.usage_budget import BUDGET_METRIC_FIELDS, parse_budget_limit
@@ -34,8 +41,6 @@ _SEARCH_LIMIT = 50
 
 
 class SessionCreateRequest(BaseModel):
-    channel_type: str = "cli"
-    channel_ref: str = ""
     private: bool | None = None
     unattended: bool | None = None
     ask_mode: bool | None = None
@@ -107,8 +112,6 @@ class SessionUpdateRequest(BaseModel):
 
 class SessionForkRequest(BaseModel):
     event_index: int
-    channel_type: str = "cli"
-    channel_ref: str = ""
     unattended: bool | None = None
     ask_mode: bool | None = None
     yolo_mode: bool | None = None
@@ -122,8 +125,8 @@ class SessionForkRequest(BaseModel):
 
 class SessionInfo(BaseModel):
     session_id: str
-    channel_type: str
-    channel_ref: str | None = None
+    origin: SessionOrigin
+    job_id: str | None = None
     created_at: str
     last_active: str
     title: str | None = None
@@ -154,8 +157,8 @@ class SessionInfo(BaseModel):
     ) -> SessionInfo:
         return cls(
             session_id=state.session_id,
-            channel_type=state.channel_type,
-            channel_ref=state.channel_ref,
+            origin=state.origin,
+            job_id=state.job_id,
             created_at=state.created_at.isoformat(),
             last_active=state.last_active.isoformat(),
             title=state.title,
@@ -295,8 +298,7 @@ async def create_session(
 ) -> SessionInfo:
     body = body or SessionCreateRequest()
     state = server._engine.session_mgr.create_session(
-        body.channel_type,
-        body.channel_ref,
+        "user",
         budget=effective_user_budget(server._engine.config, user.config),
         user=user.username,
         private=False if body.private is None else body.private,
@@ -514,8 +516,6 @@ async def fork_session(
         forked = server._engine.fork_session(
             session_id,
             event_index=body.event_index,
-            channel_type=body.channel_type,
-            channel_ref=body.channel_ref,
             unattended=body.unattended,
             ask_mode=body.ask_mode,
             yolo_mode=body.yolo_mode,

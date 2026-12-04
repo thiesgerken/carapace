@@ -19,7 +19,7 @@ Top-level Markdown files in the knowledge repo define the agent's identity, user
 
 When session commit/autosave is enabled, conversation snapshots are written into the knowledge repo under `sessions/YYYY/MM/<session_id>/conversation.json`. These archives are plain files, so the agent can search them with tools such as `rg` when it needs prior context.
 
-Session runtime state lives in carapace's database (see [sessions-and-channels.md](sessions-and-channels.md#session-persistence)); archived session files are the Git-backed copy intended for long-term recall and review.
+Session runtime state lives in carapace's database (see [sessions.md](sessions.md#session-persistence)); archived session files are the Git-backed copy intended for long-term recall and review.
 
 ## Memory mirror
 

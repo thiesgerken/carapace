@@ -30,7 +30,7 @@ from ..database.models import (
     SessionUsageRow,
 )
 from ..models.compaction import SessionCompaction
-from ..models.session import SessionAttributes, SessionBudget, SessionState
+from ..models.session import SessionAttributes, SessionBudget, SessionOrigin, SessionState
 from ..sandbox.state import SessionSandboxSnapshot
 from ..spans import Span
 from ..usage import LlmContext, LlmRequestLog, LlmRequestState, LlmSource, UsageTracker
@@ -122,8 +122,8 @@ def _snippet_around(text: str, query: str) -> str | None:
 
 def _state_columns(state: SessionState) -> dict[str, Any]:
     return {
-        "channel_type": state.channel_type,
-        "channel_ref": state.channel_ref,
+        "origin": state.origin,
+        "job_id": state.job_id,
         "title": state.title,
         "created_at": state.created_at,
         "last_active": state.last_active,
@@ -166,8 +166,8 @@ class SessionManager:
 
     def create_session(
         self,
-        channel_type: str = "cli",
-        channel_ref: str = "",
+        origin: SessionOrigin,
+        job_id: str | None = None,
         budget: SessionBudget | None = None,
         *,
         user: str,
@@ -180,8 +180,8 @@ class SessionManager:
         session_id = f"{now:%Y-%m-%d-%H-%M}-{secrets.token_hex(4)}"
         state = SessionState(
             session_id=session_id,
-            channel_type=channel_type,
-            channel_ref=channel_ref or None,
+            origin=origin,
+            job_id=job_id,
             attributes=SessionAttributes(
                 private=private,
                 unattended=unattended,
@@ -206,29 +206,12 @@ class SessionManager:
             return SessionMeta(user=row.user)
 
     def save_meta(self, session_id: str, meta: SessionMeta) -> None:
-        (self.sessions_dir / session_id).mkdir(parents=True, exist_ok=True)
-        now = datetime.now(tz=UTC)
+        """Set the owner of a session whose state is saved."""
         with self._session_factory.begin() as db:
             row = db.get(SessionRow, session_id)
-            if row is not None:
-                row.user = meta.user
-                return
-            # No state persisted yet — create a placeholder row carrying just the owner.
-            db.add(
-                SessionRow(
-                    session_id=session_id,
-                    user=meta.user,
-                    channel_type="cli",
-                    channel_ref=None,
-                    title=None,
-                    created_at=now,
-                    last_active=now,
-                    archived=False,
-                    pinned=False,
-                    favorite=False,
-                    state=None,
-                )
-            )
+            if row is None:
+                raise FileNotFoundError(f"Session {session_id} has no saved state to own")
+            row.user = meta.user
 
     def is_owned_by(self, session_id: str, user: str) -> bool:
         return self.load_meta(session_id).user == user
@@ -321,28 +304,9 @@ class SessionManager:
                 snippets[session_id] = snippet
         return snippets
 
-    def find_session(self, channel_type: str, channel_ref: str) -> str | None:
-        stmt = (
-            select(SessionRow.session_id)
-            .where(
-                SessionRow.channel_type == channel_type,
-                SessionRow.channel_ref == channel_ref,
-            )
-            .order_by(SessionRow.last_active.desc())
-            .limit(1)
-        )
-        with self._session_factory() as db:
-            return db.scalars(stmt).first()
-
-    def find_sessions(self, channel_type: str, channel_ref: str) -> list[str]:
-        stmt = (
-            select(SessionRow.session_id)
-            .where(
-                SessionRow.channel_type == channel_type,
-                SessionRow.channel_ref == channel_ref,
-            )
-            .order_by(SessionRow.last_active.desc())
-        )
+    def job_sessions(self, job_id: str) -> list[str]:
+        """The sessions of *job_id*'s runs, newest first."""
+        stmt = select(SessionRow.session_id).where(SessionRow.job_id == job_id).order_by(SessionRow.last_active.desc())
         with self._session_factory() as db:
             return list(db.scalars(stmt).all())
 

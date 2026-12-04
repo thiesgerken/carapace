@@ -1,6 +1,6 @@
 # Authentication
 
-carapace uses database-backed users and HttpOnly session cookies for the web UI, CLI, REST, WebSocket API, and admin API. Scripts and integrations can use [API keys](#api-keys) instead. `CARAPACE_TOKEN` is only used as the initial password for the bootstrap `admin` user when no enabled admin user exists yet.
+carapace uses database-backed users and HttpOnly session cookies for the web UI, REST, WebSocket API, and admin API. Scripts and integrations can use [API keys](#api-keys) instead. `CARAPACE_TOKEN` is only used as the initial password for the bootstrap `admin` user when no enabled admin user exists yet.
 
 ## Storage
 
@@ -10,7 +10,7 @@ Auth state lives in the database (`CARAPACE_DATABASE_URL`) and one file:
 | ---------------------------------------- | ----------------------------------------------------------------- |
 | `users` table                            | Stable local users, password hashes, roles, and per-user `config` |
 | `auth_sessions` table                    | Server-side session records used for logout and revocation        |
-| `$CARAPACE_DATA_DIR/auth/session_secret` | HMAC signing secret for browser/CLI session JWT cookies           |
+| `$CARAPACE_DATA_DIR/auth/session_secret` | HMAC signing secret for browser session JWT cookies               |
 
 One user row looks like this (shown as YAML):
 
@@ -35,9 +35,6 @@ alice:
           basic_auth:
             username: alice
             password: user-specific-random-proxy-password
-    channels:
-      matrix:
-        enabled: false
     git: {}
     default_models:
       agent: anthropic:claude-sonnet-4-6
@@ -69,13 +66,7 @@ curl -X POST http://localhost:8321/api/admin/users \
   -d '{"username":"alice","password":"change-me","display_name":"Alice"}'
 ```
 
-The web UI logs in with username and password. The CLI does the same:
-
-```bash
-uv run carapace --user alice --password change-me
-```
-
-You can also set `CARAPACE_USER` and `CARAPACE_PASSWORD` for the CLI.
+The web UI logs in with username and password.
 
 ## Session Cookies
 
@@ -87,9 +78,38 @@ Changing a password increments `token_version`, which invalidates older cookies 
 
 ## API Keys
 
-Each user can create API keys under **Settings** -> **API Keys** (or `POST /api/keys`). The secret is shown once. Clients send it as `Authorization: Bearer <key>`, the CLI takes it with `--api-key` or `CARAPACE_API_KEY`, and the WebSocket accepts it as the `api_key` query parameter. Keys live in the `api_keys` table as hashes and are deleted together with their user.
+Each user can create API keys under **Settings** -> **API Keys** (or `POST /api/keys`). The secret is shown once. Clients send it as `Authorization: Bearer <key>`, and the WebSocket accepts it as the `api_key` query parameter. Keys live in the `api_keys` table as hashes and are deleted together with their user.
 
 A key carries scopes of the form `<scope>:<access>` (`sessions`, `jobs`, `preferences`, `notifications`, `history`, `knowledge`, `admin`; `read` or `write`, where `write` includes `read`) and an optional expiry. Cookie sessions are not scope-limited. The `admin` scope additionally requires the owner's `admin` role.
+
+## Scripting with the HTTP API
+
+Scripts and integrations talk to the REST API with an API key. Every route and its models are in the server's OpenAPI schema at `/openapi.json` (Swagger UI at `/docs`), served by the server itself, e.g. `http://localhost:8321/openapi.json`: the web frontend's proxy forwards only `/api`.
+
+```bash
+export CARAPACE_URL=https://carapace.example.com CARAPACE_API_KEY=...   # a key with the scopes below
+auth=(-H "Authorization: Bearer $CARAPACE_API_KEY")
+
+# Sessions (sessions:read / sessions:write)
+curl "${auth[@]}" "$CARAPACE_URL/api/sessions?limit=20"
+curl "${auth[@]}" "$CARAPACE_URL/api/sessions/$SESSION_ID"
+curl "${auth[@]}" -X POST "$CARAPACE_URL/api/sessions"
+curl "${auth[@]}" -X PATCH "$CARAPACE_URL/api/sessions/$SESSION_ID" -H "Content-Type: application/json" \
+  -d '{"attributes": {"archived": true}}'
+
+# A session's messages and the approvals it waits for (history:read, sessions:read)
+curl "${auth[@]}" "$CARAPACE_URL/api/sessions/$SESSION_ID/history"
+curl "${auth[@]}" "$CARAPACE_URL/api/sessions/$SESSION_ID/pending-approvals"
+
+# Jobs (jobs:read / jobs:write); job.json is a job definition as GET returns it, without `user`
+curl "${auth[@]}" "$CARAPACE_URL/api/jobs"
+curl "${auth[@]}" -X POST "$CARAPACE_URL/api/jobs" -H "Content-Type: application/json" -d @job.json
+curl "${auth[@]}" -X PUT "$CARAPACE_URL/api/jobs/$JOB_ID" -H "Content-Type: application/json" -d @job.json
+curl "${auth[@]}" -X POST "$CARAPACE_URL/api/jobs/$JOB_ID/run"
+curl "${auth[@]}" -X DELETE "$CARAPACE_URL/api/jobs/$JOB_ID"
+```
+
+Sending a message, cancelling a turn and answering an approval or escalation go over the session's WebSocket only for now ([websocket-session.md](websocket-session.md), [#792](https://github.com/thiesgerken/carapace/issues/792)).
 
 ## Owned Data
 

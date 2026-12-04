@@ -221,7 +221,7 @@ default_models:
 ```
 
 - `null` disables a limit. `0` is a real limit that allows no spend.
-- **Actual and equivalent cost** work as for sessions (see [Actual and equivalent cost](sessions-and-channels.md#actual-and-equivalent-cost)): a task on a subscription model (`openai-codex`) costs $0 actual and its list price as equivalent cost, any other model its list price as both. Records and estimates store the list price (`equivalent_cost_usd`); the actual cost is derived from the model when read. The UI shows the actual cost, with "≈ $X equivalent" next to it where the two differ.
+- **Actual and equivalent cost** work as for sessions (see [Actual and equivalent cost](sessions.md#actual-and-equivalent-cost)): a task on a subscription model (`openai-codex`) costs $0 actual and its list price as equivalent cost, any other model its list price as both. Records and estimates store the list price (`equivalent_cost_usd`); the actual cost is derived from the model when read. The UI shows the actual cost, with "≈ $X equivalent" next to it where the two differ.
 - **Spend** is the sum over your tasks in the current day and month window, in your timezone, including failed but billed attempts. Running tasks count with their estimate. A task's attempts all count under its current model (its latest estimate or run), so re-estimating or retrying a task on another model reclassifies the earlier attempts.
 - **Gate**: before a task runs, every configured limit must hold: `spend + estimate <= limit`, for actual and equivalent cost separately. The gate applies to manual runs too. Tasks that do not fit stay `queued` with `blocked_reason = "budget"`, and the UI marks them. Raising the budget, or the next window, unblocks them.
 - **Auto mode** (off by default): the worker queues `pending` tasks itself, as far as the remaining budget covers after the tasks already queued, in this order: session extractions, then week digests, then month digests, each newest period first.
@@ -307,7 +307,7 @@ Clicking a week row or the month digest row shows that digest: summary, on my mi
 
 ### Sessions
 
-All eligible sessions with their extraction state: date, title and abstract, fact counts (You · People · Surroundings), model, status and cost. Filter by week, extraction state (not extracted, current, outdated), outdated reason (prompt, model, input format; shown once the state filter is outdated), task status, model and channel.
+All eligible sessions with their extraction state: date, title and abstract, fact counts (You · People · Surroundings), model, status and cost. Filter by week, extraction state (not extracted, current, outdated), outdated reason (prompt, model, input format; shown once the state filter is outdated), task status, model and origin (chat or job).
 
 Select rows, or **select all N matching** a filter, then:
 

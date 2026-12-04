@@ -6,10 +6,11 @@ from alembic import command
 from sqlalchemy import Connection, insert, select
 
 from carapace.database.engine import _alembic_config, create_engine_and_factory
-from carapace.database.models import SessionActionLogRow, SessionEventRow, SessionRow, SessionSentinelRow
+from carapace.database.models import SessionActionLogRow, SessionEventRow, SessionSentinelRow
 from carapace.models.config import DatabaseConfig
 from carapace.models.session import SessionState
 from carapace.security.context import SessionSecurity, UserMessageEntry
+from tests.migration_helpers import insert_session_before_0024
 
 _USER = {"type": "user_message", "content": "push the fix"}
 _LEGACY_RESPONSE = {"type": "agent_response", "token_count": 1234}
@@ -19,7 +20,7 @@ _TOOL = {"type": "tool_call", "tool": "exec", "args": {"command": "ls"}, "decisi
 def _insert_session(conn: Connection, session_id: str, log: list[dict], *, synced_entries: int | None) -> None:
     now = datetime.now(tz=UTC)
     row = {"session_id": session_id, "user": "u", "channel_type": "web", "created_at": now, "last_active": now}
-    conn.execute(insert(SessionRow), [row | {"state": SessionState.now(session_id=session_id)}])
+    insert_session_before_0024(conn, row | {"state": SessionState.now(origin="user", session_id=session_id)})
     conn.execute(
         insert(SessionActionLogRow),
         [{"session_id": session_id, "seq": seq, "data": data} for seq, data in enumerate(log)],

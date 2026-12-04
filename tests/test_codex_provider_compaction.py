@@ -157,7 +157,7 @@ def test_a_provider_that_skips_a_compaction_is_reported_and_compacted_locally(tm
             engine = _make_engine(tmp_path, session_factory=db_factory)  # agent model: Anthropic, server-side
         engine._model_factory = models.factory
         engine._config.agent.compaction.keep_turns = 3
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         active = engine.get_or_activate(sid)
         _seed(engine, sid, 10)
         history = _measured(engine.session_mgr.load_history(sid), 300_000, compacted=False)
@@ -192,7 +192,7 @@ def test_requests_the_provider_was_not_asked_to_compact_are_no_failure(
             engine = _make_engine(tmp_path, session_factory=db_factory)
         for entry in engine._config.agent.available_models:
             entry.compaction_threshold_tokens = threshold
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         active = engine.get_or_activate(sid)
         _seed(engine, sid, 3)
         history = _measured(engine.session_mgr.load_history(sid), measured_tokens, compacted=False, provider=provider)
@@ -207,7 +207,7 @@ def test_a_provider_that_compacted_is_left_alone(tmp_path: Path, db_factory) -> 
     async def _run() -> None:
         with _patch_sentinel():
             engine = _make_engine(tmp_path, session_factory=db_factory)
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         active = engine.get_or_activate(sid)
         _seed(engine, sid, 3)
         history = _measured(engine.session_mgr.load_history(sid), 300_000, compacted=True)
@@ -221,7 +221,7 @@ def test_a_provider_that_compacted_is_left_alone(tmp_path: Path, db_factory) -> 
 def test_a_provider_rejecting_compaction_switches_the_model_to_local_compaction(tmp_path: Path, db_factory) -> None:
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
-    sid = engine.session_mgr.create_session(user="thies").session_id
+    sid = engine.session_mgr.create_session("user", user="thies").session_id
     active = engine.get_or_activate(sid)
     model_id = engine.agent_model_id_for_gauge(active)
 
@@ -255,7 +255,7 @@ def test_the_sentinel_compacts_locally_when_its_provider_skips_a_compaction(tmp_
             engine = _make_engine(tmp_path, session_factory=db_factory)
         engine._model_factory = models.factory
         engine._config.agent.compaction.keep_turns = 3
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         engine.get_or_activate(sid)
         _seed(engine, sid, 10)
         conversation = _measured(engine.session_mgr.load_history(sid), 300_000, compacted=False)
@@ -292,7 +292,7 @@ def test_a_codex_backend_that_ignores_context_management_is_caught(tmp_path: Pat
         engine._config.agent.model = _ENTRY.model_id
         engine._model_factory = models.factory  # the compaction model
         engine._config.agent.compaction.keep_turns = 3
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         active = engine.get_or_activate(sid)
         _seed(engine, sid, 10)
         compaction = engine.agent_provider_compaction(active)
@@ -355,8 +355,8 @@ def test_every_session_shows_once_that_a_rejected_model_compacts_locally(tmp_pat
     async def _run() -> None:
         with _patch_sentinel():
             engine = _make_engine(tmp_path, session_factory=db_factory)
-        rejecting = engine.get_or_activate(engine.session_mgr.create_session(user="thies").session_id)
-        other = engine.get_or_activate(engine.session_mgr.create_session(user="thies").session_id)
+        rejecting = engine.get_or_activate(engine.session_mgr.create_session("user", user="thies").session_id)
+        other = engine.get_or_activate(engine.session_mgr.create_session("user", user="thies").session_id)
         agent_model = engine.agent_model_id_for_gauge(rejecting)
         sentinel_model = engine.sentinel_model_id(rejecting)
 

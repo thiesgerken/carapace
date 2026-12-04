@@ -12,12 +12,12 @@ from carapace.database.models import (
     SessionActionLogRow,
     SessionAuditRow,
     SessionEventRow,
-    SessionRow,
     SessionSpanRow,
 )
 from carapace.models.config import DatabaseConfig
 from carapace.models.session import SessionState
 from carapace.security.context import SessionSecurity
+from tests.migration_helpers import insert_session_before_0024
 
 # Raw tables: the current models no longer accept what a session from before 0019 stored.
 _raw_sentinel = table(
@@ -64,7 +64,7 @@ def _shadow_conversation() -> list[dict]:
 
 def _insert_pre_0019_session(conn: Connection, session_id: str) -> None:
     row = {"session_id": session_id, "user": "thies", "channel_type": "web", "created_at": _NOW, "last_active": _NOW}
-    conn.execute(insert(SessionRow), [row | {"state": SessionState.now(session_id=session_id)}])
+    insert_session_before_0024(conn, row | {"state": SessionState.now(origin="user", session_id=session_id)})
     conn.execute(
         insert(_raw_action_log),
         [

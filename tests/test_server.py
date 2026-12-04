@@ -19,7 +19,6 @@ from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
-import yaml
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from loguru import logger
@@ -72,7 +71,6 @@ from carapace.models.credentials import (
 )
 from carapace.models.git import SessionArtifactChange
 from carapace.models.jobs import JobDefinition
-from carapace.models.matrix import MatrixTokenFile, MatrixTokensFile
 from carapace.models.session import SessionBudget, SessionStatus
 from carapace.models.user import UserConfig
 from carapace.notifications.presence import NotificationPresenceRegistry
@@ -90,7 +88,7 @@ from carapace.sandbox.stats import SandboxStats, StatsSample
 from carapace.sandbox.tunnels import ExecEndedError, Tunnel
 from carapace.security.context import CredentialAccessEntry, SentinelVerdict, SessionSecurity, SkillCommandOrigin
 from carapace.server import app, sandbox_app
-from carapace.server.runtime import KnowledgeGitRuntime, MatrixChannelHandle, MatrixChannelManager
+from carapace.server.runtime import KnowledgeGitRuntime
 from carapace.server.session_events import hub as session_events_hub
 from carapace.server.session_events import publish_session_change
 from carapace.session import SessionEngine, SessionManager, sent_files
@@ -130,10 +128,6 @@ class _FakeSessionListCache:
 
     def invalidate_sync(self) -> None:
         self._entries.clear()
-
-
-def _unexpected_matrix_channel(_username: str, _config: UserConfig) -> MatrixChannelHandle:
-    raise AssertionError("tests must stub Matrix channel starts")
 
 
 @pytest.fixture(autouse=True)
@@ -182,7 +176,6 @@ def _setup_server(tmp_path, monkeypatch, db_factory):
         repo_registry=srv._knowledge_repo_registry,
         sandbox_mgr=sandbox_mgr,
     )
-    srv._matrix_channel_manager = MatrixChannelManager(_unexpected_matrix_channel)
 
     def knowledge_repo_for_session(session_id: str):
         return srv._knowledge_repo_registry.get_for_user(session_mgr.load_meta(session_id).user)
@@ -499,7 +492,7 @@ def test_revoke_other_users_key_returns_404():
 
 
 def _create_session(headers: dict[str, str]) -> str:
-    resp = TestClient(app).post("/api/sessions", headers=headers, json={"channel_type": "web"})
+    resp = TestClient(app).post("/api/sessions", headers=headers)
     assert resp.status_code == 200
     return resp.json()["session_id"]
 
@@ -788,15 +781,6 @@ def _patch_lifespan_dependencies(tmp_path, monkeypatch, *, stub_model_factory: b
         def __init__(self, **_kwargs) -> None:
             pass
 
-    class _FakeMatrixChannelManager:
-        channel_count = 0
-
-        def __init__(self, _factory) -> None:
-            pass
-
-        async def stop_all(self) -> None:
-            return None
-
     sandbox_mgr = MagicMock(spec=SandboxManager)
     sandbox_mgr.verify_session_token.return_value = True
     sandbox_mgr.cleanup_all = AsyncMock()
@@ -816,7 +800,6 @@ def _patch_lifespan_dependencies(tmp_path, monkeypatch, *, stub_model_factory: b
     monkeypatch.setattr(srv, "SessionArchiveService", _FakeSessionArchiveService)
     monkeypatch.setattr(srv, "JobsStore", lambda _data_dir: MagicMock())
     monkeypatch.setattr(srv, "JobsScheduler", lambda _store: MagicMock())
-    monkeypatch.setattr(srv, "MatrixChannelManager", _FakeMatrixChannelManager)
     monkeypatch.setattr(srv, "_jobs_scheduler_loop", AsyncMock())
 
     return sandbox_mgr
@@ -979,42 +962,6 @@ async def test_lifespan_starts_without_provider_credentials(tmp_path, monkeypatc
     sandbox_mgr.cleanup_all.assert_awaited_once()
 
 
-@pytest.mark.anyio
-async def test_lifespan_survives_a_failing_matrix_channel_start(tmp_path, monkeypatch):
-    # Regression for #422: an unreachable homeserver crash-looped the whole server at startup.
-    sandbox_mgr = _patch_lifespan_dependencies(tmp_path, monkeypatch)
-
-    class _UnreachableHomeserverChannel:
-        async def start(self) -> None:
-            raise RuntimeError("Matrix initial sync failed: None: unknown error")
-
-        async def stop(self) -> None:
-            return None
-
-    def auth_store_with_matrix_user(*args, **kwargs) -> AuthStore:
-        store = AuthStore(*args, **kwargs)
-        store.create_user(
-            username="thies",
-            password="secret",
-            config=UserConfig.model_validate({"channels": {"matrix": {"enabled": True}}}),
-        )
-        return store
-
-    monkeypatch.setattr(srv, "AuthStore", auth_store_with_matrix_user)
-    monkeypatch.setattr(
-        srv,
-        "MatrixChannelManager",
-        lambda _factory: MatrixChannelManager(lambda _username, _config: _UnreachableHomeserverChannel()),
-    )
-
-    async with srv._lifespan(app):
-        state = srv._matrix_channel_manager.state_for_user("thies")
-        assert state.status == "failed"
-        assert state.error == "Matrix initial sync failed: None: unknown error"
-
-    sandbox_mgr.cleanup_all.assert_awaited_once()
-
-
 def test_admin_user_create_returns_http_error_when_git_bootstrap_fails(client, admin_auth_headers, monkeypatch):
     runtime = MagicMock()
     runtime.apply_user_config = AsyncMock(side_effect=RuntimeError("pull failed"))
@@ -1062,7 +1009,7 @@ def test_admin_user_config_patch_does_not_reload_git_when_git_config_is_unchange
     resp = client.patch(
         "/api/admin/users/ada",
         headers=admin_auth_headers,
-        json={"config": {"channels": {"matrix": {"enabled": True}}}},
+        json={"config": {"timezone": "UTC"}},
     )
 
     assert resp.status_code == 200
@@ -1550,15 +1497,6 @@ def test_user_settings_redacts_write_only_fields(client, auth_headers):
                             }
                         }
                     },
-                    "channels": {
-                        "matrix": {
-                            "enabled": True,
-                            "homeserver": "https://matrix.example.test",
-                            "user_id": "@carapace:example.test",
-                            "password": "matrix-password",
-                            "token": "matrix-token",
-                        }
-                    },
                     "git": {
                         "remote": "https://gitea.example.test/thies/knowledge.git",
                         "token": "git-token",
@@ -1572,35 +1510,10 @@ def test_user_settings_redacts_write_only_fields(client, auth_headers):
 
     assert resp.status_code == 200
     settings = resp.json()["settings"]
-    assert settings["matrix"]["password_set"] is True
-    assert settings["matrix"]["token_set"] is True
-    assert "password" not in settings["matrix"]
-    assert "token" not in settings["matrix"]
     assert settings["git"]["token_set"] is True
     assert "token" not in settings["git"]
     basic_auth = settings["credentials"]["backends"]["vault"]["basic_auth"]
     assert basic_auth == {"username": "thies", "password_set": True}
-
-
-def test_user_settings_expose_matrix_channel_start_error(client, auth_headers, monkeypatch):
-    class _FailingChannel:
-        async def start(self) -> None:
-            raise RuntimeError("Matrix initial sync failed: None: unknown error")
-
-        async def stop(self) -> None:
-            return None
-
-    manager = MatrixChannelManager(lambda _username, _config: _FailingChannel())
-    with pytest.raises(RuntimeError):
-        asyncio.run(
-            manager.reload_user("thies", UserConfig.model_validate({"channels": {"matrix": {"enabled": True}}}))
-        )
-    monkeypatch.setattr(srv, "_matrix_channel_manager", manager)
-
-    matrix = client.get("/api/user/settings", headers=auth_headers).json()["settings"]["matrix"]
-
-    assert matrix["status"] == "failed"
-    assert matrix["error"] == "Matrix initial sync failed: None: unknown error"
 
 
 def test_user_settings_apply_defaults_to_new_sessions(client, auth_headers):
@@ -1614,7 +1527,7 @@ def test_user_settings_apply_defaults_to_new_sessions(client, auth_headers):
     )
     assert patch_resp.status_code == 200
 
-    create_resp = client.post("/api/sessions", headers=auth_headers, json={"channel_type": "web"})
+    create_resp = client.post("/api/sessions", headers=auth_headers)
 
     assert create_resp.status_code == 200
     state = srv._engine.session_mgr.load_state(create_resp.json()["session_id"])
@@ -1665,14 +1578,6 @@ def test_user_settings_full_unchanged_patch_does_not_reload_runtimes(client, aut
         json={
             "default_models": {},
             "default_budget": {},
-            "matrix": {
-                "enabled": False,
-                "homeserver": "",
-                "user_id": "",
-                "device_name": "carapace",
-                "allowed_rooms": [],
-                "allowed_users": [],
-            },
             "credentials": {"backends": {}},
             "git": {
                 "remote": "",
@@ -1748,49 +1653,6 @@ def test_user_settings_allows_multiple_enabled_users_to_configure_git(client, ad
     runtime.apply_user_config.assert_awaited_once()
 
 
-def test_user_settings_default_changes_reload_enabled_matrix(client, auth_headers, monkeypatch):
-    srv._auth_store.update_user(
-        "thies",
-        {"config": UserConfig.model_validate({"channels": {"matrix": {"enabled": True}}})},
-    )
-    reload_user_mock = AsyncMock()
-    monkeypatch.setattr(srv._matrix_channel_manager, "reload_user", reload_user_mock)
-
-    resp = client.patch(
-        "/api/user/settings",
-        headers=auth_headers,
-        json={"default_budget": {"tool_calls": 5}},
-    )
-
-    assert resp.status_code == 200
-    reload_user_mock.assert_awaited_once()
-
-
-def test_user_settings_attempts_git_reload_when_matrix_reload_fails(client, auth_headers, monkeypatch):
-    reload_user_mock = AsyncMock(side_effect=HTTPException(status_code=500, detail="matrix failed"))
-    monkeypatch.setattr(srv._matrix_channel_manager, "reload_user", reload_user_mock)
-    restore_mock = AsyncMock()
-    monkeypatch.setattr(srv._matrix_channel_manager, "reload_user_with_retry", restore_mock)
-    runtime = MagicMock()
-    runtime.apply_user_config = AsyncMock()
-    monkeypatch.setattr(srv, "_knowledge_git_runtime", runtime, raising=False)
-
-    resp = client.patch(
-        "/api/user/settings",
-        headers=auth_headers,
-        json={
-            "matrix": {"enabled": True},
-            "git": {"remote": "https://git.example.test/thies/knowledge.git"},
-        },
-    )
-
-    assert resp.status_code == 500
-    assert "matrix failed" in resp.json()["detail"]
-    reload_user_mock.assert_awaited_once()
-    restore_mock.assert_awaited_once()
-    assert runtime.apply_user_config.await_count == 2
-
-
 def test_user_settings_does_not_persist_git_when_reload_fails(client, auth_headers, monkeypatch):
     runtime = MagicMock()
     runtime.apply_user_config = AsyncMock(side_effect=HTTPException(status_code=500, detail="git failed"))
@@ -1807,181 +1669,6 @@ def test_user_settings_does_not_persist_git_when_reload_fails(client, auth_heade
     user = srv._auth_store.get_user("thies")
     assert user is not None
     assert user.config.git.remote == ""
-
-
-def test_user_settings_does_not_persist_matrix_when_reload_fails(client, auth_headers, monkeypatch):
-    reload_user_mock = AsyncMock(side_effect=HTTPException(status_code=500, detail="matrix failed"))
-    monkeypatch.setattr(srv._matrix_channel_manager, "reload_user", reload_user_mock)
-    restore_mock = AsyncMock()
-    monkeypatch.setattr(srv._matrix_channel_manager, "reload_user_with_retry", restore_mock)
-
-    resp = client.patch(
-        "/api/user/settings",
-        headers=auth_headers,
-        json={"matrix": {"enabled": True}},
-    )
-
-    assert resp.status_code == 500
-    assert "matrix failed" in resp.json()["detail"]
-    user = srv._auth_store.get_user("thies")
-    assert user is not None
-    assert user.config.channels.matrix.enabled is False
-    restored_username, restored_config = restore_mock.await_args.args
-    assert restored_username == "thies"
-    assert restored_config.channels.matrix.enabled is False
-
-
-def test_user_settings_matrix_password_clears_persisted_token_before_reload(client, auth_headers, monkeypatch):
-    token_file = srv._engine.session_mgr.sessions_dir.parent / "matrix_token.yaml"
-    token_file.write_text(
-        yaml.safe_dump(
-            MatrixTokensFile(
-                tokens=[
-                    MatrixTokenFile(
-                        access_token="old-token",
-                        device_id="OLD",
-                        user_id="@carapace:example.test",
-                        user="thies",
-                    )
-                ]
-            ).model_dump(mode="json")
-        ),
-        encoding="utf-8",
-    )
-    srv._auth_store.update_user(
-        "thies",
-        {
-            "config": UserConfig.model_validate(
-                {
-                    "channels": {
-                        "matrix": {
-                            "enabled": True,
-                            "homeserver": "https://matrix.example.test",
-                            "user_id": "@carapace:example.test",
-                            "password": "old-password",
-                        }
-                    }
-                }
-            )
-        },
-    )
-
-    async def reload_user(_username: str, _config: UserConfig) -> None:
-        assert not token_file.exists()
-
-    reload_user_mock = AsyncMock(side_effect=reload_user)
-    monkeypatch.setattr(srv._matrix_channel_manager, "reload_user", reload_user_mock)
-
-    resp = client.patch(
-        "/api/user/settings",
-        headers=auth_headers,
-        json={"matrix": {"password": "new-password", "clear_token": True}},
-    )
-
-    assert resp.status_code == 200
-    assert not token_file.exists()
-    reload_user_mock.assert_awaited_once()
-
-
-def test_user_settings_matrix_password_keeps_other_users_persisted_tokens(client, auth_headers, monkeypatch):
-    token_file = srv._engine.session_mgr.sessions_dir.parent / "matrix_token.yaml"
-    ada_token = MatrixTokenFile(access_token="ada-token", device_id="ADA", user_id="@ada-bot:example.test", user="ada")
-    token_file.write_text(
-        yaml.safe_dump(
-            MatrixTokensFile(
-                tokens=[
-                    MatrixTokenFile(
-                        access_token="old-token",
-                        device_id="OLD",
-                        user_id="@carapace:example.test",
-                        user="thies",
-                    ),
-                    ada_token,
-                ]
-            ).model_dump(mode="json")
-        ),
-        encoding="utf-8",
-    )
-    srv._auth_store.update_user(
-        "thies",
-        {
-            "config": UserConfig.model_validate(
-                {
-                    "channels": {
-                        "matrix": {
-                            "enabled": True,
-                            "homeserver": "https://matrix.example.test",
-                            "user_id": "@carapace:example.test",
-                            "password": "old-password",
-                        }
-                    }
-                }
-            )
-        },
-    )
-    monkeypatch.setattr(srv._matrix_channel_manager, "reload_user", AsyncMock())
-
-    resp = client.patch(
-        "/api/user/settings",
-        headers=auth_headers,
-        json={"matrix": {"password": "new-password", "clear_token": True}},
-    )
-
-    assert resp.status_code == 200
-    stored = MatrixTokensFile.model_validate(yaml.safe_load(token_file.read_text(encoding="utf-8")))
-    assert stored.tokens == [ada_token]
-
-
-def test_user_settings_matrix_password_restores_persisted_token_on_reload_failure(
-    client,
-    auth_headers,
-    monkeypatch,
-):
-    token_file = srv._engine.session_mgr.sessions_dir.parent / "matrix_token.yaml"
-    token_content = yaml.safe_dump(
-        MatrixTokensFile(
-            tokens=[
-                MatrixTokenFile(
-                    access_token="old-token",
-                    device_id="OLD",
-                    user_id="@carapace:example.test",
-                    user="thies",
-                )
-            ]
-        ).model_dump(mode="json")
-    )
-    token_file.write_text(token_content, encoding="utf-8")
-    srv._auth_store.update_user(
-        "thies",
-        {
-            "config": UserConfig.model_validate(
-                {
-                    "channels": {
-                        "matrix": {
-                            "enabled": True,
-                            "homeserver": "https://matrix.example.test",
-                            "user_id": "@carapace:example.test",
-                            "password": "old-password",
-                        }
-                    }
-                }
-            )
-        },
-    )
-    reload_user_mock = AsyncMock(side_effect=HTTPException(status_code=500, detail="matrix failed"))
-    monkeypatch.setattr(srv._matrix_channel_manager, "reload_user", reload_user_mock)
-    restore_mock = AsyncMock()
-    monkeypatch.setattr(srv._matrix_channel_manager, "reload_user_with_retry", restore_mock)
-
-    resp = client.patch(
-        "/api/user/settings",
-        headers=auth_headers,
-        json={"matrix": {"password": "new-password", "clear_token": True}},
-    )
-
-    assert resp.status_code == 500
-    assert token_file.read_text(encoding="utf-8") == token_content
-    reload_user_mock.assert_awaited()
 
 
 def test_user_settings_rejects_file_credentials_when_disabled(client, auth_headers, monkeypatch):
@@ -2216,7 +1903,7 @@ def test_notification_test_endpoint_returns_502_when_delivery_fails(client, auth
 
 
 def test_notification_presence_updates_registry(client, auth_headers):
-    session_resp = client.post("/api/sessions", headers=auth_headers, json={"channel_type": "web"})
+    session_resp = client.post("/api/sessions", headers=auth_headers)
     session_id = session_resp.json()["session_id"]
     create_resp = client.post(
         "/api/notifications/subscriptions",
@@ -2235,7 +1922,6 @@ def test_notification_presence_updates_registry(client, auth_headers):
         headers=auth_headers,
         json={
             "session_id": session_id,
-            "client_type": "web",
             "focus_state": "visible",
         },
     )
@@ -2246,7 +1932,7 @@ def test_notification_presence_updates_registry(client, auth_headers):
 
 
 def test_interactive_presence_endpoint_updates_registry(client, auth_headers):
-    session_resp = client.post("/api/sessions", headers=auth_headers, json={"channel_type": "web"})
+    session_resp = client.post("/api/sessions", headers=auth_headers)
     session_id = session_resp.json()["session_id"]
     resp = client.post(
         "/api/notifications/presence",
@@ -2254,7 +1940,6 @@ def test_interactive_presence_endpoint_updates_registry(client, auth_headers):
         json={
             "session_id": session_id,
             "source_id": "web-tab-1",
-            "client_type": "web",
             "focus_state": "visible",
         },
     )
@@ -2265,7 +1950,7 @@ def test_interactive_presence_endpoint_updates_registry(client, auth_headers):
 
 
 def test_interactive_presence_inactive_removes_registry_entry(client, auth_headers):
-    session_resp = client.post("/api/sessions", headers=auth_headers, json={"channel_type": "web"})
+    session_resp = client.post("/api/sessions", headers=auth_headers)
     session_id = session_resp.json()["session_id"]
     client.post(
         "/api/notifications/presence",
@@ -2273,7 +1958,6 @@ def test_interactive_presence_inactive_removes_registry_entry(client, auth_heade
         json={
             "session_id": session_id,
             "source_id": "web-tab-1",
-            "client_type": "web",
             "focus_state": "visible",
         },
     )
@@ -2284,7 +1968,6 @@ def test_interactive_presence_inactive_removes_registry_entry(client, auth_heade
         json={
             "session_id": session_id,
             "source_id": "web-tab-1",
-            "client_type": "web",
             "focus_state": "inactive",
         },
     )
@@ -2294,7 +1977,7 @@ def test_interactive_presence_inactive_removes_registry_entry(client, auth_heade
 
 
 def test_interactive_presence_clears_pending_notifications(client, auth_headers):
-    create_resp = client.post("/api/sessions", headers=auth_headers, json={"channel_type": "web"})
+    create_resp = client.post("/api/sessions", headers=auth_headers)
     sid = create_resp.json()["session_id"]
     active = srv._engine.get_or_activate(sid)
     active.pending_notifications = {f"done:{sid}:1:attended_turn_completed": {"sub-1"}}
@@ -2309,7 +1992,6 @@ def test_interactive_presence_clears_pending_notifications(client, auth_headers)
         json={
             "session_id": sid,
             "source_id": "web-tab-1",
-            "client_type": "web",
             "focus_state": "visible",
         },
     )
@@ -2331,7 +2013,7 @@ def test_create_session(client, auth_headers):
     assert resp.status_code == 200
     data = resp.json()
     assert "session_id" in data
-    assert data["channel_type"] == "cli"
+    assert (data["origin"], data["job_id"]) == ("user", None)
     assert data["attributes"]["private"] is False
     assert data["attributes"]["archived"] is False
 
@@ -2556,7 +2238,7 @@ def test_run_job_creates_fresh_session_and_submits_message(client, auth_headers,
     payload = run_resp.json()
     assert payload["job_id"] == "daily-briefing"
     assert payload["created_new_session"] is True
-    assert payload["session"]["channel_type"] == "job"
+    assert payload["session"]["origin"] == "job"
     assert payload["session"]["latest_job_run"]["job_id"] == "daily-briefing"
     assert payload["session"]["latest_job_run"]["data"] == '{"source":"calendar","items":3}'
 
@@ -2634,7 +2316,7 @@ def test_run_job_uses_existing_persistent_session(client, auth_headers, monkeypa
     submit_message = AsyncMock()
     monkeypatch.setattr(srv._engine, "submit_message", submit_message)
 
-    state = srv._engine.session_mgr.create_session(user="thies", unattended=False)
+    state = srv._engine.session_mgr.create_session("user", user="thies", unattended=False)
     create_resp = client.post(
         "/api/jobs",
         headers=auth_headers,
@@ -3251,8 +2933,8 @@ def test_fork_session_creates_new_session_from_turn(client, auth_headers):
     sid = create_resp.json()["session_id"]
     state = srv._engine.session_mgr.load_state(sid)
     state.title = "Fork me"
-    state.channel_type = "matrix"
-    state.channel_ref = "!room:example.com"
+    state.origin = "job"
+    state.job_id = "nightly"
     srv._engine.session_mgr.save_state(state)
     srv._engine.session_mgr.append_events(
         sid,
@@ -3267,14 +2949,13 @@ def test_fork_session_creates_new_session_from_turn(client, auth_headers):
     resp = client.post(
         f"/api/sessions/{sid}/fork",
         headers=auth_headers,
-        json={"event_index": 1, "channel_type": "web", "channel_ref": ""},
+        json={"event_index": 1},
     )
 
     assert resp.status_code == 200
     data = resp.json()
     assert data["session_id"] != sid
-    assert data["channel_type"] == "web"
-    assert data["channel_ref"] is None
+    assert (data["origin"], data["job_id"]) == ("user", None)
     assert data["title"] == "Fork me (Copy)"
     assert data["message_count"] == 2
     forked_sid = data["session_id"]
@@ -3298,7 +2979,7 @@ def test_fork_session_rejects_conflicting_inherited_modes(client, auth_headers):
     resp = client.post(
         f"/api/sessions/{sid}/fork",
         headers=auth_headers,
-        json={"event_index": 1, "channel_type": "web", "yolo_mode": True},
+        json={"event_index": 1, "yolo_mode": True},
     )
 
     assert resp.status_code == 400
@@ -3436,7 +3117,7 @@ def test_delete_session_still_succeeds_when_archive_cleanup_fails(client, auth_h
 
 @pytest.mark.asyncio
 async def test_autosave_skips_state_load_errors_and_continues(monkeypatch) -> None:
-    eligible = srv._engine.session_mgr.create_session(user="thies", private=False)
+    eligible = srv._engine.session_mgr.create_session("user", user="thies", private=False)
     cutoff_age = datetime.now(tz=UTC) - timedelta(hours=srv._config.sessions.commit.autosave_inactivity_hours + 1)
 
     eligible_state = srv._engine.session_mgr.load_state(eligible.session_id)
@@ -3468,8 +3149,8 @@ async def test_autosave_skips_state_load_errors_and_continues(monkeypatch) -> No
 
 @pytest.mark.asyncio
 async def test_autosave_skips_sessions_already_committed_since_last_activity() -> None:
-    stale = srv._engine.session_mgr.create_session(user="thies", private=False)
-    eligible = srv._engine.session_mgr.create_session(user="thies", private=False)
+    stale = srv._engine.session_mgr.create_session("user", user="thies", private=False)
+    eligible = srv._engine.session_mgr.create_session("user", user="thies", private=False)
     cutoff_age = datetime.now(tz=UTC) - timedelta(hours=srv._config.sessions.commit.autosave_inactivity_hours + 1)
 
     stale_state = srv._engine.session_mgr.load_state(stale.session_id)
@@ -3494,7 +3175,7 @@ async def test_autosave_skips_sessions_already_committed_since_last_activity() -
 
 @pytest.mark.asyncio
 async def test_autosave_passes_runtime_agent_guard(monkeypatch) -> None:
-    eligible = srv._engine.session_mgr.create_session(user="thies", private=False)
+    eligible = srv._engine.session_mgr.create_session("user", user="thies", private=False)
     cutoff_age = datetime.now(tz=UTC) - timedelta(hours=srv._config.sessions.commit.autosave_inactivity_hours + 1)
 
     eligible_state = srv._engine.session_mgr.load_state(eligible.session_id)
@@ -4387,7 +4068,7 @@ def test_ws_ticket_allows_cookie_free_websocket(client, auth_headers):
     ticket_resp = client.post("/api/auth/ws-ticket", headers=auth_headers)
     assert ticket_resp.status_code == 200
     ticket = ticket_resp.json()["ticket"]
-    create_resp = client.post("/api/sessions", headers=auth_headers, json={"channel_type": "web"})
+    create_resp = client.post("/api/sessions", headers=auth_headers)
     sid = create_resp.json()["session_id"]
 
     with client.websocket_connect(f"/api/chat/{sid}?ticket={ticket}") as ws:
@@ -4395,7 +4076,7 @@ def test_ws_ticket_allows_cookie_free_websocket(client, auth_headers):
 
 
 def test_ws_api_key_with_sessions_write_connects(client, auth_headers):
-    create_resp = client.post("/api/sessions", headers=auth_headers, json={"channel_type": "web"})
+    create_resp = client.post("/api/sessions", headers=auth_headers)
     sid = create_resp.json()["session_id"]
     _info, secret = srv._api_key_store.create_key(
         user="thies", name="ws", grants=[ApiKeyGrant(scope=Scope.sessions, access=Access.write)]
@@ -4405,7 +4086,7 @@ def test_ws_api_key_with_sessions_write_connects(client, auth_headers):
 
 
 def test_ws_stale_cookie_falls_through_to_api_key(client, auth_headers):
-    create_resp = client.post("/api/sessions", headers=auth_headers, json={"channel_type": "web"})
+    create_resp = client.post("/api/sessions", headers=auth_headers)
     sid = create_resp.json()["session_id"]
     _info, secret = srv._api_key_store.create_key(
         user="thies", name="ws", grants=[ApiKeyGrant(scope=Scope.sessions, access=Access.write)]
@@ -4417,7 +4098,7 @@ def test_ws_stale_cookie_falls_through_to_api_key(client, auth_headers):
 
 
 def test_the_session_list_shows_live_status_and_presence_reads_a_reply(client, auth_headers):
-    sid = client.post("/api/sessions", headers=auth_headers, json={"channel_type": "web"}).json()["session_id"]
+    sid = client.post("/api/sessions", headers=auth_headers).json()["session_id"]
     srv._engine.session_mgr.record_reply(sid, read=False)
 
     def status() -> dict[str, bool]:
@@ -4428,13 +4109,13 @@ def test_the_session_list_shows_live_status_and_presence_reads_a_reply(client, a
     client.post(
         "/api/notifications/presence",
         headers=auth_headers,
-        json={"session_id": sid, "source_id": "web-tab-1", "client_type": "web", "focus_state": "visible"},
+        json={"session_id": sid, "source_id": "web-tab-1", "focus_state": "visible"},
     )
     assert status() == {"needs_you": False, "running": False, "unread": False}
 
 
 def test_a_status_change_reaches_the_owners_session_list(client, auth_headers):
-    sid = client.post("/api/sessions", headers=auth_headers, json={"channel_type": "web"}).json()["session_id"]
+    sid = client.post("/api/sessions", headers=auth_headers).json()["session_id"]
     srv._engine.session_mgr.record_reply(sid, read=False)
 
     with session_events_hub.subscribe("thies") as mine, session_events_hub.subscribe("someone-else") as theirs:
@@ -4459,7 +4140,7 @@ def test_the_session_list_socket_subscribes_until_the_client_leaves(client, auth
 
 
 def test_ws_api_key_read_only_rejected(client, auth_headers):
-    create_resp = client.post("/api/sessions", headers=auth_headers, json={"channel_type": "web"})
+    create_resp = client.post("/api/sessions", headers=auth_headers)
     sid = create_resp.json()["session_id"]
     _info, secret = srv._api_key_store.create_key(
         user="thies", name="ws", grants=[ApiKeyGrant(scope=Scope.sessions, access=Access.read)]
@@ -4483,7 +4164,7 @@ def _receive_skipping_spans(ws):
 
 
 def test_ws_help_command(client, auth_headers):
-    create_resp = client.post("/api/sessions", headers=auth_headers, json={"channel_type": "web"})
+    create_resp = client.post("/api/sessions", headers=auth_headers)
     sid = create_resp.json()["session_id"]
 
     with client.websocket_connect(f"/api/chat/{sid}", headers=auth_headers) as ws:
@@ -4505,7 +4186,7 @@ def test_ws_help_command(client, auth_headers):
 
 
 def test_ws_connection_updates_presence_registry(client, auth_headers):
-    create_resp = client.post("/api/sessions", headers=auth_headers, json={"channel_type": "web"})
+    create_resp = client.post("/api/sessions", headers=auth_headers)
     sid = create_resp.json()["session_id"]
 
     with client.websocket_connect(f"/api/chat/{sid}?client_id=web-tab-1", headers=auth_headers) as ws:
@@ -4516,7 +4197,7 @@ def test_ws_connection_updates_presence_registry(client, auth_headers):
 
 
 def test_ws_blank_client_id_falls_back_to_generated_source_id(client, auth_headers):
-    create_resp = client.post("/api/sessions", headers=auth_headers, json={"channel_type": "web"})
+    create_resp = client.post("/api/sessions", headers=auth_headers)
     sid = create_resp.json()["session_id"]
 
     with client.websocket_connect(f"/api/chat/{sid}?client_id=%20%20%20", headers=auth_headers) as ws:
@@ -4531,7 +4212,7 @@ def test_ws_blank_client_id_falls_back_to_generated_source_id(client, auth_heade
 
 def test_ws_observer_registers_no_presence(client, auth_headers):
     """The debug view observes a session; open approvals must still notify the user."""
-    sid = client.post("/api/sessions", headers=auth_headers, json={"channel_type": "web"}).json()["session_id"]
+    sid = client.post("/api/sessions", headers=auth_headers).json()["session_id"]
 
     with client.websocket_connect(f"/api/chat/{sid}?observe=true", headers=auth_headers) as ws:
         _consume_status(ws)
@@ -4552,7 +4233,7 @@ def test_list_commands_excludes_removed_commands(client, auth_headers):
 
 
 def test_ws_session_command_for_web(client, auth_headers):
-    create_resp = client.post("/api/sessions", headers=auth_headers, json={"channel_type": "web"})
+    create_resp = client.post("/api/sessions", headers=auth_headers)
     sid = create_resp.json()["session_id"]
 
     with client.websocket_connect(f"/api/chat/{sid}", headers=auth_headers) as ws:
@@ -4564,7 +4245,7 @@ def test_ws_session_command_for_web(client, auth_headers):
         assert msg["type"] == "command_result"
         assert msg["command"] == "session"
         assert msg["data"]["session_id"] == sid
-        assert msg["data"]["channel_type"] == "web"
+        assert msg["data"]["origin"] == "user"
 
 
 def test_ws_reset_to_turn_emits_ack(client, auth_headers):
@@ -4884,7 +4565,7 @@ def test_ws_unknown_command_is_agent_message(client, auth_headers, monkeypatch):
 
 
 def _make_session(user: str = "thies") -> str:
-    state = srv._engine.session_mgr.create_session(user=user)
+    state = srv._engine.session_mgr.create_session("user", user=user)
     return state.session_id
 
 
@@ -5139,7 +4820,7 @@ def test_llm_requests_endpoint_lists_records_filtered_by_role(auth_headers):
 
 def test_turn_timeline_api(auth_headers):
     client = TestClient(app)
-    sid = client.post("/api/sessions", headers=auth_headers, json={"channel_type": "web"}).json()["session_id"]
+    sid = client.post("/api/sessions", headers=auth_headers).json()["session_id"]
     trace = TurnTrace("abc123", on_change=lambda _s: None)
     root = trace.start("turn", "turn", parent_id=None, attrs={"prompt": "hi"})
     trace.end(root, "ok")
@@ -5550,16 +5231,16 @@ def test_artifact_sessions_follow_git_trailers_without_exposing_foreign_titles(
     run = AsyncMock(wraps=store._run)
     monkeypatch.setattr(store, "_run", run)
     manager = srv._engine.session_mgr
-    created = manager.create_session(user="thies")
+    created = manager.create_session("user", user="thies")
     created.title = "Create quarterly report"
     manager.save_state(created)
-    updated = manager.create_session(user="thies")
+    updated = manager.create_session("user", user="thies")
     updated.title = "Revise quarterly report"
     manager.save_state(updated)
-    foreign = manager.create_session(user="admin")
+    foreign = manager.create_session("user", user="admin")
     foreign.title = "Private foreign session title"
     manager.save_state(foreign)
-    deleted = manager.create_session(user="thies")
+    deleted = manager.create_session("user", user="thies")
     manager.delete_session(deleted.session_id)
 
     def browse(expected_created: dict[str, str | None] | None, expected_updated: dict[str, str | None] | None) -> None:
@@ -6509,7 +6190,7 @@ def test_an_api_key_cannot_list_vault_entries_or_bind_a_slot(
 
 
 def test_installing_or_uninstalling_a_skill_takes_a_browser_session(client: TestClient) -> None:
-    """An API key with knowledge:write, such as the agent's carapace-cli, must not list a skill past the sentinel."""
+    """An API key with knowledge:write, such as one a skill hands the agent, must not list a skill past the sentinel."""
     headers = _api_key_headers("thies", _KNOWLEDGE_KEY)
 
     install = client.post(

@@ -39,7 +39,7 @@ def test_record_tool_call_event_reuses_sentinel_row_for_user_decision(tmp_path: 
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
 
-    sid = engine.session_mgr.create_session(user="thies").session_id
+    sid = engine.session_mgr.create_session("user", user="thies").session_id
 
     initial_tool_id = engine._record_tool_call_event(
         sid,
@@ -80,7 +80,7 @@ def test_record_tool_call_event_reuses_proxy_domain_row_for_queued_reviewing_and
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
 
-    sid = engine.session_mgr.create_session(user="thies").session_id
+    sid = engine.session_mgr.create_session("user", user="thies").session_id
 
     queued_tool_id = engine._record_tool_call_event(
         sid,
@@ -131,7 +131,7 @@ def test_domain_verdict_after_its_exec_ended_finishes_the_pending_card(tmp_path:
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
 
-    sid = engine.session_mgr.create_session(user="thies").session_id
+    sid = engine.session_mgr.create_session("user", user="thies").session_id
     active = engine.get_or_activate(sid)
     active.running_tool_calls["call-exec"] = RunningToolCall(tool_id="tool-exec", started=0.0)
     notify = engine._make_domain_info_cb(active)
@@ -156,9 +156,9 @@ def test_fork_session_copies_transcript_and_security_context(tmp_path: Path, db_
         engine = _make_engine(tmp_path, session_factory=db_factory)
 
     source = engine.session_mgr.create_session(
+        "job",
+        "nightly",
         user="thies",
-        channel_type="matrix",
-        channel_ref="!room:example.com",
         private=True,
     )
     sid = source.session_id
@@ -201,11 +201,11 @@ def test_fork_session_copies_transcript_and_security_context(tmp_path: Path, db_
         ],
     )
 
-    forked = engine.fork_session(sid, event_index=2, channel_type="web")
+    forked = engine.fork_session(sid, event_index=2)
 
     assert forked.session_id != sid
-    assert forked.channel_type == "web"
-    assert forked.channel_ref is None
+    # The user forks, so a job run's fork is the user's session.
+    assert (forked.origin, forked.job_id) == ("user", None)
     assert forked.title == "Original title (Copy)"
     assert forked.attributes.private is True
     assert forked.attributes.archived is False
@@ -240,7 +240,7 @@ def test_fork_at_partial_assistant_rebuilds_cut_turn(tmp_path: Path, db_factory)
     rebuilds a model history ending on that narration — the basis for continuing mid-turn."""
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
-    sid = engine.session_mgr.create_session(user="thies").session_id
+    sid = engine.session_mgr.create_session("user", user="thies").session_id
     engine.get_or_activate(sid)
     engine.session_mgr.append_events(
         sid,
@@ -267,7 +267,7 @@ def test_fork_at_partial_assistant_rebuilds_cut_turn(tmp_path: Path, db_factory)
         ],
     )
 
-    forked = engine.fork_session(sid, event_index=3, channel_type="web")
+    forked = engine.fork_session(sid, event_index=3)
 
     assert _without_timestamps(engine.session_mgr.load_events(forked.session_id)) == [
         {"role": "user", "content": "do it"},
@@ -285,7 +285,7 @@ def test_fork_at_partial_assistant_rebuilds_cut_turn(tmp_path: Path, db_factory)
 
 
 def _seed_two_turn_session(engine: Any) -> str:
-    sid = engine.session_mgr.create_session(user="thies").session_id
+    sid = engine.session_mgr.create_session("user", user="thies").session_id
     engine.get_or_activate(sid)
     engine.session_mgr.append_events(
         sid,
@@ -349,10 +349,10 @@ def test_fork_of_a_fork_comes_from_its_direct_source(tmp_path: Path, db_factory)
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
     sid = _seed_two_turn_session(engine)
-    fork = engine.fork_session(sid, event_index=3, channel_type="web")
+    fork = engine.fork_session(sid, event_index=3)
     engine.get_or_activate(fork.session_id)
 
-    fork_of_fork = engine.fork_session(fork.session_id, event_index=1, channel_type="web")
+    fork_of_fork = engine.fork_session(fork.session_id, event_index=1)
 
     assert fork_of_fork.forked_from == SessionFork(session_id=fork.session_id, event_count=2)
 
@@ -362,7 +362,7 @@ async def test_resetting_a_fork_into_its_inherited_events_trims_its_origin(tmp_p
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
     sid = _seed_two_turn_session(engine)
-    fork_id = engine.fork_session(sid, event_index=3, channel_type="web").session_id
+    fork_id = engine.fork_session(sid, event_index=3).session_id
 
     assert await engine.reset_to_turn(fork_id, 1)
 
@@ -376,7 +376,7 @@ def test_fork_at_tip_copies_context_distribution(tmp_path: Path, db_factory) -> 
         engine = _make_engine(tmp_path, session_factory=db_factory)
     sid = _seed_two_turn_session(engine)
 
-    forked = engine.fork_session(sid, event_index=3, channel_type="web")
+    forked = engine.fork_session(sid, event_index=3)
 
     log = engine.session_mgr.load_llm_request_log(forked.session_id)
     assert [r.input_tokens for r in log.records] == [4321]
@@ -390,7 +390,7 @@ def test_fork_before_tip_leaves_context_distribution_empty(tmp_path: Path, db_fa
         engine = _make_engine(tmp_path, session_factory=db_factory)
     sid = _seed_two_turn_session(engine)
 
-    forked = engine.fork_session(sid, event_index=1, channel_type="web")
+    forked = engine.fork_session(sid, event_index=1)
 
     assert engine.session_mgr.load_llm_request_log(forked.session_id).records == []
 
@@ -399,7 +399,7 @@ def test_fork_session_normalizes_unattended_history_when_becoming_attended(tmp_p
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
 
-    source = engine.session_mgr.create_session(user="thies", unattended=True)
+    source = engine.session_mgr.create_session("user", user="thies", unattended=True)
     sid = source.session_id
     engine.get_or_activate(sid)
     engine.session_mgr.append_events(
@@ -434,7 +434,7 @@ def test_fork_session_normalizes_unattended_history_when_becoming_attended(tmp_p
         ],
     )
 
-    forked = engine.fork_session(sid, event_index=1, channel_type="web", unattended=False)
+    forked = engine.fork_session(sid, event_index=1, unattended=False)
 
     assert forked.attributes.unattended is False
     forked_history = engine.session_mgr.load_history(forked.session_id)
@@ -449,7 +449,7 @@ def test_fork_session_normalizes_unattended_history_with_thinking_parts(tmp_path
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
 
-    source = engine.session_mgr.create_session(user="thies", unattended=True)
+    source = engine.session_mgr.create_session("user", user="thies", unattended=True)
     sid = source.session_id
     engine.get_or_activate(sid)
     engine.session_mgr.append_events(
@@ -485,7 +485,7 @@ def test_fork_session_normalizes_unattended_history_with_thinking_parts(tmp_path
         ],
     )
 
-    forked = engine.fork_session(sid, event_index=1, channel_type="web", unattended=False)
+    forked = engine.fork_session(sid, event_index=1, unattended=False)
 
     forked_history = engine.session_mgr.load_history(forked.session_id)
     assert len(forked_history) == 2
@@ -500,7 +500,7 @@ def test_handle_token_chunk_broadcasts(tmp_path: Path, db_factory) -> None:
         with _patch_sentinel():
             engine = _make_engine(tmp_path, session_factory=db_factory)
 
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         active = engine.get_or_activate(sid)
         subscriber = _FakeSubscriber()
         engine.subscribe(sid, subscriber)
@@ -517,7 +517,7 @@ def test_handle_thinking_token_chunk_updates_buffer_and_broadcasts(tmp_path: Pat
         with _patch_sentinel():
             engine = _make_engine(tmp_path, session_factory=db_factory)
 
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         active = engine.get_or_activate(sid)
         subscriber = _FakeSubscriber()
         engine.subscribe(sid, subscriber)
@@ -538,7 +538,7 @@ def test_truncate_incomplete_events_keeps_completed_user_approved_exec(tmp_path:
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
 
-    sid = engine.session_mgr.create_session(user="thies").session_id
+    sid = engine.session_mgr.create_session("user", user="thies").session_id
 
     reviewing_tool_id = engine._record_tool_call_event(
         sid,
@@ -643,7 +643,7 @@ def test_user_message_from_self(tmp_path: Path, db_factory):
 
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session(user="thies")
+        state = engine.session_mgr.create_session("user", user="thies")
         sid = state.session_id
         active = engine.get_or_activate(sid)
 
@@ -672,7 +672,7 @@ def test_user_message_no_origin(tmp_path: Path, db_factory):
 
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session(user="thies")
+        state = engine.session_mgr.create_session("user", user="thies")
         sid = state.session_id
         active = engine.get_or_activate(sid)
 
@@ -703,7 +703,7 @@ def test_submit_message_clears_pending_turn_notifications(tmp_path: Path, db_fac
         engine._notification_router.clear_notifications = AsyncMock(
             return_value=type("Delivery", (), {"delivered_subscription_ids": {"sub-1"}})()
         )
-        state = engine.session_mgr.create_session(user="thies")
+        state = engine.session_mgr.create_session("user", user="thies")
         sid = state.session_id
         active = engine.get_or_activate(sid)
         active.pending_notifications = {"done:test:1:attended_turn_completed": {"sub-1"}}
@@ -737,7 +737,7 @@ def test_escalation_callback_dispatches_and_clears_notification(tmp_path: Path, 
         engine._notification_router.clear_notifications = AsyncMock(
             return_value=type("Delivery", (), {"delivered_subscription_ids": {"sub-1"}})()
         )
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         active = engine.get_or_activate(sid)
         callback = engine._make_escalation_cb(active)
 
@@ -770,7 +770,7 @@ def test_finalize_successful_turn_dispatches_attended_notification(tmp_path: Pat
         engine._notification_router.dispatch_turn_outcome = AsyncMock(
             return_value=type("Delivery", (), {"delivered_subscription_ids": {"sub-1"}})()
         )
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         active = engine.get_or_activate(sid)
         engine.session_mgr.append_events(sid, [{"role": "user", "content": "hello"}])
 
@@ -800,7 +800,7 @@ def test_finalize_successful_job_turn_links_attended_notification_to_the_answer(
         engine._notification_router.dispatch_turn_outcome = AsyncMock(
             return_value=type("Delivery", (), {"delivered_subscription_ids": set()})()
         )
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         active = engine.get_or_activate(sid)
         engine.session_mgr.append_events(
             sid, [{"role": "user", "content": "This is an invocation of job"}, {"role": "tool_call", "tool": "exec"}]
@@ -822,7 +822,7 @@ def test_finalize_successful_turn_without_answer_sends_no_notification(tmp_path:
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
         engine._notification_router = AsyncMock()
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         active = engine.get_or_activate(sid)
         engine.session_mgr.append_events(sid, [{"role": "user", "content": "hello"}])
 
@@ -842,7 +842,7 @@ def test_finalize_successful_turn_without_answer_sends_no_notification(tmp_path:
 def test_retry_latest_turn_preserves_attachments(tmp_path: Path, db_factory):
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         engine.get_or_activate(sid)
         engine.session_mgr.append_events(
             sid,
@@ -875,7 +875,7 @@ def test_finalize_failed_turn_dispatches_unattended_failure_notification(tmp_pat
         engine._notification_router.dispatch_turn_outcome = AsyncMock(
             return_value=type("Delivery", (), {"delivered_subscription_ids": {"sub-1"}})()
         )
-        sid = engine.session_mgr.create_session(user="thies", unattended=True).session_id
+        sid = engine.session_mgr.create_session("user", user="thies", unattended=True).session_id
         active = engine.get_or_activate(sid)
         engine.session_mgr.append_events(sid, [{"role": "user", "content": "run"}])
 

@@ -33,7 +33,7 @@ from carapace.memory.spawner import Spawner
 from carapace.memory.store import MemoryStore
 from carapace.models.config import Config
 from carapace.models.jobs import JobDefinition
-from carapace.models.session import SessionJobRunContext, SessionState
+from carapace.models.session import SessionJobRunContext, SessionOrigin, SessionState
 from carapace.models.user import UserConfig
 from carapace.session import SessionManager
 
@@ -98,10 +98,10 @@ class Env:
         *,
         last_active: datetime = LONG_AGO,
         archived: bool = False,
-        channel_type: str = "web",
+        origin: SessionOrigin = "user",
         job_id: str | None = None,
     ) -> SessionState:
-        state = self.sessions.create_session(channel_type, user="alice")
+        state = self.sessions.create_session(origin, job_id if origin == "job" else None, user="alice")
         state.last_active = last_active
         state.attributes.archived = archived
         if job_id is not None:
@@ -193,7 +193,7 @@ async def test_skips_active_and_ineligible_sessions(env: Env):
     archived = env.session(last_active=NOW - timedelta(minutes=5), archived=True)
     running = env.session()
     env.running.add(running.session_id)
-    env.session(channel_type="job", job_id="nightly")  # job did not opt in
+    env.session(origin="job", job_id="nightly")  # job did not opt in
     env.session([{"role": "assistant", "content": "no user here", "timestamp": "2026-09-13T15:00:00+00:00"}])
     legacy = env.session([])
 
@@ -206,7 +206,7 @@ async def test_skips_active_and_ineligible_sessions(env: Env):
 
 async def test_job_sessions_need_the_job_opt_in(env: Env):
     env.jobs.create_job(JobDefinition(user="alice", id="nightly", name="Nightly", prompt="p", memory_enabled=True))
-    state = env.session(channel_type="job", job_id="nightly")
+    state = env.session(origin="job", job_id="nightly")
     await env.spawner.sweep(NOW)
     assert [t.target for t in env.tasks()] == [state.session_id]
 

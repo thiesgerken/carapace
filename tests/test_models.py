@@ -662,8 +662,8 @@ def test_agent_config_mixed_available_models():
 
 
 def test_session_state_defaults():
-    state = SessionState.now(session_id="abc123")
-    assert state.channel_type == "cli"
+    state = SessionState.now(origin="user", session_id="abc123")
+    assert (state.origin, state.job_id) == ("user", None)
     assert state.attributes.private is False
     assert state.knowledge_last_committed_at is None
 
@@ -710,3 +710,9 @@ def test_model_construction_without_provider_key(monkeypatch):
 
     model = infer_model_with_retry_transport("anthropic:claude-sonnet-4-6")
     assert model.model_name == "claude-sonnet-4-6"
+
+
+@pytest.mark.parametrize(("origin", "job_id"), [("job", None), ("user", "nightly")])
+def test_a_session_has_a_job_id_exactly_when_a_job_started_it(origin: str, job_id: str | None) -> None:
+    with pytest.raises(ValidationError, match="job_id"):
+        SessionState.now(origin=origin, job_id=job_id, session_id="s1")  # type: ignore[arg-type]

@@ -4,14 +4,13 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from threading import RLock
 
-from .models import NotificationClientType, NotificationFocusState
+from .models import NotificationFocusState
 
 
 @dataclass(frozen=True, slots=True)
 class NotificationPresenceEntry:
     session_id: str
     source_id: str
-    client_type: NotificationClientType
     focus_state: NotificationFocusState
     last_activity: datetime
 
@@ -27,7 +26,6 @@ class NotificationPresenceRegistry:
         *,
         session_id: str,
         source_id: str,
-        client_type: NotificationClientType,
         focus_state: NotificationFocusState,
         now: datetime | None = None,
     ) -> NotificationPresenceEntry:
@@ -35,7 +33,6 @@ class NotificationPresenceRegistry:
         entry = NotificationPresenceEntry(
             session_id=session_id,
             source_id=source_id,
-            client_type=client_type,
             focus_state=focus_state,
             last_activity=current,
         )
@@ -75,10 +72,4 @@ class NotificationPresenceRegistry:
 
     def is_session_actively_handled(self, session_id: str, *, now: datetime | None = None) -> bool:
         entries = self.list_presence(session_id=session_id, now=now)
-        return any(self._entry_is_active(entry) for entry in entries)
-
-    @staticmethod
-    def _entry_is_active(entry: NotificationPresenceEntry) -> bool:
-        if entry.client_type == "web":
-            return entry.focus_state == "visible"
-        return entry.focus_state != "inactive"
+        return any(entry.focus_state == "visible" for entry in entries)

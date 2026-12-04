@@ -56,7 +56,7 @@ async def _commit_catalogs(user: UserIdentity, change: CatalogChange, *, add: bo
     """Commit skills/catalogs.json with *change*'s catalog added or removed, as the user, then push and read the
     catalogs again.
 
-    A browser session only: an API key, such as carapace-cli's in a sandbox, would let the agent point the user's
+    A browser session only: an API key a skill hands the agent in a sandbox would let the agent point the user's
     Discover tab at skills of its choosing.
     """
     handle = server._knowledge_repo_registry.get_for_user(user.username)

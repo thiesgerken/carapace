@@ -130,7 +130,6 @@ def test_presence_registry_tracks_visible_web_session() -> None:
     registry.update_presence(
         session_id="session-1",
         source_id="sub-1",
-        client_type="web",
         focus_state="visible",
         now=now,
     )
@@ -146,28 +145,11 @@ def test_presence_registry_hidden_web_is_not_active() -> None:
     registry.update_presence(
         session_id="session-1",
         source_id="sub-1",
-        client_type="web",
         focus_state="hidden",
         now=now,
     )
 
     assert registry.is_session_actively_handled("session-1", now=now) is False
-
-
-def test_presence_registry_cli_entry_is_active_until_stale() -> None:
-    registry = NotificationPresenceRegistry(ttl=timedelta(seconds=60))
-    now = datetime(2026, 5, 12, tzinfo=UTC)
-
-    registry.update_presence(
-        session_id="session-1",
-        source_id="cli-1",
-        client_type="cli",
-        focus_state="visible",
-        now=now,
-    )
-
-    assert registry.is_session_actively_handled("session-1", now=now + timedelta(seconds=30)) is True
-    assert registry.is_session_actively_handled("session-1", now=now + timedelta(seconds=70)) is False
 
 
 async def test_notification_router_dispatch_turn_outcome_filters_by_preference_and_presence(db_factory) -> None:
@@ -225,7 +207,6 @@ async def test_notification_router_dispatch_turn_outcome_filters_by_preference_a
     presence.update_presence(
         session_id="session-1",
         source_id="web-tab-1",
-        client_type="web",
         focus_state="visible",
         now=now,
     )

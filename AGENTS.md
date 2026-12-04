@@ -7,15 +7,14 @@ carapace is a security-first personal AI agent with LLM-powered security gating.
 ## Setup commands
 
 - Enter the pinned toolchain: `nix develop` (or `direnv allow` with nix-direnv). uv still manages `.venv`; the shell sets `UV_PYTHON` and disables interpreter downloads.
-- Install client-only deps: `uv sync` (base package is the CLI client; ~16 light deps)
+- Install the base deps (shared by server and skill builder): `uv sync`
 - Install server stack: `uv sync --extra server`
 - Install with dev deps: `uv sync --dev` (includes the `server` extra)
 - Start the dev stack (server, frontend, Redis, builder, sandboxes): `process-compose up` in the dev shell; ports from `CARAPACE_DEV_STACK` in `.env` (stack 0: frontend 7500, server 7501), demo data via `process-compose process start demo`. See "Dev stack" in `docs/development.md`
-- Start CLI client: `uv run python -m carapace.cli` (or `uv run carapace`)
 - Start frontend: `cd frontend && npm ci && npm run dev`
 - Run type checks: `uv run pyrefly check`
 - Run tests: `uv run pytest -n auto`
-- Run single test: `uv run pytest tests/test_cli.py -k test_help`
+- Run single test: `uv run pytest tests/test_session_status.py -k unread`
 - Build runtime images: `nix build .#packages.<system>.{server,frontend,bitwarden,sandbox,builder}-image`; use `aarch64-linux` via the native Linux builder on Apple Silicon.
 - Nix checks: `nix flake check` on Linux, or `nix flake check --system aarch64-linux` through the builder. See `docs/development.md`.
 
@@ -45,15 +44,13 @@ src/carapace/          # main package
     auth.py            # FastAPI bearer/WebSocket auth dependencies
     notifications.py   # notification and presence routes
     websocket.py       # WebSocket chat and small web-facing routes
-  cli.py               # Thin CLI client (HTTP + WS)
   auth.py              # Bearer token generation and validation
   bootstrap.py         # first-run directory and file seeding
   config.py            # configuration loading
   models/              # Pydantic models and dataclasses
   ws_models.py         # WebSocket message protocol models
   usage.py             # token usage tracking (ModelUsage, UsageTracker)
-  spans.py             # timing spans of a running turn (TurnTrace, span(), attach_sandbox_call)
-  span_names.py        # span names clients match on (kept dependency-free for the CLI)
+  spans.py             # timing spans of a running turn (TurnTrace, span(), attach_sandbox_call), span names clients match on
   prompt_prefix.py     # shared system prompt prefix (AGENTS/SOUL/USER.md, skill catalog)
   prompt_preview.py    # what every LLM role sends, split into sections (GET /api/prompts/preview)
   skills.py            # skill list from skills/flake.lock
@@ -90,8 +87,6 @@ src/carapace/          # main package
     runtime.py         # abstract container runtime interface
     docker.py          # Docker runtime implementation
     kubernetes.py      # Kubernetes runtime implementation
-  channels/
-    matrix/            # Matrix chat channel integration
 frontend/              # Next.js web UI (React 19, Tailwind CSS 4)
   src/app/             # Next.js app router pages and layout
   src/components/      # React components (chat, sidebar, approval flow)
@@ -107,7 +102,6 @@ data/                  # runtime data directory (SQLite database, session files,
 - Tests run in parallel and in any order: no fixed ports or shared paths, no reliance on state an earlier test left behind, and wait for background tasks instead of polling for them
 - Run `uv run pyrefly check` in addition to tests before opening or updating a PR
 - Tests live in `tests/` and are prefixed `test_`
-- CLI tests use `typer.testing.CliRunner`
 - No LLM tokens needed for smoke tests
 
 ## CI

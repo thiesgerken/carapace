@@ -401,8 +401,8 @@
                 "anyTaskStatus": "Any task status",
                 "model": "Model",
                 "anyModel": "Any model",
-                "channel": "Channel",
-                "anyChannel": "Any channel"
+                "origin": "Origin",
+                "anyOrigin": "Any origin"
             },
             "states": {
                 "missing": "not extracted",
@@ -435,7 +435,11 @@
             "respawnPicked": "Respawn selected",
             "spawned": "{count, plural, one {Spawned # task.} other {Spawned # tasks.}}",
             "queued": "{count, plural, one {Queued # task.} other {Queued # tasks.}}",
-            "spawnedWithSkips": "{count, plural, one {Spawned # task} other {Spawned # tasks}}; skipped: {reasons}."
+            "spawnedWithSkips": "{count, plural, one {Spawned # task} other {Spawned # tasks}}; skipped: {reasons}.",
+            "origins": {
+                "user": "Chat",
+                "job": "Job"
+            }
         },
         "outdatedReasons": {
             "prompt_version": "prompt changed",
@@ -554,10 +558,6 @@
             "configured": "configured",
             "notSet": "not set"
         },
-        "matrixStatus": {
-            "running": "Running",
-            "failed": "Failed to start"
-        },
         "notices": {
             "saved": "Saved."
         },
@@ -571,7 +571,6 @@
             "fileBackendDisabled": "File credential backends are disabled on this server",
             "basicAuthUsernameRequired": "Basic Auth username is required for {name}",
             "basicAuthPasswordRequired": "Basic Auth password is required for {name}",
-            "matrixPasswordRequired": "Matrix password is required when Matrix is enabled",
             "budgetWholeNumber": "{field} must be a non-negative whole number.",
             "budgetNumber": "{field} must be a non-negative number."
         },
@@ -580,7 +579,6 @@
             "defaultModels": "Default models",
             "chatgpt": "ChatGPT subscription",
             "defaultBudgets": "Default budgets",
-            "matrix": "Matrix",
             "credentials": "Credentials",
             "gitRemote": "Git remote",
             "memory": "Memory"
@@ -598,13 +596,6 @@
             "equivalentCostUsdHint": "List price, includes subscription usage that is not billed per token.",
             "toolCalls": "Tool calls",
             "autonomousToolCalls": "Autonomy limit (tool calls without you)",
-            "enabled": "Enabled",
-            "homeserver": "Homeserver",
-            "userId": "User ID",
-            "deviceName": "Device name",
-            "password": "Password",
-            "allowedRooms": "Allowed rooms",
-            "allowedUsers": "Allowed users",
             "remote": "Remote",
             "branch": "Branch",
             "author": "Author",
@@ -637,8 +628,6 @@
             "serverDefaultTokens": "Server default ({tokens})"
         },
         "placeholders": {
-            "addRoom": "Add room, Enter or comma",
-            "addUser": "Add user, Enter or comma",
             "addIdentifier": "Add identifier, Enter or comma"
         },
         "tooltips": {
@@ -1473,7 +1462,6 @@
             "totalCost": "Cost",
             "totalEquivalentCost": "Equivalent cost",
             "job": "Job",
-            "reference": "Reference",
             "modes": "Modes",
             "askMode": "Read-Only Mode",
             "askModeHelp": "Only read-only work outside the sandbox. External writes are denied.",
@@ -1502,8 +1490,7 @@
         "source": {
             "unknown": "Unknown",
             "job": "Job",
-            "web": "Web",
-            "cli": "CLI"
+            "user": "Chat"
         },
         "jobRun": {
             "title": "Latest job run",

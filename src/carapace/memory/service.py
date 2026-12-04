@@ -142,10 +142,10 @@ class MemoryService:
         """The block for *state*'s agent prompt: job sessions only with their job's memory_context,
         other unattended sessions never (nobody chose to give them personal context).
 
-        Job sessions go by channel, like extraction eligibility: a persistent session a job runs in
+        Job sessions go by origin, like extraction eligibility: a persistent session a job runs in
         is the user's chat and keeps its block, although its latest_job_run stays set.
         """
-        if state.channel_type == "job":
+        if state.origin == "job":
             job = self._jobs.get_job(state.latest_job_run.job_id) if state.latest_job_run is not None else None
             if job is None or not job.memory_context:
                 return EMPTY_MEMORY_BLOCK
@@ -500,7 +500,7 @@ class MemoryService:
             SessionMemoryRow(
                 session_id=c.state.session_id,
                 title=c.title,
-                channel_type=c.channel_type,
+                origin=c.state.origin,
                 created_at=c.created_at,
                 week_key=c.week_key,
                 extraction=_extraction_summary(records[c.extraction_id], versions)

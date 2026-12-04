@@ -265,7 +265,7 @@ def _memory_call(role: PromptRole, inputs: PreviewInputs) -> tuple[PromptTemplat
 
 
 def _fresh_session(inputs: PreviewInputs) -> SessionState:
-    state = SessionState.now(session_id=_PREVIEW_SESSION_ID)
+    state = SessionState.now(origin="user", session_id=_PREVIEW_SESSION_ID)
     apply_user_model_defaults(state, inputs.user_config)
     return state
 

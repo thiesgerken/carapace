@@ -503,7 +503,7 @@ export async function createSession(
   const res = await fetch(`${server}/api/sessions`, {
     method: "POST",
     headers: headers(token),
-    body: JSON.stringify({ channel_type: "web", ...(options ?? {}) }),
+    body: JSON.stringify(options ?? {}),
   });
   if (!res.ok) throw new Error(`Failed to create session: ${res.status}`);
   return res.json();
@@ -535,8 +535,6 @@ export async function forkSession(
   sessionId: string,
   body: {
     eventIndex: number;
-    channelType: string;
-    channelRef?: string;
     unattended?: boolean;
     ask_mode?: boolean;
     yolo_mode?: boolean;
@@ -547,8 +545,6 @@ export async function forkSession(
     headers: headers(token),
     body: JSON.stringify({
       event_index: body.eventIndex,
-      channel_type: body.channelType,
-      channel_ref: body.channelRef ?? "",
       unattended: body.unattended,
       ask_mode: body.ask_mode,
       yolo_mode: body.yolo_mode,
@@ -921,7 +917,6 @@ export async function postInteractivePresence(
   body: {
     session_id: string;
     source_id: string;
-    client_type: "web" | "matrix" | "cli";
     focus_state: "visible" | "hidden" | "inactive";
   },
   options?: { keepalive?: boolean },
@@ -943,7 +938,6 @@ export async function postNotificationSubscriptionPresence(
   subscriptionId: string,
   body: {
     session_id: string;
-    client_type: "web" | "matrix" | "cli";
     focus_state: "visible" | "hidden" | "inactive";
   },
   options?: { keepalive?: boolean },
@@ -1141,23 +1135,6 @@ export interface UserDefaultModelsSettings {
   memory_high?: string | null;
 }
 
-const MATRIX_CHANNEL_STATUSES = ["running", "failed", "disabled"] as const;
-
-export type MatrixChannelStatus = (typeof MATRIX_CHANNEL_STATUSES)[number];
-
-export interface MatrixSettingsInfo {
-  enabled: boolean;
-  homeserver: string;
-  user_id: string;
-  device_name: string;
-  password_set: boolean;
-  token_set: boolean;
-  allowed_rooms: string[];
-  allowed_users: string[];
-  status: MatrixChannelStatus;
-  error: string | null;
-}
-
 export interface BasicAuthSettingsInfo {
   username: string;
   password_set: boolean;
@@ -1214,7 +1191,6 @@ export interface UserSettingsInfo {
   /** IANA zone; defines memory weeks, months and budget windows. */
   timezone: string;
   memory: MemorySettingsInfo;
-  matrix: MatrixSettingsInfo;
   credentials: CredentialsSettingsInfo;
   git: GitSettingsInfo;
 }
@@ -1245,18 +1221,6 @@ export interface UserSettingsPatchInput {
   default_budget?: SessionBudgetSettings | null;
   timezone?: string | null;
   memory?: MemorySettingsInfo | null;
-  matrix?: Partial<{
-    enabled: boolean;
-    homeserver: string | null;
-    user_id: string | null;
-    device_name: string | null;
-    password: string | null;
-    clear_password: boolean;
-    token: string | null;
-    clear_token: boolean;
-    allowed_rooms: string[];
-    allowed_users: string[];
-  }> | null;
   credentials?: unknown;
   git?: Partial<{
     remote: string | null;
@@ -1353,28 +1317,6 @@ function decodeDefaultModels(raw: unknown): UserDefaultModelsSettings {
     memory_low: readString(raw, "memory_low") ?? null,
     memory_high: readString(raw, "memory_high") ?? null,
   };
-}
-
-function decodeMatrixSettings(raw: unknown): MatrixSettingsInfo {
-  const record = isRecord(raw) ? raw : {};
-  return {
-    enabled: readBoolean(record, "enabled"),
-    homeserver: readString(record, "homeserver") ?? "",
-    user_id: readString(record, "user_id") ?? "",
-    device_name: readString(record, "device_name") ?? "carapace",
-    password_set: readBoolean(record, "password_set"),
-    token_set: readBoolean(record, "token_set"),
-    allowed_rooms: readStringArray(record, "allowed_rooms") ?? [],
-    allowed_users: readStringArray(record, "allowed_users") ?? [],
-    status: readMatrixChannelStatus(record),
-    error: readString(record, "error") ?? null,
-  };
-}
-
-function readMatrixChannelStatus(record: Record<string, unknown>): MatrixChannelStatus {
-  const status = MATRIX_CHANNEL_STATUSES.find((candidate) => candidate === record.status);
-  if (status === undefined) throw new Error(`Invalid Matrix channel status: ${String(record.status)}`);
-  return status;
 }
 
 function decodeCredentialsSettings(raw: unknown): CredentialsSettingsInfo {
@@ -1486,7 +1428,6 @@ function decodeUserSettingsResponse(raw: unknown): UserSettingsResponseInfo {
       default_budget: decodeBudget(settings.default_budget),
       timezone: requireString(settings, "timezone"),
       memory: decodeMemorySettings(settings.memory),
-      matrix: decodeMatrixSettings(settings.matrix),
       credentials: decodeCredentialsSettings(settings.credentials),
       git: decodeGitSettings(settings.git),
     },
@@ -2416,7 +2357,7 @@ function memorySessionQuery(filter: MemorySessionFilter, cursor: string | null):
   for (const state of filter.state ?? []) params.append("state", state);
   for (const status of filter.task_status ?? []) params.append("task_status", status);
   if (filter.model) params.set("model", filter.model);
-  if (filter.channel) params.set("channel", filter.channel);
+  if (filter.origin) params.set("origin", filter.origin);
   if (filter.outdated_reason) params.set("outdated_reason", filter.outdated_reason);
   if (cursor) params.set("cursor", cursor);
   return params.toString();

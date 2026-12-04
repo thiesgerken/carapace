@@ -19,8 +19,9 @@ from carapace.sandbox.runtime import DuplicateSandboxError, ExecResult, SandboxL
 from carapace.sandbox.session_lifecycle import SessionContainer
 from carapace.sandbox.state import load_sandbox_snapshot
 from carapace.security.context import ApprovalSource, CredentialAccessEntry, SessionSecurity
-from carapace.session.manager import SessionManager, SessionMeta
+from carapace.session.manager import SessionManager
 from tests.runtime_mocks import make_runtime_mock, sandbox_listing
+from tests.session_helpers import owned_session
 
 
 def _sandbox_manager(
@@ -59,7 +60,7 @@ def _seed_session_row(session_factory, data_dir: Path, *session_ids: str) -> Non
     """Create minimal `sessions` rows so snapshot/token FK constraints are satisfied."""
     mgr = SessionManager(session_factory, data_dir)
     for session_id in session_ids:
-        mgr.save_meta(session_id, SessionMeta(user="thies"))
+        owned_session(mgr, session_id, "thies")
 
 
 _BASE_IMAGE = "carapace-sandbox:latest"
@@ -578,7 +579,7 @@ class TestSandboxManagerLifecycle:
         mgr._repo_for_session("sess-thies").git_store.author_template = "Thies <thies@%h>"
         sessions = SessionManager(db_factory, tmp_path)
         for session_id, user in [("sess-thies", "thies"), ("sess-ben", "ben")]:
-            sessions.save_meta(session_id, SessionMeta(user=user))
+            owned_session(sessions, session_id, user)
             mgr._sessions[session_id] = SessionContainer(
                 container_id=f"container-{user}", session_id=session_id, created_at=1.0, last_used=1.0
             )
@@ -770,7 +771,7 @@ class TestExecNotificationDedupe:
     def test_record_credential_access_dedupe_skips_action_audit_and_ui(self, tmp_path: Path, db_factory):
         """Second in-exec record for the same UI key must not touch action log, audit, or UI."""
         mgr = self._make_manager(tmp_path, db_factory)
-        SessionManager(db_factory, tmp_path).save_meta("s1", SessionMeta(user="thies"))
+        owned_session(SessionManager(db_factory, tmp_path), "s1", "thies")
         sec = SessionSecurity("s1", session_factory=db_factory)
         mgr._exec_notified_credentials["s1"] = set()
         sec.set_credential_notify_suppress(lambda vp: mgr.mark_credential_notified("s1", vp))

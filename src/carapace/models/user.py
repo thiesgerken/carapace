@@ -6,7 +6,6 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .credentials import CredentialsConfig
-from .matrix import MatrixChannelConfig
 from .session import SessionBudget
 
 DEFAULT_GIT_BRANCH = "main"
@@ -25,10 +24,6 @@ def validate_timezone(value: str) -> str:
 
 class UserConfigModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
-
-
-class UserChannelsConfig(UserConfigModel):
-    matrix: MatrixChannelConfig = MatrixChannelConfig()
 
 
 class UserGitConfig(UserConfigModel):
@@ -91,7 +86,6 @@ class UserConfig(UserConfigModel):
     agent_name: str = ""
     agent_icon: str = ""
     credentials: CredentialsConfig = CredentialsConfig()
-    channels: UserChannelsConfig = UserChannelsConfig()
     git: UserGitConfig = UserGitConfig()
     default_models: UserDefaultModelsConfig = UserDefaultModelsConfig()
     budgets: SessionBudget = SessionBudget()

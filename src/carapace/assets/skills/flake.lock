@@ -50,31 +50,6 @@
         "type": "github"
       }
     },
-    "carapace-cli": {
-      "inputs": {
-        "carapace": [
-          "carapace"
-        ],
-        "nixpkgs": [
-          "nixpkgs"
-        ]
-      },
-      "locked": {
-        "dir": "src/carapace/assets/skills/carapace",
-        "lastModified": 1796032575,
-        "narHash": "sha256-6yGAQFcbwLWsWypv3UxqhGW7G3fwez3Hf+ZzRzKhyFo=",
-        "owner": "thiesgerken",
-        "repo": "carapace",
-        "rev": "fa7cc56ee3d701cf29022752735efee148aef33f",
-        "type": "github"
-      },
-      "original": {
-        "dir": "src/carapace/assets/skills/carapace",
-        "owner": "thiesgerken",
-        "repo": "carapace",
-        "type": "github"
-      }
-    },
     "create-skill": {
       "inputs": {
         "carapace": [
@@ -245,7 +220,6 @@
       "inputs": {
         "artifacts": "artifacts",
         "carapace": "carapace",
-        "carapace-cli": "carapace-cli",
         "create-skill": "create-skill",
         "credentials": "credentials",
         "ferret": "ferret",

@@ -18,8 +18,7 @@ from collections.abc import Awaitable, Callable
 from loguru import logger
 
 from ..builder.profile import SKILLS_PROFILE, SKILLS_PROFILE_MARKER, ProfilePlan, sync_script
-from ..span_names import SKILL_PROFILE_SYNC_SPAN
-from ..spans import span
+from ..spans import SKILL_PROFILE_SYNC_SPAN, span
 from .runtime import ContainerGoneError, ContainerRuntime, ExecResult
 from .session_lifecycle import SessionContainer
 
