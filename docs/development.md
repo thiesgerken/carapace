@@ -53,7 +53,7 @@ Each stack gets 10 ports from 7500 on, starting at `7500 + 10·N`, where `N` is 
 | +8 | process-compose API (`PC_PORT_NUM`, so `attach` and `down` find their stack) | 7508 |
 | +9 | spare | |
 
-Open the frontend at `http://127.0.0.1:<base>`. The CLI needs the server port: `uv run carapace --server http://127.0.0.1:7501` for stack 0.
+Open the frontend at `http://127.0.0.1:<base>`. Scripts reach the server port directly, `http://127.0.0.1:7501` for stack 0 ([scripting](auth.md#scripting-with-the-http-api)).
 
 ### Instance and Docker resources
 
@@ -252,15 +252,14 @@ The only Python source-build override supplies setuptools to `http-ece`, whose r
 
 ### Bundled skill pins
 
-The bundled skills with commands (`src/carapace/assets/skills/*/flake.nix`) pin a Carapace commit for their helpers and, in the `carapace` skill, the CLI. So does `src/carapace/assets/skills/flake.lock`, the lock of the `skills/flake.nix` a new knowledge repo gets; through it, every skill it lists follows that one commit. That lock also pins the bundled skills the seeded flake takes from Carapace (`?dir=src/carapace/assets/skills/<name>`), so a new repo starts with them as of that commit. When a release changed the helpers (`nix/skills`), the CLI or one of those skills, point them all at that release commit in a regular commit, which then ships with the next release:
+The bundled skills with commands (`src/carapace/assets/skills/*/flake.nix`) pin a Carapace commit for their helpers. So does `src/carapace/assets/skills/flake.lock`, the lock of the `skills/flake.nix` a new knowledge repo gets; through it, every skill it lists follows that one commit. That lock also pins the bundled skills the seeded flake takes from Carapace (`?dir=src/carapace/assets/skills/<name>`), so a new repo starts with them as of that commit. When a release changed the helpers (`nix/skills`) or one of those skills, point them all at that release commit in a regular commit, which then ships with the next release:
 
 ```sh
 rev=$(git rev-parse vX.Y.Z^{commit})
 for flake in src/carapace/assets/skills/flake.nix src/carapace/assets/skills/*/flake.nix; do
   nix flake lock "path:$(dirname "$flake")" --override-input carapace "github:thiesgerken/carapace/$rev?dir=nix/skills"
 done
-# The bundled skills the seeded skills/flake.nix takes from carapace, by attribute and directory
-# (carapace-cli lives in skills/carapace).
+# The bundled skills the seeded skills/flake.nix takes from carapace, by attribute and directory.
 awk '/^    [a-z-]+ = \{$/ { attr = $1 } match($0, /dir=src\/carapace\/assets\/skills\/[a-z-]+/) { print attr, substr($0, RSTART + 31, RLENGTH - 31) }' \
   src/carapace/assets/skills/flake.nix | while read -r attr dir; do
   nix flake lock path:src/carapace/assets/skills --override-input "$attr" "github:thiesgerken/carapace/$rev?dir=src/carapace/assets/skills/$dir"
@@ -287,7 +286,7 @@ gh workflow run release.yml --ref main -f candidate=<full SHA of the release com
 
 A repeated release publishes the same images, since they are matched by store path. Until that release is published, the next push run fails because a release is pending. To see what the next release would contain, run `nix run --inputs-from . presswerk -- plan` on an up-to-date `main` (with `GITHUB_TOKEN="$(gh auth token)"`, since it checks the previous GitHub Release). See Presswerk's [recovery guide](https://presswerk.dev/guide/recovery/) for anything else.
 
-The checks (tests, type checks, linters, `helm`) see the version files with the placeholder version `0.0.0` ([`nix/version-stable.nix`](../nix/version-stable.nix)), so the release commit leaves their hashes alone: its verification substitutes the checks the merged PR's CI already pushed, or that an earlier release built, instead of rerunning them. That needs the PR head to be up to date with `main` when it merges; otherwise only the checks whose inputs the merge left unchanged are hits. Only what ships the version rebuilds: packages, images, the chart, the frontend build, and the bundled `carapace` skill (it wraps the CLI) together with `skill-bundled-run`, which runs it. A new check that reads a version file takes its source from `toSource` there; the module fails evaluation when a version file no longer has the expected layout.
+The checks (tests, type checks, linters, `helm`) see the version files with the placeholder version `0.0.0` ([`nix/version-stable.nix`](../nix/version-stable.nix)), so the release commit leaves their hashes alone: its verification substitutes the checks the merged PR's CI already pushed, or that an earlier release built, instead of rerunning them. That needs the PR head to be up to date with `main` when it merges; otherwise only the checks whose inputs the merge left unchanged are hits. Only what ships the version rebuilds: packages, images, the chart, and the frontend build. A new check that reads a version file takes its source from `toSource` there; the module fails evaluation when a version file no longer has the expected layout.
 
 See the native builder's [known constraints](https://docs.determinate.systems/troubleshooting/native-linux-builder/) for shared-store filesystem and builder configuration issues.
 

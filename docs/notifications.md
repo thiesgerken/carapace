@@ -70,14 +70,13 @@ Each presence entry includes:
 
 - `session_id`
 - `source_id`
-- `client_type`: `web` or `cli`
+- `client_type`: `web`
 - `focus_state`: `visible`, `hidden`, or `inactive`
 - `last_activity`
 
 A session is considered actively handled when at least one presence entry is active:
 
 - web: `focus_state == visible`
-- cli: any state other than `inactive`
 
 Presence uses a TTL (`notifications.presence_ttl_seconds`, default `60`). Stale entries are ignored.
 

@@ -170,7 +170,7 @@ Requests that cross the sandbox boundary while a command runs, a domain at the p
 - **Scope of an approval.** An approved domain or credential is free for the rest of that `exec` and not beyond. A credential approval covers the representation that was reviewed: a second `ccred get` for the same vault path in the same form returns without another review, `--json` after an approved password is reviewed again, and the next `exec` asks again. An approved `ccred list` or `ccred search` covers further listings in that `exec`. Only the first request is recorded; repeats within the `exec` leave no new UI, action log or audit entry.
 - **Late decisions.** A review can take minutes when it escalates to the user, and the `exec` may end meanwhile (a backgrounded `curl … &`, a timeout). A decision that comes back after its `exec` ended is not granted, neither to leftover processes nor to a later `exec`; the caller gets a denial.
 - **Outside an exec.** A request while no `exec` is running comes from a process an earlier call left behind. Carapace refuses it without asking the sentinel.
-- **Escalation.** The sentinel can escalate any of these to the user, who sees the request in the web UI or the CLI. An up-front request shows as an "Access Request" with its domains and credentials.
+- **Escalation.** The sentinel can escalate any of these to the user, who sees the request in the web UI. An up-front request shows as an "Access Request" with its domains and credentials.
 
 ## Credential access
 

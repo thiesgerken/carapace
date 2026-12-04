@@ -44,13 +44,13 @@ def test_without_a_lock_there_are_no_skills(tmp_path: Path) -> None:
 
 
 def test_only_what_the_flake_lists_is_a_skill_named_by_its_attribute(tmp_path: Path) -> None:
-    _write_skill(tmp_path, "carapace", "---\nname: carapace\n---\n")
+    _write_skill(tmp_path, "notes", "---\nname: notes\n---\n")
     _write_skill(tmp_path, "unlisted", "---\nname: unlisted\n---\n")
-    write_skills_flake(tmp_path, {"carapace-cli": "carapace"}, external=["tracker"])
+    write_skills_flake(tmp_path, {"my-notes": "notes"}, external=["tracker"])
 
     listed = {skill.name: skill.directory for skill in read_skills_flake(tmp_path)}
 
-    assert listed == {"carapace-cli": PurePosixPath("carapace"), "tracker": None}
+    assert listed == {"my-notes": PurePosixPath("notes"), "tracker": None}
 
 
 @pytest.mark.parametrize("path", ["../outside", ".", "./a/../.."])

@@ -26,7 +26,7 @@
   <a href="charts/carapace/README.md">⚓ Helm Chart</a>
 </p>
 
-carapace is a self-hosted AI agent with a web UI and CLI for operators who want an assistant they can actually reason about. The agent works freely inside a containerized sandbox, and everything that leaves it (a domain, a credential, a push to its knowledge repo) is evaluated by a dedicated sentinel LLM against your natural-language security policy. Every action is recorded in an audit trail. Its durable context is not hidden inside an app-specific database: personality, policy, skills, and archived sessions live in Git-backed knowledge repos you can inspect, diff, and sync.
+carapace is a self-hosted AI agent with a web UI for operators who want an assistant they can actually reason about. The agent works freely inside a containerized sandbox, and everything that leaves it (a domain, a credential, a push to its knowledge repo) is evaluated by a dedicated sentinel LLM against your natural-language security policy. Every action is recorded in an audit trail. Its durable context is not hidden inside an app-specific database: personality, policy, skills, and archived sessions live in Git-backed knowledge repos you can inspect, diff, and sync.
 
 ## Highlights
 
@@ -127,7 +127,7 @@ Who doesn't want a personal assistant? OpenClaw showed that this is achievable w
 - Batteries are not included. The point is to use the agent to build out your own skills and workflows.
 - I made this for me! And because making stuff is fun. And sharing stuff is fun. I don't mind if `{{some cool project}}` is better or solves the same problem.
 - carapace is pre-1.0. Expect breaking changes before `1.0.0`.
-- The CLI is functional, but pretty bare-bones. My focus right now is the Web UI, but the architecture is not hard-coded to that being the only client.
+- The web UI is the only client. Scripts talk to the HTTP API ([docs/auth.md](docs/auth.md#scripting-with-the-http-api)).
 
 ## Knowledge Repo, Not Hidden State
 
@@ -169,14 +169,6 @@ This starts the proxy at `http://localhost:3001`, serving the frontend and routi
 
 Published images target Linux x64. On Apple Silicon, build native ARM Linux images ([instructions](docs/development.md#native-linux-images-on-apple-silicon)) and run them in Compose as described in [testing images locally](docs/development.md#testing-images-locally), instead of x86 emulation. Nix is the single build/check definition for all images, the sandbox included. The maintained Compose and Helm configurations run the application images non-root with read-only roots.
 
-Optional CLI connection:
-
-```bash
-# First login to the web UI as admin with CARAPACE_TOKEN, then create your normal user.
-
-uv run carapace --user alice --password change-me
-```
-
 The web UI uses the same username/password login and stores the session in an HttpOnly cookie. Admin users can manage local users and platform model defaults from **Settings**; normal users manage their own account defaults, Git remote, and credential backends there too.
 
 You can use whichever LLM backend fits your setup: hosted APIs, self-hosted `vllm`, `llama.cpp`, LM Studio, or anything else that exposes a compatible endpoint.
@@ -185,7 +177,7 @@ For the full Docker Compose setup, multi-user auth model, UI-managed configurati
 
 ## Architecture
 
-The server runs the agent loop, session lifecycle, and security system. The CLI and web UI are thin clients. A separate skill builder builds the skill flakes and is the only binary cache the sandboxes substitute from. Owner-scoped knowledge repos are a first-class part of the design: session output can be promoted into Git-backed knowledge, and outbound Git operations are security-reviewed instead of treated as an afterthought.
+The server runs the agent loop, session lifecycle, and security system. The web UI is a thin client. A separate skill builder builds the skill flakes and is the only binary cache the sandboxes substitute from. Owner-scoped knowledge repos are a first-class part of the design: session output can be promoted into Git-backed knowledge, and outbound Git operations are security-reviewed instead of treated as an afterthought.
 
 See [docs/architecture.md](docs/architecture.md) for the diagrams and fuller architecture breakdown.
 
@@ -234,7 +226,6 @@ To run carapace from the checkout, start the dev stack in the dev shell. It runs
 
 ```bash
 process-compose up          # frontend on http://127.0.0.1:7500 for stack 0
-uv run carapace --server http://127.0.0.1:7501
 ```
 
 The dev shell supplies Python 3.14, uv, Node.js 24 (with npm), Helm, Skopeo, process-compose, Redis, and socat. See [docs/development.md](docs/development.md) for the dev stack, demo data, sandboxed checks, image builds, and dependency refreshes.

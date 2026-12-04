@@ -28,7 +28,7 @@ CARAPACE_BUILDER_TOKEN=pick-a-random-builder-token
 # GOOGLE_API_KEY=...
 ```
 
-If no enabled admin user exists yet, `CARAPACE_TOKEN` becomes the bootstrap `admin` user's initial password and must be at least 16 characters long. After startup, normal web UI, CLI, REST, WebSocket, and admin access uses username/password login and an HttpOnly session cookie.
+If no enabled admin user exists yet, `CARAPACE_TOKEN` becomes the bootstrap `admin` user's initial password and must be at least 16 characters long. After startup, normal web UI, REST, WebSocket, and admin access uses username/password login and an HttpOnly session cookie.
 
 `CARAPACE_BUILDER_TOKEN` authenticates the server to the [skill builder](builder.md); any long random string works (`openssl rand -hex 20`).
 
@@ -74,15 +74,7 @@ Mount it read-only at `/etc/nginx/csp.d/img-src.conf` in the frontend service (s
 
 See [auth.md](auth.md) for users, the admin API, and session-cookie behavior.
 
-## 3. Connect via CLI (optional)
-
-```bash
-uv run carapace --user alice --password change-me
-```
-
-You can also set `CARAPACE_USER` and `CARAPACE_PASSWORD` for the CLI.
-
-## 4. Configure from Settings
+## 3. Configure from Settings
 
 Most first-run configuration lives in the web UI:
 
@@ -168,7 +160,7 @@ Notes:
 - Delivery also requires at least one client subscription registered through the `/api/notifications/*` endpoints.
 - Notification subscriptions are grouped by the authenticated username.
 
-## 5. Set up credentials
+## 4. Set up credentials
 
 carapace can fetch credentials from a password manager on demand. The agent does not have blanket access — every credential request is evaluated by the sentinel agent for the `exec` it comes from, and escalated to you when the sentinel is unsure. Credentials are intended to be consumed inside the sandbox (exported by a skill command's wrapper or fetched with `ccred`) and must never be echoed or logged. Two backends are available.
 
@@ -275,7 +267,7 @@ users:
             #   - "deadbeef-..."
 ```
 
-## 6. Test the bundled web skill (optional)
+## 5. Test the bundled web skill (optional)
 
 This is a good smoke test for the credential flow you just set up.
 
@@ -293,7 +285,7 @@ You can get a Brave Search API key at <https://brave.com/search/api/>.
 
 Once that is in place, ask the agent to search the web with the `web` skill. If the search succeeds, you have verified the credential lookup and its approval.
 
-## 7. Personalise
+## 6. Personalise
 
 Edit the workspace files in your own knowledge repo to shape carapace's behaviour. With the default config, user `alice` would edit files under `data/knowledges/alice/`:
 

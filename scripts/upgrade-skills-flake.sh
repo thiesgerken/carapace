@@ -9,10 +9,11 @@
 #
 # - A bundled skill that Carapace now ships from its main branch, and that only bootstrap ever
 #   touched, becomes an input on carapace and its copy is removed. A copy you changed stays local.
-# - carapace, web and ferret kept their configuration in their flake.nix: the script moves it into
+# - web and ferret kept their configuration in their flake.nix: the script moves it into
 #   skills/config.json (settings and credential bindings) and turns the skill on when it is complete.
 #   A copy changed only there becomes an input; one with other changes stays local, and the script
 #   says what its flake needs.
+# - The bundled carapace skill wrapped the carapace CLI, which is gone (#780): its copy is removed.
 # - Every other skill directory with a SKILL.md becomes a `path:` input. One without a flake.nix
 #   gets a flake of a few lines; a flake whose mkSkill has no `src` gets `src = ./.;`.
 # - A skill whose SKILL.md still sets `disabled: true` is written as a commented-out input.
@@ -22,7 +23,9 @@ set -eu
 # Bundled with Carapace and taken from its main branch (src/carapace/assets/skills/flake.nix).
 FROM_CARAPACE="artifacts create-skill credentials mermaid wikipedia"
 # Bundled too, with this instance's configuration in skills/config.json.
-CONFIGURED="carapace ferret web"
+CONFIGURED="ferret web"
+# Bundled once and gone since: their copies are removed.
+DISCONTINUED="carapace"
 BOOTSTRAP_SUBJECT="🔧 bootstrap: seed default files"
 CARAPACE_URL="github:thiesgerken/carapace"
 
@@ -51,9 +54,7 @@ one_of() { # word list
 
 attribute() {
   case "$1" in
-    # `carapace` is the helpers' input, so the bundled skill of that name is listed as carapace-cli.
-    carapace) echo carapace-cli ;;
-    nixpkgs | self)
+    carapace | nixpkgs | self)
       echo "skills/$1: rename the directory, $1 is reserved in skills/flake.nix" >&2
       exit 1
       ;;
@@ -209,11 +210,15 @@ if [ -e flake.nix ]; then
   listed=$(nix eval --raw --impure --expr \
     'let lock = builtins.fromJSON (builtins.readFile ./skills/flake.lock); in toString (builtins.attrNames lock.nodes.${lock.root}.inputs)')
   bundled=""
-  for attr in $FROM_CARAPACE carapace-cli ferret web; do
+  for attr in $FROM_CARAPACE $CONFIGURED; do
     one_of "$attr" "$listed" && bundled="$bundled $attr"
   done
   # shellcheck disable=SC2086 # one argument per input
   nix flake update --flake ./skills carapace $bundled
+  if one_of carapace-cli "$listed"; then
+    echo "skills: Carapace no longer ships carapace-cli and it stops building with this carapace; uninstall it on the"
+    echo "  Skills page, or remove its input from skills/flake.nix and its entry from skills/config.json."
+  fi
   git add skills/flake.lock
   echo "Done. Skills from other repos need the same move there (scripts/upgrade-skills-flake.sh in each)."
   echo "Review \`git diff --cached\`, then commit and push."
@@ -272,10 +277,6 @@ configure() { # dir
   missing=""
   unreadable=""
   case "$1" in
-    carapace)
-      carry "$1" server "" carapace.example.com setting CARAPACE_HOST
-      carry "$1" apiKey "" "<backend>/<your-carapace-api-key-id>" credential CARAPACE_API_KEY
-      ;;
     web)
       carry "$1" 'credentials\.BRAVE_API_KEY' "" "" credential BRAVE_API_KEY
       ;;
@@ -309,6 +310,7 @@ for dir in */; do
   name=${dir%/}
   [ -f "$name/SKILL.md" ] || continue
   one_of "$name" "$FROM_CARAPACE" && untouched "$name" && continue
+  one_of "$name" "$DISCONTINUED" && continue
   attribute "$name" > /dev/null
 done
 
@@ -319,6 +321,11 @@ config=""
 for dir in */; do
   name=${dir%/}
   [ -f "$name/SKILL.md" ] || continue
+  if one_of "$name" "$DISCONTINUED"; then
+    git rm -rq -- "$name"
+    echo "skills/$name: removed, Carapace no longer ships this skill; your copy stays in git history"
+    continue
+  fi
   if one_of "$name" "$CONFIGURED"; then
     attr=$(attribute "$name")
     bundled="$CARAPACE_URL?dir=src/carapace/assets/skills/$name"

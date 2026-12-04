@@ -189,7 +189,7 @@ Sentinel approvals and unreviewed tool calls never reset it. Once the limit stop
 
 On reaching the limit:
 
-- **Attended sessions** pause. Every call over the limit asks for approval with "Autonomy limit reached (N tool calls without you)", through the normal approval cards (web, CLI). Allowing at least one card of a batch resets the streak, and the allowed calls run as if the limit had not been hit: "continue" is no verdict on the call itself, so it is not recorded as a user decision in the sentinel's action log. A denied card tells the model "Autonomy limit reached. Stop calling tools and report what you have." If the user allowed none of the autonomy cards of a batch, the next tool call ends the turn with a budget stop (`/budget autonomy N`), whatever else the user decided in that batch.
+- **Attended sessions** pause. Every call over the limit asks for approval with "Autonomy limit reached (N tool calls without you)", through the normal approval cards in the web UI. Allowing at least one card of a batch resets the streak, and the allowed calls run as if the limit had not been hit: "continue" is no verdict on the call itself, so it is not recorded as a user decision in the sentinel's action log. A denied card tells the model "Autonomy limit reached. Stop calling tools and report what you have." If the user allowed none of the autonomy cards of a batch, the next tool call ends the turn with a budget stop (`/budget autonomy N`), whatever else the user decided in that batch.
 - **Unattended sessions** (`attributes.unattended`, the default for jobs) have no one to ask: every call of the batch that crosses the limit is denied with the same wrap-up instruction, so a job still ends with a report. The next tool call ends the turn with a budget stop. Jobs with `persistent_session_id` are attended and pause instead.
 
 There is no timeout on the pause, and a pending autonomy approval is closed like any other approval when the server restarts. The streak lives in memory on the active session; a restart resets it. The chat input shows it as the "Autonomy" gauge.
@@ -214,7 +214,7 @@ Short version:
 
 - subscriptions live in the `notification_subscriptions` table
 - delivery is filtered by per-device preferences and suppressed while a session is actively handled
-- active handling is driven by shared web and CLI presence
+- active handling is driven by web presence
 - pending notifications are cleared again when the user returns to the session
 
 ---
@@ -324,7 +324,7 @@ The approval gate holds tool calls over the [autonomy limit](#autonomy-limit) fo
 2. `ApprovalRequest` is broadcast to all session subscribers (WebSocket clients)
 3. The request includes the reason ("Autonomy limit reached (N tool calls without you)"), tool name, and arguments
 4. Agent loop blocks waiting on the approval queue
-5. User approves or denies in the web UI or the CLI
+5. User approves or denies in the web UI
 6. `ApprovalResponse` is routed back through the approval queue
 7. Agent resumes with the approved tools (denied tools receive a `ToolDenied` message)
 

@@ -579,8 +579,8 @@ def _install_error(exc: Exception) -> HTTPException:
     return HTTPException(status_code=_INSTALL_ERROR_STATUS[type(exc)], detail=str(exc))
 
 
-# Install and uninstall take a browser session: an API key with knowledge:write, such as carapace-cli's in a
-# sandbox, would otherwise let the agent list a skill past the sentinel.
+# Install and uninstall take a browser session: an API key with knowledge:write that a skill hands the agent in
+# a sandbox would otherwise let the agent list a skill past the sentinel.
 @router.post("/knowledge/skills/install/preview")
 async def preview_skill_install(
     request: SkillInstallRequest,
@@ -806,7 +806,7 @@ async def put_skill_config(
     """Commit *name*'s entry in skills/config.json as the user, then push and evaluate as after a sandbox push.
 
     *base* is the config.json the form was made from: anything committed since is not overwritten. Binding a
-    credential slot takes a browser session: an API key, such as the one carapace-cli has in a sandbox, would
+    credential slot takes a browser session: an API key that a skill hands the agent in a sandbox would
     otherwise hand a skill any vault entry without the sentinel seeing it.
     """
     if change.credentials and auth.grants is not None:

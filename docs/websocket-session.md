@@ -11,7 +11,7 @@ For the broader notification backend, including presence, suppression, and push 
 - Optional query parameter: `observe=true` for a connection that only watches the session (the [debug view](debug-view.md)). It registers no presence, so it never suppresses notifications.
 - **Auth:** one of
   - `ticket=<ticket>` query parameter, from `POST /api/auth/ws-ticket` (needs the session cookie). The web UI uses this.
-  - the `carapace_session` HttpOnly cookie issued by `POST /api/auth/login` (the CLI after a login).
+  - the `carapace_session` HttpOnly cookie issued by `POST /api/auth/login` (a script after a login).
   - `api_key=<key>` query parameter; the key needs `sessions` write scope.
 
 If no credential is valid, or an API key lacks the scope, the server closes the socket with policy violation (`1008`) before accepting.
@@ -151,7 +151,7 @@ server defines them in `src/carapace/span_names.py`; the web UI matches them in
 
 | `kind` | `name` | Meaning | Matched by |
 | --- | --- | --- | --- |
-| `skill` | `build wait` | `read_skill` waits for a skill's build (`SKILL_BUILD_WAIT_SPAN`) | web UI (card label, waiting line), CLI (announces the wait) |
+| `skill` | `build wait` | `read_skill` waits for a skill's build (`SKILL_BUILD_WAIT_SPAN`) | web UI (card label, waiting line) |
 | `skill` | `profile sync` | the sandbox's skill profile gets the activated skills' commands (`SKILL_PROFILE_SYNC_SPAN`) | web UI (card label, waiting line) |
 | `wait` | `exec lock` | a call queued behind another command holding the sandbox (`EXEC_LOCK_WAIT_SPAN`) | web UI (card label, waiting line; the Debug view doesn't count it as waiting for you) |
 

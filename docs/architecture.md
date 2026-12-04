@@ -88,8 +88,7 @@ This is the smaller system diagram used in the README.
 
 ```mermaid
 flowchart TD
-    CLI["CLI Client"] & WebUI["Web UI (Next.js)"]
-    CLI & WebUI -->|"REST + WebSocket"| Server["FastAPI Server"]
+    WebUI["Web UI (Next.js)"] -->|"REST + WebSocket"| Server["FastAPI Server"]
 
     Server --> Engine[Session Engine]
     Engine --> Agent[Pydantic AI Agent]
@@ -210,22 +209,19 @@ This map describes the Python modules under `src/carapace/`. It is meant as a na
 | `auth.py`      | Database-backed users, password hashing, signed session cookies, and bootstrap admin handling. |
 | `bootstrap.py` | First-run data and knowledge directory seeding, including bundled knowledge files and skills. |
 | `cache.py`     | Redis cache for paginated session-list responses.                                             |
-| `cli.py`       | Thin terminal client for REST and WebSocket session interaction.                              |
 | `codex_auth.py` | Per-user ChatGPT subscription credentials, login flow, and `openai-codex` providers.         |
 | `config.py`    | Config construction from env vars, knowledge path resolution, and workspace-file loading.     |
 | `jobs.py`      | Job persistence in the database, cron scheduling, and job-run prompt construction.            |
 | `knowledge.py` | Per-user knowledge repo registry and `contained_target`, the guard for reads inside a repo.   |
 | `llm.py`       | Pydantic AI model factory and model settings helpers.                                         |
-| `payloads.py`  | Defensive helpers for coercing untrusted payload shapes.                                      |
 | `platform_store.py` | Database store for platform settings and the model catalog.                              |
 | `prompt_prefix.py` | System prompt prefix shared by the agent, compaction and memory tasks (see [persistent context](persistent-context.md#system-prompt-loading)). |
 | `prompt_preview.py` | What every LLM role sends, split into sections with token counts.                        |
 | `skills.py`    | The skill list from `skills/flake.lock`.                                                       |
 | `skill_usage.py` | When each user last activated each skill, and its database store.                          |
-| `span_names.py` | Span names clients match on (dependency-free for the CLI).                                   |
+| `span_names.py` | Span names clients match on.                                                                 |
 | `spans.py`     | Timing spans of a running turn (`TurnTrace`, `span()`, `attach_sandbox_call`).                |
 | `usage.py`     | Usage tracking, cost estimation, budget gauges, and LLM request activity records.             |
-| `usage_display.py` | How `/usage` presents actual and equivalent cost, for the CLI.                           |
 | `user_defaults.py` | A user's effective default models and budgets for new sessions, jobs and memory.          |
 | `usernames.py` | Username normalization.                                                                       |
 | `ws_models.py` | WebSocket protocol models and client-message parser.                                          |
@@ -452,7 +448,7 @@ carapace runs four separate listener ports for security isolation:
 
 | Port                | Bind address                   | Auth                                 | Purpose                                                                               |
 | ------------------- | ------------------------------ | ------------------------------------ | ------------------------------------------------------------------------------------- |
-| 8321 (public API)   | `CARAPACE_SERVER_HOST`         | HttpOnly session cookie or API key   | REST API, WebSocket — used by the frontend and CLI                                    |
+| 8321 (public API)   | `CARAPACE_SERVER_HOST`         | HttpOnly session cookie or API key   | REST API, WebSocket — used by the frontend and scripts                                |
 | 8322 (sandbox API)  | `CARAPACE_SERVER_SANDBOX_HOST` | HTTP Basic Auth (`session_id:token`) | Git HTTP backend (`/git/`), credentials (`/credentials`, `/oauth-token`) and `cgate` (`/gate`) — used by sandbox containers |
 | 8320 (internal API) | `127.0.0.1`                    | None (loopback only)                 | Sentinel callback — used by the pre-receive hook                                      |
 | 3128 (proxy)        | `CARAPACE_SERVER_SANDBOX_HOST` | Proxy-Authorization Basic Auth       | HTTP forward proxy — used by sandbox containers for outbound traffic                  |
@@ -557,7 +553,7 @@ Operator/bootstrap configuration comes entirely from **environment variables** (
 | sandbox | `CARAPACE_SANDBOX_` | `CARAPACE_SANDBOX_RUNTIME`, `CARAPACE_SANDBOX_K8S_NAMESPACE`, `CARAPACE_SANDBOX_PROXY_ALLOWED_NETWORKS` |
 | builder | `CARAPACE_BUILDER_` | `CARAPACE_BUILDER_URL`, `CARAPACE_BUILDER_CACHE_URL`, `CARAPACE_BUILDER_TOKEN` |
 
-Session commit settings control how conversation histories are copied into the knowledge repo. No UI, API route or environment variable sets them, so they always have the built-in defaults shown in [quickstart.md](quickstart.md#4-configure-from-settings):
+Session commit settings control how conversation histories are copied into the knowledge repo. No UI, API route or environment variable sets them, so they always have the built-in defaults shown in [quickstart.md](quickstart.md#3-configure-from-settings):
 
 - `sessions.commit.enabled`: master switch for the feature
 - `sessions.commit.path_prefix`: subtree inside the knowledge repo where `conversation.json` files are written

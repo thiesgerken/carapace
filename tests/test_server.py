@@ -6196,7 +6196,7 @@ def test_an_api_key_cannot_list_vault_entries_or_bind_a_slot(
 
 
 def test_installing_or_uninstalling_a_skill_takes_a_browser_session(client: TestClient) -> None:
-    """An API key with knowledge:write, such as the agent's carapace-cli, must not list a skill past the sentinel."""
+    """An API key with knowledge:write, such as one a skill hands the agent, must not list a skill past the sentinel."""
     headers = _api_key_headers("thies", _KNOWLEDGE_KEY)
 
     install = client.post(

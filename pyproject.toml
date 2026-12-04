@@ -4,16 +4,15 @@ version = "0.222.1"
 description = "Security-first personal AI agent with rule-based information flow control"
 readme = "README.md"
 requires-python = ">=3.12"
-# Base deps cover only the `carapace` CLI client (cli.py + payloads.py), so a
-# plain `pip install carapace` is a light client install. The server, agent,
-# database, and integration stack lives in the `server` extra below — install
-# `carapace[server]` to run carapace-server / carapace-migrate.
+# Base deps are what the server and the skill builder (carapace-builder) share, so the builder image
+# stays free of the server stack. The server, agent, database, and integration stack lives in the
+# `server` extra below: install `carapace[server]` to run carapace-server / carapace-migrate.
 dependencies = [
-    "typer>=0.23,<1",
-    "rich>=15,<16",
+    "fastapi>=0.115,<1",
     "httpx>=0.28,<1",
-    "websockets>=17,<18",
-    "python-dotenv>=1.2,<2",
+    "loguru>=0.7.3",
+    "python-multipart>=0.0.20,<1",
+    "uvicorn[standard]>=0.40,<1",
 ]
 
 [project.optional-dependencies]
@@ -23,14 +22,10 @@ server = [
     "croniter>=7,<8",
     "tenacity>=9,<10",
     "logfire[httpx]>=6,<7",
-    "fastapi>=0.115,<1",
     "httpx2>=2.12,<3",
-    "python-multipart>=0.0.20,<1",
-    "uvicorn[standard]>=0.40,<1",
     "pydantic-settings>=2,<3",
     "genai-prices>=0.0.53",
     "docker>=7,<8",
-    "loguru>=0.7.3",
     "kr8s>=0.20,<1",
     "tiktoken>=0.8,<1",
     # Grapheme clusters (`\X`), which the stdlib's re lacks: a skill's icon is one.
@@ -43,17 +38,13 @@ server = [
     "sqlalchemy>=2.1,<2.2",
     "alembic>=1.18,<2",
     "psycopg[binary]>=3.3,<4",
-]
-# The skill builder service (carapace-builder); the server stack already contains it.
-builder = [
-    "fastapi>=0.115,<1",
-    "python-multipart>=0.0.20,<1",
-    "uvicorn[standard]>=0.40,<1",
-    "loguru>=0.7.3",
+    "python-dotenv>=1.2,<2",
+    # carapace-migrate's command line
+    "typer>=0.23,<1",
+    "rich>=15,<16",
 ]
 
 [project.scripts]
-carapace = "carapace.cli:app"
 carapace-server = "carapace.server:main"
 carapace-builder = "carapace.builder.app:main"
 carapace-migrate = "carapace.database.cli:app"

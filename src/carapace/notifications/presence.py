@@ -79,6 +79,4 @@ class NotificationPresenceRegistry:
 
     @staticmethod
     def _entry_is_active(entry: NotificationPresenceEntry) -> bool:
-        if entry.client_type == "web":
-            return entry.focus_state == "visible"
-        return entry.focus_state != "inactive"
+        return entry.focus_state == "visible"

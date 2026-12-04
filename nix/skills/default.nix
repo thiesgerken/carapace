@@ -152,18 +152,6 @@ in
       packages = lib.mapAttrs (_: system: system.packages) perSystem;
       manifests = lib.mapAttrs (_: system: system.manifests) perSystem;
     };
-  # The Carapace CLI client of this commit, without the server stack. A skill that pins a Carapace
-  # commit pins its CLI with it; this reads the whole repository, which `?dir=nix/skills` fetches anyway.
-  carapaceCli =
-    pkgs:
-    (import ../python.nix {
-      inherit
-        pkgs
-        pyproject-nix
-        uv2nix
-        pyproject-build-systems
-        ;
-    }).cli;
   skill =
     pkgs:
     import ./lib.nix {
