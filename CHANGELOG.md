@@ -1,6 +1,29 @@
 # CHANGELOG
 
 
+## v0.221.0 (2026-12-04)
+
+### ✨ Introduce new features
+
+- feat(sidebar): move knowledge sync into the account menu
+
+### 🐛 Fix a bug
+
+- fix(skills): refuse a skill update while an update check runs
+- fix(skills): keep an applied update current while its skill rebuilds
+
+### 💄 Add or update the UI and style files
+
+- style(sidebar): drop channel label and saved icon from session rows
+
+### ♻️ Refactor code
+
+- refactor(sidebar): give the Knowledge entry's sync status its own component
+
+### ✅ Add, update, or pass tests
+
+- test(skills): give the update test's repo a committer identity
+
 ## v0.220.0 (2026-12-03)
 
 ### ✨ Introduce new features
