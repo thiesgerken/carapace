@@ -95,7 +95,7 @@ def test_closing_events_close_nothing_twice() -> None:
 
 
 def _session_with_events(session_mgr: SessionManager, events: list[dict[str, Any]]) -> str:
-    session_id = session_mgr.create_session(user="thies").session_id
+    session_id = session_mgr.create_session("user", user="thies").session_id
     if events:
         session_mgr.append_events(session_id, events)
     return session_id

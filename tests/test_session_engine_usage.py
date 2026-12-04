@@ -33,7 +33,7 @@ def test_handle_slash_command_session(tmp_path: Path, db_factory):
     """handle_slash_command /session returns session metadata."""
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session(user="thies")
+        state = engine.session_mgr.create_session("user", user="thies")
         sid = state.session_id
         engine.get_or_activate(sid)
 
@@ -50,7 +50,7 @@ def test_handle_slash_command_session_for_web(tmp_path: Path, db_factory):
     """``/session`` also works for web sessions."""
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session(user="thies", channel_type="web")
+        state = engine.session_mgr.create_session("user", user="thies")
         sid = state.session_id
         engine.get_or_activate(sid)
 
@@ -59,7 +59,7 @@ def test_handle_slash_command_session_for_web(tmp_path: Path, db_factory):
             assert result is not None
             assert result["command"] == "session"
             assert result["data"]["session_id"] == sid
-            assert result["data"]["channel_type"] == "web"
+            assert result["data"]["origin"] == "user"
 
         asyncio.run(_run())
 
@@ -68,7 +68,7 @@ def test_handle_slash_command_unknown(tmp_path: Path, db_factory):
     """handle_slash_command returns None for unknown commands."""
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session(user="thies")
+        state = engine.session_mgr.create_session("user", user="thies")
         sid = state.session_id
         engine.get_or_activate(sid)
 
@@ -82,7 +82,7 @@ def test_handle_slash_command_retitle_sets_title(tmp_path: Path, db_factory):
     """``/retitle TEXT`` stores the title and returns a message."""
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session(user="thies")
+        state = engine.session_mgr.create_session("user", user="thies")
         sid = state.session_id
         active = engine.get_or_activate(sid)
 
@@ -103,7 +103,7 @@ def test_handle_slash_command_retitle_regenerates(tmp_path: Path, db_factory):
     """``/retitle`` with no args runs title generation."""
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session(user="thies")
+        state = engine.session_mgr.create_session("user", user="thies")
         sid = state.session_id
         active = engine.get_or_activate(sid)
         engine.session_mgr.append_events(sid, [{"role": "user", "content": "talk about cats"}])
@@ -125,7 +125,7 @@ def test_handle_slash_command_retitle_regenerates(tmp_path: Path, db_factory):
 def test_handle_slash_command_budget_sets_and_clears(tmp_path: Path, db_factory):
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session(user="thies")
+        state = engine.session_mgr.create_session("user", user="thies")
         sid = state.session_id
         engine.get_or_activate(sid)
 
@@ -157,7 +157,7 @@ def test_handle_slash_command_budget_sets_and_clears(tmp_path: Path, db_factory)
 def test_handle_slash_command_budget_sets_tool_call_limit(tmp_path: Path, db_factory):
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session(user="thies")
+        state = engine.session_mgr.create_session("user", user="thies")
         sid = state.session_id
         engine.get_or_activate(sid)
 
@@ -179,7 +179,7 @@ def test_handle_slash_command_budget_sets_tool_call_limit(tmp_path: Path, db_fac
 def test_handle_slash_command_budget_accepts_k_and_m_suffixes(tmp_path: Path, db_factory):
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session(user="thies")
+        state = engine.session_mgr.create_session("user", user="thies")
         sid = state.session_id
         engine.get_or_activate(sid)
 
@@ -203,7 +203,7 @@ def test_handle_slash_command_budget_accepts_k_and_m_suffixes(tmp_path: Path, db
 def test_handle_slash_command_budget_broadcasts_limits_to_all_subscribers(tmp_path: Path, db_factory):
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         first, second = _FakeSubscriber(), _FakeSubscriber()
         engine.subscribe(sid, first)
         engine.subscribe(sid, second)
@@ -220,7 +220,7 @@ def test_handle_slash_command_budget_broadcasts_limits_to_all_subscribers(tmp_pa
 def test_handle_slash_command_budget_rejects_invalid_value_without_broadcast(tmp_path: Path, db_factory):
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         sub = _FakeSubscriber()
         engine.subscribe(sid, sub)
 
@@ -235,7 +235,7 @@ def test_handle_slash_command_budget_rejects_invalid_value_without_broadcast(tmp
 def test_update_session_budget_sets_and_clears_limits_in_one_write(tmp_path: Path, db_factory):
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        sid = engine.session_mgr.create_session(user="thies", budget=SessionBudget(input_tokens=500)).session_id
+        sid = engine.session_mgr.create_session("user", user="thies", budget=SessionBudget(input_tokens=500)).session_id
         sub = _FakeSubscriber()
         active = engine.subscribe(sid, sub)
 
@@ -265,7 +265,7 @@ def test_update_session_budget_sets_and_clears_limits_in_one_write(tmp_path: Pat
 def test_update_session_budget_works_for_inactive_session(tmp_path: Path, db_factory):
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
 
         asyncio.run(engine.update_session_budget(sid, {"output": 2_000_000}))
 
@@ -276,7 +276,7 @@ def test_update_session_budget_works_for_inactive_session(tmp_path: Path, db_fac
 def test_handle_slash_command_help_lists_budget(tmp_path: Path, db_factory):
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session(user="thies")
+        state = engine.session_mgr.create_session("user", user="thies")
         sid = state.session_id
         engine.get_or_activate(sid)
 
@@ -292,7 +292,7 @@ def test_handle_slash_command_help_lists_budget(tmp_path: Path, db_factory):
 def test_handle_slash_command_usage_includes_tool_call_total(tmp_path: Path, db_factory):
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session(user="thies")
+        state = engine.session_mgr.create_session("user", user="thies")
         sid = state.session_id
         active = engine.get_or_activate(sid)
         active.usage_tracker.record_tool_call()
@@ -316,7 +316,7 @@ def test_the_skill_catalog_is_frozen_per_session_until_compaction(tmp_path: Path
 
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory, skill_builds=skill_builds)
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         active = engine.get_or_activate(sid)
 
         async def _run() -> None:
@@ -369,8 +369,8 @@ def test_handle_slash_command_skills_stays_owner_scoped_for_two_users(tmp_path: 
             knowledge_repo_for_session=knowledge_repo_for_session,
             skill_builds=skill_builds,
         )
-        thies_state = engine.session_mgr.create_session(user="thies")
-        ada_state = engine.session_mgr.create_session(user="ada")
+        thies_state = engine.session_mgr.create_session("user", user="thies")
+        ada_state = engine.session_mgr.create_session("user", user="ada")
         thies_sid = thies_state.session_id
         ada_sid = ada_state.session_id
         engine.get_or_activate(thies_sid)
@@ -392,7 +392,7 @@ def test_handle_slash_command_skills_stays_owner_scoped_for_two_users(tmp_path: 
 def test_turn_usage_payload_contains_budget_gauges_without_agent_usage(tmp_path: Path, db_factory):
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session(user="thies", budget=SessionBudget(input_tokens=1_000))
+        state = engine.session_mgr.create_session("user", user="thies", budget=SessionBudget(input_tokens=1_000))
         active = engine.get_or_activate(state.session_id)
 
         payload = engine._turn_usage_payload(active)
@@ -405,7 +405,7 @@ def test_turn_usage_payload_contains_budget_gauges_without_agent_usage(tmp_path:
 def test_turn_usage_payload_includes_reasoning_metrics(tmp_path: Path, db_factory) -> None:
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session(user="thies")
+        state = engine.session_mgr.create_session("user", user="thies")
         active = engine.get_or_activate(state.session_id)
         started_at = datetime.now(tz=UTC)
         active.llm_request_log.records.append(
@@ -436,7 +436,7 @@ def test_turn_usage_payload_includes_reasoning_metrics(tmp_path: Path, db_factor
 def test_activate_clears_stale_llm_request_state(tmp_path: Path, db_factory) -> None:
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session(user="thies")
+        state = engine.session_mgr.create_session("user", user="thies")
         engine.session_mgr.save_llm_request_state(
             state.session_id,
             LlmRequestState(
@@ -458,7 +458,7 @@ def test_llm_request_recording_persists_request_level_thinking_event(tmp_path: P
     async def _run() -> None:
         with _patch_sentinel():
             engine = _make_engine(tmp_path, session_factory=db_factory)
-            state = engine.session_mgr.create_session(user="thies")
+            state = engine.session_mgr.create_session("user", user="thies")
             active = engine.get_or_activate(state.session_id)
             started_at = datetime.now(tz=UTC)
             request_state = LlmRequestState(
@@ -505,7 +505,7 @@ def test_llm_request_recording_persists_timing_for_tool_only_thinking_event(tmp_
     async def _run() -> None:
         with _patch_sentinel():
             engine = _make_engine(tmp_path, session_factory=db_factory)
-            state = engine.session_mgr.create_session(user="thies")
+            state = engine.session_mgr.create_session("user", user="thies")
             active = engine.get_or_activate(state.session_id)
             started_at = datetime.now(tz=UTC)
             request_state = LlmRequestState(
@@ -550,7 +550,7 @@ def test_llm_request_recording_persists_timing_for_tool_only_thinking_event(tmp_
 def test_submit_message_budget_exhausted_broadcasts_error(tmp_path: Path, db_factory):
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session(user="thies", budget=SessionBudget(input_tokens=100))
+        state = engine.session_mgr.create_session("user", user="thies", budget=SessionBudget(input_tokens=100))
         sid = state.session_id
         sub = _FakeSubscriber()
         engine.subscribe(sid, sub)
@@ -579,7 +579,7 @@ def test_mixed_session_blocks_on_the_equivalent_cost_limit_only(tmp_path: Path, 
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
         budget = SessionBudget(cost_usd=Decimal("5.00"), equivalent_cost_usd=Decimal("0.10"))
-        sid = engine.session_mgr.create_session(user="thies", budget=budget).session_id
+        sid = engine.session_mgr.create_session("user", user="thies", budget=budget).session_id
         sub = _FakeSubscriber()
         active = engine.subscribe(sid, sub)
         _record_mixed_usage(active.usage_tracker)
@@ -600,7 +600,7 @@ def test_mixed_session_blocks_on_the_equivalent_cost_limit_only(tmp_path: Path, 
 def test_usage_and_budget_commands_split_actual_and_equivalent_cost(tmp_path: Path, db_factory):
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         active = engine.get_or_activate(sid)
         _record_mixed_usage(active.usage_tracker)
         total = active.usage_tracker.total_cost()
@@ -626,7 +626,7 @@ def test_usage_and_budget_commands_split_actual_and_equivalent_cost(tmp_path: Pa
 def test_submit_message_without_chatgpt_connection_broadcasts_actionable_error(tmp_path: Path, db_factory):
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         sub = _FakeSubscriber()
         engine.subscribe(sid, sub)
 
@@ -644,7 +644,7 @@ def test_submit_message_without_chatgpt_connection_broadcasts_actionable_error(t
 def test_submit_message_with_revoked_chatgpt_grant_asks_to_reconnect(tmp_path: Path, db_factory):
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         sub = _FakeSubscriber()
         engine.subscribe(sid, sub)
 
@@ -663,7 +663,7 @@ def test_submit_message_with_revoked_chatgpt_grant_asks_to_reconnect(tmp_path: P
 def test_submit_message_tool_call_budget_exhausted_broadcasts_error(tmp_path: Path, db_factory):
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session(user="thies", budget=SessionBudget(tool_calls=1))
+        state = engine.session_mgr.create_session("user", user="thies", budget=SessionBudget(tool_calls=1))
         sid = state.session_id
         sub = _FakeSubscriber()
         engine.subscribe(sid, sub)
@@ -697,7 +697,7 @@ def test_submit_message_tool_call_budget_exhausted_broadcasts_error(tmp_path: Pa
 def test_submit_message_refreshes_sandbox_once_after_completed_turn(tmp_path: Path, db_factory):
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session(user="thies")
+        state = engine.session_mgr.create_session("user", user="thies")
         sid = state.session_id
         sub = _FakeSubscriber()
         engine.subscribe(sid, sub)
@@ -718,7 +718,7 @@ def test_submit_message_refreshes_sandbox_once_after_completed_turn(tmp_path: Pa
 def test_submit_message_refresh_failure_does_not_block_completed_turn(tmp_path: Path, db_factory):
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session(user="thies")
+        state = engine.session_mgr.create_session("user", user="thies")
         sid = state.session_id
         sub = _FakeSubscriber()
         engine.subscribe(sid, sub)
@@ -744,7 +744,7 @@ def test_submit_message_refresh_failure_does_not_block_completed_turn(tmp_path: 
 def test_submit_message_persists_final_status_in_events(tmp_path: Path, db_factory):
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session(user="thies")
+        state = engine.session_mgr.create_session("user", user="thies")
         sid = state.session_id
 
         async def _complete_turn(*_args: Any, **_kwargs: Any) -> tuple[list[Any], str, str, str]:

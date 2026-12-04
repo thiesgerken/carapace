@@ -103,7 +103,7 @@ def test_user_resolved_escalation_resets_the_streak(tmp_path: Path, db_factory) 
     async def _run() -> None:
         with _patch_sentinel():
             engine = _make_engine(tmp_path, session_factory=db_factory)
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         active = engine.get_or_activate(sid)
         active.autonomy.count = 7
         escalate = engine._make_escalation_cb(active)
@@ -176,6 +176,7 @@ def _engine_with_model(
     engine._model_factory = lambda _name, *, user: _streaming_model(respond)
     engine.sandbox_mgr.file_read = AsyncMock(return_value="content")
     sid = engine.session_mgr.create_session(
+        "user",
         user="thies",
         unattended=unattended,
         yolo_mode=yolo_mode,
@@ -346,7 +347,7 @@ def test_a_total_budget_stop_does_not_mention_the_autonomy_limit(tmp_path: Path,
         with _patch_sentinel():
             engine = _make_engine(tmp_path, session_factory=db_factory)
         sid = engine.session_mgr.create_session(
-            user="thies", budget=SessionBudget(tool_calls=1, autonomous_tool_calls=5)
+            "user", user="thies", budget=SessionBudget(tool_calls=1, autonomous_tool_calls=5)
         ).session_id
         sub = _FakeSubscriber()
         active = engine.subscribe(sid, sub)
@@ -372,7 +373,7 @@ def test_the_agent_request_stopgap_ends_the_turn_with_a_readable_error(tmp_path:
         with _patch_sentinel():
             engine = _make_engine(tmp_path, session_factory=db_factory)
         sid = engine.session_mgr.create_session(
-            user="thies", budget=SessionBudget(autonomous_tool_calls=100)
+            "user", user="thies", budget=SessionBudget(autonomous_tool_calls=100)
         ).session_id
         sub = _FakeSubscriber()
         active = engine.subscribe(sid, sub)

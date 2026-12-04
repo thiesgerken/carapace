@@ -42,7 +42,7 @@ def _archive_service(
 
 def test_append_events_stamps_timestamp(tmp_path, db_factory) -> None:
     mgr = SessionManager(db_factory, tmp_path)
-    state = mgr.create_session(user="thies")
+    state = mgr.create_session("user", user="thies")
 
     mgr.append_events(state.session_id, [{"role": "user", "content": "hello"}])
 
@@ -54,7 +54,7 @@ def test_append_events_stamps_timestamp(tmp_path, db_factory) -> None:
 @pytest.mark.asyncio
 async def test_archive_service_commits_snapshot(tmp_path, db_factory) -> None:
     mgr = SessionManager(db_factory, tmp_path)
-    state = mgr.create_session(user="thies", private=False)
+    state = mgr.create_session("user", user="thies", private=False)
     mgr.append_events(
         state.session_id,
         [
@@ -86,8 +86,8 @@ async def test_archive_service_commits_snapshot(tmp_path, db_factory) -> None:
 @pytest.mark.asyncio
 async def test_archive_records_fork_origin_only_for_forks(tmp_path, db_factory) -> None:
     mgr = SessionManager(db_factory, tmp_path)
-    source = mgr.create_session(user="thies")
-    fork = mgr.create_session(user="thies")
+    source = mgr.create_session("user", user="thies")
+    fork = mgr.create_session("user", user="thies")
     fork.forked_from = SessionFork(session_id=source.session_id, event_count=2)
     mgr.save_state(fork)
     for state in (source, fork):
@@ -112,7 +112,7 @@ async def test_archive_records_fork_origin_only_for_forks(tmp_path, db_factory) 
 @pytest.mark.asyncio
 async def test_archive_service_routes_snapshot_to_owner_specific_repo(tmp_path, db_factory) -> None:
     mgr = SessionManager(db_factory, tmp_path)
-    state = mgr.create_session(user="ada", private=False)
+    state = mgr.create_session("user", user="ada", private=False)
     mgr.append_events(
         state.session_id,
         [
@@ -151,7 +151,7 @@ async def test_archive_service_routes_snapshot_to_owner_specific_repo(tmp_path, 
 @pytest.mark.asyncio
 async def test_archive_service_skips_private_sessions(tmp_path, db_factory) -> None:
     mgr = SessionManager(db_factory, tmp_path)
-    state = mgr.create_session(user="thies", private=True)
+    state = mgr.create_session("user", user="thies", private=True)
     mgr.append_events(state.session_id, [{"role": "user", "content": "hello"}])
     git_store = MagicMock(spec=GitStore)
     git_store.commit = AsyncMock(return_value=True)
@@ -166,7 +166,7 @@ async def test_archive_service_skips_private_sessions(tmp_path, db_factory) -> N
 @pytest.mark.asyncio
 async def test_archive_service_empty_history_returns_no_archive_path(tmp_path, db_factory) -> None:
     mgr = SessionManager(db_factory, tmp_path)
-    state = mgr.create_session(user="thies", private=False)
+    state = mgr.create_session("user", user="thies", private=False)
     git_store = MagicMock(spec=GitStore)
     git_store.commit = AsyncMock(return_value=True)
     service = _archive_service(mgr, knowledge_dir=tmp_path, git_store=git_store)
@@ -181,7 +181,7 @@ async def test_archive_service_empty_history_returns_no_archive_path(tmp_path, d
 @pytest.mark.asyncio
 async def test_archive_service_skips_unchanged_snapshot_for_different_trigger(tmp_path, db_factory) -> None:
     mgr = SessionManager(db_factory, tmp_path)
-    state = mgr.create_session(user="thies", private=False)
+    state = mgr.create_session("user", user="thies", private=False)
     mgr.append_events(
         state.session_id,
         [
@@ -205,7 +205,7 @@ async def test_archive_service_skips_unchanged_snapshot_for_different_trigger(tm
 @pytest.mark.asyncio
 async def test_archive_service_preserves_concurrent_privacy_update(tmp_path, db_factory) -> None:
     mgr = SessionManager(db_factory, tmp_path)
-    state = mgr.create_session(user="thies", private=False)
+    state = mgr.create_session("user", user="thies", private=False)
     mgr.append_events(state.session_id, [{"role": "user", "content": "hello"}])
     git_store = MagicMock(spec=GitStore)
 
@@ -231,7 +231,7 @@ async def test_archive_service_preserves_concurrent_privacy_update(tmp_path, db_
 @pytest.mark.asyncio
 async def test_archive_service_serializes_same_session_commits(tmp_path, db_factory) -> None:
     mgr = SessionManager(db_factory, tmp_path)
-    state = mgr.create_session(user="thies", private=False)
+    state = mgr.create_session("user", user="thies", private=False)
     mgr.append_events(
         state.session_id,
         [
@@ -267,7 +267,7 @@ async def test_archive_service_serializes_same_session_commits(tmp_path, db_fact
 @pytest.mark.asyncio
 async def test_archive_service_does_not_persist_export_hash_on_commit_failure(tmp_path, db_factory) -> None:
     mgr = SessionManager(db_factory, tmp_path)
-    state = mgr.create_session(user="thies", private=False)
+    state = mgr.create_session("user", user="thies", private=False)
     mgr.append_events(state.session_id, [{"role": "user", "content": "hello"}])
     git_store = MagicMock(spec=GitStore)
     git_store.commit = AsyncMock(side_effect=RuntimeError("git commit failed: boom"))
@@ -288,7 +288,7 @@ async def test_archive_service_does_not_persist_export_hash_on_commit_failure(tm
 @pytest.mark.asyncio
 async def test_archive_service_removes_written_file_after_commit_failure(tmp_path, db_factory) -> None:
     mgr = SessionManager(db_factory, tmp_path)
-    state = mgr.create_session(user="thies", private=False)
+    state = mgr.create_session("user", user="thies", private=False)
     mgr.append_events(state.session_id, [{"role": "user", "content": "hello"}])
     git_store = MagicMock(spec=GitStore)
     git_store.commit = AsyncMock(side_effect=RuntimeError("git commit failed: boom"))
@@ -305,7 +305,7 @@ async def test_archive_service_removes_written_file_after_commit_failure(tmp_pat
 @pytest.mark.asyncio
 async def test_archive_service_cleans_up_lock_after_archive_delete(tmp_path, db_factory) -> None:
     mgr = SessionManager(db_factory, tmp_path)
-    state = mgr.create_session(user="thies", private=False)
+    state = mgr.create_session("user", user="thies", private=False)
     mgr.append_events(state.session_id, [{"role": "user", "content": "hello"}])
     git_store = MagicMock(spec=GitStore)
     git_store.commit = AsyncMock(return_value=True)
@@ -324,7 +324,7 @@ async def test_archive_service_cleans_up_lock_after_archive_delete(tmp_path, db_
 @pytest.mark.asyncio
 async def test_archive_service_uses_update_title_after_first_commit(tmp_path, db_factory) -> None:
     mgr = SessionManager(db_factory, tmp_path)
-    state = mgr.create_session(user="thies", private=False)
+    state = mgr.create_session("user", user="thies", private=False)
     mgr.append_events(state.session_id, [{"role": "user", "content": "hello"}])
     git_store = MagicMock(spec=GitStore)
     git_store.commit = AsyncMock(return_value=True)

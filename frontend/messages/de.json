@@ -401,8 +401,8 @@
                 "anyTaskStatus": "Jeder Aufgabenstatus",
                 "model": "Modell",
                 "anyModel": "Alle Modelle",
-                "channel": "Kanal",
-                "anyChannel": "Alle Kanäle"
+                "origin": "Herkunft",
+                "anyOrigin": "Jede Herkunft"
             },
             "states": {
                 "missing": "nicht extrahiert",
@@ -435,7 +435,11 @@
             "respawnPicked": "Auswahl neu erzeugen",
             "spawned": "{count, plural, one {# Aufgabe erzeugt.} other {# Aufgaben erzeugt.}}",
             "queued": "{count, plural, one {# Aufgabe eingereiht.} other {# Aufgaben eingereiht.}}",
-            "spawnedWithSkips": "{count, plural, one {# Aufgabe erzeugt} other {# Aufgaben erzeugt}}; übersprungen: {reasons}."
+            "spawnedWithSkips": "{count, plural, one {# Aufgabe erzeugt} other {# Aufgaben erzeugt}}; übersprungen: {reasons}.",
+            "origins": {
+                "user": "Chat",
+                "job": "Job"
+            }
         },
         "outdatedReasons": {
             "prompt_version": "Prompt geändert",
@@ -1458,7 +1462,6 @@
             "totalCost": "Kosten",
             "totalEquivalentCost": "Äquivalente Kosten",
             "job": "Job",
-            "reference": "Referenz",
             "modes": "Modi",
             "askMode": "Lese-Modus",
             "askModeHelp": "Außerhalb der Sandbox nur lesend arbeiten. Externe Schreibzugriffe werden verweigert.",
@@ -1487,8 +1490,7 @@
         "source": {
             "unknown": "Unbekannt",
             "job": "Job",
-            "web": "Web",
-            "cli": "CLI"
+            "user": "Chat"
         },
         "jobRun": {
             "title": "Letzter Joblauf",

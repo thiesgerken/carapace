@@ -179,20 +179,20 @@ test("exceedsBudget checks actual and equivalent cost separately", () => {
 });
 
 test("outdated reasons only narrow the outdated state", () => {
-  const form = { week: "2026-W36", state: "outdated", outdatedReason: "prompt_version", taskStatus: "", model: "", channel: "" } as const;
+  const form = { week: "2026-W36", state: "outdated", outdatedReason: "prompt_version", taskStatus: "", model: "", origin: "" } as const;
   assert.deepEqual(toSessionFilter(form), {
     week: "2026-W36",
     state: ["outdated"],
     outdated_reason: "prompt_version",
     task_status: null,
     model: null,
-    channel: null,
+    origin: null,
   });
   assert.equal(toSessionFilter({ ...form, state: "current" }).outdated_reason, null);
 });
 
 test("session picks spawn by targets or by filter", () => {
-  const filter = toSessionFilter({ week: "", state: "outdated", outdatedReason: "", taskStatus: "", model: "", channel: "" });
+  const filter = toSessionFilter({ week: "", state: "outdated", outdatedReason: "", taskStatus: "", model: "", origin: "" });
   assert.deepEqual(toSpawnRequest({ kind: "ids", ids: ["s1"] }, filter), { kind: "session_extract", targets: ["s1"] });
   assert.deepEqual(toSpawnRequest({ kind: "matching" }, filter), { kind: "session_extract", filter });
 });
@@ -201,7 +201,7 @@ test("runnableTaskIds skips picked sessions without a task", () => {
   const row = (session_id: string, taskId: number | null): MemorySessionRow => ({
     session_id,
     title: null,
-    channel_type: "web",
+    origin: "user",
     created_at: "2026-09-01T00:00:00Z",
     week_key: null,
     extraction: null,

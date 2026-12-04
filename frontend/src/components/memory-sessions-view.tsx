@@ -22,10 +22,11 @@ import {
   type SessionFilterForm,
   type SessionPick,
 } from "@/lib/memory";
-import type { MemorySessionListResponse, MemorySessionRow, MemoryTaskSelection } from "@/lib/types";
+import type { MemorySessionListResponse, MemorySessionRow, MemoryTaskSelection, SessionOrigin } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-const DEFAULT_FORM: SessionFilterForm = { week: "", state: "", outdatedReason: "", taskStatus: "", model: "", channel: "" };
+const SESSION_ORIGINS: SessionOrigin[] = ["user", "job"];
+const DEFAULT_FORM: SessionFilterForm = { week: "", state: "", outdatedReason: "", taskStatus: "", model: "", origin: "" };
 const NO_PICK: SessionPick = { kind: "ids", ids: [] };
 const COLUMNS = 8;
 
@@ -81,7 +82,6 @@ export function MemorySessionsView({ server, token }: { server: string; token: s
   const options = (values: (string | null | undefined)[], current: string) =>
     [...new Set([...values, current].filter((value): value is string => !!value))].sort();
   const modelOptions = options([...(status ? Object.values(status.models) : []), ...rows.map((row) => row.extraction?.model)], form.model);
-  const channelOptions = options(rows.map((row) => row.channel_type), form.channel);
 
   function updateForm(patch: Partial<SessionFilterForm>): void {
     setForm((current) => ({ ...current, ...patch }));
@@ -203,12 +203,12 @@ export function MemorySessionsView({ server, token }: { server: string; token: s
           />
           <FilterSelect
             icon={MessagesSquare}
-            label={t("filters.channel")}
-            anyLabel={t("filters.anyChannel")}
-            value={form.channel}
-            active={form.channel !== DEFAULT_FORM.channel}
-            options={channelOptions.map((value) => ({ value, label: value }))}
-            onChange={(channel) => updateForm({ channel })}
+            label={t("filters.origin")}
+            anyLabel={t("filters.anyOrigin")}
+            value={form.origin}
+            active={form.origin !== DEFAULT_FORM.origin}
+            options={SESSION_ORIGINS.map((value) => ({ value, label: t(`origins.${value}`) }))}
+            onChange={(origin) => updateForm({ origin: origin as SessionOrigin | "" })}
           />
         </FilterBar>
 

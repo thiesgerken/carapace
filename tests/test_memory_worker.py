@@ -136,9 +136,7 @@ class Env:
             )
             db.flush()
             for session_id in ("s1", "s2", "s3"):
-                db.add(
-                    SessionRow(session_id=session_id, user="alice", channel_type="web", created_at=NOW, last_active=NOW)
-                )
+                db.add(SessionRow(session_id=session_id, user="alice", origin="user", created_at=NOW, last_active=NOW))
         self.store = MemoryStore(db_factory)
         self.now = NOW
         self.user_config = UserConfig(

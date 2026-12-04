@@ -65,7 +65,7 @@ All messages are JSON objects with a `type` field. Invalid types or bodies yield
 | `retry_latest_turn`   | Rewind the latest completed turn and run it again      | (none)                                           |
 | `reset_to_turn`       | Rewind the session to a completed turn boundary        | `event_index`                                    |
 
-A message with empty `content` after trim and no attachments is ignored. The slash commands of the server's catalog (`SLASH_COMMANDS`, see [sessions-and-channels.md](sessions-and-channels.md#slash-commands)) are handled without starting an agent turn; `/quit` / `/exit` close the socket (code `1000`). Any other text starting with `/` goes to the agent as a normal message. In an archived session, `message`, `retry_latest_turn` and `reset_to_turn` get an `error` until it is unarchived.
+A message with empty `content` after trim and no attachments is ignored. The slash commands of the server's catalog (`SLASH_COMMANDS`, see [sessions.md](sessions.md#slash-commands)) are handled without starting an agent turn; `/quit` / `/exit` close the socket (code `1000`). Any other text starting with `/` goes to the agent as a normal message. In an archived session, `message`, `retry_latest_turn` and `reset_to_turn` get an `error` until it is unarchived.
 
 ## Server → client messages
 
@@ -239,7 +239,7 @@ Both controls operate on the normalized event log used by `/api/sessions/{sessio
 2. `llm_activity` and optional `thinking` chunks while the model is working.
 3. Many `token` chunks (streaming).
 4. `tool_call_start` / `tool_call_delta` / `tool_call_end` while the model writes a tool call, then interleaved `tool_call` / `tool_result` pairs while tools run.
-5. Possible: `approval_request` or escalation requests — client must respond; turn stays blocked until then. If the turn ends first (cancel, failure, restart), the server records a system denial for the request instead (see [sessions-and-channels.md](sessions-and-channels.md#unanswered-requests)).
+5. Possible: `approval_request` or escalation requests — client must respond; turn stays blocked until then. If the turn ends first (cancel, failure, restart), the server records a system denial for the request instead (see [sessions.md](sessions.md#unanswered-requests)).
 6. `done` with final text and optional `usage`.
 
 ## Reconnect behaviour

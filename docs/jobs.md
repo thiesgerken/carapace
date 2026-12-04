@@ -90,14 +90,14 @@ Jobs support two execution patterns.
 
 If `persistent_session_id` is not set, each run creates a new session with:
 
-- `channel_type: "job"`
-- `channel_ref: "job:<job-id>"`
+- `origin: "job"`
+- `job_id: "<job-id>"`
 - the configured `private`, `unattended`, `ask_mode`, and `yolo_mode` flags
 - optional per-job model overrides
 
 This is the usual pattern for unattended automation.
 
-If `archive_previous_sessions` is set, the run archives any earlier sessions created by this job (`channel_ref: "job:<job-id>"`) that are not already archived: each is committed to knowledge, marked archived, and has its sandbox torn down. Sessions with an agent turn still running are skipped. This keeps a recurring job (e.g. a daily digest) from accumulating idle sessions and sandboxes. It only applies to fresh-session jobs and is rejected together with `persistent_session_id`.
+If `archive_previous_sessions` is set, the run archives any earlier sessions created by this job (`job_id: "<job-id>"`) that are not already archived: each is committed to knowledge, marked archived, and has its sandbox torn down. Sessions with an agent turn still running are skipped. This keeps a recurring job (e.g. a daily digest) from accumulating idle sessions and sandboxes. It only applies to fresh-session jobs and is rejected together with `persistent_session_id`.
 
 ### Persistent session job
 
@@ -191,7 +191,7 @@ Cron-triggered runs use `trigger_kind="cron"`. Manual API-triggered runs use `tr
 
 ## Related docs
 
-- [sessions-and-channels.md](sessions-and-channels.md) for session lifecycle and controls
+- [sessions.md](sessions.md) for session lifecycle and controls
 - [memory.md](memory.md) for long-term memory and which sessions it includes
 - [notifications.md](notifications.md) for unattended completion notifications
 - [quickstart.md](quickstart.md) for deployment and basic configuration

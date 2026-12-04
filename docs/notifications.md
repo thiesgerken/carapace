@@ -77,7 +77,7 @@ A session is considered actively handled when at least one presence entry has `f
 
 Presence uses a TTL (`notifications.presence_ttl_seconds`, default `60`). Stale entries are ignored.
 
-Presence also decides whether a session is unread in the web UI's session list: a reply that lands while the session is actively handled is read at once, and a heartbeat that marks it active marks its last reply read. See [session status](sessions-and-channels.md#session-status).
+Presence also decides whether a session is unread in the web UI's session list: a reply that lands while the session is actively handled is read at once, and a heartbeat that marks it active marks its last reply read. See [session status](sessions.md#session-status).
 
 ## Suppression and clear behavior
 
@@ -203,5 +203,5 @@ The web client also posts REST presence heartbeats alongside the WebSocket conne
 ## Related docs
 
 - [quickstart.md](quickstart.md) for deployment and config setup
-- [sessions-and-channels.md](sessions-and-channels.md) for session semantics and channel behavior
+- [sessions.md](sessions.md) for session semantics and status
 - [websocket-session.md](websocket-session.md) for WebSocket transport details

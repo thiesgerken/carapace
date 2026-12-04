@@ -106,7 +106,7 @@ def test_a_turn_on_another_provider_strips_foreign_compaction_and_runs_the_local
     async def _run() -> None:
         with _patch_sentinel():
             engine = _make_engine(tmp_path, session_factory=db_factory, config=_local_compaction_config(tmp_path))
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         active = engine.get_or_activate(sid)
         _seed(engine, sid, 2)
         history = engine.session_mgr.load_history(sid)
@@ -128,7 +128,7 @@ def test_a_turn_on_the_same_provider_keeps_its_compaction(tmp_path: Path, db_fac
     async def _run() -> None:
         with _patch_sentinel():
             engine = _make_engine(tmp_path, session_factory=db_factory)  # agent model: Anthropic
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         active = engine.get_or_activate(sid)
         history = [*_turn(0), ModelRequest(parts=[UserPromptPart("q")]), _compacted("anthropic")]
 
@@ -145,7 +145,7 @@ def test_manual_compact_drops_provider_compaction_after_folding(tmp_path: Path, 
             engine = _make_engine(tmp_path, session_factory=db_factory)
         engine._model_factory = models.factory
         engine._config.agent.compaction.keep_turns = 3
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         active = engine.get_or_activate(sid)
         _seed(engine, sid, 10)
         history = engine.session_mgr.load_history(sid)
@@ -166,7 +166,7 @@ def test_reports_count_only_what_is_sent_after_a_provider_compaction(tmp_path: P
     async def _run() -> None:
         with _patch_sentinel():
             engine = _make_engine(tmp_path, session_factory=db_factory)
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         active = engine.get_or_activate(sid)
         _seed(engine, sid, 10, tool_output="line\n" * 3000)
         history = engine.session_mgr.load_history(sid)
@@ -242,7 +242,7 @@ def test_a_provider_switch_on_a_history_beyond_the_compaction_window_ends_in_one
         with _patch_sentinel():
             engine = _make_engine(tmp_path, session_factory=db_factory, config=config)
         engine._model_factory = models.factory
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         active = engine.get_or_activate(sid)
         _seed(engine, sid, 30, tool_output="x " * 3000)
         history = engine.session_mgr.load_history(sid)
@@ -263,7 +263,7 @@ def test_uncompact_removes_provider_compaction_and_its_marker(tmp_path: Path, db
     async def _run() -> None:
         with _patch_sentinel():
             engine = _make_engine(tmp_path, session_factory=db_factory)
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         active = engine.get_or_activate(sid)
         _seed(engine, sid, 2)
         history = engine.session_mgr.load_history(sid)
@@ -287,7 +287,7 @@ def test_rewinds_keep_a_provider_compaction_with_its_turn_and_drop_it_inside_a_r
     async def _run() -> None:
         with _patch_sentinel():
             engine = _make_engine(tmp_path, session_factory=db_factory)
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         _seed(engine, sid, 3)
         history = engine.session_mgr.load_history(sid)
         history[3] = ModelResponse(parts=[CompactionPart(content="S", provider_name="anthropic"), TextPart("answer 1")])
@@ -303,12 +303,12 @@ def test_rewinds_keep_a_provider_compaction_with_its_turn_and_drop_it_inside_a_r
         engine.session_mgr.save_events(sid, events)
 
         # A turn-boundary cut after the compacted turn keeps the part and its marker.
-        kept = engine.fork_session(sid, event_index=events.index(events[5]), channel_type="cli")
+        kept = engine.fork_session(sid, event_index=events.index(events[5]))
         assert any(e.get("role") == "compaction" for e in engine.session_mgr.load_events(kept.session_id))
         assert has_foreign_compaction(engine.session_mgr.load_history(kept.session_id), keep_provider=None)
 
         # A cut inside that turn rebuilds it from events, without the part: the marker goes too.
-        mid = engine.fork_session(sid, event_index=4, channel_type="cli")
+        mid = engine.fork_session(sid, event_index=4)
         assert not any(e.get("role") == "compaction" for e in engine.session_mgr.load_events(mid.session_id))
         assert not has_foreign_compaction(engine.session_mgr.load_history(mid.session_id), keep_provider=None)
 

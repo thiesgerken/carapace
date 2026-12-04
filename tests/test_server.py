@@ -492,7 +492,7 @@ def test_revoke_other_users_key_returns_404():
 
 
 def _create_session(headers: dict[str, str]) -> str:
-    resp = TestClient(app).post("/api/sessions", headers=headers, json={"channel_type": "web"})
+    resp = TestClient(app).post("/api/sessions", headers=headers)
     assert resp.status_code == 200
     return resp.json()["session_id"]
 
@@ -1527,7 +1527,7 @@ def test_user_settings_apply_defaults_to_new_sessions(client, auth_headers):
     )
     assert patch_resp.status_code == 200
 
-    create_resp = client.post("/api/sessions", headers=auth_headers, json={"channel_type": "web"})
+    create_resp = client.post("/api/sessions", headers=auth_headers)
 
     assert create_resp.status_code == 200
     state = srv._engine.session_mgr.load_state(create_resp.json()["session_id"])
@@ -1903,7 +1903,7 @@ def test_notification_test_endpoint_returns_502_when_delivery_fails(client, auth
 
 
 def test_notification_presence_updates_registry(client, auth_headers):
-    session_resp = client.post("/api/sessions", headers=auth_headers, json={"channel_type": "web"})
+    session_resp = client.post("/api/sessions", headers=auth_headers)
     session_id = session_resp.json()["session_id"]
     create_resp = client.post(
         "/api/notifications/subscriptions",
@@ -1932,7 +1932,7 @@ def test_notification_presence_updates_registry(client, auth_headers):
 
 
 def test_interactive_presence_endpoint_updates_registry(client, auth_headers):
-    session_resp = client.post("/api/sessions", headers=auth_headers, json={"channel_type": "web"})
+    session_resp = client.post("/api/sessions", headers=auth_headers)
     session_id = session_resp.json()["session_id"]
     resp = client.post(
         "/api/notifications/presence",
@@ -1950,7 +1950,7 @@ def test_interactive_presence_endpoint_updates_registry(client, auth_headers):
 
 
 def test_interactive_presence_inactive_removes_registry_entry(client, auth_headers):
-    session_resp = client.post("/api/sessions", headers=auth_headers, json={"channel_type": "web"})
+    session_resp = client.post("/api/sessions", headers=auth_headers)
     session_id = session_resp.json()["session_id"]
     client.post(
         "/api/notifications/presence",
@@ -1977,7 +1977,7 @@ def test_interactive_presence_inactive_removes_registry_entry(client, auth_heade
 
 
 def test_interactive_presence_clears_pending_notifications(client, auth_headers):
-    create_resp = client.post("/api/sessions", headers=auth_headers, json={"channel_type": "web"})
+    create_resp = client.post("/api/sessions", headers=auth_headers)
     sid = create_resp.json()["session_id"]
     active = srv._engine.get_or_activate(sid)
     active.pending_notifications = {f"done:{sid}:1:attended_turn_completed": {"sub-1"}}
@@ -2013,7 +2013,7 @@ def test_create_session(client, auth_headers):
     assert resp.status_code == 200
     data = resp.json()
     assert "session_id" in data
-    assert data["channel_type"] == "cli"
+    assert (data["origin"], data["job_id"]) == ("user", None)
     assert data["attributes"]["private"] is False
     assert data["attributes"]["archived"] is False
 
@@ -2238,7 +2238,7 @@ def test_run_job_creates_fresh_session_and_submits_message(client, auth_headers,
     payload = run_resp.json()
     assert payload["job_id"] == "daily-briefing"
     assert payload["created_new_session"] is True
-    assert payload["session"]["channel_type"] == "job"
+    assert payload["session"]["origin"] == "job"
     assert payload["session"]["latest_job_run"]["job_id"] == "daily-briefing"
     assert payload["session"]["latest_job_run"]["data"] == '{"source":"calendar","items":3}'
 
@@ -2316,7 +2316,7 @@ def test_run_job_uses_existing_persistent_session(client, auth_headers, monkeypa
     submit_message = AsyncMock()
     monkeypatch.setattr(srv._engine, "submit_message", submit_message)
 
-    state = srv._engine.session_mgr.create_session(user="thies", unattended=False)
+    state = srv._engine.session_mgr.create_session("user", user="thies", unattended=False)
     create_resp = client.post(
         "/api/jobs",
         headers=auth_headers,
@@ -2933,8 +2933,8 @@ def test_fork_session_creates_new_session_from_turn(client, auth_headers):
     sid = create_resp.json()["session_id"]
     state = srv._engine.session_mgr.load_state(sid)
     state.title = "Fork me"
-    state.channel_type = "job"
-    state.channel_ref = "job:nightly"
+    state.origin = "job"
+    state.job_id = "nightly"
     srv._engine.session_mgr.save_state(state)
     srv._engine.session_mgr.append_events(
         sid,
@@ -2949,14 +2949,13 @@ def test_fork_session_creates_new_session_from_turn(client, auth_headers):
     resp = client.post(
         f"/api/sessions/{sid}/fork",
         headers=auth_headers,
-        json={"event_index": 1, "channel_type": "web", "channel_ref": ""},
+        json={"event_index": 1},
     )
 
     assert resp.status_code == 200
     data = resp.json()
     assert data["session_id"] != sid
-    assert data["channel_type"] == "web"
-    assert data["channel_ref"] is None
+    assert (data["origin"], data["job_id"]) == ("user", None)
     assert data["title"] == "Fork me (Copy)"
     assert data["message_count"] == 2
     forked_sid = data["session_id"]
@@ -2980,7 +2979,7 @@ def test_fork_session_rejects_conflicting_inherited_modes(client, auth_headers):
     resp = client.post(
         f"/api/sessions/{sid}/fork",
         headers=auth_headers,
-        json={"event_index": 1, "channel_type": "web", "yolo_mode": True},
+        json={"event_index": 1, "yolo_mode": True},
     )
 
     assert resp.status_code == 400
@@ -3118,7 +3117,7 @@ def test_delete_session_still_succeeds_when_archive_cleanup_fails(client, auth_h
 
 @pytest.mark.asyncio
 async def test_autosave_skips_state_load_errors_and_continues(monkeypatch) -> None:
-    eligible = srv._engine.session_mgr.create_session(user="thies", private=False)
+    eligible = srv._engine.session_mgr.create_session("user", user="thies", private=False)
     cutoff_age = datetime.now(tz=UTC) - timedelta(hours=srv._config.sessions.commit.autosave_inactivity_hours + 1)
 
     eligible_state = srv._engine.session_mgr.load_state(eligible.session_id)
@@ -3150,8 +3149,8 @@ async def test_autosave_skips_state_load_errors_and_continues(monkeypatch) -> No
 
 @pytest.mark.asyncio
 async def test_autosave_skips_sessions_already_committed_since_last_activity() -> None:
-    stale = srv._engine.session_mgr.create_session(user="thies", private=False)
-    eligible = srv._engine.session_mgr.create_session(user="thies", private=False)
+    stale = srv._engine.session_mgr.create_session("user", user="thies", private=False)
+    eligible = srv._engine.session_mgr.create_session("user", user="thies", private=False)
     cutoff_age = datetime.now(tz=UTC) - timedelta(hours=srv._config.sessions.commit.autosave_inactivity_hours + 1)
 
     stale_state = srv._engine.session_mgr.load_state(stale.session_id)
@@ -3176,7 +3175,7 @@ async def test_autosave_skips_sessions_already_committed_since_last_activity() -
 
 @pytest.mark.asyncio
 async def test_autosave_passes_runtime_agent_guard(monkeypatch) -> None:
-    eligible = srv._engine.session_mgr.create_session(user="thies", private=False)
+    eligible = srv._engine.session_mgr.create_session("user", user="thies", private=False)
     cutoff_age = datetime.now(tz=UTC) - timedelta(hours=srv._config.sessions.commit.autosave_inactivity_hours + 1)
 
     eligible_state = srv._engine.session_mgr.load_state(eligible.session_id)
@@ -4069,7 +4068,7 @@ def test_ws_ticket_allows_cookie_free_websocket(client, auth_headers):
     ticket_resp = client.post("/api/auth/ws-ticket", headers=auth_headers)
     assert ticket_resp.status_code == 200
     ticket = ticket_resp.json()["ticket"]
-    create_resp = client.post("/api/sessions", headers=auth_headers, json={"channel_type": "web"})
+    create_resp = client.post("/api/sessions", headers=auth_headers)
     sid = create_resp.json()["session_id"]
 
     with client.websocket_connect(f"/api/chat/{sid}?ticket={ticket}") as ws:
@@ -4077,7 +4076,7 @@ def test_ws_ticket_allows_cookie_free_websocket(client, auth_headers):
 
 
 def test_ws_api_key_with_sessions_write_connects(client, auth_headers):
-    create_resp = client.post("/api/sessions", headers=auth_headers, json={"channel_type": "web"})
+    create_resp = client.post("/api/sessions", headers=auth_headers)
     sid = create_resp.json()["session_id"]
     _info, secret = srv._api_key_store.create_key(
         user="thies", name="ws", grants=[ApiKeyGrant(scope=Scope.sessions, access=Access.write)]
@@ -4087,7 +4086,7 @@ def test_ws_api_key_with_sessions_write_connects(client, auth_headers):
 
 
 def test_ws_stale_cookie_falls_through_to_api_key(client, auth_headers):
-    create_resp = client.post("/api/sessions", headers=auth_headers, json={"channel_type": "web"})
+    create_resp = client.post("/api/sessions", headers=auth_headers)
     sid = create_resp.json()["session_id"]
     _info, secret = srv._api_key_store.create_key(
         user="thies", name="ws", grants=[ApiKeyGrant(scope=Scope.sessions, access=Access.write)]
@@ -4099,7 +4098,7 @@ def test_ws_stale_cookie_falls_through_to_api_key(client, auth_headers):
 
 
 def test_the_session_list_shows_live_status_and_presence_reads_a_reply(client, auth_headers):
-    sid = client.post("/api/sessions", headers=auth_headers, json={"channel_type": "web"}).json()["session_id"]
+    sid = client.post("/api/sessions", headers=auth_headers).json()["session_id"]
     srv._engine.session_mgr.record_reply(sid, read=False)
 
     def status() -> dict[str, bool]:
@@ -4116,7 +4115,7 @@ def test_the_session_list_shows_live_status_and_presence_reads_a_reply(client, a
 
 
 def test_a_status_change_reaches_the_owners_session_list(client, auth_headers):
-    sid = client.post("/api/sessions", headers=auth_headers, json={"channel_type": "web"}).json()["session_id"]
+    sid = client.post("/api/sessions", headers=auth_headers).json()["session_id"]
     srv._engine.session_mgr.record_reply(sid, read=False)
 
     with session_events_hub.subscribe("thies") as mine, session_events_hub.subscribe("someone-else") as theirs:
@@ -4141,7 +4140,7 @@ def test_the_session_list_socket_subscribes_until_the_client_leaves(client, auth
 
 
 def test_ws_api_key_read_only_rejected(client, auth_headers):
-    create_resp = client.post("/api/sessions", headers=auth_headers, json={"channel_type": "web"})
+    create_resp = client.post("/api/sessions", headers=auth_headers)
     sid = create_resp.json()["session_id"]
     _info, secret = srv._api_key_store.create_key(
         user="thies", name="ws", grants=[ApiKeyGrant(scope=Scope.sessions, access=Access.read)]
@@ -4165,7 +4164,7 @@ def _receive_skipping_spans(ws):
 
 
 def test_ws_help_command(client, auth_headers):
-    create_resp = client.post("/api/sessions", headers=auth_headers, json={"channel_type": "web"})
+    create_resp = client.post("/api/sessions", headers=auth_headers)
     sid = create_resp.json()["session_id"]
 
     with client.websocket_connect(f"/api/chat/{sid}", headers=auth_headers) as ws:
@@ -4187,7 +4186,7 @@ def test_ws_help_command(client, auth_headers):
 
 
 def test_ws_connection_updates_presence_registry(client, auth_headers):
-    create_resp = client.post("/api/sessions", headers=auth_headers, json={"channel_type": "web"})
+    create_resp = client.post("/api/sessions", headers=auth_headers)
     sid = create_resp.json()["session_id"]
 
     with client.websocket_connect(f"/api/chat/{sid}?client_id=web-tab-1", headers=auth_headers) as ws:
@@ -4198,7 +4197,7 @@ def test_ws_connection_updates_presence_registry(client, auth_headers):
 
 
 def test_ws_blank_client_id_falls_back_to_generated_source_id(client, auth_headers):
-    create_resp = client.post("/api/sessions", headers=auth_headers, json={"channel_type": "web"})
+    create_resp = client.post("/api/sessions", headers=auth_headers)
     sid = create_resp.json()["session_id"]
 
     with client.websocket_connect(f"/api/chat/{sid}?client_id=%20%20%20", headers=auth_headers) as ws:
@@ -4213,7 +4212,7 @@ def test_ws_blank_client_id_falls_back_to_generated_source_id(client, auth_heade
 
 def test_ws_observer_registers_no_presence(client, auth_headers):
     """The debug view observes a session; open approvals must still notify the user."""
-    sid = client.post("/api/sessions", headers=auth_headers, json={"channel_type": "web"}).json()["session_id"]
+    sid = client.post("/api/sessions", headers=auth_headers).json()["session_id"]
 
     with client.websocket_connect(f"/api/chat/{sid}?observe=true", headers=auth_headers) as ws:
         _consume_status(ws)
@@ -4234,7 +4233,7 @@ def test_list_commands_excludes_removed_commands(client, auth_headers):
 
 
 def test_ws_session_command_for_web(client, auth_headers):
-    create_resp = client.post("/api/sessions", headers=auth_headers, json={"channel_type": "web"})
+    create_resp = client.post("/api/sessions", headers=auth_headers)
     sid = create_resp.json()["session_id"]
 
     with client.websocket_connect(f"/api/chat/{sid}", headers=auth_headers) as ws:
@@ -4246,7 +4245,7 @@ def test_ws_session_command_for_web(client, auth_headers):
         assert msg["type"] == "command_result"
         assert msg["command"] == "session"
         assert msg["data"]["session_id"] == sid
-        assert msg["data"]["channel_type"] == "web"
+        assert msg["data"]["origin"] == "user"
 
 
 def test_ws_reset_to_turn_emits_ack(client, auth_headers):
@@ -4566,7 +4565,7 @@ def test_ws_unknown_command_is_agent_message(client, auth_headers, monkeypatch):
 
 
 def _make_session(user: str = "thies") -> str:
-    state = srv._engine.session_mgr.create_session(user=user)
+    state = srv._engine.session_mgr.create_session("user", user=user)
     return state.session_id
 
 
@@ -4821,7 +4820,7 @@ def test_llm_requests_endpoint_lists_records_filtered_by_role(auth_headers):
 
 def test_turn_timeline_api(auth_headers):
     client = TestClient(app)
-    sid = client.post("/api/sessions", headers=auth_headers, json={"channel_type": "web"}).json()["session_id"]
+    sid = client.post("/api/sessions", headers=auth_headers).json()["session_id"]
     trace = TurnTrace("abc123", on_change=lambda _s: None)
     root = trace.start("turn", "turn", parent_id=None, attrs={"prompt": "hi"})
     trace.end(root, "ok")
@@ -5232,16 +5231,16 @@ def test_artifact_sessions_follow_git_trailers_without_exposing_foreign_titles(
     run = AsyncMock(wraps=store._run)
     monkeypatch.setattr(store, "_run", run)
     manager = srv._engine.session_mgr
-    created = manager.create_session(user="thies")
+    created = manager.create_session("user", user="thies")
     created.title = "Create quarterly report"
     manager.save_state(created)
-    updated = manager.create_session(user="thies")
+    updated = manager.create_session("user", user="thies")
     updated.title = "Revise quarterly report"
     manager.save_state(updated)
-    foreign = manager.create_session(user="admin")
+    foreign = manager.create_session("user", user="admin")
     foreign.title = "Private foreign session title"
     manager.save_state(foreign)
-    deleted = manager.create_session(user="thies")
+    deleted = manager.create_session("user", user="thies")
     manager.delete_session(deleted.session_id)
 
     def browse(expected_created: dict[str, str | None] | None, expected_updated: dict[str, str | None] | None) -> None:

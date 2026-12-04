@@ -26,16 +26,37 @@ _users = sa.table("users", sa.column("username", sa.String), sa.column("config",
 _sessions = sa.table("sessions", sa.column("session_id", sa.String), sa.column("channel_type", sa.String))
 
 
+def _delete_with_dependents(bind: sa.Connection, table: str, column: str, values: Sequence[object]) -> None:
+    """Delete the rows of *table* whose *column* is in *values*, and what references them, depth first.
+
+    What SessionManager.delete_session leaves to ON DELETE CASCADE: migrations run on SQLite with foreign
+    keys off (database/engine.py, migration_connection), so here nothing cascades on its own.
+    """
+    if not values:
+        return
+    inspector = sa.inspect(bind)
+    for child in inspector.get_table_names():
+        for fk in inspector.get_foreign_keys(child):
+            if fk["referred_table"] != table:
+                continue
+            if fk.get("options", {}).get("ondelete", "").upper() != "CASCADE":
+                raise RuntimeError(f"{child}.{fk['constrained_columns']} references {table} without ON DELETE CASCADE")
+            [child_column], [referred_column] = fk["constrained_columns"], fk["referred_columns"]
+            referred = sa.table(table, sa.column(column), sa.column(referred_column))
+            keys = (
+                values
+                if referred_column == column
+                else bind.scalars(sa.select(referred.c[referred_column]).where(referred.c[column].in_(values))).all()
+            )
+            _delete_with_dependents(bind, child, child_column, keys)
+    rows = sa.table(table, sa.column(column))
+    bind.execute(rows.delete().where(rows.c[column].in_(values)))
+
+
 def upgrade() -> None:
     bind = op.get_bind()
-    # Like SessionManager.delete_session, the foreign keys' ON DELETE CASCADE takes everything hanging
-    # off a session (history, events, usage, audit, action log, sandbox tokens, memory extractions).
-    # SQLite only honours it with the pragma on, which the app engine sets on every connection.
-    if bind.dialect.name == "sqlite" and not bind.exec_driver_sql("PRAGMA foreign_keys").scalar():
-        raise RuntimeError("Dropping Matrix sessions needs PRAGMA foreign_keys=ON; run the migration through the app")
-    is_matrix = _sessions.c.channel_type == "matrix"
-    session_ids = bind.scalars(sa.select(_sessions.c.session_id).where(is_matrix)).all()
-    bind.execute(_sessions.delete().where(is_matrix))
+    session_ids = bind.scalars(sa.select(_sessions.c.session_id).where(_sessions.c.channel_type == "matrix")).all()
+    _delete_with_dependents(bind, "sessions", "session_id", session_ids)
 
     # UserConfig forbids unknown keys, and Matrix was the only channel under "channels". The old model
     # saved it with every config, so only a homeserver or an enabled channel means Matrix was set up.

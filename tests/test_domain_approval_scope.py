@@ -35,7 +35,7 @@ def _coordinator(domain_cb: Any) -> SandboxExecCoordinator:
 def test_parallel_execs_under_one_tool_call_are_each_reviewed(tmp_path: Path, db_factory: Any) -> None:
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         active = engine.get_or_activate(sid)
         security = SessionSecurity("s1", sentinel_domain_batch_window_ms=0)
         sentinel = MagicMock(spec=Sentinel)

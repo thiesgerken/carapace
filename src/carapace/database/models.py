@@ -3,7 +3,19 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Any
 
-from sqlalchemy import BigInteger, Boolean, Date, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    Date,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ..memory.models import PeriodDigest, Provenance, SessionExtraction, TaskEstimate
@@ -103,8 +115,9 @@ class SessionRow(Base):
 
     session_id: Mapped[str] = mapped_column(String(256), primary_key=True)
     user: Mapped[str] = mapped_column(String(256), index=True)
-    channel_type: Mapped[str] = mapped_column(String(64), index=True)
-    channel_ref: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Who started the session (SessionOrigin); job_id is set exactly for job sessions.
+    origin: Mapped[str] = mapped_column(String(16), index=True)
+    job_id: Mapped[str | None] = mapped_column(String(256), nullable=True, index=True)
     title: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(UtcDateTime)
     last_active: Mapped[datetime] = mapped_column(UtcDateTime, index=True)
@@ -117,14 +130,16 @@ class SessionRow(Base):
     last_read_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
     # Full session state (attributes, budget, model names, approved operations, knowledge
     # bookkeeping); the scalar columns above are queryable projections kept in sync on write.
-    # Nullable only for the rare owner-before-state placeholder (see SessionManager.save_meta).
+    # Nullable: a database may still hold owner-only rows without a state.
     state: Mapped[SessionState | None] = mapped_column(PydanticJson(SessionState), nullable=True)
     # Latest sandbox/container status snapshot for this session (UI display).
     sandbox_snapshot: Mapped[SessionSandboxSnapshot | None] = mapped_column(
         PydanticJson(SessionSandboxSnapshot), nullable=True
     )
 
-    __table_args__ = (Index("ix_sessions_channel", "channel_type", "channel_ref"),)
+    __table_args__ = (
+        CheckConstraint("(origin = 'job') = (job_id IS NOT NULL)", name="ck_sessions_job_id_for_job_origin"),
+    )
 
 
 class SessionHistoryRow(Base):

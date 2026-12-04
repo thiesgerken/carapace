@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import CursorResult, Engine, Result, create_engine, event
+from sqlalchemy import Connection, CursorResult, Engine, Result, create_engine, event
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -67,24 +69,28 @@ def create_engine_and_factory(db_config: DatabaseConfig, data_dir: Path | None =
     return engine, factory
 
 
+def _run_sqlite_pragmas(dbapi_conn: Any, *pragmas: str) -> None:
+    # foreign_keys cannot be set mid-transaction; toggle autocommit (Python 3.12+ sqlite3).
+    previous_autocommit = getattr(dbapi_conn, "autocommit", None)
+    try:
+        if previous_autocommit is not None:
+            dbapi_conn.autocommit = True
+    except Exception:  # pragma: no cover - driver without autocommit attr
+        previous_autocommit = None
+    cursor = dbapi_conn.cursor()
+    try:
+        for pragma in pragmas:
+            cursor.execute(pragma)
+    finally:
+        cursor.close()
+        if previous_autocommit is not None:
+            dbapi_conn.autocommit = previous_autocommit
+
+
 def _install_sqlite_pragmas(engine: Engine) -> None:
     @event.listens_for(engine, "connect")
     def _set_sqlite_pragmas(dbapi_conn: Any, _record: Any) -> None:
-        # foreign_keys cannot be set mid-transaction; toggle autocommit (Python 3.12+ sqlite3).
-        previous_autocommit = getattr(dbapi_conn, "autocommit", None)
-        try:
-            if previous_autocommit is not None:
-                dbapi_conn.autocommit = True
-        except Exception:  # pragma: no cover - driver without autocommit attr
-            previous_autocommit = None
-        cursor = dbapi_conn.cursor()
-        try:
-            cursor.execute("PRAGMA journal_mode=WAL")
-            cursor.execute("PRAGMA foreign_keys=ON")
-        finally:
-            cursor.close()
-            if previous_autocommit is not None:
-                dbapi_conn.autocommit = previous_autocommit
+        _run_sqlite_pragmas(dbapi_conn, "PRAGMA journal_mode=WAL", "PRAGMA foreign_keys=ON")
 
 
 def _alembic_config(url: str) -> Any:
@@ -96,11 +102,37 @@ def _alembic_config(url: str) -> Any:
     return cfg
 
 
+@contextmanager
+def migration_connection(engine: Engine) -> Generator[Connection]:
+    """One transaction for Alembic to migrate in.
+
+    On SQLite with foreign keys off: Alembic's batch mode recreates a table to alter it, and the
+    DROP TABLE of the old one would, with them on, cascade into every row that references it. The
+    pragma only takes effect outside a transaction, so it is set around this one, and a
+    foreign_key_check before the commit fails the migration on any reference it left dangling.
+    """
+    with engine.connect() as connection:
+        if not _is_sqlite(str(engine.url)):
+            with connection.begin():
+                yield connection
+            return
+        dbapi_conn = connection.connection.dbapi_connection
+        _run_sqlite_pragmas(dbapi_conn, "PRAGMA foreign_keys=OFF")
+        try:
+            with connection.begin():
+                yield connection
+                dangling = connection.exec_driver_sql("PRAGMA foreign_key_check").all()
+                if dangling:
+                    raise RuntimeError(f"Migration left references to missing rows (table, rowid, parent): {dangling}")
+        finally:
+            _run_sqlite_pragmas(dbapi_conn, "PRAGMA foreign_keys=ON")
+
+
 def run_migrations(engine: Engine) -> None:
     """Upgrade the database to the latest Alembic revision, reusing the app engine."""
     from alembic import command
 
     cfg = _alembic_config(str(engine.url))
-    with engine.begin() as connection:
+    with migration_connection(engine) as connection:
         cfg.attributes["connection"] = connection
         command.upgrade(cfg, "head")

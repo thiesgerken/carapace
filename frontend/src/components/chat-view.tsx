@@ -4,7 +4,7 @@ import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Archive, Bot, ExternalLink, Globe, Link2, Link2Off, Loader2, Lock, MessageSquare, PanelRightClose, PanelRightOpen, Pin, Play, RotateCcw, Save, Settings2, Square, Star, Terminal } from "lucide-react";
+import { Archive, Bot, ExternalLink, Link2, Link2Off, Loader2, Lock, MessageSquare, PanelRightClose, PanelRightOpen, Pin, Play, RotateCcw, Save, Settings2, Square, Star } from "lucide-react";
 import { EmojiText } from "@/components/emoji-text";
 import { ChatMemorySection } from "@/components/chat-memory-section";
 import { ChatUsageSection, useSessionUsage } from "@/components/chat-usage-section";
@@ -321,28 +321,14 @@ function localizedSessionSourceInfo(
   t: (key: string, values?: Record<string, string | number | Date>) => string,
 ): {
   label: string;
-  icon: typeof Globe;
+  icon: typeof Bot;
 } {
   if (!session) {
     return { label: t("source.unknown"), icon: MessageSquare };
   }
-  if (session.channel_type === "job") {
-    return { label: t("source.job"), icon: Bot };
-  }
-  if (session.channel_type === "web") {
-    return { label: t("source.web"), icon: Globe };
-  }
-  if (session.channel_type === "cli") {
-    return { label: t("source.cli"), icon: Terminal };
-  }
-  return { label: session.channel_type, icon: MessageSquare };
-}
-
-function sessionSourceJobId(session: SessionInfo | null): string | null {
-  if (session?.channel_type !== "job") return null;
-  if (!session.channel_ref?.startsWith("job:")) return null;
-  const jobId = session.channel_ref.slice("job:".length).trim();
-  return jobId.length > 0 ? jobId : null;
+  return session.origin === "job"
+    ? { label: t("source.job"), icon: Bot }
+    : { label: t("source.user"), icon: MessageSquare };
 }
 
 function optimisticPendingSandbox(
@@ -2085,7 +2071,6 @@ export function ChatView({
 
       const forked = await forkSession(server, token, sessionId, {
         eventIndex: targetEventIndex,
-        channelType: "web",
         unattended: session?.attributes.unattended ? false : undefined,
       });
       onForkSession(forked);
@@ -2471,7 +2456,7 @@ export function ChatView({
       () => withSelectedModelOption(availableModelEntries, session?.sentinel_model_name),
       [availableModelEntries, session?.sentinel_model_name],
     );
-  const sourceJobId = sessionSourceJobId(session);
+  const sourceJobId = session?.job_id ?? null;
   const latestJobRun = session?.latest_job_run ?? null;
   const latestJobData = formatSessionJobData(latestJobRun?.data);
   const fallbackSourceJobId = latestJobRun ? null : sourceJobId;
@@ -2557,14 +2542,6 @@ export function ChatView({
               </>
             ) : null}
 
-            {session?.channel_ref && !fallbackSourceJobId ? (
-              <>
-                <dt className="text-muted-foreground">{t("session.reference")}</dt>
-                <dd className="break-all">
-                  {sourceJobId ? renderJobSettingsLink(sourceJobId) : session.channel_ref}
-                </dd>
-              </>
-            ) : null}
 
           </dl>
 

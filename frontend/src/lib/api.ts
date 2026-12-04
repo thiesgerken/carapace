@@ -503,7 +503,7 @@ export async function createSession(
   const res = await fetch(`${server}/api/sessions`, {
     method: "POST",
     headers: headers(token),
-    body: JSON.stringify({ channel_type: "web", ...(options ?? {}) }),
+    body: JSON.stringify(options ?? {}),
   });
   if (!res.ok) throw new Error(`Failed to create session: ${res.status}`);
   return res.json();
@@ -535,8 +535,6 @@ export async function forkSession(
   sessionId: string,
   body: {
     eventIndex: number;
-    channelType: string;
-    channelRef?: string;
     unattended?: boolean;
     ask_mode?: boolean;
     yolo_mode?: boolean;
@@ -547,8 +545,6 @@ export async function forkSession(
     headers: headers(token),
     body: JSON.stringify({
       event_index: body.eventIndex,
-      channel_type: body.channelType,
-      channel_ref: body.channelRef ?? "",
       unattended: body.unattended,
       ask_mode: body.ask_mode,
       yolo_mode: body.yolo_mode,
@@ -2361,7 +2357,7 @@ function memorySessionQuery(filter: MemorySessionFilter, cursor: string | null):
   for (const state of filter.state ?? []) params.append("state", state);
   for (const status of filter.task_status ?? []) params.append("task_status", status);
   if (filter.model) params.set("model", filter.model);
-  if (filter.channel) params.set("channel", filter.channel);
+  if (filter.origin) params.set("origin", filter.origin);
   if (filter.outdated_reason) params.set("outdated_reason", filter.outdated_reason);
   if (cursor) params.set("cursor", cursor);
   return params.toString();

@@ -36,6 +36,7 @@ from ..memory.models import (
     TaskStatus,
 )
 from ..memory.service import MemoryService, ModelOverrideError
+from ..models.session import SessionOrigin
 from .auth import require
 from .state import server_module
 
@@ -112,7 +113,7 @@ async def list_sessions(
     state: Annotated[list[ExtractionState] | None, Query()] = None,
     task_status: Annotated[list[TaskStatus] | None, Query()] = None,
     model: str | None = None,
-    channel: str | None = None,
+    origin: SessionOrigin | None = None,
     outdated_reason: OutdatedReason | None = None,
     cursor: str | None = None,
     limit: int = Query(default=100, ge=1, le=500),
@@ -122,7 +123,7 @@ async def list_sessions(
         state=state,
         task_status=task_status,
         model=model,
-        channel=channel,
+        origin=origin,
         outdated_reason=outdated_reason,
     )
     return await _service().list_sessions(user.username, session_filter, cursor, limit)

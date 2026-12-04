@@ -6,7 +6,7 @@ This document describes carapace's high-level architecture, component responsibi
 
 ```mermaid
 flowchart TB
-    subgraph channels [Channels]
+    subgraph clients [Clients]
         WebUI["Web Frontend (Next.js)"]
     end
 
@@ -122,7 +122,7 @@ rendering constraints, navigation risk, and authoring workflow.
 
 ### Session Engine
 
-The central coordinator. Receives inbound messages from all channel subscribers (WebSocket), manages session lifecycle, routes approval requests, runs agent turns, and broadcasts results back to subscribers. `session/engine.py` is the lifecycle and dependency-wiring facade; model selection, slash commands, approvals, transcript helpers, turn execution, and usage/budget logic live in focused `session/` modules. See [sessions-and-channels.md](sessions-and-channels.md).
+The central coordinator. Receives inbound messages from all session subscribers (WebSocket), manages session lifecycle, routes approval requests, runs agent turns, and broadcasts results back to subscribers. `session/engine.py` is the lifecycle and dependency-wiring facade; model selection, slash commands, approvals, transcript helpers, turn execution, and usage/budget logic live in focused `session/` modules. See [sessions.md](sessions.md).
 
 ### Memory Service
 

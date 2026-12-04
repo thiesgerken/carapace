@@ -24,9 +24,10 @@ from carapace.sandbox.exec_flow import KILL_LEFTOVER_PROCESSES_COMMAND
 from carapace.sandbox.manager import SandboxManager
 from carapace.sandbox.runtime import ExecResult
 from carapace.security.context import SessionSecurity
-from carapace.session.manager import SessionManager, SessionMeta
+from carapace.session.manager import SessionManager
 from carapace.usage import UsageTracker
 from tests.runtime_mocks import make_runtime_mock
+from tests.session_helpers import owned_session
 
 
 class _ProcessTable:
@@ -48,7 +49,7 @@ class _ProcessTable:
 
 
 def _deps(tmp_path: Path, db_factory, processes: _ProcessTable) -> Deps:
-    SessionManager(db_factory, tmp_path).save_meta("s1", SessionMeta(user="thies"))
+    owned_session(SessionManager(db_factory, tmp_path), "s1", "thies")
     runtime = make_runtime_mock()
     runtime.logs = AsyncMock(return_value="carapace sandbox ready")
     runtime.exec = AsyncMock(side_effect=processes.exec)
@@ -70,7 +71,7 @@ def _deps(tmp_path: Path, db_factory, processes: _ProcessTable) -> Deps:
         config=Config.model_validate({}),
         data_dir=tmp_path,
         knowledge_dir=tmp_path,
-        session_state=SessionState.now(session_id="s1", unattended=False),
+        session_state=SessionState.now(origin="user", session_id="s1", unattended=False),
         sandbox=sandbox,
         security=SessionSecurity("s1", unattended=False),
         git_store=MagicMock(spec=GitStore),

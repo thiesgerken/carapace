@@ -135,7 +135,7 @@ async def _fail_mid_call(_messages: list[ModelMessage], _info: AgentInfo) -> Asy
 def _engine_with(tmp_path: Path, db_factory, model: FunctionModel) -> tuple[object, str, _FakeSubscriber]:
     engine = _make_engine(tmp_path, session_factory=db_factory)
     engine._model_factory = lambda _name, *, user: model
-    sid = engine.session_mgr.create_session(user="thies").session_id
+    sid = engine.session_mgr.create_session("user", user="thies").session_id
     sub = _FakeSubscriber()
     engine.subscribe(sid, sub)
     return engine, sid, sub

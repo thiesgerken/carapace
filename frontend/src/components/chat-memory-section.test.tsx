@@ -54,7 +54,7 @@ const DETAIL: MemorySessionDetail = {
   session: {
     session_id: "s1",
     title: "Talos upgrade",
-    channel_type: "web",
+    origin: "user",
     created_at: "2026-09-02T10:00:00Z",
     week_key: "2026-W36",
     extraction: {
