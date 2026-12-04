@@ -362,7 +362,6 @@ async def chat_ws(
         await _set_notification_presence(
             session_id=session_id,
             source_id=ws_source_id,
-            client_type="web",
             focus_state="visible",
         )
 

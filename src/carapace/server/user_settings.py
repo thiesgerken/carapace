@@ -322,17 +322,12 @@ async def _reload_git_settings(username: str, config: UserGitConfig) -> None:
         raise HTTPException(status_code=500, detail=f"Git settings reload failed: {exc}") from exc
 
 
-async def _rollback_settings_runtime(
-    username: str,
-    config: UserConfig,
-    *,
-    git_changed: bool,
-) -> None:
-    if git_changed:
-        try:
-            await _reload_git_settings(username, config.git)
-        except HTTPException as exc:
-            logger.warning(f"Git settings runtime rollback failed: {exc.detail}")
+async def _restore_git_settings(username: str, config: UserGitConfig) -> None:
+    """Put the runtime back on the stored settings; the save's own error is the one to report."""
+    try:
+        await _reload_git_settings(username, config)
+    except HTTPException as exc:
+        logger.warning(f"Git settings runtime rollback failed: {exc.detail}")
 
 
 def _settings_response(username: str) -> UserSettingsResponse:
@@ -437,30 +432,18 @@ async def update_user_settings(
     credentials_changed = original_config.credentials != next_config.credentials
     git_changed = original_config.git != next_config.git
 
-    runtime_errors: list[HTTPException] = []
     if git_changed:
         try:
             await _reload_git_settings(user.username, next_config.git)
-        except HTTPException as exc:
-            runtime_errors.append(exc)
-
-    if runtime_errors:
-        await _rollback_settings_runtime(
-            user.username,
-            original_config,
-            git_changed=git_changed,
-        )
-        detail = "; ".join(error.detail for error in runtime_errors)
-        raise HTTPException(status_code=runtime_errors[0].status_code, detail=detail)
+        except HTTPException:
+            await _restore_git_settings(user.username, original_config.git)
+            raise
 
     try:
         _auth_store().update_user(user.username, {"config": next_config})
     except ValueError as exc:
-        await _rollback_settings_runtime(
-            user.username,
-            original_config,
-            git_changed=git_changed,
-        )
+        if git_changed:
+            await _restore_git_settings(user.username, original_config.git)
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     if credentials_changed:

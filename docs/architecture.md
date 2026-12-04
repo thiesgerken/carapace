@@ -219,8 +219,7 @@ This map describes the Python modules under `src/carapace/`. It is meant as a na
 | `prompt_preview.py` | What every LLM role sends, split into sections with token counts.                        |
 | `skills.py`    | The skill list from `skills/flake.lock`.                                                       |
 | `skill_usage.py` | When each user last activated each skill, and its database store.                          |
-| `span_names.py` | Span names clients match on.                                                                 |
-| `spans.py`     | Timing spans of a running turn (`TurnTrace`, `span()`, `attach_sandbox_call`).                |
+| `spans.py`     | Timing spans of a running turn (`TurnTrace`, `span()`, `attach_sandbox_call`) and the span names clients match on. |
 | `usage.py`     | Usage tracking, cost estimation, budget gauges, and LLM request activity records.             |
 | `user_defaults.py` | A user's effective default models and budgets for new sessions, jobs and memory.          |
 | `usernames.py` | Username normalization.                                                                       |
@@ -238,12 +237,6 @@ This map describes the Python modules under `src/carapace/`. It is meant as a na
 | `agent/sentinel_comments.py` | Hands the sentinel's comments on allowed pushes to the agent.                                                                 |
 | `agent/tool_stream.py` | Streams tool calls to clients while the model is still writing them.                                                                |
 | `agent/tools.py`    | Agent construction, system prompt assembly, and registered tools (`list_skills`, `read_skill`, `read`, `write`, `str_replace`, `exec`, `send_file`, `show_artifact`, `read_tool_output`). |
-
-### Channels package
-
-| Module                          | Responsibility                                                                 |
-| ------------------------------- | ------------------------------------------------------------------------------ |
-| `channels/__init__.py`          | Channel adapter namespace.                                                     |
 
 ### Credentials package
 
@@ -313,7 +306,7 @@ This map describes the Python modules under `src/carapace/`. It is meant as a na
 | `models/session.py`     | Session state, attributes, budgets, job-run context, and audit models. |
 | `models/skills.py`      | Skill catalog and carapace-specific skill metadata models.             |
 | `models/tooling.py`     | Tool callback/result types and tool-argument normalization.            |
-| `models/user.py`        | Per-user settings: credentials, channels, git, default models, memory. |
+| `models/user.py`        | Per-user settings: credentials, git, default models, memory.          |
 
 ### Notifications package
 

@@ -24,7 +24,7 @@ The Next.js client loads transcript rows from **REST** (`GET /api/sessions/{sess
 
 For notification suppression and clearing, the web client also updates the shared presence registry:
 
-- `POST /api/notifications/presence` with `session_id`, `source_id`, `client_type`, and `focus_state`
+- `POST /api/notifications/presence` with `session_id`, `source_id`, and `focus_state`
 - periodic keepalive heartbeats while the session stays open
 - websocket connect and disconnect also mark presence active/inactive using the same `client_id` when provided, except for `observe=true` connections
 
@@ -146,7 +146,7 @@ collapsed group's header still name a user wait's span, ranked above a newer car
 #### Span names clients match on
 
 Clients key some behaviour on a span's `kind` and `name`, so these names are part of the protocol. The
-server defines them in `src/carapace/span_names.py`; the web UI matches them in
+server defines them in `src/carapace/spans.py`; the web UI matches them in
 `frontend/src/lib/tool-call-status.ts`.
 
 | `kind` | `name` | Meaning | Matched by |

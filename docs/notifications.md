@@ -70,13 +70,10 @@ Each presence entry includes:
 
 - `session_id`
 - `source_id`
-- `client_type`: `web`
 - `focus_state`: `visible`, `hidden`, or `inactive`
 - `last_activity`
 
-A session is considered actively handled when at least one presence entry is active:
-
-- web: `focus_state == visible`
+A session is considered actively handled when at least one presence entry has `focus_state == visible`.
 
 Presence uses a TTL (`notifications.presence_ttl_seconds`, default `60`). Stale entries are ignored.
 
@@ -184,7 +181,6 @@ Notification subscription and presence endpoints use the same auth as the rest o
 Presence request fields:
 
 - `session_id`
-- `client_type`
 - `focus_state`
 - `source_id` for `/api/notifications/presence`
 

@@ -130,7 +130,6 @@ def test_presence_registry_tracks_visible_web_session() -> None:
     registry.update_presence(
         session_id="session-1",
         source_id="sub-1",
-        client_type="web",
         focus_state="visible",
         now=now,
     )
@@ -146,7 +145,6 @@ def test_presence_registry_hidden_web_is_not_active() -> None:
     registry.update_presence(
         session_id="session-1",
         source_id="sub-1",
-        client_type="web",
         focus_state="hidden",
         now=now,
     )
@@ -209,7 +207,6 @@ async def test_notification_router_dispatch_turn_outcome_filters_by_preference_a
     presence.update_presence(
         session_id="session-1",
         source_id="web-tab-1",
-        client_type="web",
         focus_state="visible",
         now=now,
     )

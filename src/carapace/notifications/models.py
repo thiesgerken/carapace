@@ -8,7 +8,6 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from ..usernames import normalize_username
 
-NotificationClientType = Literal["web"]
 NotificationFocusState = Literal["visible", "hidden", "inactive"]
 
 
