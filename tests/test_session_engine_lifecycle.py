@@ -37,7 +37,7 @@ def test_subscribe_duplicate_prevention(tmp_path: Path, db_factory):
     """Subscribing the same subscriber twice does not duplicate it."""
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session(user="thies")
+        state = engine.session_mgr.create_session("user", user="thies")
         sid = state.session_id
 
         sub = _FakeSubscriber()
@@ -52,7 +52,7 @@ def test_subscribe_duplicate_prevention(tmp_path: Path, db_factory):
 def test_get_active_returns_none_before_activation(tmp_path: Path, db_factory):
     """get_active returns None for a session that hasn't been activated."""
     engine = _make_engine(tmp_path, session_factory=db_factory)
-    state = engine.session_mgr.create_session(user="thies")
+    state = engine.session_mgr.create_session("user", user="thies")
     assert engine.get_active(state.session_id) is None
 
 
@@ -60,7 +60,7 @@ def test_get_or_activate_loads_session(tmp_path: Path, db_factory):
     """get_or_activate loads the session from disk and makes it active."""
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session(user="thies")
+        state = engine.session_mgr.create_session("user", user="thies")
         sid = state.session_id
 
         assert engine.get_active(sid) is None
@@ -81,7 +81,7 @@ def test_deactivate_removes_session(tmp_path: Path, db_factory):
     """deactivate removes the session from active memory."""
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session(user="thies")
+        state = engine.session_mgr.create_session("user", user="thies")
         sid = state.session_id
 
         engine.get_or_activate(sid)
@@ -101,7 +101,7 @@ def test_unsubscribe_removes_subscriber(tmp_path: Path, db_factory):
     """unsubscribe removes the subscriber from the list."""
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session(user="thies")
+        state = engine.session_mgr.create_session("user", user="thies")
         sid = state.session_id
 
         sub = _FakeSubscriber()
@@ -118,7 +118,7 @@ def test_unsubscribe_nonexistent_is_safe(tmp_path: Path, db_factory):
     """Unsubscribing a subscriber that was never added does not raise."""
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session(user="thies")
+        state = engine.session_mgr.create_session("user", user="thies")
         sid = state.session_id
 
         engine.get_or_activate(sid)
@@ -129,7 +129,7 @@ def test_unsubscribe_saves_usage_when_last(tmp_path: Path, db_factory):
     """Usage is persisted to disk when the last subscriber disconnects."""
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session(user="thies")
+        state = engine.session_mgr.create_session("user", user="thies")
         sid = state.session_id
 
         sub = _FakeSubscriber()
@@ -150,7 +150,7 @@ def test_submit_message_busy_broadcasts_error(tmp_path: Path, db_factory):
 
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session(user="thies")
+        state = engine.session_mgr.create_session("user", user="thies")
         sid = state.session_id
 
         sub = _FakeSubscriber()
@@ -177,7 +177,7 @@ def test_submit_cancel_stops_task(tmp_path: Path, db_factory):
 
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session(user="thies")
+        state = engine.session_mgr.create_session("user", user="thies")
         sid = state.session_id
 
         engine.subscribe(sid, _FakeSubscriber())
@@ -198,7 +198,7 @@ def test_submit_cancel_persists_interruption_marker(tmp_path: Path, db_factory):
 
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session(user="thies")
+        state = engine.session_mgr.create_session("user", user="thies")
         sid = state.session_id
 
         sub = _FakeSubscriber()
@@ -243,7 +243,7 @@ def test_submit_cancel_persists_interrupted_llm_request_log(tmp_path: Path, db_f
 
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session(user="thies")
+        state = engine.session_mgr.create_session("user", user="thies")
         sid = state.session_id
 
         engine.subscribe(sid, _FakeSubscriber())
@@ -325,7 +325,7 @@ def test_submit_cancel_closes_pending_tool_approval(tmp_path: Path, db_factory):
 
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         engine.subscribe(sid, _FakeSubscriber())
         active = engine.get_active(sid)
         assert active is not None
@@ -360,7 +360,7 @@ def test_failed_turn_closes_pending_escalation_and_releases_its_waiter(tmp_path:
 
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         engine.subscribe(sid, _FakeSubscriber())
         active = engine.get_active(sid)
         assert active is not None
@@ -414,7 +414,7 @@ def test_cancel_closes_escalation_whose_waiter_saw_the_cancel_first(tmp_path: Pa
 
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         engine.subscribe(sid, _FakeSubscriber())
         active = engine.get_active(sid)
         assert active is not None
@@ -456,7 +456,7 @@ def test_cancel_closes_escalation_whose_waiter_saw_the_cancel_first(tmp_path: Pa
 def test_concurrent_escalations_answered_in_reverse_order_reach_their_own_waiters(tmp_path: Path, db_factory):
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         active = engine.get_or_activate(sid)
         escalate = engine._make_escalation_cb(active)
 
@@ -479,7 +479,7 @@ def test_concurrent_escalations_answered_in_reverse_order_reach_their_own_waiter
 def test_cancel_releases_every_waiting_escalation(tmp_path: Path, db_factory):
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         engine.subscribe(sid, _FakeSubscriber())
         active = engine.get_active(sid)
         assert active is not None
@@ -511,7 +511,7 @@ def test_answer_that_races_turn_closure_does_not_allow(tmp_path: Path, db_factor
 
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         active = engine.get_or_activate(sid)
         escalate = engine._make_escalation_cb(active)
 
@@ -537,7 +537,7 @@ def test_answer_that_races_turn_closure_does_not_allow(tmp_path: Path, db_factor
 def test_new_escalation_supersedes_a_stale_one_for_the_same_domain(tmp_path: Path, db_factory):
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         active = engine.get_or_activate(sid)
         security = active.security
         assert security is not None
@@ -569,7 +569,7 @@ def test_turn_without_approvals_leaves_events_alone(tmp_path: Path, db_factory):
 
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         engine.subscribe(sid, _FakeSubscriber())
         active = engine.get_active(sid)
         assert active is not None
@@ -592,7 +592,7 @@ def test_turn_without_approvals_leaves_events_alone(tmp_path: Path, db_factory):
 def test_retry_latest_turn_rewinds_and_restarts(tmp_path: Path, db_factory):
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session(user="thies")
+        state = engine.session_mgr.create_session("user", user="thies")
         sid = state.session_id
 
         sub = _FakeSubscriber()
@@ -664,7 +664,7 @@ def test_retry_latest_turn_rewinds_and_restarts(tmp_path: Path, db_factory):
 def test_retry_latest_turn_after_failure_uses_terminal_marker_history(tmp_path: Path, db_factory):
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
 
         engine.session_mgr.save_events(
             sid,
@@ -718,7 +718,7 @@ def test_retry_latest_turn_after_failure_uses_terminal_marker_history(tmp_path: 
 def test_reset_to_turn_rewinds_later_turns(tmp_path: Path, db_factory):
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
 
         engine.session_mgr.save_events(
             sid,
@@ -761,7 +761,7 @@ def test_reset_to_turn_rewinds_later_turns(tmp_path: Path, db_factory):
 def test_reset_to_turn_accepts_a_failed_turns_error_as_boundary(tmp_path: Path, db_factory):
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
 
         engine.session_mgr.save_events(
             sid,
@@ -797,7 +797,7 @@ def test_reset_to_turn_accepts_a_failed_turns_error_as_boundary(tmp_path: Path, 
 def test_reset_to_turn_rejects_unknown_target(tmp_path: Path, db_factory):
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         sub = _FakeSubscriber()
         engine.subscribe(sid, sub)
 
@@ -857,7 +857,7 @@ def _pending_return(history: list[Any]) -> ToolReturnPart:
 def test_failed_turn_keeps_finished_steps_and_continue_builds_on_them(tmp_path: Path, db_factory):
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         sub = _FakeSubscriber()
         engine.subscribe(sid, sub)
 
@@ -907,7 +907,7 @@ def test_failed_turn_keeps_finished_steps_and_continue_builds_on_them(tmp_path: 
 def test_cancelled_turn_keeps_finished_steps(tmp_path: Path, db_factory):
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         engine.subscribe(sid, _FakeSubscriber())
 
         started = asyncio.Event()

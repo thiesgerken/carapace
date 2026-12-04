@@ -83,7 +83,7 @@ def test_reset_warns_when_history_desynced_from_events(tmp_path: Path, db_factor
     async def _run() -> None:
         with _patch_sentinel():
             engine = _make_engine(tmp_path, session_factory=db_factory)
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         engine.get_or_activate(sid)
         # 6 full event turns, but a model history with only the first turn (desynced source).
         _seed(engine, sid, 6)
@@ -126,7 +126,7 @@ def test_compaction_model_precedence(tmp_path: Path, db_factory) -> None:
     """Resolution order: per-session override → platform compaction_model → title model."""
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
-    sid = engine.session_mgr.create_session(user="thies").session_id
+    sid = engine.session_mgr.create_session("user", user="thies").session_id
     active = engine.get_or_activate(sid)
 
     agent_cfg = engine.config.agent
@@ -150,7 +150,7 @@ def test_reset_into_folded_region_collapses_to_lead_fold(tmp_path: Path, db_fact
     async def _run() -> None:
         with _patch_sentinel():
             engine = _make_engine(tmp_path, session_factory=db_factory)
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         active = engine.get_or_activate(sid)
         _seed(engine, sid, 10)
         await _compact(engine, active, keep_turns=3)  # folds turns 0-6
@@ -173,7 +173,7 @@ def test_compact_fold_collapses_old_turns(tmp_path: Path, db_factory) -> None:
     async def _run() -> None:
         with _patch_sentinel():
             engine = _make_engine(tmp_path, session_factory=db_factory)
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         active = engine.get_or_activate(sid)
         _seed(engine, sid, 10)
 
@@ -239,7 +239,7 @@ def test_uncompact_restores_history_from_events(tmp_path: Path, db_factory) -> N
     async def _run() -> None:
         with _patch_sentinel():
             engine = _make_engine(tmp_path, session_factory=db_factory)
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         active = engine.get_or_activate(sid)
         _seed(engine, sid, 8, tool_output="x" * 4000)
 
@@ -276,7 +276,7 @@ def test_reset_after_fold_keeps_history_in_sync(tmp_path: Path, db_factory) -> N
     async def _run() -> None:
         with _patch_sentinel():
             engine = _make_engine(tmp_path, session_factory=db_factory)
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         active = engine.get_or_activate(sid)
         _seed(engine, sid, 10)
         await _compact(engine, active, keep_turns=3)
@@ -302,12 +302,12 @@ def test_fork_after_fold_carries_trimmed_tree(tmp_path: Path, db_factory) -> Non
     async def _run() -> None:
         with _patch_sentinel():
             engine = _make_engine(tmp_path, session_factory=db_factory)
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         active = engine.get_or_activate(sid)
         _seed(engine, sid, 10)
         await _compact(engine, active, keep_turns=3)
 
-        forked = engine.fork_session(sid, event_index=17, channel_type="cli")
+        forked = engine.fork_session(sid, event_index=17)
         history = engine.session_mgr.load_history(forked.session_id)
         lead, rest = split_lead_folds(history)
         assert len(lead) == 1 and is_fold_message(lead[0])
@@ -323,7 +323,7 @@ def test_compact_tools_summarizes_large_returns(tmp_path: Path, db_factory) -> N
         with _patch_sentinel():
             engine = _make_engine(tmp_path, session_factory=db_factory)
         engine._config.agent.compaction.verbatim_tool_turns = 1
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         active = engine.get_or_activate(sid)
         _seed(engine, sid, 3, tool_output="line\n" * 3000)
 
@@ -356,7 +356,7 @@ def test_compact_tools_keeps_verbatim_hot_zone(tmp_path: Path, db_factory) -> No
         with _patch_sentinel():
             engine = _make_engine(tmp_path, session_factory=db_factory)
         engine._config.agent.compaction.verbatim_tool_turns = 2
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         active = engine.get_or_activate(sid)
         _seed(engine, sid, 5, tool_output="line\n" * 3000)
 
@@ -385,7 +385,7 @@ def test_verbatim_tool_turns_sets_the_hot_zone(tmp_path: Path, db_factory) -> No
         with _patch_sentinel():
             engine = _make_engine(tmp_path, session_factory=db_factory)
         engine._config.agent.compaction.verbatim_tool_turns = 4  # config would shield everything
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         active = engine.get_or_activate(sid)
         _seed(engine, sid, 5, tool_output="line\n" * 3000)
 
@@ -418,7 +418,7 @@ def test_compact_focus_reaches_every_summary_request(tmp_path: Path, db_factory)
         engine._model_factory = lambda _name, *, user: ReplayStreamModel(respond)
         engine._config.agent.compaction.keep_turns = 3
         engine._config.agent.compaction.verbatim_tool_turns = 1
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         engine.get_or_activate(sid)
         _seed(engine, sid, 6, tool_output="line\n" * 6000)
 
@@ -445,7 +445,7 @@ def test_preview_matches_the_run_without_an_llm_call(tmp_path: Path, db_factory)
         engine._model_factory = lambda _name, *, user: ReplayStreamModel(summarize)
         engine._config.agent.compaction.keep_turns = 3
         engine._config.agent.compaction.verbatim_tool_turns = 1
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         active = engine.get_or_activate(sid)
         _seed(engine, sid, 6, tool_output="line\n" * 6000)
         history = engine.session_mgr.load_history(sid)
@@ -477,7 +477,7 @@ def test_compact_all_ladder_end_to_end(tmp_path: Path, db_factory) -> None:
         with _patch_sentinel():
             engine = _make_engine(tmp_path, session_factory=db_factory)
         engine._config.agent.compaction.verbatim_tool_turns = 1
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         active = engine.get_or_activate(sid)
 
         # 10 turns, each with a large tool output and a thinking part in the response.
@@ -527,7 +527,7 @@ def test_fold_after_tools_still_badges_turns(tmp_path: Path, db_factory) -> None
     async def _run() -> None:
         with _patch_sentinel():
             engine = _make_engine(tmp_path, session_factory=db_factory)
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         active = engine.get_or_activate(sid)
         _seed(engine, sid, 10, tool_output="line\n" * 3000)
 
@@ -555,7 +555,7 @@ def test_compact_noop_when_short(tmp_path: Path, db_factory) -> None:
     async def _run() -> None:
         with _patch_sentinel():
             engine = _make_engine(tmp_path, session_factory=db_factory)
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         active = engine.get_or_activate(sid)
         _seed(engine, sid, 2)
         report = await _compact(engine, active, keep_turns=6)
@@ -600,7 +600,7 @@ def test_failed_compact_reports_the_error_and_keeps_the_history(tmp_path: Path, 
         with _patch_sentinel():
             engine = _make_engine(tmp_path, session_factory=db_factory)
         engine._model_factory = lambda _name, *, user: ReplayStreamModel(provider_down)
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         engine.get_or_activate(sid)
         engine._config.agent.compaction.keep_turns = 3
         _seed(engine, sid, 10)
@@ -621,7 +621,7 @@ def test_fold_input_too_large_for_the_compaction_model_fails(tmp_path: Path, db_
             engine = _make_engine(tmp_path, session_factory=db_factory)
         for entry in engine._config.agent.available_models:
             entry.max_input_tokens = 100
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         engine.get_or_activate(sid)
         engine._config.agent.compaction.keep_turns = 3
         _seed(engine, sid, 10)
@@ -648,7 +648,7 @@ def test_first_tool_summary_warms_the_cache_before_the_rest_run_concurrently(tmp
             engine = _make_engine(tmp_path, session_factory=db_factory)
         engine._model_factory = lambda _name, *, user: ReplayStreamModel(respond)
         engine._config.agent.compaction.verbatim_tool_turns = 1
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         active = engine.get_or_activate(sid)
         _seed(engine, sid, 4, tool_output="line\n" * 6000)
 
@@ -683,7 +683,7 @@ def test_a_failing_tool_summary_cancels_its_siblings(tmp_path: Path, db_factory)
             engine = _make_engine(tmp_path, session_factory=db_factory)
         engine._model_factory = lambda _name, *, user: ReplayStreamModel(respond)
         engine._config.agent.compaction.verbatim_tool_turns = 1
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         engine.get_or_activate(sid)
         _seed(engine, sid, 4, tool_output="line\n" * 6000)
 
@@ -706,7 +706,7 @@ def test_memory_block_is_frozen_per_session_until_compaction(tmp_path: Path, db_
 
         with _patch_sentinel():
             engine = _make_engine(tmp_path, session_factory=db_factory, memory_block_for=memory_block_for)
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         active = engine.get_or_activate(sid)
         _seed(engine, sid, 10)
 
@@ -746,7 +746,7 @@ async def _fold_then_real_turn(tmp_path: Path, db_factory, models: _AgentAndSumm
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
     engine._model_factory = models.factory
-    sid = engine.session_mgr.create_session(user="thies").session_id
+    sid = engine.session_mgr.create_session("user", user="thies").session_id
     active = engine.get_or_activate(sid)
     _seed(engine, sid, 10)
     await _compact(engine, active, keep_turns=3)
@@ -781,7 +781,7 @@ def test_reset_and_fork_after_a_real_turn_keep_the_fold(tmp_path: Path, db_facto
             i for i, e in enumerate(events) if e.get("role") == "assistant" and e.get("content") == "answer 9"
         )
 
-        forked = engine.fork_session(sid, event_index=last_answer, channel_type="cli")
+        forked = engine.fork_session(sid, event_index=last_answer)
         assert await engine.reset_to_turn(sid, last_answer) is True
 
         for session_id in (forked.session_id, sid):
@@ -816,7 +816,7 @@ def test_compact_cuts_merged_task_done_turns_at_the_output_tool_return(tmp_path:
         with _patch_sentinel():
             engine = _make_engine(tmp_path, session_factory=db_factory)
         engine._model_factory = models.factory
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         active = engine.get_or_activate(sid)
         engine.session_mgr.save_history(sid, _merged_task_done_history(3))
         engine.session_mgr.save_events(
@@ -844,7 +844,7 @@ def test_compact_cuts_merged_task_done_turns_at_the_output_tool_return(tmp_path:
 def test_attended_fork_of_merged_unattended_turns_keeps_every_task(tmp_path: Path, db_factory) -> None:
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
-    sid = engine.session_mgr.create_session(user="thies", unattended=True).session_id
+    sid = engine.session_mgr.create_session("user", user="thies", unattended=True).session_id
     engine.get_or_activate(sid)
     engine.session_mgr.save_history(sid, _merged_task_done_history(2))
     events = [
@@ -854,7 +854,7 @@ def test_attended_fork_of_merged_unattended_turns_keeps_every_task(tmp_path: Pat
     ]
     engine.session_mgr.save_events(sid, events)
 
-    forked = engine.fork_session(sid, event_index=len(events) - 1, channel_type="cli", unattended=False)
+    forked = engine.fork_session(sid, event_index=len(events) - 1, unattended=False)
 
     history = engine.session_mgr.load_history(forked.session_id)
     assert [type(p).__name__ + ":" + str(p.content) for m in history for p in m.parts] == [
@@ -873,7 +873,7 @@ def test_reset_into_an_earlier_fold_falls_back_to_its_summary(tmp_path: Path, db
         with _patch_sentinel():
             engine = _make_engine(tmp_path, session_factory=db_factory)
         engine._model_factory = models.factory
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         active = engine.get_or_activate(sid)
         _seed(engine, sid, 10)
         await _compact(engine, active, keep_turns=6)  # turns 0-3 → summary 1
@@ -900,7 +900,7 @@ def _threshold_engine(tmp_path: Path, db_factory, *, threshold: int):
     ]
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory, config=config)
-    sid = engine.session_mgr.create_session(user="thies").session_id
+    sid = engine.session_mgr.create_session("user", user="thies").session_id
     return engine, sid, engine.get_or_activate(sid)
 
 
@@ -1089,7 +1089,7 @@ def test_a_turn_continues_from_and_saves_the_history_compacted_during_it(tmp_pat
         engine._model_factory = lambda _name, *, user: _streaming_model(respond)
         engine.sandbox_mgr.file_read = AsyncMock(return_value="content")
         engine.compact_during_run = fold_after_three_steps  # type: ignore[method-assign]
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         active = engine.get_or_activate(sid)
 
         await engine.submit_message(sid, "go")
@@ -1138,7 +1138,7 @@ def test_a_cut_inside_a_turn_a_step_fold_split_keeps_the_summary_and_the_unfolde
         prompt = next(i for i, e in enumerate(events) if e.get("content") == "do the job")
         assert not events[narration].get("compaction") and events[prompt]["compaction"]["folded_into"] == node.id
 
-        forked = engine.fork_session(sid, event_index=narration, channel_type="cli")
+        forked = engine.fork_session(sid, event_index=narration)
         fold, *unfolded = engine.session_mgr.load_history(forked.session_id)
         assert fold_summary_text(fold) == node.summary
         assert [[p.content for p in m.parts] for m in unfolded] == [["almost there"]]

@@ -1358,7 +1358,7 @@ def seed(data_dir: Path, now: datetime, *, dev_stack: bool = False) -> None:
         session_mgr.save_state(
             SessionState(
                 session_id=session_id,
-                channel_type="web",
+                origin="user",
                 title=demo.title,
                 attributes=demo.attributes,
                 budget=demo.budget,

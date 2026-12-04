@@ -1,6 +1,6 @@
-# Sessions and Channels
+# Sessions
 
-Sessions are the core abstraction in carapace. They are decoupled from any specific channel — a session is a conversation context with its own security state. Channels create and interact with sessions, but don't own them.
+Sessions are the core abstraction in carapace. A session is a conversation context with its own security state, decoupled from any client: the web UI, the HTTP API and jobs create and drive sessions, but don't own them.
 
 ## Session model
 
@@ -9,8 +9,8 @@ Each session has a `SessionState` (`models/session.py`), stored in the `state` c
 ```python
 class SessionState(BaseModel):
     session_id: str
-    channel_type: str           # "web" | "cli" | "job"
-    channel_ref: str | None     # job:<id> for job sessions, else None
+    origin: SessionOrigin       # "user" (web UI or API) | "job"
+    job_id: str | None          # the job a job session runs for; set exactly for those
     title: str | None           # auto-generated after first messages
     agent_model_name: str | None
     sentinel_model_name: str | None
@@ -46,7 +46,7 @@ Sessions are stored in carapace's database (`database/models.py`), one table per
 
 | Table                  | Contents                                                                                                  |
 | ---------------------- | --------------------------------------------------------------------------------------------------------- |
-| `sessions`             | Session metadata (`SessionState`, plus queryable columns such as owner, title, archived), read tracking (see [Session status](#session-status)) and the latest sandbox snapshot |
+| `sessions`             | Session metadata (`SessionState`, plus queryable columns such as owner, origin, job id, title, archived; a check constraint keeps `job_id` set exactly for job sessions), read tracking (see [Session status](#session-status)) and the latest sandbox snapshot |
 | `session_history`      | Raw Pydantic AI message history used as model conversation state                                          |
 | `session_events`       | User-facing session transcript and event stream (messages, tool calls/results, approvals, slash commands) |
 | `session_usage`        | Token usage breakdown by model                                                                            |
@@ -144,7 +144,7 @@ Every `SessionInfo` the API returns carries a `status` with three independent fl
 - `running`: a turn is running (spinner)
 - `unread`: the agent replied after the user last looked at the session (dot)
 
-Every turn ends in a reply: its answer, or the error or interruption that stopped it. A reply is unread unless the session is actively handled (see [presence](notifications.md#presence-model)) when it lands, whatever channel started the turn. A presence heartbeat that marks the session active marks it read. Both timestamps (`last_reply_at`, `last_read_at`) are columns of the `sessions` table, written apart from the session state, so marking a session read never races a turn saving its state. Running and needs-you come from the engine's in-memory state, so `GET /api/sessions` lays the live status over its cached page.
+Every turn ends in a reply: its answer, or the error or interruption that stopped it. A reply is unread unless the session is actively handled (see [presence](notifications.md#presence-model)) when it lands, whoever started the turn. A presence heartbeat that marks the session active marks it read. Both timestamps (`last_reply_at`, `last_read_at`) are columns of the `sessions` table, written apart from the session state, so marking a session read never races a turn saving its state. Running and needs-you come from the engine's in-memory state, so `GET /api/sessions` lays the live status over its cached page.
 
 Status changes reach the web UI over `/api/sessions/events`, a WebSocket per user (same authentication as `/api/chat/{session_id}`). On a turn's start and end, an approval or escalation being raised or answered, and a session being marked read, it pushes the session's row: `{"type": "session_upserted", "session": SessionInfo}`. That is metadata only, never messages. The socket only pushes; a client reloads the list on every reconnect, so events it missed while disconnected don't matter. The push hub is in-process, like the engine state behind it.
 
@@ -219,13 +219,13 @@ Short version:
 
 ---
 
-## Channel system
+## Clients
 
-Channels are adapters that connect external systems to carapace sessions. They implement the `SessionSubscriber` protocol, which defines callbacks for receiving streamed tokens, tool call info, approval requests, and other events.
+A client follows a session through the `SessionSubscriber` protocol, which defines callbacks for receiving streamed tokens, tool call info, approval requests, and other events.
 
 ### Web Frontend (WebSocket)
 
-The primary interactive channel. A Next.js web app connects to the carapace server via WebSocket.
+The interactive client. A Next.js web app connects to the carapace server via WebSocket.
 
 **REST API:**
 
@@ -285,7 +285,7 @@ For presence tracking, the frontend also posts REST heartbeats and may attach a 
 
 ## Slash commands
 
-Slash commands are the user's control interface for managing sessions. Interactive channels share most commands, with a few transport-specific exceptions.
+Slash commands are the user's control interface for managing sessions. Most commands work in any session; a few depend on the WebSocket.
 
 ### Common interactive commands
 

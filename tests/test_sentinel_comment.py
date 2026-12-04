@@ -161,7 +161,7 @@ def test_agent_announces_the_system_tag_from_the_first_request(tmp_path: Path) -
         config=Config(),
         data_dir=tmp_path,
         knowledge_dir=tmp_path,
-        session_state=SessionState.now(session_id="s1"),
+        session_state=SessionState.now(origin="user", session_id="s1"),
         sandbox=MagicMock(spec=SandboxManager),
         security=SessionSecurity("s1"),
         git_store=MagicMock(spec=GitStore),

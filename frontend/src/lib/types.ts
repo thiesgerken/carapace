@@ -145,10 +145,14 @@ export interface SessionBudgetSettings {
 /** Limits as `/budget` accepts them ("100k", "2.50"); `null` clears one, an omitted key keeps it. */
 export type SessionBudgetPatch = Partial<Record<keyof SessionBudgetSettings, string | null>>;
 
+/** Who started a session: the user (web UI or API), or a job run. */
+export type SessionOrigin = "user" | "job";
+
 export interface SessionInfo {
   session_id: string;
-  channel_type: string;
-  channel_ref: string | null;
+  origin: SessionOrigin;
+  /** The job a job session runs for; set exactly for those. */
+  job_id: string | null;
   created_at: string;
   last_active: string;
   title?: string;
@@ -1149,7 +1153,7 @@ export interface MemorySessionFilter {
   state?: MemoryExtractionState[] | null;
   task_status?: MemoryTaskStatus[] | null;
   model?: string | null;
-  channel?: string | null;
+  origin?: SessionOrigin | null;
   /** Matched against the current extraction, for bulk respawns. */
   outdated_reason?: MemoryOutdatedReason | null;
 }
@@ -1157,7 +1161,7 @@ export interface MemorySessionFilter {
 export interface MemorySessionRow {
   session_id: string;
   title: string | null;
-  channel_type: string;
+  origin: SessionOrigin;
   created_at: string;
   /** From the current extraction or the open task; null until first spawned. */
   week_key: string | null;

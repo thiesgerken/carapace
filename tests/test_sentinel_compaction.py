@@ -89,7 +89,7 @@ def _engine(tmp_path: Path, db_factory, models: _Models, *, threshold_tokens: in
     engine = _make_engine(tmp_path, session_factory=db_factory, config=config)
     engine._model_factory = models.factory
     (tmp_path / "SECURITY.md").write_text(_SECURITY_MD)
-    sid = engine.session_mgr.create_session(user="thies").session_id
+    sid = engine.session_mgr.create_session("user", user="thies").session_id
     active = engine.get_or_activate(sid)
     assert active.security is not None
     active.security.replace_sentinel_messages(_two_merged_evaluations())

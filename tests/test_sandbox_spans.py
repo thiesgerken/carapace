@@ -89,7 +89,7 @@ async def test_the_proxys_domain_check_nests_under_the_exec_that_made_it() -> No
 def test_a_domain_decision_waiting_on_the_user_is_a_wait_inside_the_domain_check(tmp_path: Path, db_factory) -> None:
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         active = engine.get_or_activate(sid)
         trace, root = _trace()
         exec_span = trace.start("exec", "exec", parent_id=root.span_id, attrs={})
@@ -129,7 +129,7 @@ def _deps(tmp_path: Path, sandbox: SandboxManager) -> Deps:
         config=Config.model_validate({}),
         data_dir=tmp_path,
         knowledge_dir=tmp_path,
-        session_state=SessionState.now(session_id="s1", unattended=False),
+        session_state=SessionState.now(origin="user", session_id="s1", unattended=False),
         sandbox=sandbox,
         security=SessionSecurity("s1", unattended=False),
         git_store=MagicMock(spec=GitStore),

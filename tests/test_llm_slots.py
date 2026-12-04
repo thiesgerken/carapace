@@ -75,7 +75,7 @@ def test_turns_waiting_outside_model_requests_do_not_block_other_sessions(tmp_pa
         with patch("carapace.session.engine.run_agent_turn", new=_fake_run_agent_turn):
             subscribers: dict[str, _FakeSubscriber] = {}
             for prompt in ("waiting for approval", "running a long tool", "answer me"):
-                sid = engine.session_mgr.create_session(user="thies").session_id
+                sid = engine.session_mgr.create_session("user", user="thies").session_id
                 engine.get_or_activate(sid).agent_model = TestModel(custom_output_text="ok")
                 subscribers[prompt] = _FakeSubscriber()
                 engine.subscribe(sid, subscribers[prompt])
@@ -123,6 +123,6 @@ def test_sentinel_requests_take_an_llm_slot(tmp_path: Path) -> None:
 def test_engine_gives_sentinels_the_shared_llm_slots(tmp_path: Path, db_factory) -> None:
     with _patch_sentinel() as sentinel_cls:
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        engine.get_or_activate(engine.session_mgr.create_session(user="thies").session_id)
+        engine.get_or_activate(engine.session_mgr.create_session("user", user="thies").session_id)
 
     assert sentinel_cls.call_args.kwargs["llm_slots"] is engine._llm_semaphore

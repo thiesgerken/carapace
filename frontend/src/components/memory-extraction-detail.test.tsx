@@ -52,7 +52,7 @@ function record(id: number, is_current: boolean, statement: string): MemoryExtra
 }
 
 const DETAIL: MemorySessionDetail = {
-  session: { session_id: "s1", title: "Talos upgrade", channel_type: "web", created_at: "2026-09-02T10:00:00Z", week_key: "2026-W36", extraction: null, task: null },
+  session: { session_id: "s1", title: "Talos upgrade", origin: "user", created_at: "2026-09-02T10:00:00Z", week_key: "2026-W36", extraction: null, task: null },
   current: record(2, true, "Runs a Synology NAS."),
   history: [record(1, false, "Has a NAS.")],
 };

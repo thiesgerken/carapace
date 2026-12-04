@@ -12,8 +12,8 @@ import { Sidebar } from "./sidebar";
 const lastActive = new Date().toISOString();
 const session: SessionInfo = {
   session_id: "demo-1",
-  channel_type: "web",
-  channel_ref: null,
+  origin: "user",
+  job_id: null,
   created_at: "2026-11-26T08:00:00Z",
   last_active: lastActive,
   knowledge_last_committed_at: lastActive,

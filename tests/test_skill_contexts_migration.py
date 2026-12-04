@@ -10,6 +10,7 @@ from carapace.database.models import SessionActionLogRow, SessionRow, SessionSen
 from carapace.models.config import DatabaseConfig
 from carapace.models.session import SessionState
 from carapace.security.context import SessionSecurity
+from tests.migration_helpers import insert_session_before_0024
 
 _raw_sessions = table("sessions", column("session_id", String), column("state", JSON))
 _GRANT = {"skill_name": "weather", "domains": ["api.example.com"], "tunnels": [], "credential_names": {}}
@@ -22,7 +23,7 @@ _TOOL = {"type": "tool_call", "tool": "exec", "args": {"command": "weather"}, "d
 def _insert_pre_0018_session(conn: Connection, session_id: str, log: list[dict], *, synced_entries: int) -> None:
     now = datetime.now(tz=UTC)
     row = {"session_id": session_id, "user": "thies", "channel_type": "web", "created_at": now, "last_active": now}
-    conn.execute(insert(SessionRow), [row | {"state": SessionState.now(session_id=session_id)}])
+    insert_session_before_0024(conn, row | {"state": SessionState.now(origin="user", session_id=session_id)})
     # The current model writes neither field; a session from before 0018 has both.
     stored = conn.scalar(select(_raw_sessions.c.state).where(_raw_sessions.c.session_id == session_id))
     old = stored | {"activated_skills": ["weather"], "context_grants": {"weather": _GRANT}}

@@ -1,0 +1,32 @@
+"""Rows as older schema revisions stored them, for migration tests that start before the current schema."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from pydantic import BaseModel
+from sqlalchemy import JSON, Boolean, Connection, String, Text, column, insert, table
+
+from carapace.database.base import UtcDateTime
+
+# `sessions` before 0024, which replaced channel_type/channel_ref with origin/job_id.
+_sessions_before_0024 = table(
+    "sessions",
+    column("session_id", String),
+    column("user", String),
+    column("channel_type", String),
+    column("channel_ref", Text),
+    column("created_at", UtcDateTime(timezone=True)),
+    column("last_active", UtcDateTime(timezone=True)),
+    column("archived", Boolean),
+    column("pinned", Boolean),
+    column("favorite", Boolean),
+    column("state", JSON),
+)
+
+
+def insert_session_before_0024(conn: Connection, row: dict[str, Any]) -> None:
+    """*row* with a channel_type (and optionally channel_ref); a model `state` is stored as its JSON."""
+    state = row.get("state")
+    stored = row | {"state": state.model_dump(mode="json") if isinstance(state, BaseModel) else state}
+    conn.execute(insert(_sessions_before_0024), [{"archived": False, "pinned": False, "favorite": False} | stored])

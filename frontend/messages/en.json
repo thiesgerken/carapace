@@ -401,8 +401,8 @@
                 "anyTaskStatus": "Any task status",
                 "model": "Model",
                 "anyModel": "Any model",
-                "channel": "Channel",
-                "anyChannel": "Any channel"
+                "origin": "Origin",
+                "anyOrigin": "Any origin"
             },
             "states": {
                 "missing": "not extracted",
@@ -435,7 +435,11 @@
             "respawnPicked": "Respawn selected",
             "spawned": "{count, plural, one {Spawned # task.} other {Spawned # tasks.}}",
             "queued": "{count, plural, one {Queued # task.} other {Queued # tasks.}}",
-            "spawnedWithSkips": "{count, plural, one {Spawned # task} other {Spawned # tasks}}; skipped: {reasons}."
+            "spawnedWithSkips": "{count, plural, one {Spawned # task} other {Spawned # tasks}}; skipped: {reasons}.",
+            "origins": {
+                "user": "Chat",
+                "job": "Job"
+            }
         },
         "outdatedReasons": {
             "prompt_version": "prompt changed",
@@ -1458,7 +1462,6 @@
             "totalCost": "Cost",
             "totalEquivalentCost": "Equivalent cost",
             "job": "Job",
-            "reference": "Reference",
             "modes": "Modes",
             "askMode": "Read-Only Mode",
             "askModeHelp": "Only read-only work outside the sandbox. External writes are denied.",
@@ -1487,8 +1490,7 @@
         "source": {
             "unknown": "Unknown",
             "job": "Job",
-            "web": "Web",
-            "cli": "CLI"
+            "user": "Chat"
         },
         "jobRun": {
             "title": "Latest job run",

@@ -66,7 +66,7 @@ def test_users_are_ordered_by_their_most_recent_session(tmp_path: Path, db_facto
     now = datetime.now(tz=UTC)
     for session_id, user, age in [("s1", "ada", 1), ("s2", "thies", 3), ("s3", "ada", 30), ("s4", "bob", 10)]:
         sessions.save_meta(session_id, SessionMeta(user=user))
-        state = SessionState.now(session_id=session_id)
+        state = SessionState.now(origin="user", session_id=session_id)
         sessions.save_state(state.model_copy(update={"last_active": now - timedelta(days=age)}))
 
     assert users_by_recent_activity(db_factory, now - timedelta(days=7)) == ["ada", "thies"]

@@ -7,10 +7,11 @@ from alembic import command
 from sqlalchemy import JSON, Connection, String, column, insert, select, table, update
 
 from carapace.database.engine import _alembic_config, create_engine_and_factory
-from carapace.database.models import PlatformSettingRow, SessionRow, User
+from carapace.database.models import PlatformSettingRow, User
 from carapace.models.config import DatabaseConfig
 from carapace.models.session import SessionBudget, SessionState
 from carapace.models.user import UserConfig
+from tests.migration_helpers import insert_session_before_0024
 
 _raw_users = table("users", column("username", String), column("config", JSON))
 _raw_sessions = table("sessions", column("session_id", String), column("state", JSON))
@@ -45,10 +46,10 @@ def _insert_user(conn: Connection, username: str, budget: SessionBudget, now: da
 
 
 def _insert_session(conn: Connection, session_id: str, budget: SessionBudget, now: datetime) -> None:
-    state = SessionState.now(session_id=session_id)
+    state = SessionState.now(origin="user", session_id=session_id)
     state.budget = budget
     row = {"session_id": session_id, "user": "u", "channel_type": "web", "created_at": now, "last_active": now}
-    conn.execute(insert(SessionRow), [row | {"state": state}])
+    insert_session_before_0024(conn, row | {"state": state})
     stored = conn.scalar(select(_raw_sessions.c.state).where(_raw_sessions.c.session_id == session_id))
     conn.execute(
         update(_raw_sessions)

@@ -85,7 +85,7 @@ class SessionCommandMixin:
                 "command": "session",
                 "data": {
                     "session_id": session_id,
-                    "channel_type": active.state.channel_type,
+                    "origin": active.state.origin,
                     "allowed_domains": self._sandbox_mgr.get_domain_info(session_id),
                 },
             }

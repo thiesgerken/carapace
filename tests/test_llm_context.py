@@ -93,7 +93,7 @@ def _sentinel(tmp_path: Path, model: FunctionModel, *, timeout: timedelta = time
 def _session(tmp_path: Path, db_factory) -> tuple[SessionEngine, ActiveSession, _FakeSubscriber]:
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session(user="thies")
+        state = engine.session_mgr.create_session("user", user="thies")
         active = engine.get_or_activate(state.session_id)
     subscriber = _FakeSubscriber()
     active.subscribers.append(subscriber)

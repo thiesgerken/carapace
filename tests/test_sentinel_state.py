@@ -41,7 +41,7 @@ def _restarted(session_id: str, db_factory) -> SessionSecurity:
 
 @pytest.mark.asyncio
 async def test_restart_continues_the_shadow_conversation(tmp_path: Path, db_factory) -> None:
-    sid = SessionManager(db_factory, tmp_path).create_session(user="thies").session_id
+    sid = SessionManager(db_factory, tmp_path).create_session("user", user="thies").session_id
     security = _restarted(sid, db_factory)
     security.append(UserMessageEntry(content="list my files"))
     await _sentinel(tmp_path).evaluate_domain_access(security, ["example.com"], "ls", follow_up=False)
@@ -69,7 +69,7 @@ async def test_restart_continues_the_shadow_conversation(tmp_path: Path, db_fact
 async def test_timed_out_evaluation_keeps_entries_unsynced(
     tmp_path: Path, db_factory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    sid = SessionManager(db_factory, tmp_path).create_session(user="thies").session_id
+    sid = SessionManager(db_factory, tmp_path).create_session("user", user="thies").session_id
     security = _restarted(sid, db_factory)
     security.record_sentinel_evaluation([ModelRequest(parts=[UserPromptPart(content="earlier")])], synced_entries=0)
     security.append(UserMessageEntry(content="hi"))
@@ -88,7 +88,7 @@ async def test_timed_out_evaluation_keeps_entries_unsynced(
 
 
 def _seed_two_turns(engine) -> str:
-    sid = engine.session_mgr.create_session(user="thies").session_id
+    sid = engine.session_mgr.create_session("user", user="thies").session_id
     active = engine.get_or_activate(sid)
     engine.session_mgr.append_events(
         sid,
@@ -140,7 +140,7 @@ def test_fork_copies_sentinel_state(tmp_path: Path, db_factory) -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
     sid = _seed_two_turns(engine)
 
-    forked = engine.fork_session(sid, event_index=1, channel_type="web")
+    forked = engine.fork_session(sid, event_index=1)
 
     source, fork = _restarted(sid, db_factory), _restarted(forked.session_id, db_factory)
     assert fork.action_log == source.action_log

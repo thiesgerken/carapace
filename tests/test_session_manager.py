@@ -7,6 +7,11 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 
+import pytest
+from sqlalchemy import update
+from sqlalchemy.exc import IntegrityError
+
+from carapace.database.models import SessionRow
 from carapace.models.session import SessionAttributes, SessionBudget
 from carapace.sandbox.state import SessionSandboxSnapshot
 from carapace.security.context import (
@@ -21,16 +26,16 @@ from carapace.usage import LlmRequestState
 
 def test_create_session(tmp_path: Path, db_factory):
     mgr = SessionManager(db_factory, tmp_path)
-    state = mgr.create_session(user="thies")
+    state = mgr.create_session("user", user="thies")
     assert len(state.session_id) == 25  # 2026-03-08-10-22-abcd1234
-    assert state.channel_type == "cli"
+    assert (state.origin, state.job_id) == ("user", None)
     assert state.attributes == SessionAttributes()
 
 
 def test_create_session_persists_budget(tmp_path: Path, db_factory):
     mgr = SessionManager(db_factory, tmp_path)
     budget = SessionBudget(input_tokens=1_000, cost_usd=Decimal("5.00"), tool_calls=4)
-    state = mgr.create_session(user="thies", budget=budget)
+    state = mgr.create_session("user", user="thies", budget=budget)
 
     resumed = mgr.resume_session(state.session_id)
     assert resumed is not None
@@ -41,7 +46,7 @@ def test_create_session_persists_budget(tmp_path: Path, db_factory):
 
 def test_create_session_persists_private_attribute(tmp_path: Path, db_factory):
     mgr = SessionManager(db_factory, tmp_path)
-    state = mgr.create_session(user="thies", private=True)
+    state = mgr.create_session("user", user="thies", private=True)
 
     resumed = mgr.resume_session(state.session_id)
     assert resumed is not None
@@ -50,7 +55,7 @@ def test_create_session_persists_private_attribute(tmp_path: Path, db_factory):
 
 def test_create_session_persists_access_modes(tmp_path: Path, db_factory) -> None:
     mgr = SessionManager(db_factory, tmp_path)
-    state = mgr.create_session(user="thies", ask_mode=True)
+    state = mgr.create_session("user", user="thies", ask_mode=True)
 
     resumed = mgr.resume_session(state.session_id)
     assert resumed is not None
@@ -60,7 +65,7 @@ def test_create_session_persists_access_modes(tmp_path: Path, db_factory) -> Non
 
 def test_resume_session(tmp_path: Path, db_factory):
     mgr = SessionManager(db_factory, tmp_path)
-    state = mgr.create_session(user="thies")
+    state = mgr.create_session("user", user="thies")
     resumed = mgr.resume_session(state.session_id)
     assert resumed is not None
     assert resumed.session_id == state.session_id
@@ -68,7 +73,7 @@ def test_resume_session(tmp_path: Path, db_factory):
 
 def test_update_events_timestamps_inserted_and_replaced_entries(tmp_path: Path, db_factory):
     mgr = SessionManager(db_factory, tmp_path)
-    state = mgr.create_session(user="thies")
+    state = mgr.create_session("user", user="thies")
     mgr.save_events(
         state.session_id,
         [
@@ -99,8 +104,8 @@ def test_resume_nonexistent(tmp_path: Path, db_factory):
 
 def test_list_sessions(tmp_path: Path, db_factory):
     mgr = SessionManager(db_factory, tmp_path)
-    s1 = mgr.create_session(user="thies")
-    s2 = mgr.create_session(user="thies")
+    s1 = mgr.create_session("user", user="thies")
+    s2 = mgr.create_session("user", user="thies")
     sessions = mgr.list_sessions()
     assert s1.session_id in sessions
     assert s2.session_id in sessions
@@ -108,9 +113,9 @@ def test_list_sessions(tmp_path: Path, db_factory):
 
 def test_list_sessions_filters_by_owner(tmp_path: Path, db_factory) -> None:
     mgr = SessionManager(db_factory, tmp_path)
-    alice = mgr.create_session(user="alice")
-    bob = mgr.create_session(user="bob")
-    mgr.create_session(user="thies")
+    alice = mgr.create_session("user", user="alice")
+    bob = mgr.create_session("user", user="bob")
+    mgr.create_session("user", user="thies")
 
     assert mgr.list_sessions(user="alice") == [alice.session_id]
     assert mgr.list_sessions(user="bob") == [bob.session_id]
@@ -120,8 +125,8 @@ def test_list_sessions_filters_by_owner_skips_missing_meta(tmp_path: Path, db_fa
     from carapace.database.models import SessionRow
 
     mgr = SessionManager(db_factory, tmp_path)
-    alice = mgr.create_session(user="alice")
-    legacy = mgr.create_session(user="alice")
+    alice = mgr.create_session("user", user="alice")
+    legacy = mgr.create_session("user", user="alice")
     # Simulate a legacy session without owner metadata by clearing its user column.
     with db_factory.begin() as db:
         db.get(SessionRow, legacy.session_id).user = ""
@@ -131,7 +136,7 @@ def test_list_sessions_filters_by_owner_skips_missing_meta(tmp_path: Path, db_fa
 
 def test_save_and_resume_state(tmp_path: Path, db_factory):
     mgr = SessionManager(db_factory, tmp_path)
-    state = mgr.create_session(user="thies")
+    state = mgr.create_session("user", user="thies")
     state.approved_operations.append("git push")
     mgr.save_state(state)
 
@@ -144,7 +149,7 @@ def test_session_manager_calls_on_change_for_state_mutations(tmp_path: Path, db_
     changed: list[str] = []
     mgr = SessionManager(db_factory, tmp_path, on_change=lambda: changed.append("changed"))
 
-    state = mgr.create_session(user="thies")
+    state = mgr.create_session("user", user="thies")
     state.title = "Renamed"
     mgr.save_state(state)
     assert mgr.delete_session(state.session_id) is True
@@ -156,7 +161,7 @@ def test_session_manager_calls_on_change_for_state_mutations(tmp_path: Path, db_
 
 def test_save_and_load_llm_request_state(tmp_path: Path, db_factory) -> None:
     mgr = SessionManager(db_factory, tmp_path)
-    state = mgr.create_session(user="thies")
+    state = mgr.create_session("user", user="thies")
     activity = LlmRequestState(
         request_id="req-1",
         source="agent",
@@ -178,7 +183,7 @@ def test_save_and_load_llm_request_state(tmp_path: Path, db_factory) -> None:
 
 def test_save_and_load_sandbox_snapshot(tmp_path: Path, db_factory) -> None:
     mgr = SessionManager(db_factory, tmp_path)
-    state = mgr.create_session(user="thies")
+    state = mgr.create_session("user", user="thies")
     snapshot = SessionSandboxSnapshot(
         exists=True,
         runtime="kubernetes",
@@ -228,7 +233,7 @@ def test_missing_user_escalation_callback_denies() -> None:
 
 
 def _titled_session(mgr: SessionManager, title: str, *, user: str = "thies", events: list[dict] | None = None) -> str:
-    state = mgr.create_session(user=user)
+    state = mgr.create_session("user", user=user)
     state.title = title
     mgr.save_state(state)
     if events:
@@ -327,3 +332,12 @@ def test_search_sessions_orders_by_last_active_and_escapes_wildcards(tmp_path: P
     mgr.save_state(state)
 
     assert list(_search(mgr, "100%")) == [newer, older]
+
+
+def test_the_database_refuses_a_job_session_without_its_job(tmp_path: Path, db_factory) -> None:
+    mgr = SessionManager(db_factory, tmp_path)
+    sid = mgr.create_session("job", "nightly", user="thies").session_id
+    assert mgr.job_sessions("nightly") == [sid]
+
+    with pytest.raises(IntegrityError), db_factory.begin() as db:
+        db.execute(update(SessionRow).where(SessionRow.session_id == sid).values(job_id=None))

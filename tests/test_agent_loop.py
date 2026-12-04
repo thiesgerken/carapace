@@ -56,7 +56,7 @@ def _make_deps(tmp_path: Path, *, unattended: bool) -> Deps:
         config=Config(),
         data_dir=tmp_path,
         knowledge_dir=tmp_path,
-        session_state=SessionState.now(session_id=session_id, unattended=unattended),
+        session_state=SessionState.now(origin="user", session_id=session_id, unattended=unattended),
         sandbox=MagicMock(spec=SandboxManager),
         security=SessionSecurity(session_id, unattended=unattended),
         git_store=MagicMock(spec=GitStore),

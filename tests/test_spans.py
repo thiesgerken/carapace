@@ -132,7 +132,7 @@ def _reply(_messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
 
 def _engine(tmp_path: Path, db_factory) -> tuple[SessionEngine, str, _FakeSubscriber]:
     engine = _make_engine(tmp_path, session_factory=db_factory)
-    sid = engine.session_mgr.create_session(user="thies").session_id
+    sid = engine.session_mgr.create_session("user", user="thies").session_id
     sub = _FakeSubscriber()
     engine.subscribe(sid, sub)
     return engine, sid, sub
@@ -276,7 +276,7 @@ async def test_tool_calls_get_tool_spans_and_a_deferred_call_ends_ok() -> None:
 @pytest.mark.asyncio
 async def test_sentinel_evaluation_parents_its_requests_and_skill_file_reads(tmp_path: Path, db_factory) -> None:
     engine = _make_engine(tmp_path, session_factory=db_factory)
-    sid = engine.session_mgr.create_session(user="thies").session_id
+    sid = engine.session_mgr.create_session("user", user="thies").session_id
     with _patch_sentinel():
         active = engine.get_or_activate(sid)
     skill_builds, _fake = fake_skill_builds("demo", {"SKILL.md": "demo"})

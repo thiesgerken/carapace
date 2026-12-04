@@ -11,6 +11,7 @@ from carapace.database.models import SessionEventRow, SessionRow, User
 from carapace.models.config import DatabaseConfig
 from carapace.models.session import SessionState
 from carapace.models.user import UserConfig
+from tests.migration_helpers import insert_session_before_0024
 
 _raw_users = table("users", column("username", String), column("config", JSON))
 _NOW = datetime(2026, 12, 4, tzinfo=UTC)
@@ -52,7 +53,9 @@ def _upgrade_logging_warnings(cfg, revision: str) -> list[str]:
 
 def _insert_session(conn: Connection, session_id: str, channel_type: str) -> None:
     row = {"session_id": session_id, "user": "thies", "channel_type": channel_type, "created_at": _NOW}
-    conn.execute(insert(SessionRow), [row | {"last_active": _NOW, "state": SessionState.now(session_id=session_id)}])
+    insert_session_before_0024(
+        conn, row | {"last_active": _NOW, "state": SessionState.now(origin="user", session_id=session_id)}
+    )
     conn.execute(insert(SessionEventRow), [{"session_id": session_id, "seq": 0, "data": {"role": "user"}}])
 
 

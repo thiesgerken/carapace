@@ -15,7 +15,7 @@ from tests.session_helpers import _drain_background_tasks, _FakeSubscriber, _mak
 def test_overlapping_calls_keep_their_own_tool_ids(tmp_path: Path, db_factory: Any) -> None:
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        sid = engine.session_mgr.create_session(user="thies").session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         active = engine.get_or_activate(sid)
         sub = _FakeSubscriber()
         engine.subscribe(sid, sub)

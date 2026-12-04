@@ -93,7 +93,7 @@ class Spawner:
         """The checks that need no transcript."""
         if state.attributes.private:
             return Ineligible.private
-        if state.channel_type == "job" and not self._job_opted_in(state):
+        if state.origin == "job" and not self._job_opted_in(state):
             return Ineligible.job_excluded
         if self._is_agent_running(state.session_id):
             return Ineligible.agent_running

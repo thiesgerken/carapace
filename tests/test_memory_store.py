@@ -67,7 +67,7 @@ def store(db_factory) -> MemoryStore:
                 SessionRow(
                     session_id=session_id,
                     user=user,
-                    channel_type="web",
+                    origin="user",
                     title=f"title {session_id}",
                     created_at=NOW,
                     last_active=NOW,

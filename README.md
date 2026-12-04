@@ -198,7 +198,7 @@ See [docs/architecture.md](docs/architecture.md) for the diagrams and fuller arc
 | [docs/persistent-context.md](docs/persistent-context.md)       | Persistent context, workspace files, and archived session snapshots        |
 | [docs/memory.md](docs/memory.md)                               | Long-term memory: extractions, digests, tasks, budget, mirror, Memory UI   |
 | [docs/sandbox.md](docs/sandbox.md)                             | Docker/Kubernetes sandboxes, skill commands on PATH, proxy, `cgate`, tunnels |
-| [docs/sessions-and-channels.md](docs/sessions-and-channels.md) | Session lifecycle, session controls, and approvals                         |
+| [docs/sessions.md](docs/sessions.md)                           | Session lifecycle, session controls, and approvals                         |
 | [docs/compaction.md](docs/compaction.md)                       | Session compaction: `/compact`, fold/tool strategies                       |
 | [docs/debug-view.md](docs/debug-view.md)                       | Live per-session view of every agent role's latest LLM context             |
 | [docs/chatgpt-subscription.md](docs/chatgpt-subscription.md)   | Per-user ChatGPT subscription (`openai-codex`) models and login flow       |

@@ -83,7 +83,7 @@ def setup(db_factory, tmp_path):
 
 
 def _session(sessions: SessionManager, user: str = "alice", *, private: bool = False, title: str | None = None) -> str:
-    state = sessions.create_session("web", user=user, private=private)
+    state = sessions.create_session("user", user=user, private=private)
     state.title = title
     state.last_active = NOW - timedelta(days=1)
     sessions.save_state(state)
@@ -224,15 +224,15 @@ def test_only_jobs_with_memory_context_and_interactive_sessions_get_the_prompt_b
         return state
 
     def job_session(job_id: str, *, unattended: bool = True) -> SessionState:
-        return job_run(sessions.create_session("job", user="alice", unattended=unattended), job_id)
+        return job_run(sessions.create_session("job", job_id, user="alice", unattended=unattended), job_id)
 
-    assert service.session_prompt_block("alice", sessions.create_session("web", user="alice")) == block
+    assert service.session_prompt_block("alice", sessions.create_session("user", user="alice")) == block
     assert service.session_prompt_block("alice", job_session("digest")) == block
     assert service.session_prompt_block("alice", job_session("nightly")) == EMPTY_MEMORY_BLOCK
     assert service.session_prompt_block("alice", job_session("nightly", unattended=False)) == EMPTY_MEMORY_BLOCK
     assert service.session_prompt_block("alice", job_session("deleted")) == EMPTY_MEMORY_BLOCK
     # A persistent session the nightly job runs in is still the user's chat.
-    persistent = job_run(sessions.create_session("web", user="alice"), "nightly")
+    persistent = job_run(sessions.create_session("user", user="alice"), "nightly")
     assert service.session_prompt_block("alice", persistent) == block
-    unattended = sessions.create_session("api", user="alice", unattended=True)
+    unattended = sessions.create_session("user", user="alice", unattended=True)
     assert service.session_prompt_block("alice", unattended) == EMPTY_MEMORY_BLOCK

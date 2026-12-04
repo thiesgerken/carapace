@@ -70,7 +70,7 @@ def _deps(tmp_path: Path, db_factory, processes: _ProcessTable) -> Deps:
         config=Config.model_validate({}),
         data_dir=tmp_path,
         knowledge_dir=tmp_path,
-        session_state=SessionState.now(session_id="s1", unattended=False),
+        session_state=SessionState.now(origin="user", session_id="s1", unattended=False),
         sandbox=sandbox,
         security=SessionSecurity("s1", unattended=False),
         git_store=MagicMock(spec=GitStore),

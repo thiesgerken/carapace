@@ -93,7 +93,7 @@ auth=(-H "Authorization: Bearer $CARAPACE_API_KEY")
 # Sessions (sessions:read / sessions:write)
 curl "${auth[@]}" "$CARAPACE_URL/api/sessions?limit=20"
 curl "${auth[@]}" "$CARAPACE_URL/api/sessions/$SESSION_ID"
-curl "${auth[@]}" -X POST "$CARAPACE_URL/api/sessions" -H "Content-Type: application/json" -d '{"channel_type": "web"}'
+curl "${auth[@]}" -X POST "$CARAPACE_URL/api/sessions"
 curl "${auth[@]}" -X PATCH "$CARAPACE_URL/api/sessions/$SESSION_ID" -H "Content-Type: application/json" \
   -d '{"attributes": {"archived": true}}'
 
