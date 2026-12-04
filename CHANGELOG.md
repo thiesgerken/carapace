@@ -1,6 +1,21 @@
 # CHANGELOG
 
 
+## v0.222.0 (2026-12-04)
+
+### ✨ Introduce new features
+
+- feat(sidebar): one status icon per session row
+- feat(sessions): live status for the session list
+
+### 🐛 Fix a bug
+
+- fix(sessions): reload the live session list on every socket open
+
+### ✅ Add, update, or pass tests
+
+- test(sessions): await the turn and escalation tasks instead of polling
+
 ## v0.221.0 (2026-12-04)
 
 ### ✨ Introduce new features
