@@ -17,14 +17,15 @@ import {
 import { turnTimelineHref } from "./message";
 import type { ChatMessage, HistoryMessage } from "@/lib/types";
 
-test("countSubmittedUserMessages ignores slash commands", () => {
+test("countSubmittedUserMessages counts user messages, a slash line included, but no shorthand card", () => {
   assert.equal(
     countSubmittedUserMessages([
-      { kind: "user", content: "/help" },
+      { kind: "command", line: "/help", command: "help", data: { commands: [] } },
+      { kind: "user", content: "/etc/hosts is broken" },
       { kind: "user", content: "build status" },
       { kind: "assistant", content: "ok" },
     ]),
-    1,
+    2,
   );
 });
 

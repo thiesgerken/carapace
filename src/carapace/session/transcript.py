@@ -47,9 +47,8 @@ def awaits_tool_result(event: dict[str, Any]) -> bool:
 
 
 def is_turn_prompt_event(event: dict[str, Any]) -> bool:
-    """A turn starts at a user message; slash commands start none."""
-    content = event.get("content")
-    return event.get("role") == "user" and isinstance(content, str) and not content.startswith("/")
+    """A turn starts at a user message."""
+    return event.get("role") == "user" and isinstance(event.get("content"), str)
 
 
 def is_turn_terminal_event(event: dict[str, Any]) -> bool:
@@ -151,8 +150,8 @@ def rebuild_model_history_from_events(events: list[dict[str, Any]]) -> list[Mode
     The inverse of the message→event projection, used by ``/uncompact``. Faithful in content and
     order, pairing tool calls to returns by ``tool_id``. Lossy only where events do not record the
     detail: thinking parts are dropped (events never stored them; compaction drops them anyway) and
-    each part becomes its own message rather than regrouping into the original turn. Slash-command
-    user lines and non-conversational events (approvals, commands, …) are skipped.
+    each part becomes its own message rather than regrouping into the original turn.
+    Non-conversational events (approvals, …) are skipped.
     """
     paired_tool_ids = {e.get("tool_id") for e in events if e.get("role") == "tool_result"}
     # Provider tool-call ids ride only on tool_result events; map them back onto the paired call so
@@ -168,7 +167,7 @@ def rebuild_model_history_from_events(events: list[dict[str, Any]]) -> list[Mode
         role = event.get("role")
         if role == "user":
             content = event.get("content")
-            if isinstance(content, str) and not content.startswith("/"):
+            if isinstance(content, str):
                 # Live history feeds the model the augmented prompt (attachment preamble + text);
                 # the event stores only the raw text, so re-augment from persisted attachments.
                 attachments = event.get("attachments")

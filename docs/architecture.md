@@ -122,7 +122,7 @@ rendering constraints, navigation risk, and authoring workflow.
 
 ### Session Engine
 
-The central coordinator. Takes the actions the REST routes and jobs hand it (messages, cancels, approval answers, rewinds), manages session lifecycle, runs agent turns, and broadcasts what happens to subscribers (the chat WebSockets). `session/engine.py` is the lifecycle and dependency-wiring facade; model selection, slash commands, approvals, transcript helpers, turn execution, and usage/budget logic live in focused `session/` modules. See [sessions.md](sessions.md).
+The central coordinator. Takes the actions the REST routes and jobs hand it (messages, cancels, approval answers, rewinds), manages session lifecycle, runs agent turns, and broadcasts what happens to subscribers (the chat WebSockets). `session/engine.py` is the lifecycle and dependency-wiring facade; model selection, approvals, transcript helpers, turn execution, and usage/budget logic live in focused `session/` modules. See [sessions.md](sessions.md).
 
 ### Memory Service
 
@@ -389,7 +389,7 @@ This map describes the Python modules under `src/carapace/`. It is meant as a na
 | `server/knowledge_git.py` | Sandbox git (`/sessions/{id}/sandbox/git…`) and global knowledge git routes (`/git/*`).                                               |
 | `server/home.py`          | Home page route (`/api/home`): notices from `MemoryService` and the engine's active sessions.                                         |
 | `server/memory.py`        | Long-term memory routes (`/api/memory`): status, tasks, sessions, periods, facts; delegates to `MemoryService`.                       |
-| `server/meta.py`          | Server version, enabled models, slash command list, and the VAPID public key.                                                         |
+| `server/meta.py`          | Server version, enabled models, and the VAPID public key.                                                                             |
 | `server/notifications.py` | Notification subscription, test, and presence routes.                                                                                 |
 | `server/platform_settings.py` | Admin platform settings routes (model catalog, defaults, provider keys).                                                          |
 | `server/prompts.py`       | Prompt preview route (`/api/prompts/preview`).                                                                                        |
@@ -412,9 +412,8 @@ This map describes the Python modules under `src/carapace/`. It is meant as a na
 | `session/approvals.py`       | Security approval callbacks, escalations, and tool-call event recording.                                                         |
 | `session/archive.py`         | Session-to-knowledge archive/commit/delete service.                                                                              |
 | `session/attachments.py`     | The hidden preamble that tells the agent about user-uploaded files.                                                              |
-| `session/commands.py`        | Slash-command handling for `SessionEngine`.                                                                                      |
 | `session/compaction.py`      | Pure compaction strategies over the model history.                                                                               |
-| `session/compaction_engine.py` | Engine mixin that compacts a session's history, by `/compact` or automatically inside a run.                                   |
+| `session/compaction_engine.py` | Engine mixin that compacts a session's history, on request (`POST …/compaction`) or automatically inside a run.                                   |
 | `session/compaction_summarizer.py` | LLM summaries for compaction (folded turns, large tool outputs).                                                           |
 | `session/engine.py`          | Public session engine facade, lifecycle management, dependency wiring, subscribers, retry/reset/fork APIs, and title generation. |
 | `session/escalation_waiters.py` | Routes escalation answers to the callbacks waiting for them.                                                                  |

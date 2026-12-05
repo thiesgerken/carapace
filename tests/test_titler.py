@@ -39,25 +39,16 @@ async def _title_prompt(events: list[dict[str, Any]], *, previous_title: str | N
 
 
 @pytest.mark.asyncio
-async def test_generate_title_skips_slash_user_and_truncates() -> None:
-    """Command-result echoes are omitted; user and assistant bodies are capped per message."""
+async def test_generate_title_truncates_each_message() -> None:
     long = "x" * (MAX_MESSAGE_CHARS + 100)
-    body = await _title_prompt(
-        [
-            {"role": "user", "content": "/model openai:gpt-4o"},
-            {"role": "command", "command": "model", "data": {}},
-            {"role": "user", "content": long},
-            {"role": "assistant", "content": "ok"},
-        ]
-    )
+    body = await _title_prompt([{"role": "user", "content": long}, {"role": "assistant", "content": "ok"}])
 
-    assert "/model" not in body
     assert "x" * MAX_MESSAGE_CHARS in body
     assert "x" * (MAX_MESSAGE_CHARS + 1) not in body
 
 
 @pytest.mark.asyncio
-async def test_generate_title_includes_unknown_slash_message() -> None:
+async def test_generate_title_includes_a_message_starting_with_a_slash() -> None:
     body = await _title_prompt([{"role": "user", "content": "/tmp"}, {"role": "assistant", "content": "ok"}])
 
     assert "User: /tmp" in body

@@ -1,4 +1,4 @@
-"""Server facts for clients: version, enabled models, slash commands, VAPID public key."""
+"""Server facts for clients: version, enabled models, VAPID public key."""
 
 from __future__ import annotations
 
@@ -11,7 +11,6 @@ from ..api_keys import Access, Scope
 from ..auth import UserIdentity
 from ..models.config import AvailableModelEntry
 from ..notifications.vapid import derive_vapid_public_key
-from ..ws_models import SLASH_COMMANDS
 from .auth import require
 from .state import server_module
 
@@ -26,13 +25,6 @@ class ServerMeta(BaseModel):
 
 class VapidPublicKeyResponse(BaseModel):
     vapid_public_key: str
-
-
-@router.get("/commands")
-async def list_commands(
-    _user: Annotated[UserIdentity, Depends(require(Scope.sessions, Access.read))],
-) -> list[dict[str, str]]:
-    return SLASH_COMMANDS
 
 
 @router.get("/meta", response_model=ServerMeta)

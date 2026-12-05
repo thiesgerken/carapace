@@ -42,7 +42,7 @@ src/carapace/          # main package
   server/              # FastAPI server package (REST, WebSocket, startup wiring)
     __init__.py        # public facade: app, sandbox_app, main, shared runtime state
     auth.py            # FastAPI bearer/WebSocket auth dependencies
-    meta.py            # server version, model list, slash commands, VAPID public key
+    meta.py            # server version, model list, VAPID public key
     notifications.py   # notification and presence routes
     session_actions.py # REST actions on a session: send, cancel, approve, retry, reset, title, compaction
     knowledge_git.py   # sandbox git and global knowledge git routes
@@ -68,7 +68,7 @@ src/carapace/          # main package
     tool_stream.py     # streams tool calls to clients while the model writes them
   session/
     __init__.py        # re-exports (SessionEngine, SessionManager)
-    engine.py          # session lifecycle, slash commands, agent turn orchestration
+    engine.py          # session lifecycle, session actions, agent turn orchestration
     manager.py         # session persistence (load, save, list, delete)
     titler.py          # LLM-powered session title generation
     timeline.py        # turn list and turn timeline read model (spans joined with LLM requests)

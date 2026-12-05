@@ -53,7 +53,7 @@ from ..ws_models import ApprovalRequest, ApprovalResponse, Attachment, FinalStat
 from .attachments import augment_prompt
 from .manager import SessionManager
 from .open_approvals import closing_events_for_open_approvals
-from .transcript import awaits_tool_result, completed_event_turns
+from .transcript import awaits_tool_result, completed_event_turns, is_turn_prompt_event
 from .types import ActiveSession, RunningToolCall, TurnExecutionResult
 
 _TURN_CANCELLED_TOOL_MESSAGE = "Tool call was canceled because the turn ended before it completed."
@@ -64,19 +64,6 @@ def _error_summary(exc: Exception) -> str:
     # request, and the full message may carry server internals (the traceback goes to the UI only).
     first_line = str(exc).splitlines()[0][:200] if str(exc) else ""
     return f"{type(exc).__name__}: {first_line}"
-
-
-def _non_slash_user_message_count(events: list[dict[str, Any]]) -> int:
-    """Count user lines that were routed to the agent, not command-result echoes."""
-    count = 0
-    for index, event in enumerate(events):
-        if event.get("role") != "user" or not isinstance(content := event.get("content"), str):
-            continue
-        next_event = events[index + 1] if index + 1 < len(events) else None
-        if content.startswith("/") and isinstance(next_event, dict) and next_event.get("role") == "command":
-            continue
-        count += 1
-    return count
 
 
 def _truncate_for_log(text: str, limit: int = 160) -> str:
@@ -706,7 +693,7 @@ class SessionTurnMixin(SessionTurnHost):
         session_id: str,
         events: list[dict[str, Any]],
     ) -> None:
-        match _non_slash_user_message_count(events):
+        match sum(1 for event in events if is_turn_prompt_event(event)):
             case 1:
                 previous_title = None
             case 3:

@@ -289,23 +289,6 @@ class SessionUsageBudgetMixin:
             last_llm_sentinel=self._usage_last_llm_payload_row(active, "sentinel"),
         )
 
-    def _budget_command_payload(self, active: ActiveSession, *, message: str | None = None) -> dict[str, Any]:
-        gauges = self._display_budget_gauges(active)
-        usage_hint = (
-            "Set budgets with /budget input N, /budget output N, /budget cost N (billed per token), "
-            "/budget equivalent_cost N (list price, subscription usage included), /budget tools N, "
-            "or /budget autonomy N. Use 0 to clear a limit."
-        )
-        payload: dict[str, Any] = {
-            "gauges": [g.model_dump(mode="json") for g in gauges],
-            "usage_hint": usage_hint,
-        }
-        if message is not None:
-            payload["message"] = message
-        if not gauges and message is None:
-            payload["message"] = "No session budgets configured."
-        return payload
-
     async def _broadcast_status(self, active: ActiveSession, *, agent_running: bool) -> None:
         await self._broadcast(
             active,

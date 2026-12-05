@@ -903,11 +903,10 @@ export function Message({
 
     case "command":
       return (
-        <CommandResultView
-          command={message.command}
-          data={message.data}
-          defaultExpanded={message.live}
-        />
+        <div className="my-1">
+          <p className="font-mono text-xs text-muted-foreground">{message.line}</p>
+          <CommandResultView command={message.command} data={message.data} />
+        </div>
       );
 
     case "error":

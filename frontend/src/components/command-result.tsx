@@ -17,13 +17,6 @@ interface HelpData {
   commands: SlashCommand[];
 }
 
-interface RuleRow {
-  id: string;
-  trigger: string;
-  mode: string;
-  status: string;
-}
-
 interface ModelSelection {
   current: string;
   default: string;
@@ -38,38 +31,14 @@ interface ModelData {
   available?: AvailableModelInfo[];
 }
 
-interface MessageData {
-  message?: string;
-  error?: string;
-}
-
 interface CommandResultViewProps {
   command: string;
   data: unknown;
-  /** True when the result just arrived live (vs. replayed from history). */
-  defaultExpanded?: boolean;
-}
-
-function ruleStatusLabel(
-  status: string,
-  t: (key: string, values?: Record<string, string | number>) => string,
-): string {
-  switch (status) {
-    case "disabled":
-      return t("rules.status.disabled");
-    case "always-on":
-      return t("rules.status.alwaysOn");
-    case "activated":
-      return t("rules.status.activated");
-    default:
-      return status;
-  }
 }
 
 export function CommandResultView({
   command,
   data,
-  defaultExpanded,
 }: CommandResultViewProps) {
   const t = useTranslations("commandResult");
   const helpData = decodeHelpData(data);
@@ -88,48 +57,6 @@ export function CommandResultView({
               <tr key={c.command} className="border-b border-border/50">
                 <td className="py-1 pr-4 font-mono text-xs">{c.command}</td>
                 <td className="py-1 text-muted-foreground">{c.description}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    );
-  }
-
-  const rulesData = decodeRulesData(data);
-  if (command === "rules" && rulesData) {
-    return (
-      <div className="my-2 text-sm">
-        <table className="w-full">
-          <thead>
-            <tr className="border-b border-border text-left text-xs text-muted-foreground">
-              <th className="pb-1 pr-3 font-medium">{t("rules.id")}</th>
-              <th className="pb-1 pr-3 font-medium">{t("rules.trigger")}</th>
-              <th className="pb-1 pr-3 font-medium">{t("rules.mode")}</th>
-              <th className="pb-1 font-medium">{t("rules.status.label")}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rulesData.map((r) => (
-              <tr key={r.id} className="border-b border-border/50">
-                <td className="py-1 pr-3 font-mono text-xs">{r.id}</td>
-                <td className="py-1 pr-3 text-xs">{r.trigger}</td>
-                <td className="py-1 pr-3 text-xs">{r.mode}</td>
-                <td className="py-1 text-xs">
-                  <span
-                    className={
-                      r.status === "disabled"
-                        ? "text-destructive"
-                        : r.status === "always-on"
-                          ? "text-success"
-                          : r.status === "activated"
-                            ? "text-warning"
-                            : "text-muted-foreground"
-                    }
-                  >
-                    {ruleStatusLabel(r.status, t)}
-                  </span>
-                </td>
               </tr>
             ))}
           </tbody>
@@ -243,37 +170,8 @@ export function CommandResultView({
     );
   }
 
-  if (command === "model" && modelData) {
-    if (modelData.error)
-      return <p className="my-1 text-sm text-destructive">{modelData.error}</p>;
-    if (modelData.message)
-      return (
-        <p className="my-1 text-sm text-muted-foreground">{modelData.message}</p>
-      );
-    return (
-      <div className="my-1 text-sm">
-        <p>
-          <span className="text-muted-foreground">{t("models.currentLabel")} </span>
-          <span className="font-mono">{modelData.current}</span>
-        </p>
-        {modelData.default && modelData.default !== modelData.current && (
-          <p className="text-xs text-muted-foreground">
-            {t("models.defaultLabel", { model: modelData.default })}
-          </p>
-        )}
-      </div>
-    );
-  }
-
-  const messageData = decodeMessageData(data);
-  if ((command === "disable" || command === "enable") && messageData) {
-    if (messageData.error)
-      return <p className="my-1 text-sm text-destructive">{messageData.error}</p>;
-    return <p className="my-1 text-sm text-muted-foreground">{messageData.message}</p>;
-  }
-
   if (command === "usage" && isUsageData(data)) {
-    return <UsageView data={data} defaultExpanded={defaultExpanded ?? false} />;
+    return <UsageView data={data} />;
   }
 
   if (command === "budget" && isBudgetData(data)) {
@@ -379,22 +277,6 @@ function decodeHelpData(d: unknown): HelpData | null {
   return { commands: decoded };
 }
 
-function decodeRulesData(d: unknown): RuleRow[] | null {
-  if (!Array.isArray(d)) return null;
-
-  return d
-    .map((entry) => {
-      if (!isRecord(entry)) return null;
-      const id = readString(entry, "id");
-      const trigger = readString(entry, "trigger");
-      const mode = readString(entry, "mode");
-      const status = readString(entry, "status");
-      if (!id || !trigger || !mode || !status) return null;
-      return { id, trigger, mode, status };
-    })
-    .filter((entry): entry is RuleRow => entry !== null);
-}
-
 function decodeModelSelections(
   raw: unknown,
 ): Record<string, ModelSelection> | undefined {
@@ -434,14 +316,6 @@ function decodeModelData(d: unknown): ModelData | null {
     models: decodeModelSelections(d.models),
     available,
   };
-}
-
-function decodeMessageData(d: unknown): MessageData | null {
-  if (!isRecord(d)) return null;
-  const message = readString(d, "message");
-  const error = readString(d, "error");
-  if (message === undefined && error === undefined) return null;
-  return { message, error };
 }
 
 /** Object with only message (and optional error) — avoids JSON dump for simple slash results. */
@@ -563,15 +437,9 @@ function usageIsEmpty(data: UsagePayload): boolean {
   );
 }
 
-function UsageView({
-  data,
-  defaultExpanded,
-}: {
-  data: UsagePayload;
-  defaultExpanded: boolean;
-}) {
+function UsageView({ data }: { data: UsagePayload }) {
   const t = useTranslations("commandResult");
-  const [open, setOpen] = useState(defaultExpanded);
+  const [open, setOpen] = useState(true);
   if (usageIsEmpty(data)) {
     return (
       <p className="my-1 text-sm text-muted-foreground">

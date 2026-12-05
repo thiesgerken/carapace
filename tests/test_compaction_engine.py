@@ -422,10 +422,10 @@ def test_compact_focus_reaches_every_summary_request(tmp_path: Path, db_factory)
         engine.get_or_activate(sid)
         _seed(engine, sid, 6, tool_output="line\n" * 6000)
 
-        res = await engine.handle_slash_command(sid, "/compact keep the migration details")
+        report = await engine.compact(sid, focus="keep the migration details")
 
-        assert res is not None and res["data"]["mode"] == "manual"
-        assert res["data"]["turns_folded"] == 3 and res["data"]["tool_returns_compacted"] == 2
+        assert report.mode == "manual"
+        assert report.turns_folded == 3 and report.tool_returns_compacted == 2
         assert len(prompts) == 3
         assert all(p.endswith("focus on: keep the migration details") for p in prompts)
 
@@ -606,9 +606,8 @@ def test_failed_compact_reports_the_error_and_keeps_the_history(tmp_path: Path, 
         _seed(engine, sid, 10)
         before = engine.session_mgr.load_history(sid)
 
-        res = await engine.handle_slash_command(sid, "/compact")
-
-        assert res is not None and "provider down" in res["data"]["error"]
+        with pytest.raises(CompactionError, match="provider down"):
+            await engine.compact(sid)
         assert engine.session_mgr.load_history(sid) == before
         assert engine.session_mgr.load_compaction(sid).nodes == []
 
@@ -626,9 +625,8 @@ def test_fold_input_too_large_for_the_compaction_model_fails(tmp_path: Path, db_
         engine._config.agent.compaction.keep_turns = 3
         _seed(engine, sid, 10)
 
-        res = await engine.handle_slash_command(sid, "/compact")
-
-        assert res is not None and "input too large" in res["data"]["error"]
+        with pytest.raises(CompactionError, match="input too large"):
+            await engine.compact(sid)
         assert engine.session_mgr.load_compaction(sid).nodes == []
 
     asyncio.run(_run())
@@ -687,9 +685,8 @@ def test_a_failing_tool_summary_cancels_its_siblings(tmp_path: Path, db_factory)
         engine.get_or_activate(sid)
         _seed(engine, sid, 4, tool_output="line\n" * 6000)
 
-        res = await engine.handle_slash_command(sid, "/compact")
-
-        assert res is not None and "provider down" in res["data"]["error"]
+        with pytest.raises(CompactionError, match="provider down"):
+            await engine.compact(sid)
         # The task group waits for its cancelled tasks before it raises.
         assert calls[-1] == "sibling cancelled"
 

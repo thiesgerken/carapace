@@ -121,7 +121,7 @@ async def _run_job_definition(
         if state.attributes.archived:
             raise_job_conflict("Configured persistent session must not be archived")
 
-    if server._engine.is_agent_running(state.session_id):
+    if server._engine.is_busy(state.session_id):
         raise_job_conflict("Target session is busy")
 
     job_run_context = SessionJobRunContext(

@@ -284,12 +284,6 @@ class SandboxExecCoordinator:
         self._state.exec_notified_credentials.pop(session_id, None)
         self._state.running_execs.pop(session_id, None)
 
-    def get_domain_info(self, session_id: str) -> list[dict[str, str]]:
-        return [
-            {"domain": domain, "scope": "this exec only"}
-            for domain in sorted(self._state.exec_temp_domains.get(session_id, set()))
-        ]
-
     def get_effective_domains(self, session_id: str) -> set[str]:
         return set(self._state.exec_temp_domains.get(session_id, set()))
 
