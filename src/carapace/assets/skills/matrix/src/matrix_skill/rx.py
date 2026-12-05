@@ -6,7 +6,7 @@ import argparse
 import sys
 
 from .api import Homeserver, JoinedRoom, MatrixError
-from .rooms import Message, Room, bridge_bots, line, messages, text, timestamp
+from .rooms import Message, Room, bridge_bots, line, messages, preview, text
 
 # Enough timeline per room for the last message to be among it, past reactions and state changes.
 _PREVIEW_WINDOW = 20
@@ -58,8 +58,16 @@ def _rooms(server: Homeserver, *, query: str | None, limit: int) -> str:
             for room, synced in joined
             if any(needle in name.casefold() for name in (room.name, *room.members.values()))
         ]
-    joined.sort(key=lambda pair: max((e.origin_server_ts for e in pair[1].timeline.events), default=0), reverse=True)
+    joined.sort(key=lambda pair: _last_activity(pair[1]), reverse=True)
     return "\n".join(_room_line(room, synced) for room, synced in joined[:limit]) or "No rooms."
+
+
+def _last_activity(synced: JoinedRoom) -> int:
+    # A reaction to an old message does not make the room recent, but a window of nothing but reactions does not
+    # make it look dead either.
+    events = synced.timeline.events
+    newest = max((e.origin_server_ts for e in events), default=0)
+    return max((e.origin_server_ts for e in events if e.type != "m.reaction"), default=newest)
 
 
 def _room_line(room: Room, synced: JoinedRoom) -> str:
@@ -73,9 +81,9 @@ def _room_line(room: Room, synced: JoinedRoom) -> str:
     shown = f"{room.room_id}  {room.name}  ({', '.join(tags)})"
     if recent := messages(synced.timeline.events):
         last = recent[-1]
-        preview = text(last)
-        preview = preview if len(preview) <= 80 else preview[:79] + "…"
-        shown += f"  last: [{timestamp(last.event.origin_server_ts)}] {room.sender(last.event.sender)}: {preview}"
+        shortened = text(last)
+        shortened = shortened if len(shortened) <= 80 else shortened[:79] + "…"
+        shown += f"  last: {preview(last, room, shortened)}"
     return shown
 
 

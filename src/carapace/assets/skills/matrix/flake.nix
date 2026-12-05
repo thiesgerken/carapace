@@ -23,7 +23,7 @@
             # Operator setup: SETUP.md.
             name = "matrix";
             icon = "lucide:messages-square";
-            description = "Read and send chat messages as the user on Matrix, including the chats its bridges bring in (WhatsApp, Signal and others). Use when the user asks what someone wrote, what is new in their chats, or to send someone a message. For searching older chat history, prefer Ferret if it is available.";
+            description = "Read and send chat messages as the user on Matrix, including the chats its bridges bring in (WhatsApp, Signal and others). Use when the user asks what someone wrote, what is new in their chats, or to send someone a message or react to one. For searching older chat history, prefer Ferret if it is available.";
             src = ./.;
             # Set in skills/config.json (SETUP.md).
             settings.MATRIX_URL = {
@@ -44,7 +44,7 @@
               };
               matrix-tx = {
                 exec = "${env}/bin/matrix-tx";
-                description = "Send a text message as the user";
+                description = "Send a text message or a reaction as the user";
               };
             };
           };

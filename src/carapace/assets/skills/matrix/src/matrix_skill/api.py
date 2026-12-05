@@ -150,6 +150,13 @@ class Homeserver:
         content: dict[str, Any] = {"msgtype": "m.text", "body": text}
         if reply_to is not None:
             content["m.relates_to"] = {"m.in_reply_to": {"event_id": reply_to}}
+        return self._send(room_id, "m.room.message", content)
+
+    def send_reaction(self, room_id: str, event_id: str, key: str) -> str:
+        content = {"m.relates_to": {"rel_type": "m.annotation", "event_id": event_id, "key": key}}
+        return self._send(room_id, "m.reaction", content)
+
+    def _send(self, room_id: str, event_type: str, content: dict[str, Any]) -> str:
         # A fresh transaction ID per call: the process sends once, so there is no retry to deduplicate.
-        path = f"rooms/{_q(room_id)}/send/m.room.message/{uuid.uuid4().hex}"
+        path = f"rooms/{_q(room_id)}/send/{event_type}/{uuid.uuid4().hex}"
         return self._call("PUT", path, json=content)["event_id"]
