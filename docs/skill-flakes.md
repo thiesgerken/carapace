@@ -330,7 +330,7 @@ default = skill.mkSkill {
 
 ### OAuth
 
-An `oauth` slot is bound in `skills/config.json` to a vault entry that holds the OAuth state as a compact JSON object:
+An `oauth` slot is bound in `skills/config.json` to a vault entry whose password holds the OAuth state as a compact JSON object (in Bitwarden a login entry: Carapace writes the refreshed state back to its password field, which a secure note does not have):
 
 ```json
 {"token_url":"https://issuer.example.com/oauth2/token","client_id":"...","client_secret":"...","refresh_token":"...","access_token":"...","expires_at":1750000000,"scope":"..."}

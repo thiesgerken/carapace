@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """Assemble the carapace OAuth state blob for a skill's MCP server.
 
-Prints a compact, single-line JSON object to paste into the vault entry that a
-skill's `mcp[].auth.vault_path` (type: oauth) points at. carapace refreshes the
-access token from `refresh_token` on first use and writes the rotated blob back,
+Prints a compact, single-line JSON object to paste into the password field of the
+vault entry a skill's `oauth` credential slot is bound to: in Bitwarden a login entry,
+not a secure note, since carapace writes back to that field. It refreshes the
+access token from `refresh_token` on first use and stores the rotated blob there,
 so `access_token` / `expires_at` are optional here — you only need the endpoint,
 client id, and a valid refresh token.
 
 Obtain `refresh_token` out-of-band via the provider's one-time OAuth login
 (e.g. `mcp2cli --oauth ... --login` then read its token cache, or the provider
-console). See docs/skills.md.
+console). See docs/skill-flakes.md#oauth.
 
     python scripts/mcp_oauth_blob.py \
         --token-url https://<issuer>/oauth2/token \
