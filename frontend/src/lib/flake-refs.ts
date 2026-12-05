@@ -29,41 +29,67 @@ function webUrl(input: string): URL | null {
 }
 
 /** A tarball or zip a flake reference may point at directly; such a URL is no repository. */
-const ARCHIVE = /\.(zip|tgz|tar(\.\w+)?)$/;
+const ARCHIVE = /\.(zip|tgz|tar(\.\w+)?)$/i;
+
+/** The segments GitHub and GitLab put before a ref in a URL that shows a folder or a file. */
+const VIEWS = new Set(["tree", "blob"]);
 
 /**
  * The flake reference a forge URL points at; anything unrecognized as it is, since it may already be one.
  *
  * A repository URL names the flake at its root; a path after it names the flake in that folder, with the forge's
- * branch form or without: `host/owner/repo/skills` is the folder `skills` on the default branch. GitHub becomes
- * `github:o/r[/<ref>][?dir=<path>]` (`…/tree/<ref>/<path>`), GitLab `gitlab:` (`…/-/tree/<ref>/<path>`, with `host=`
- * when self-hosted; a bare gitlab.com URL is all project, since groups nest), and any other host
- * `git+https://host/owner/repo[?ref=<ref>&dir=<path>]`, Gitea's and Forgejo's `…/src/branch/<ref>/<path>` included.
- * `main` and `master` are dropped, so the input follows the default branch. A ref is assumed to be one path segment.
+ * view form or without: `host/owner/repo/skills` is the folder `skills` on the default branch, on every forge. A
+ * trailing `flake.nix` names its folder. GitHub becomes `github:o/r[/<ref>][?dir=<path>]` (`…/tree|blob/<ref>/<path>`),
+ * GitLab `gitlab:` (`…/-/tree|blob/<ref>/<path>`, with `host=` when self-hosted; a project in a subgroup needs that
+ * form, since the path reading takes `group/sub` as the repository), and any other host
+ * `git+https://host/owner/repo[?ref=<ref>|rev=<rev>&dir=<path>]`, from Gitea's and Forgejo's
+ * `…/src/branch|tag|commit/<name>/<path>` too. `main` and `master` are dropped, so the input follows the default
+ * branch. A ref is assumed to be one path segment.
  */
 export function toFlakeRef(input: string): string {
   const trimmed = input.trim();
   const url = webUrl(trimmed);
-  if (!url || ARCHIVE.test(url.pathname)) return trimmed;
-  const segments = url.pathname.split("/").filter(Boolean).map(decodeURIComponent);
+  if (!url || ARCHIVE.test(url.pathname.replace(/\/+$/, ""))) return trimmed;
+  const all = url.pathname.split("/").filter(Boolean).map(decodeURIComponent);
+  const segments = all.at(-1) === "flake.nix" ? all.slice(0, -1) : all;
   const dir = (rest: string[]) => (rest.length ? rest.join("/") : null);
   const host = url.host.toLowerCase();
 
-  const gitlabTree = segments.indexOf("-");
-  if (gitlabTree >= 2 && segments[gitlabTree + 1] === "tree") {
-    const project = segments.slice(0, gitlabTree);
-    return gitlabRef(host, project, segments[gitlabTree + 2], dir(segments.slice(gitlabTree + 3)));
+  const gitlabView = segments.indexOf("-");
+  if (gitlabView >= 2 && VIEWS.has(segments[gitlabView + 1])) {
+    const project = segments.slice(0, gitlabView);
+    return gitlabRef(host, project, segments[gitlabView + 2], dir(segments.slice(gitlabView + 3)));
   }
   const [owner, repo, ...rest] = segments;
   if (!owner || !repo) return trimmed;
-  if (host === "gitlab.com") return gitlabRef(host, segments, undefined, null);
+  if (host === "gitlab.com") return gitlabRef(host, [owner, repo], undefined, dir(rest));
   const name = repo.replace(/\.git$/, "");
   if (host === "github.com") {
-    const [ref, path] = rest[0] === "tree" ? [branch(rest[1]), rest.slice(2)] : [null, rest];
+    const [ref, path] = VIEWS.has(rest[0]) ? [branch(rest[1]), rest.slice(2)] : [null, rest];
     return withQuery(`github:${owner}/${name}${ref ? `/${ref}` : ""}`, { dir: dir(path) });
   }
-  const [ref, path] = rest[0] === "src" && rest[1] === "branch" ? [branch(rest[2]), rest.slice(3)] : [null, rest];
-  return withQuery(`git+${url.protocol}//${url.host}/${owner}/${name}`, { ref, dir: dir(path) });
+  const [version, path] = giteaView(rest);
+  return withQuery(`git+${url.protocol}//${url.host}/${owner}/${name}`, { ...version, dir: dir(path) });
+}
+
+/**
+ * Gitea's and Forgejo's `src/branch|tag|commit/<name>` before a path, as the query it stands for, and the path after
+ * it. A tag is written out in full: Nix reads a bare `ref` as a branch.
+ */
+function giteaView(rest: string[]): [Record<string, string | null>, string[]] {
+  const [src, kind, name] = rest;
+  if (src !== "src" || !name) return [{}, rest];
+  const path = rest.slice(3);
+  switch (kind) {
+    case "branch":
+      return [{ ref: branch(name) }, path];
+    case "tag":
+      return [{ ref: `refs/tags/${name}` }, path];
+    case "commit":
+      return [{ rev: name }, path];
+    default:
+      return [{}, rest];
+  }
 }
 
 function gitlabRef(host: string, project: string[], ref: string | undefined, dir: string | null): string {

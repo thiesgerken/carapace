@@ -53,6 +53,22 @@ test("toFlakeRef reads a path after the repository as the folder of the flake, o
   assert.equal(toFlakeRef("https://gitea.example.org/alice/skills"), "git+https://gitea.example.org/alice/skills");
   assert.equal(toFlakeRef("gitea.example.org/alice/skills/weather/"), "git+https://gitea.example.org/alice/skills?dir=weather");
   assert.equal(toFlakeRef("https://gitea.example.org/alice/knowledge.git/skills/weather"), "git+https://gitea.example.org/alice/knowledge?dir=skills/weather");
-  assert.equal(toFlakeRef("https://gitlab.com/group/sub/knowledge"), "gitlab:group%2Fsub/knowledge");
+  assert.equal(toFlakeRef("https://gitlab.com/alice/knowledge/skills"), "gitlab:alice/knowledge?dir=skills");
   assert.equal(toFlakeRef("https://example.org/releases/v1/skill.tar.gz"), "https://example.org/releases/v1/skill.tar.gz");
+  assert.equal(toFlakeRef("https://example.org/releases/v1/Skill.TAR.GZ/"), "https://example.org/releases/v1/Skill.TAR.GZ/");
+});
+
+test("toFlakeRef reads the forges' file, tag and commit views, and a trailing flake.nix as its folder", () => {
+  assert.equal(toFlakeRef("https://github.com/alice/knowledge/blob/dev/skills/weather/flake.nix"), "github:alice/knowledge/dev?dir=skills/weather");
+  assert.equal(toFlakeRef("https://github.com/alice/knowledge/skills/flake.nix"), "github:alice/knowledge?dir=skills");
+  assert.equal(toFlakeRef("https://gitea.example.org/alice/skills/flake.nix"), "git+https://gitea.example.org/alice/skills");
+  assert.equal(toFlakeRef("https://gitea.example.org/alice/skills/src/tag/v2/weather"), "git+https://gitea.example.org/alice/skills?ref=refs/tags/v2&dir=weather");
+  assert.equal(
+    toFlakeRef(`https://gitea.example.org/alice/skills/src/commit/${"4".repeat(40)}/weather`),
+    `git+https://gitea.example.org/alice/skills?rev=${"4".repeat(40)}&dir=weather`,
+  );
+  assert.equal(
+    toFlakeRef("https://git.example.org/alice/knowledge/-/blob/dev/skills/weather/flake.nix"),
+    "gitlab:alice/knowledge/dev?host=git.example.org&dir=skills/weather",
+  );
 });
