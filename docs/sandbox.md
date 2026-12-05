@@ -297,7 +297,7 @@ Admins see every sandbox of the instance under Settings → Admin → Sandboxes 
 - **Image**, marked `stale` when it is not the configured `CARAPACE_SANDBOX_BASE_IMAGE` (see [Image changes](#container-lifecycle)).
 - **Prefetch**: on a hot member, how many of its user's recently used skills have their closures in its store (`2/5 skills`), once its first prefetch has started.
 - **CPU and memory**: the newest sample of the [resource stats](#resource-stats) above, only while the sandbox runs (the history outlives a stop or scale-down by a day), so only for a session's running sandbox this server has sampled. Pool members and sandboxes that are not running show none.
-- **Disk**: the workspace usage, against the provisioned volume on Kubernetes. A running, sampled sandbox shows the newest sample's value; any other session sandbox the one measured after its session's last turn or right before its scale-down (the same value as the inspector's storage line), muted, with its age in the tooltip. Pool members show none.
+- **Disk**: the workspace usage, against the provisioned volume on Kubernetes. A running, sampled sandbox shows the newest sample's value; otherwise (not running, or not measured yet) it shows the value measured after its session's last turn or right before its scale-down (the same as the inspector's storage line), muted, with its age in the tooltip. Pool members show none.
 
 The list comes from the runtime (StatefulSets or containers labelled with this instance), so it also shows sandboxes no session row knows anymore; egress self-test probes are left out. The Docker runtime has no warm pool, so there it lists session sandboxes only.
 

@@ -186,15 +186,17 @@ export function AdminSandboxesTable({
                     <td className="whitespace-nowrap px-2.5 py-2.5 pr-4 tabular-nums">
                       {sandbox.disk_bytes === null ? (
                         <Dash title={t("notSampled")} />
-                      ) : sandbox.disk_measured_at ? (
+                      ) : (
                         <span
-                          className="text-muted-foreground"
-                          title={t("diskMeasured", { age: formatRelativeTime(sandbox.disk_measured_at, locale, now, t("justNow")) })}
+                          className={sandbox.disk_measured_at ? "text-muted-foreground" : undefined}
+                          title={
+                            sandbox.disk_measured_at
+                              ? t("diskMeasured", { age: formatRelativeTime(sandbox.disk_measured_at, locale, now, t("justNow")) })
+                              : undefined
+                          }
                         >
                           <Usage bytes={sandbox.disk_bytes} limit={sandbox.disk_limit_bytes} />
                         </span>
-                      ) : (
-                        <Usage bytes={sandbox.disk_bytes} limit={sandbox.disk_limit_bytes} />
                       )}
                     </td>
                   </tr>

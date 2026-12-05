@@ -81,7 +81,7 @@ test("a live disk value reads like memory; a measured one is muted and says how 
     base,
     { ...base, sandbox_id: "demo-2", kind: "scaled_down", status: "scaled_down", cpu_percent: null, memory_bytes: null, disk_bytes: 312 * 1024 ** 2, disk_measured_at: "2026-12-01T09:00:00Z" },
   ]);
-  assert.ok(html.includes('40 MB<span class="text-muted-foreground"> / 1.0 GB</span>'));
+  assert.ok(html.includes('pr-4 tabular-nums"><span>40 MB<span class="text-muted-foreground"> / 1.0 GB</span></span>'));
   assert.ok(html.includes('<span class="text-muted-foreground" title="Last measured 3 hours ago">312 MB'));
   assert.equal(html.match(/Last measured/g)?.length, 1);
 });
