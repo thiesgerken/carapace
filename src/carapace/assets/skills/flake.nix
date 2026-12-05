@@ -33,6 +33,11 @@
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.carapace.follows = "carapace";
     };
+    matrix = {
+      url = "github:thiesgerken/carapace?dir=src/carapace/assets/skills/matrix";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.carapace.follows = "carapace";
+    };
     mermaid = {
       url = "github:thiesgerken/carapace?dir=src/carapace/assets/skills/mermaid";
       inputs.nixpkgs.follows = "nixpkgs";

@@ -25,6 +25,7 @@ def test_a_new_repo_lists_its_bundled_skills_in_skills_flake(tmp_path: Path) -> 
         ("create-skill", None),
         ("credentials", None),
         ("ferret", None),
+        ("matrix", None),
         ("mermaid", None),
         ("web", None),
         ("wikipedia", None),
@@ -33,6 +34,7 @@ def test_a_new_repo_lists_its_bundled_skills_in_skills_flake(tmp_path: Path) -> 
     # The ones that need a server, a key or an endpoint first are off.
     assert json.loads((tmp_path / "skills" / "config.json").read_text()) == {
         "ferret": {"enable": False},
+        "matrix": {"enable": False},
         "web": {"enable": False},
     }
 

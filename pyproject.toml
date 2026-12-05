@@ -74,6 +74,8 @@ packages = ["src/carapace"]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+# The bundled matrix skill's package, imported by its tests without installing it.
+pythonpath = ["src/carapace/assets/skills/matrix/src"]
 
 [tool.pyrefly]
 project-includes = ["src"]

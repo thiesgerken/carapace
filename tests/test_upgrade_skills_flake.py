@@ -220,11 +220,13 @@ def test_the_bundled_skills_it_replaces_are_the_inputs_of_the_seeded_flake() -> 
     script = SCRIPT.read_text()
     seeded = (ROOT / "src" / "carapace" / "assets" / "skills" / "flake.nix").read_text()
 
-    # Together the two lists are what the seed takes from carapace.
+    # Together the two lists are what the seed takes from carapace, but for the skills bundled since: no repo
+    # from before skill flakes has a copy of those to replace.
+    bundled_since = ["matrix"]
     lists = [re.search(rf'^{name}="([^"]*)"$', script, re.M) for name in ("FROM_CARAPACE", "CONFIGURED")]
     names = " ".join(found.group(1) for found in lists if found).split()
     assert all(lists)
-    assert sorted(names) == sorted(
+    assert sorted(names + bundled_since) == sorted(
         re.findall(r'url = "github:thiesgerken/carapace\?dir=src/carapace/assets/skills/([a-z-]+)";', seeded)
     )
 
