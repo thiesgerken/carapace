@@ -96,11 +96,11 @@ def _event_content() -> ColumnElement[str]:
 
 
 def _message_contains(query: str) -> ColumnElement[bool]:
-    """A user or assistant message event whose text contains *query*; slash commands are no messages."""
+    """A user or assistant message event whose text contains *query*."""
     role = SessionEventRow.data["role"].as_string()
     content = _event_content()
     return and_(
-        or_(role == "assistant", and_(role == "user", ~content.startswith("/"))),
+        or_(role == "assistant", role == "user"),
         content.icontains(query, autoescape=True),
     )
 
@@ -265,7 +265,7 @@ class SessionManager:
         """The user's sessions (active and archived) whose title, or with *fulltext* a chat message, contains *query*.
 
         Case-insensitive substring match, most recently active first. Fulltext matches only what the
-        user and the agent said, never tool calls, tool output or slash commands. A fulltext match
+        user and the agent said, never tool calls or tool output. A fulltext match
         carries a snippet around the first matching message.
         """
         # ponytail: naive LIKE scan over every message event of the user's sessions, no FTS index.
@@ -520,7 +520,7 @@ class SessionManager:
                 row.sandbox_snapshot = None
         self._notify_change()
 
-    # --- Event log (ordered display history including slash commands) ---
+    # --- Event log (ordered display history) ---
     #
     # Single-process assumption: all event writes are serialized by the in-process
     # ``_events_lock``. ``append_events`` allocates seq via ``MAX(seq)+1`` and

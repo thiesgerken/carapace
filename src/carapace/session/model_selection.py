@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+from collections.abc import Mapping
 from typing import Any, Literal, Protocol
 
 from loguru import logger
@@ -14,13 +15,6 @@ from ..models.config import AvailableModelEntry, Config, agent_available_model_e
 from ..models.session import SessionState
 from .manager import SessionManager
 from .types import ActiveSession
-
-
-class _UnsetType:
-    pass
-
-
-_UNSET = _UnsetType()
 
 ModelType = Literal["agent", "sentinel", "title", "compaction"]
 
@@ -42,8 +36,6 @@ def _logger() -> Any:
 
 
 class SessionModelMixin(SessionModelHost):
-    _MODEL_TYPES: tuple[ModelType, ...] = ("agent", "sentinel", "title", "compaction")
-
     def _compaction_model_default(self) -> str:
         """Resolved platform default for the compaction model (falls back to the title model)."""
         return self._config.agent.compaction_model or self._config.agent.title_model
@@ -217,174 +209,26 @@ class SessionModelMixin(SessionModelHost):
             self._session_mgr.save_state(active.state)
 
     def update_session_model_overrides(
-        self,
-        session_id: str,
-        *,
-        agent_model_name: str | _UnsetType | None = _UNSET,
-        sentinel_model_name: str | _UnsetType | None = _UNSET,
+        self, session_id: str, overrides: Mapping[ModelType, str | None]
     ) -> SessionState:
-        """Persist agent and sentinel model overrides without routing through slash commands."""
+        """Set or (with ``None``) reset the session's model per role; all or none apply.
+
+        Raises when a named model cannot be resolved for the session's owner.
+        """
         active = self._active.get(session_id)
         state = active.state if active is not None else self._session_mgr.load_state(session_id)
         if state is None:
             raise KeyError(session_id)
         owner = active.owner if active is not None else self._session_mgr.load_meta(session_id).user
+        resolved = {role: self._resolve_model(name, owner) for role, name in overrides.items() if name is not None}
 
-        if not isinstance(agent_model_name, _UnsetType):
-            next_agent_model = None if agent_model_name is None else self._resolve_model(agent_model_name, owner)
+        for role, name in overrides.items():
             if active is not None:
-                self._apply_model_override(active, "agent", agent_model_name, next_agent_model)
+                self._apply_model_override(active, role, name, resolved.get(role) if role == "agent" else None)
             else:
-                state.agent_model_name = agent_model_name
-
-        if not isinstance(sentinel_model_name, _UnsetType):
-            if sentinel_model_name is not None:
-                self._resolve_model(sentinel_model_name, owner)
-            if active is not None:
-                self._apply_model_override(active, "sentinel", sentinel_model_name, None)
-            else:
-                state.sentinel_model_name = sentinel_model_name
-
+                setattr(state, f"{role}_model_name", name)
         self._session_mgr.save_state(state)
         return state
-
-    def _handle_models_command(self, active: ActiveSession) -> dict[str, Any]:
-        """Show the available model catalog for selection."""
-        available = [e.model_dump(mode="json", by_alias=True) for e in self.enabled_model_entries]
-        return {"command": "models", "data": {"available": available}}
-
-    def _models_slash_view(self, active: ActiveSession) -> dict[str, dict[str, str]]:
-        defaults = {
-            "agent": self._config.agent.model,
-            "sentinel": self._config.agent.sentinel_model,
-            "title": self._config.agent.title_model,
-            "compaction": self._compaction_model_default(),
-        }
-        overrides = {
-            "agent": active.agent_model_name,
-            "sentinel": active.sentinel_model_name,
-            "title": active.title_model_name,
-            "compaction": active.compaction_model_name,
-        }
-        return {t: {"current": overrides[t] or defaults[t], "default": defaults[t]} for t in self._MODEL_TYPES}
-
-    async def _handle_model_selector_command(
-        self, active: ActiveSession, arg: str, *, slash_line: str
-    ) -> dict[str, Any]:
-        """Process ``/model [ROLE] [MODEL | reset]`` while keeping ``/model MODEL`` as ``all``."""
-        if not arg:
-            return self._handle_model_all_command(active, "")
-
-        target_aliases: dict[str, ModelType | Literal["all"]] = {
-            "all": "all",
-            "agent": "agent",
-            "sentinel": "sentinel",
-            "title": "title",
-            "compaction": "compaction",
-        }
-        args = arg.split(maxsplit=1)
-        target = target_aliases.get(args[0].lower())
-        if target is None:
-            return self._handle_model_all_command(active, arg)
-
-        remainder = args[1].strip() if len(args) == 2 else ""
-        if target == "all":
-            return self._handle_model_all_command(active, remainder)
-        return await self._handle_model_command(active, target, remainder, slash_line=slash_line)
-
-    def _handle_model_all_command(self, active: ActiveSession, arg: str) -> dict[str, Any]:
-        """Process ``/model [MODEL | reset]`` — show or set all three model roles at once."""
-        defaults = {
-            "agent": self._config.agent.model,
-            "sentinel": self._config.agent.sentinel_model,
-            "title": self._config.agent.title_model,
-            "compaction": self._compaction_model_default(),
-        }
-        models_view = self._models_slash_view(active)
-
-        if not arg:
-            return {"command": "model", "data": {"models": models_view}}
-
-        if arg == "reset":
-            for model_type in self._MODEL_TYPES:
-                self._apply_model_override(active, model_type, None, None)
-            self._session_mgr.save_state(active.state)
-            reset_view = {t: {"current": defaults[t], "default": defaults[t]} for t in self._MODEL_TYPES}
-            return {
-                "command": "model",
-                "data": {"models": reset_view, "message": "Reset all models to defaults."},
-            }
-
-        try:
-            new_model = self._resolve_model(arg, active.owner)
-        except Exception as exc:
-            return {"command": "model", "data": {"models": models_view, "error": str(exc)}}
-
-        self._apply_model_override(active, "agent", arg, new_model)
-        self._apply_model_override(active, "sentinel", arg, None)
-        self._apply_model_override(active, "title", arg, None)
-        self._apply_model_override(active, "compaction", arg, None)
-        self._session_mgr.save_state(active.state)
-        switched = {t: {"current": arg, "default": defaults[t]} for t in self._MODEL_TYPES}
-        return {
-            "command": "model",
-            "data": {
-                "models": switched,
-                "message": f"Switched agent, sentinel, title, and compaction to: {arg}",
-            },
-        }
-
-    async def _handle_model_command(
-        self, active: ActiveSession, model_type: ModelType, arg: str, *, slash_line: str
-    ) -> dict[str, Any]:
-        """Process ``/model ROLE [MODEL | reset]`` for one model role."""
-        cmd_name = {
-            "agent": "model-agent",
-            "sentinel": "model-sentinel",
-            "title": "model-title",
-            "compaction": "model-compaction",
-        }[model_type]
-        defaults = {
-            "agent": self._config.agent.model,
-            "sentinel": self._config.agent.sentinel_model,
-            "title": self._config.agent.title_model,
-            "compaction": self._compaction_model_default(),
-        }
-        overrides = {
-            "agent": active.agent_model_name,
-            "sentinel": active.sentinel_model_name,
-            "title": active.title_model_name,
-            "compaction": active.compaction_model_name,
-        }
-        default = defaults[model_type]
-        current = overrides[model_type] or default
-
-        if not arg:
-            return {"command": cmd_name, "data": {"current": current, "default": default}}
-
-        if arg == "reset":
-            self._apply_model_override(active, model_type, None, None)
-            self._session_mgr.save_state(active.state)
-            if model_type == "title":
-                await self._regenerate_title(active, pending_user_line=slash_line)
-            return {
-                "command": cmd_name,
-                "data": {"current": default, "default": default, "message": f"Reset to default: {default}"},
-            }
-
-        try:
-            new_model = self._resolve_model(arg, active.owner)
-        except Exception as exc:
-            return {"command": cmd_name, "data": {"current": current, "default": default, "error": str(exc)}}
-
-        self._apply_model_override(active, model_type, arg, new_model if model_type == "agent" else None)
-        self._session_mgr.save_state(active.state)
-        if model_type == "title":
-            await self._regenerate_title(active, pending_user_line=slash_line)
-        return {
-            "command": cmd_name,
-            "data": {"current": arg, "default": default, "message": f"Switched to: {arg}"},
-        }
 
     def _apply_model_override(
         self, active: ActiveSession, model_type: ModelType, name: str | None, model_obj: Model | None = None
@@ -404,16 +248,3 @@ class SessionModelMixin(SessionModelHost):
         elif model_type == "compaction":
             active.compaction_model_name = name
             active.state.compaction_model_name = name
-
-    async def _regenerate_title(self, active: ActiveSession, *, pending_user_line: str | None = None) -> None:
-        """Regenerate the session title using the current title model.
-
-        *pending_user_line* is the slash command line not yet persisted to events (e.g. first
-        ``/model title`` in a session).
-        """
-        session_id = active.state.session_id
-        events = list(self._session_mgr.load_events(session_id))
-        if pending_user_line:
-            events.append({"role": "user", "content": pending_user_line})
-        if events:
-            await self._generate_title(active, events)

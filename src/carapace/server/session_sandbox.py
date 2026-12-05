@@ -8,13 +8,12 @@ from pydantic import BaseModel
 
 from ..api_keys import Access, Scope
 from ..auth import UserIdentity
-from ..models.session import SessionState
 from ..sandbox.manager import UploadError, UploadTooLargeError
 from ..sandbox.state import SessionSandboxSnapshot
 from ..sandbox.stats import SandboxStats, StatsWindow
 from ..session import sent_files
 from .artifact_rendering import artifact_headers
-from .auth import require
+from .auth import owned_session_state, require
 from .state import server_module
 
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024
@@ -22,13 +21,6 @@ MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 server = server_module()
 
 router = APIRouter()
-
-
-def _load_owned_session(session_id: str, user: UserIdentity) -> SessionState:
-    state = server._engine.session_mgr.load_state(session_id)
-    if state is None or not server._engine.session_mgr.is_owned_by(session_id, user.username):
-        raise HTTPException(status_code=404, detail="Session not found")
-    return state
 
 
 class SandboxUsage(BaseModel):
@@ -56,7 +48,7 @@ async def get_session_sandbox(
     session_id: str,
     user: Annotated[UserIdentity, Depends(require(Scope.sessions, Access.read))],
 ) -> SessionSandboxSnapshot:
-    _load_owned_session(session_id, user)
+    owned_session_state(session_id, user)
     snapshot = server._engine.session_mgr.load_sandbox_snapshot(session_id)
     return snapshot or SessionSandboxSnapshot()
 
@@ -68,7 +60,7 @@ async def get_session_sandbox_stats(
     user: Annotated[UserIdentity, Depends(require(Scope.sessions, Access.read))],
 ) -> SandboxStats:
     """CPU and RAM history of the session's sandbox; empty until it has been sampled while running."""
-    _load_owned_session(session_id, user)
+    owned_session_state(session_id, user)
     return server._engine.sandbox_mgr.stats(session_id, window)
 
 
@@ -77,7 +69,7 @@ async def start_session_sandbox(
     session_id: str,
     user: Annotated[UserIdentity, Depends(require(Scope.sessions, Access.write))],
 ) -> SessionSandboxSnapshot:
-    state = _load_owned_session(session_id, user)
+    state = owned_session_state(session_id, user)
     if state.attributes.archived:
         raise HTTPException(status_code=409, detail="Archived sessions must be unarchived before use")
     if server._engine.is_agent_running(session_id):
@@ -92,7 +84,7 @@ async def stop_session_sandbox(
     session_id: str,
     user: Annotated[UserIdentity, Depends(require(Scope.sessions, Access.write))],
 ) -> SessionSandboxSnapshot:
-    state = _load_owned_session(session_id, user)
+    state = owned_session_state(session_id, user)
     if state.attributes.archived:
         raise HTTPException(status_code=409, detail="Archived sessions must be unarchived before use")
     if server._engine.is_agent_running(session_id):
@@ -116,7 +108,7 @@ async def upload_session_sandbox_file(
     user: Annotated[UserIdentity, Depends(require(Scope.sessions, Access.write))],
     file: Annotated[UploadFile, File()],
 ) -> UploadedFile:
-    state = _load_owned_session(session_id, user)
+    state = owned_session_state(session_id, user)
     if state.attributes.archived:
         raise HTTPException(status_code=409, detail="Archived sessions must be unarchived before use")
     # Start (warm-claim or cold-create) the sandbox if it isn't running yet; the file is
@@ -172,7 +164,7 @@ async def download_sent_file(
     download: Annotated[bool, Query()] = False,
     artifact: Annotated[bool, Query()] = False,
 ) -> FileResponse:
-    _load_owned_session(session_id, user)
+    owned_session_state(session_id, user)
     resolved = sent_files.resolve(server._engine.session_mgr.data_dir, session_id, file_id)
     if resolved is None:
         raise HTTPException(status_code=404, detail="File not found")
@@ -196,7 +188,7 @@ async def wipe_session_sandbox(
     session_id: str,
     user: Annotated[UserIdentity, Depends(require(Scope.sessions, Access.write))],
 ) -> SessionSandboxSnapshot:
-    state = _load_owned_session(session_id, user)
+    state = owned_session_state(session_id, user)
     if state.attributes.archived:
         raise HTTPException(status_code=409, detail="Archived sessions must be unarchived before use")
     if server._engine.is_agent_running(session_id):

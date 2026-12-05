@@ -38,21 +38,18 @@ def test_renders_conversation_with_seq_labels() -> None:
 
 def test_starts_at_first_user_message_and_keeps_original_seqs() -> None:
     events = [
-        _user("/model haiku"),
-        {"role": "command", "command": "model", "data": {}},
+        {"role": "thinking", "content": "hmm"},
         _assistant("stray text before the conversation"),
         _user("hello"),
         _assistant("hi"),
     ]
 
-    assert render_extraction_input(events).text == "[#3 user]\nhello\n\n[#4 assistant]\nhi"
+    assert render_extraction_input(events).text == "[#2 user]\nhello\n\n[#3 assistant]\nhi"
 
 
-def test_drops_slash_commands_and_non_conversational_events() -> None:
+def test_drops_non_conversational_events() -> None:
     events = [
         _user("hello"),
-        _user("/compact"),
-        {"role": "command", "command": "compact", "data": {"ok": True}},
         {"role": "thinking", "content": "hmm"},
         {"role": "approval_request", "tool": "exec"},
         {"role": "approval_response", "approved": True},
@@ -63,10 +60,10 @@ def test_drops_slash_commands_and_non_conversational_events() -> None:
         _assistant("bye"),
     ]
 
-    assert render_extraction_input(events).text == "[#0 user]\nhello\n\n[#10 assistant]\nbye"
+    assert render_extraction_input(events).text == "[#0 user]\nhello\n\n[#8 assistant]\nbye"
 
 
-def test_slash_text_without_command_event_is_a_user_message() -> None:
+def test_a_line_starting_with_a_slash_is_a_user_message() -> None:
     events = [_user("/etc/hosts is broken, fix it"), _assistant("Fixed.")]
 
     assert render_extraction_input(events).text == "[#0 user]\n/etc/hosts is broken, fix it\n\n[#1 assistant]\nFixed."
@@ -172,16 +169,15 @@ def test_hash_changes_when_session_continues() -> None:
 
 
 def test_no_user_message_renders_empty() -> None:
-    result = render_extraction_input([_user("/help"), {"role": "command", "command": "help", "data": {}}])
+    result = render_extraction_input([_assistant("hello"), {"role": "thinking", "content": "hmm"}])
 
     assert result.text == ""
     assert result.token_estimate == 0
 
 
-def test_first_user_message_at_skips_slash_commands() -> None:
+def test_first_user_message_at_is_the_first_user_event() -> None:
     events = [
-        _user("/help", timestamp="2026-09-01T08:00:00+00:00"),
-        {"role": "command", "command": "help", "data": {}},
+        {"role": "thinking", "content": "hmm", "timestamp": "2026-09-01T08:00:00+00:00"},
         _user("/etc/hosts is broken", timestamp="2026-09-02T09:30:00+00:00"),
         _user("later", timestamp="2026-09-03T10:00:00+00:00"),
     ]
@@ -190,8 +186,7 @@ def test_first_user_message_at_skips_slash_commands() -> None:
 
 
 def test_first_user_message_at_without_user_message() -> None:
-    events = [_user("/help"), {"role": "command", "command": "help", "data": {}}]
-    assert first_user_message_at(events, CREATED_AT) is None
+    assert first_user_message_at([_assistant("hello")], CREATED_AT) is None
 
 
 def test_first_user_message_without_timestamp_falls_back_to_the_session_creation() -> None:
@@ -203,20 +198,17 @@ def test_first_user_message_without_timestamp_falls_back_to_the_session_creation
 
 def test_seqs_are_those_of_rendered_blocks() -> None:
     events = [
-        _user("/model haiku"),
-        {"role": "command", "command": "model", "data": {}},
+        {"role": "thinking", "content": "hmm"},
         _user("hello"),
         {"role": "thinking", "content": "hmm"},
         _assistant("hi"),
     ]
 
-    assert render_extraction_input(events).seqs == frozenset({2, 4})
+    assert render_extraction_input(events).seqs == frozenset({1, 3})
 
 
 def test_user_seqs_are_the_rendered_user_messages() -> None:
     events = [
-        _user("/model haiku"),
-        {"role": "command", "command": "model", "data": {}},
         _user("hello"),
         {"role": "tool_result", "tool": "exec", "result": "ok"},
         _user("/etc/hosts is broken"),
@@ -225,5 +217,5 @@ def test_user_seqs_are_the_rendered_user_messages() -> None:
 
     result = render_extraction_input(events)
 
-    assert result.seqs == frozenset({2, 3, 4, 5})
-    assert result.user_seqs == frozenset({2, 4})
+    assert result.seqs == frozenset({0, 1, 2, 3})
+    assert result.user_seqs == frozenset({0, 2})

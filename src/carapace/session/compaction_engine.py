@@ -30,6 +30,7 @@ from ..models.compaction import (
     CompactionPreviewToolOutput,
     CompactionReport,
     SessionCompaction,
+    UncompactionReport,
 )
 from ..models.skills import SkillInfo
 from ..prompt_prefix import shared_prompt_prefix
@@ -447,7 +448,7 @@ class SessionCompactionMixin:
         self._session_mgr.save_events(session_id, events)
         self._session_mgr.save_usage(session_id, active.usage_tracker)
 
-    async def run_uncompaction(self, active: ActiveSession) -> dict[str, Any]:
+    async def run_uncompaction(self, active: ActiveSession) -> UncompactionReport:
         """Debug aid: rebuild the uncompacted model history from events and drop all compaction state.
 
         Reverses every fold, tool-output and provider compaction by reconstructing the history from the
@@ -462,7 +463,7 @@ class SessionCompactionMixin:
 
         had_annotations = any(isinstance(e.get("compaction"), dict) or e.get("role") == "compaction" for e in events)
         if not tree.nodes and not had_annotations:
-            return {"restored": False, "message": "Nothing to uncompact — this session is not compacted."}
+            return UncompactionReport(restored=False, message="Nothing to uncompact — this session is not compacted.")
 
         before = _sent_tokens(self._session_mgr.load_history(session_id), model_name)
         rebuilt = rebuild_model_history_from_events(events)
@@ -477,7 +478,7 @@ class SessionCompactionMixin:
 
         message = f"Uncompacted {before:,}→{after:,} tokens — restored {len(rebuilt)} messages from the transcript."
         logger.info(f"Uncompaction session={session_id} {message}")
-        return {"restored": True, "before_tokens": before, "after_tokens": after, "message": message}
+        return UncompactionReport(restored=True, before_tokens=before, after_tokens=after, message=message)
 
     async def _summarize_fold(self, active: ActiveSession, plan: FoldPlan, *, focus: str | None = None) -> _Fold:
         model = self._compaction_model(active)
@@ -805,7 +806,7 @@ def fold_survival_for_events(events: list[dict[str, Any]]) -> FoldSurvival:
     folded_turns = 0
     split_turn = False
     for turn in completed_event_turns(events):
-        span = [e for e in events[turn.start_event_index : turn.end_event_index + 1] if _annotatable(e)]
+        span = events[turn.start_event_index : turn.end_event_index + 1]
         node_ids = [e["compaction"]["folded_into"] for e in span if _is_folded(e)]
         if not node_ids:
             continue
@@ -842,11 +843,11 @@ def _annotate_folded_events(events: list[dict[str, Any]], foldable: list[ModelMe
     """Tag the events of the newly folded region with the fold node id (UI rail, rewind/fork survival).
 
     The not-yet-folded events line up with the verbatim history in order, so everything up to the
-    region's last event belongs to it. Slash commands between turns are not part of any turn.
+    region's last event belongs to it.
     """
     end = _fold_end_event_index(events, foldable)
     for e in events[: end + 1]:
-        if _is_folded(e) or not _annotatable(e):
+        if _is_folded(e):
             continue
         ann = e.get("compaction")
         e["compaction"] = {**(ann if isinstance(ann, dict) else {}), "folded_into": node_id}
@@ -883,11 +884,6 @@ def _fold_end_event_index(events: list[dict[str, Any]], foldable: list[ModelMess
         if end < 0:
             raise CompactionError("Compaction failed: the folded region ends a turn the events never end")
     return end
-
-
-def _annotatable(event: dict[str, Any]) -> bool:
-    """Whether a fold covers *event*: slash commands, even those typed during a turn, belong to no turn."""
-    return event.get("role") != "command" and (event.get("role") != "user" or is_turn_prompt_event(event))
 
 
 def _is_folded(event: dict[str, Any]) -> bool:

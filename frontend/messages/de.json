@@ -1281,17 +1281,6 @@
             "command": "Befehl",
             "description": "Beschreibung"
         },
-        "rules": {
-            "id": "ID",
-            "trigger": "Auslöser",
-            "mode": "Modus",
-            "status": {
-                "label": "Status",
-                "disabled": "deaktiviert",
-                "alwaysOn": "immer aktiv",
-                "activated": "aktiviert"
-            }
-        },
         "models": {
             "type": "Typ",
             "model": "Modell",
@@ -1861,6 +1850,8 @@
             "nameLabel": "Name",
             "namePlaceholder": "z. B. CI-Deploy-Bot",
             "scopesLabel": "Berechtigungen",
+            "approveHint": "Genehmigen beantwortet Freigaben und Eskalationen. Senden, Abbrechen oder Ändern kann der Schlüssel damit nicht.",
+            "approveWithoutRead": "Nur mit Genehmigen kann der Schlüssel offene Anfragen nicht auflisten und braucht ihre IDs von anderswo. Mit Lesen kann er sie auflisten.",
             "expiryLabel": "Läuft ab nach (Tagen)",
             "expiryPlaceholder": "Leer lassen für kein Ablaufdatum",
             "submit": "Schlüssel erstellen",
@@ -1869,7 +1860,8 @@
         "access": {
             "none": "Keine",
             "read": "Lesen",
-            "write": "Schreiben"
+            "write": "Schreiben",
+            "approve": "Genehmigen"
         },
         "scopes": {
             "sessions": "Sessions",

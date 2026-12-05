@@ -1281,17 +1281,6 @@
             "command": "Command",
             "description": "Description"
         },
-        "rules": {
-            "id": "ID",
-            "trigger": "Trigger",
-            "mode": "Mode",
-            "status": {
-                "label": "Status",
-                "disabled": "disabled",
-                "alwaysOn": "always-on",
-                "activated": "activated"
-            }
-        },
         "models": {
             "type": "Type",
             "model": "Model",
@@ -1861,6 +1850,8 @@
             "nameLabel": "Name",
             "namePlaceholder": "e.g. CI deploy bot",
             "scopesLabel": "Scopes",
+            "approveHint": "Approve answers approvals and escalations. It cannot send, cancel or change anything.",
+            "approveWithoutRead": "Approve alone cannot list pending requests: the key needs the request ids from elsewhere. Add Read to list them.",
             "expiryLabel": "Expires after (days)",
             "expiryPlaceholder": "Leave empty for no expiry",
             "submit": "Create key",
@@ -1869,7 +1860,8 @@
         "access": {
             "none": "None",
             "read": "Read",
-            "write": "Write"
+            "write": "Write",
+            "approve": "Approve"
         },
         "scopes": {
             "sessions": "Sessions",

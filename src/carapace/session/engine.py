@@ -1,10 +1,9 @@
 """Public session engine and cross-cutting session orchestration.
 
 This module owns the long-lived SessionEngine that wires together session
-state, security, sandbox integration, subscriber broadcasting, slash-command
-handling, and model selection. Turn execution itself lives in session.turns;
- this file remains the integration point that provides the concrete host
- behavior for that turn runner.
+state, security, sandbox integration, subscriber broadcasting and model
+selection. Turn execution itself lives in session.turns; this file remains the
+integration point that provides the concrete host behavior for that turn runner.
 """
 
 from __future__ import annotations
@@ -12,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import secrets
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Generator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -31,7 +30,7 @@ from ..credentials import SessionCredentialRegistry
 from ..git.store import GitStore
 from ..knowledge import KnowledgeRepoHandle, KnowledgeRepoResolver
 from ..llm import ModelFactory, SlotLimitedModel
-from ..models.compaction import SessionCompaction
+from ..models.compaction import CompactionReport, SessionCompaction, UncompactionReport
 from ..models.config import Config
 from ..models.credentials import CredentialRegistryProtocol
 from ..models.session import MemorySnapshot, SessionAttributes, SessionFork, SessionState, SessionStatus
@@ -57,7 +56,6 @@ from ..ws_models import (
     EscalationResponse,
 )
 from .approvals import SessionApprovalMixin
-from .commands import SessionCommandMixin
 from .compaction import make_fold_message, slice_compacted_history, split_lead_folds
 from .compaction_engine import (
     SessionCompactionMixin,
@@ -65,6 +63,7 @@ from .compaction_engine import (
     history_for_folded_cut_turn,
     trim_compaction_tree,
 )
+from .errors import SessionConflictError, UnknownTargetError
 from .manager import SessionManager
 from .model_selection import SessionModelMixin
 from .titler import generate_title
@@ -95,7 +94,7 @@ def current_llm_request_state() -> LlmRequestState | None:
 
 
 def _user_prompts(events: list[dict[str, Any]]) -> list[str]:
-    """The turn-starting user messages in *events* (slash commands start no turn)."""
+    """The turn-starting user messages in *events*."""
     return [event["content"] for event in events if is_turn_prompt_event(event)]
 
 
@@ -112,7 +111,6 @@ def _rewind_entry(kept_events: list[dict[str, Any]], removed_events: list[dict[s
 
 
 class SessionEngine(
-    SessionCommandMixin,
     SessionModelMixin,
     SessionUsageBudgetMixin,
     SessionApprovalMixin,
@@ -229,15 +227,6 @@ class SessionEngine(
         if active is not None and active.state.skill_catalog is not None:
             return active.state.skill_catalog
         return self._skill_builds.catalog(self._knowledge_dir_for_session(session_id))
-
-    def _skill_icons_for_session(self, session_id: str) -> dict[str, str]:
-        """The icons of the catalog's skills, from their builds: kept apart, since the catalog is in the prompt."""
-        knowledge_dir = self._knowledge_dir_for_session(session_id)
-        builds = (
-            self._skill_builds.readable(knowledge_dir, skill.name)
-            for skill in self._skill_catalog_for_session(session_id)
-        )
-        return {build.skill: build.icon for build in builds if build is not None and build.icon is not None}
 
     async def _ensure_skill_catalog(self, active: ActiveSession) -> None:
         """Take the session's skill catalog from the builds once and keep it, like the memory block.
@@ -422,6 +411,11 @@ class SessionEngine(
         active = self._active.get(session_id)
         return active is not None and active.agent_task is not None and not active.agent_task.done()
 
+    def is_busy(self, session_id: str) -> bool:
+        """A turn runs or the history is being rewritten: nothing new may start now."""
+        active = self._active.get(session_id)
+        return self.is_agent_running(session_id) or (active is not None and active.rewriting_history)
+
     def attach_sandbox_call(self, session_id: str) -> contextlib.AbstractContextManager[None]:
         """Nest the spans of a call from inside *session_id*'s sandbox in the session's running turn."""
         active = self._active.get(session_id)
@@ -539,70 +533,70 @@ class SessionEngine(
         active.state.memory = MemorySnapshot(text=text, as_of=datetime.now(tz=UTC))
         self._session_mgr.save_state(active.state)
 
+    def _assert_idle_and_unarchived(self, active: ActiveSession) -> None:
+        """Refuse what changes the conversation while a turn runs or the session is archived."""
+        if active.agent_task and not active.agent_task.done():
+            raise SessionConflictError("Agent is busy — cancel first")
+        if active.rewriting_history:
+            raise SessionConflictError("The history is being compacted; try again when it is done")
+        if active.state.attributes.archived:
+            raise SessionConflictError("Archived sessions must be unarchived before use")
+
     async def submit_message(
         self,
         session_id: str,
         content: str,
         *,
-        origin: SessionSubscriber | None = None,
         attachments: list[Attachment] | None = None,
-    ) -> None:
-        """Start an agent turn.  Safe to call from any channel."""
+        opened_by_user: bool = True,
+    ) -> str:
+        """Start an agent turn and return its id. A job's turn is not *opened_by_user*: its prompt is boilerplate."""
         active = self._ensure_active(session_id)
-
-        if active.agent_task and not active.agent_task.done():
-            await self._broadcast(active, "on_error", "Agent is busy — cancel first")
-            return
+        self._assert_idle_and_unarchived(active)
 
         # Drain leftover approval responses
         while not active.tool_approval_queue.empty():
             active.tool_approval_queue.get_nowait()
 
-        await self.clear_pending_notifications(session_id)
-
+        # Claimed before the first await: a concurrent send must find the session busy.
+        turn_id = secrets.token_hex(4)
         active.agent_task = asyncio.create_task(
-            self._run_turn(active, content, origin=origin, attachments=attachments or []),
+            self._run_turn(
+                active, content, turn_id=turn_id, opened_by_user=opened_by_user, attachments=attachments or []
+            ),
             name=f"agent-turn-{session_id}",
         )
+        await self.clear_pending_notifications(session_id)
+        return turn_id
 
-    async def retry_latest_turn(
-        self,
-        session_id: str,
-        *,
-        origin: SessionSubscriber | None = None,
-    ) -> None:
+    async def retry_latest_turn(self, session_id: str) -> str:
+        """Drop the latest completed turn and run its prompt again; returns the new turn's id."""
         active = self._ensure_active(session_id)
-        if active.agent_task and not active.agent_task.done():
-            await self._broadcast(active, "on_error", "Agent is busy — cancel first")
-            return
+        self._assert_idle_and_unarchived(active)
 
         events = self._truncate_incomplete_events(self._session_mgr.load_events(session_id))
         turns = self._completed_event_turns(events)
         if not turns:
-            await self._broadcast(active, "on_error", "No completed turn available to retry")
-            return
+            raise SessionConflictError("No completed turn available to retry")
 
         target = turns[-1]
         user_event = events[target.start_event_index]
         attachments = [Attachment.model_validate(a) for a in user_event.get("attachments", [])]
         self._rewrite_session_transcript(active, events[: target.start_event_index])
-        await self.submit_message(session_id, target.user_content, origin=origin, attachments=attachments)
+        return await self.submit_message(session_id, target.user_content, attachments=attachments)
 
-    async def reset_to_turn(self, session_id: str, event_index: int) -> bool:
+    async def reset_to_turn(self, session_id: str, event_index: int) -> None:
+        """Cut the conversation back to the event at *event_index*, which stays."""
         active = self._ensure_active(session_id)
-        if active.agent_task and not active.agent_task.done():
-            await self._broadcast(active, "on_error", "Agent is busy — cancel first")
-            return False
+        self._assert_idle_and_unarchived(active)
 
         events = self._truncate_incomplete_events(self._session_mgr.load_events(session_id))
         result = self._sliced_transcript_for_event_cut(session_id, events, event_index)
         if result is None:
-            await self._broadcast(active, "on_error", "Unknown reset target")
-            return False
+            raise UnknownTargetError(f"Unknown reset target: event {event_index}")
 
         prefix_events, history, tree = result
         self._save_rewound_transcript(active, prefix_events, history, tree)
-        return True
 
     def fork_session(
         self,
@@ -682,28 +676,83 @@ class SessionEngine(
     async def submit_cancel(self, session_id: str) -> None:
         """Cancel the running agent turn for *session_id*."""
         active = self._active.get(session_id)
-        if not active:
-            return
-        if active.agent_task and not active.agent_task.done():
-            active.agent_task.cancel()
-            active.tool_approval_queue.put_nowait(None)
-            active.escalation_waiters.release_all()
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                await active.agent_task
-            active.agent_task = None
+        if active is None or active.agent_task is None or active.agent_task.done():
+            raise SessionConflictError("No turn is running")
+        active.agent_task.cancel()
+        active.tool_approval_queue.put_nowait(None)
+        active.escalation_waiters.release_all()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await active.agent_task
+        active.agent_task = None
+
+    async def answer_request(self, session_id: str, request_id: str, *, allowed: bool, message: str | None) -> None:
+        """Answer the running turn's open approval or escalation request *request_id*, whichever it is."""
+        active = self._active.get(session_id)
+        if active is not None and any(r["tool_call_id"] == request_id for r in active.pending_approval_requests):
+            response: ApprovalResponse | EscalationResponse = ApprovalResponse(
+                tool_call_id=request_id, approved=allowed, message=message
+            )
+        elif active is not None and any(e["request_id"] == request_id for e in active.pending_escalations):
+            response = EscalationResponse(
+                request_id=request_id, decision="allow" if allowed else "deny", message=message
+            )
+        else:
+            raise UnknownTargetError(f"No open approval request {request_id}")
+        await self.submit_approval(session_id, response)
 
     async def submit_approval(
         self,
         session_id: str,
         response: ApprovalResponse | EscalationResponse,
     ) -> None:
-        """Forward an approval / escalation response to the running turn."""
+        """Forward an approval / escalation response to the running turn that waits for it."""
         active = self._active.get(session_id)
-        if active:
-            if isinstance(response, ApprovalResponse):
-                active.tool_approval_queue.put_nowait(response)
-            elif not active.escalation_waiters.answer(response):
-                logger.info(f"Dropping answer to escalation {response.request_id}: nobody waits for it anymore")
+        if isinstance(response, ApprovalResponse):
+            tool_call_id = response.tool_call_id
+            if active is None or not any(r["tool_call_id"] == tool_call_id for r in active.pending_approval_requests):
+                raise UnknownTargetError(f"No open approval request {tool_call_id}")
+            # Answered, so no longer open: a second answer is refused, and the session stops waiting on it.
+            active.pending_approval_requests = [
+                r for r in active.pending_approval_requests if r["tool_call_id"] != tool_call_id
+            ]
+            active.tool_approval_queue.put_nowait(response)
+        elif active is None or not active.escalation_waiters.answer(response):
+            raise UnknownTargetError(f"No open approval request {response.request_id}")
+
+    async def set_title(self, session_id: str, title: str) -> None:
+        active = self._active.get(session_id)
+        state = active.state if active is not None else self._session_mgr.load_state(session_id)
+        if state is None:
+            raise KeyError(session_id)
+        state.title = title
+        self._session_mgr.save_state(state)
+        if active is not None:
+            await self._broadcast(active, "on_title_update", title)
+
+    async def generate_session_title(self, session_id: str) -> str:
+        """Title the session from its conversation; empty when there is nothing to title yet or generation failed."""
+        active = self._ensure_active(session_id)
+        return await self._generate_title(active, list(self._session_mgr.load_events(session_id)))
+
+    async def compact(self, session_id: str, *, focus: str | None = None) -> CompactionReport:
+        active = self._ensure_active(session_id)
+        with self._rewriting_history(active):
+            return await self.run_compaction(active, focus=focus)
+
+    async def uncompact(self, session_id: str) -> UncompactionReport:
+        active = self._ensure_active(session_id)
+        with self._rewriting_history(active):
+            return await self.run_uncompaction(active)
+
+    @contextlib.contextmanager
+    def _rewriting_history(self, active: ActiveSession) -> Generator[None]:
+        """Claim the session while its history is rewritten, so no turn, retry or reset starts on the old one."""
+        self._assert_idle_and_unarchived(active)
+        active.rewriting_history = True
+        try:
+            yield
+        finally:
+            active.rewriting_history = False
 
     def _completed_event_turns(self, events: list[dict[str, Any]]) -> list[CompletedEventTurn]:
         return completed_event_turns(events)
@@ -762,7 +811,7 @@ class SessionEngine(
         return slice_compacted_history(history, tail_turns=tail_turns, keep_split_turn=survival.split_turn), tree
 
     def _first_user_event_index(self, events: list[dict[str, Any]], *, start: int) -> int | None:
-        """Index of the first non-slash user event at or after *start* (a turn's prompt)."""
+        """Index of the first user event at or after *start* (a turn's prompt)."""
         return next((index for index in range(start, len(events)) if is_turn_prompt_event(events[index])), None)
 
     def _sliced_transcript_for_event_cut(
@@ -781,11 +830,8 @@ class SessionEngine(
             return None
         cut_event = events[cut_index]
         role = cut_event.get("role")
-        content = cut_event.get("content")
         if role not in {"user", "assistant", "error"}:
             return None
-        if role == "user" and isinstance(content, str) and content.startswith("/"):
-            return None  # slash commands are not branch points
 
         prefix = events[: cut_index + 1]
         history = self._truncate_incomplete_model_history(self._session_mgr.load_history(session_id))

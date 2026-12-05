@@ -65,7 +65,8 @@ function serve(requests: string[]) {
       return Response.json({ checked_at: null, checking: false, check_error: null, config_error: null, skills_error: null, skills: [] });
     }
     if (path === "/api/knowledge/skills/config") return Response.json({ base: "", skills: [] });
-    requests.push(`${method} ${path}${init?.body ? ` ${String(init.body)}` : ""}`);
+    const ref = new URL(String(input)).searchParams.get("ref");
+    requests.push(`${method} ${path}${init?.body ? ` ${String(init.body)}` : ""}${ref ? ` ${ref}` : ""}`);
     return Response.json(catalogs);
   }) as typeof fetch;
 }
@@ -155,7 +156,7 @@ test("adding the URL of a folder in a repository adds it as a catalog, and Remov
 
     assert.deepEqual(requests, [
       'POST /api/knowledge/skills/catalogs {"ref":"github:bob/knowledge?dir=skills"}',
-      `POST /api/knowledge/skills/catalogs/remove {"ref":"${ALICE}"}`,
+      `DELETE /api/knowledge/skills/catalogs ${ALICE}`,
     ]);
     await view.unmount();
   } finally {

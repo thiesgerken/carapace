@@ -6,7 +6,7 @@ import asyncio
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
@@ -27,7 +27,7 @@ from carapace.agent.deps import Deps
 from carapace.llm import DisabledModelError, SlotLimitedModel
 from carapace.models.config import AgentConfig, AvailableModelEntry
 from carapace.models.session import SessionBudget
-from carapace.session.turns import _non_slash_user_message_count
+from carapace.session.model_selection import ModelType
 from carapace.usage import (
     LlmRequestRecord,
     LlmRequestState,
@@ -40,7 +40,6 @@ from tests.session_helpers import (
     _FakeSubscriber,
     _make_engine,
     _patch_sentinel,
-    _sandbox_reset_session_mock,
     _sentinel_set_model_mock,
     _turn_finished,
     _without_timestamps,
@@ -137,23 +136,6 @@ def test_budget_blocked_turn_leaves_earlier_tool_calls_alone(tmp_path: Path, db_
         ]
 
     with _patch_sentinel():
-        asyncio.run(_run())
-
-
-def test_handle_slash_command_models_returns_available_only(tmp_path: Path, db_factory):
-    with _patch_sentinel():
-        engine = _make_engine(tmp_path, session_factory=db_factory)
-        sid = engine.session_mgr.create_session("user", user="thies").session_id
-        engine.get_or_activate(sid)
-
-        async def _run() -> None:
-            result = await engine.handle_slash_command(sid, "/models")
-            assert result is not None
-            assert result["command"] == "models"
-            assert "available" in result["data"]
-            assert result["data"]["available"]
-            assert "models" not in result["data"]
-
         asyncio.run(_run())
 
 
@@ -369,37 +351,7 @@ def test_generate_title_tracked_emits_activity(tmp_path: Path, db_factory):
         asyncio.run(_run())
 
 
-def test_handle_slash_command_inactive_session(tmp_path: Path, db_factory):
-    """handle_slash_command returns None for a session that isn't active."""
-    engine = _make_engine(tmp_path, session_factory=db_factory)
-    state = engine.session_mgr.create_session("user", user="thies")
-
-    async def _run() -> None:
-        assert await engine.handle_slash_command(state.session_id, "/session") is None
-
-    asyncio.run(_run())
-
-
-def test_handle_slash_command_reload(tmp_path: Path, db_factory):
-    """handle_slash_command /reload calls reset_session and returns success."""
-    with _patch_sentinel():
-        engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session("user", user="thies")
-        sid = state.session_id
-        engine.get_or_activate(sid)
-
-        async def _run() -> None:
-            result = await engine.handle_slash_command(sid, "/reload")
-            assert result is not None
-            assert result["command"] == "reload"
-            assert "reset" in result["data"]["message"].lower() or "fresh" in result["data"]["message"].lower()
-            _sandbox_reset_session_mock(engine).assert_awaited_once_with(sid)
-
-        asyncio.run(_run())
-
-
-def test_handle_slash_command_model_sets_all_three(tmp_path: Path, db_factory):
-    """``/model NAME`` applies the same id to agent, sentinel, and title."""
+def test_model_overrides_set_every_role_at_once(tmp_path: Path, db_factory):
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
         state = engine.session_mgr.create_session("user", user="thies")
@@ -407,12 +359,7 @@ def test_handle_slash_command_model_sets_all_three(tmp_path: Path, db_factory):
         active = engine.get_or_activate(sid)
 
         async def _run() -> None:
-            result = await engine.handle_slash_command(sid, "/model openai:gpt-4o")
-            assert result is not None
-            assert result["command"] == "model"
-            assert "models" in result["data"]
-            for key in ("agent", "sentinel", "title", "compaction"):
-                assert result["data"]["models"][key]["current"] == "openai:gpt-4o"
+            engine.update_session_model_overrides(sid, dict.fromkeys(get_args(ModelType), "openai:gpt-4o"))
             assert active.agent_model_name == "openai:gpt-4o"
             assert active.sentinel_model_name == "openai:gpt-4o"
             assert active.title_model_name == "openai:gpt-4o"
@@ -421,8 +368,7 @@ def test_handle_slash_command_model_sets_all_three(tmp_path: Path, db_factory):
         asyncio.run(_run())
 
 
-def test_handle_slash_command_model_target_sets_only_requested_role(tmp_path: Path, db_factory):
-    """``/model sentinel NAME`` mirrors target-first slash commands like ``/budget``."""
+def test_model_override_sets_only_the_named_role(tmp_path: Path, db_factory):
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
         state = engine.session_mgr.create_session("user", user="thies")
@@ -430,10 +376,7 @@ def test_handle_slash_command_model_target_sets_only_requested_role(tmp_path: Pa
         active = engine.get_or_activate(sid)
 
         async def _run() -> None:
-            result = await engine.handle_slash_command(sid, "/model sentinel openai:gpt-4o")
-            assert result is not None
-            assert result["command"] == "model-sentinel"
-            assert result["data"]["current"] == "openai:gpt-4o"
+            engine.update_session_model_overrides(sid, {"sentinel": "openai:gpt-4o"})
             assert active.agent_model_name is None
             assert active.sentinel_model_name == "openai:gpt-4o"
             assert active.title_model_name is None
@@ -441,8 +384,7 @@ def test_handle_slash_command_model_target_sets_only_requested_role(tmp_path: Pa
         asyncio.run(_run())
 
 
-def test_handle_slash_command_model_compaction_target(tmp_path: Path, db_factory):
-    """``/model compaction NAME`` overrides only the compaction model and feeds the engine."""
+def test_compaction_model_override_feeds_the_compaction_engine(tmp_path: Path, db_factory):
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
         state = engine.session_mgr.create_session("user", user="thies")
@@ -450,52 +392,11 @@ def test_handle_slash_command_model_compaction_target(tmp_path: Path, db_factory
         active = engine.get_or_activate(sid)
 
         async def _run() -> None:
-            result = await engine.handle_slash_command(sid, "/model compaction openai:gpt-4o")
-            assert result is not None
-            assert result["command"] == "model-compaction"
-            assert result["data"]["current"] == "openai:gpt-4o"
+            engine.update_session_model_overrides(sid, {"compaction": "openai:gpt-4o"})
             assert active.agent_model_name is None
             assert active.compaction_model_name == "openai:gpt-4o"
             # The compaction engine resolves the per-session override.
             assert engine._compaction_model(active) == "openai:gpt-4o"
-
-        asyncio.run(_run())
-
-
-def test_handle_slash_command_model_all_alias_sets_all_three(tmp_path: Path, db_factory):
-    """``/model all NAME`` explicitly targets the all-model path."""
-    with _patch_sentinel():
-        engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session("user", user="thies")
-        sid = state.session_id
-        active = engine.get_or_activate(sid)
-
-        async def _run() -> None:
-            result = await engine.handle_slash_command(sid, "/model all openai:gpt-4o")
-            assert result is not None
-            assert result["command"] == "model"
-            for key in ("agent", "sentinel", "title", "compaction"):
-                assert result["data"]["models"][key]["current"] == "openai:gpt-4o"
-            assert active.agent_model_name == "openai:gpt-4o"
-            assert active.sentinel_model_name == "openai:gpt-4o"
-            assert active.title_model_name == "openai:gpt-4o"
-            assert active.compaction_model_name == "openai:gpt-4o"
-
-        asyncio.run(_run())
-
-
-def test_handle_slash_command_model_role_fallback_is_not_supported(tmp_path: Path, db_factory):
-    """Legacy ``/model-role`` aliases are no longer accepted."""
-    with _patch_sentinel():
-        engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session("user", user="thies")
-        sid = state.session_id
-        engine.get_or_activate(sid)
-
-        async def _run() -> None:
-            assert await engine.handle_slash_command(sid, "/model-agent openai:gpt-4o") is None
-            assert await engine.handle_slash_command(sid, "/model-sentinel openai:gpt-4o") is None
-            assert await engine.handle_slash_command(sid, "/model-title openai:gpt-4o") is None
 
         asyncio.run(_run())
 
@@ -508,9 +409,7 @@ def test_model_overrides_persist_across_restart(tmp_path: Path, db_factory) -> N
         engine.get_or_activate(sid)
 
         async def _run() -> None:
-            result = await engine.handle_slash_command(sid, "/model openai:gpt-4o")
-            assert result is not None
-            assert result["command"] == "model"
+            engine.update_session_model_overrides(sid, dict.fromkeys(get_args(ModelType), "openai:gpt-4o"))
 
         asyncio.run(_run())
 
@@ -635,9 +534,7 @@ def test_apply_platform_model_config_refreshes_active_sentinel_factory(tmp_path:
     )
     engine.apply_platform_model_config(config, model_factory=new_factory)
     updated = engine.update_session_model_overrides(
-        state.session_id,
-        agent_model_name="local:new-model",
-        sentinel_model_name="local:new-model",
+        state.session_id, {"agent": "local:new-model", "sentinel": "local:new-model"}
     )
 
     assert updated.agent_model_name == "local:new-model"
@@ -729,33 +626,6 @@ def test_invalid_model_overrides_fall_back_on_restart(tmp_path: Path, db_factory
     sentinel_instance.set_model.assert_any_call("openai:missing-sentinel")
     sentinel_instance.set_model.assert_any_call(restarted._config.agent.sentinel_model)
     assert warning_mock.call_count == 3
-
-
-def test_non_slash_user_message_count_ignores_slash_lines() -> None:
-    events: list[dict[str, Any]] = [
-        {"role": "user", "content": "/model openai:gpt-4o"},
-        {"role": "command", "command": "model", "data": {}},
-        {"role": "user", "content": "hello"},
-    ]
-    assert _non_slash_user_message_count(events) == 1
-
-
-def test_non_slash_user_message_count_includes_unknown_slash_lines() -> None:
-    events: list[dict[str, Any]] = [
-        {"role": "user", "content": "/tmp"},
-        {"role": "assistant", "content": "ok"},
-        {"role": "user", "content": "hello"},
-    ]
-    assert _non_slash_user_message_count(events) == 2
-
-
-def test_non_slash_user_message_count_plain_users() -> None:
-    events: list[dict[str, Any]] = [
-        {"role": "user", "content": "a"},
-        {"role": "user", "content": "b"},
-        {"role": "user", "content": "c"},
-    ]
-    assert _non_slash_user_message_count(events) == 3
 
 
 def test_truncate_incomplete_model_history_drops_dangling_tool_tail(tmp_path: Path, db_factory) -> None:

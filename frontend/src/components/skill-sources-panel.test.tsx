@@ -77,7 +77,7 @@ function serve(list: () => KnowledgeSkillSources, onUpdate: (names: string[]) =>
     const method = init?.method ?? "GET";
     const path = new URL(String(input)).pathname;
     if (path.endsWith("/config")) return Response.json(config);
-    if (method === "POST" && path.endsWith("/skills/update")) {
+    if (method === "POST" && path.endsWith("/skills/updates/apply")) {
       const { names } = JSON.parse(String(init?.body)) as { names: string[] };
       requests.push(`${method} ${path} ${names.join(",")}`);
       return onUpdate(names);
@@ -268,7 +268,7 @@ test("an update shows its skill updated at once, in the collapsed header too, an
 
     answer(Response.json(updated(twoUpdates, "tracker")));
     await settle();
-    assert.deepEqual(requests, ["GET /api/knowledge/skills", "POST /api/knowledge/skills/update tracker"]);
+    assert.deepEqual(requests, ["GET /api/knowledge/skills", "POST /api/knowledge/skills/updates/apply tracker"]);
     assert.match(rowOf(view.container, "tracker").textContent ?? "", /Up to date/);
     assert.equal(updateButton("weather")?.disabled, false);
     await view.unmount();
@@ -293,7 +293,7 @@ test("an applied update shows Building… until the skill's new build is done, f
     const path = new URL(String(input)).pathname;
     requests.push(`${init?.method ?? "GET"} ${path}`);
     if (path.endsWith("/config")) return Response.json(config());
-    if (path.endsWith("/skills/update")) {
+    if (path.endsWith("/skills/updates/apply")) {
       // The commit re-keys the skill: its new build starts with the push.
       buildState = "building";
       return Response.json(updated(list, "tracker"));
@@ -346,7 +346,7 @@ test("update all takes a group's updates, or every update, in one request; meanw
     assert.equal(updateAllButtons(view.container).length, 3);
 
     await click(updateAllButtons(view.container)[1]);
-    assert.deepEqual(requests.at(-1), "POST /api/knowledge/skills/update tracker,weather");
+    assert.deepEqual(requests.at(-1), "POST /api/knowledge/skills/updates/apply tracker,weather");
     for (const name of ["tracker", "weather"]) {
       assert.equal(header(view.container, name).querySelector('[role="img"][aria-label="Update available"]'), null);
     }
@@ -363,7 +363,7 @@ test("update all takes a group's updates, or every update, in one request; meanw
 
     await click(updateAllButtons(view.container)[0]);
     // Every update that is left, which is zebra's alone now.
-    assert.deepEqual(requests.at(-1), "POST /api/knowledge/skills/update zebra");
+    assert.deepEqual(requests.at(-1), "POST /api/knowledge/skills/updates/apply zebra");
     assert.equal(updateAllButtons(view.container).length, 0);
     await view.unmount();
   } finally {
@@ -410,7 +410,7 @@ test("a refused update puts its row back as it was and shows the server's reason
     await click(updates[0]);
     await settle();
 
-    assert.deepEqual(requests, ["GET /api/knowledge/skills", "POST /api/knowledge/skills/update tracker"]);
+    assert.deepEqual(requests, ["GET /api/knowledge/skills", "POST /api/knowledge/skills/updates/apply tracker"]);
     assert.match(view.container.textContent ?? "", /changed in the meantime/);
     const tracker = rowOf(view.container, "tracker");
     assert.match(tracker.textContent ?? "", /Update availablebbbbbbb/);

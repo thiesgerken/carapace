@@ -9,15 +9,17 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
+import pytest
 from pydantic_ai.providers.openai_codex import CredentialsRefreshError
 from pydantic_ai.usage import RunUsage
 
 import carapace.usage as usage_mod
-from carapace.builder.skill_builds import SkillBuild, SkillBuilds
+from carapace.builder.skill_builds import SkillBuilds
 from carapace.codex_auth import CODEX_RECONNECT_MESSAGE, CodexNotConnectedError
 from carapace.knowledge import KnowledgeRepoRegistry
 from carapace.models.session import SessionBudget
 from carapace.models.skills import SkillInfo
+from carapace.session.usage_budget import parse_budget_limit
 from carapace.usage import LlmRequestRecord, LlmRequestState, ModelUsage, UsageTracker
 from tests.session_helpers import (
     _FakeSubscriber,
@@ -29,178 +31,37 @@ from tests.session_helpers import (
 )
 
 
-def test_handle_slash_command_session(tmp_path: Path, db_factory):
-    """handle_slash_command /session returns session metadata."""
+def test_set_title_stores_it_for_an_active_session(tmp_path: Path, db_factory):
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session("user", user="thies")
-        sid = state.session_id
-        engine.get_or_activate(sid)
-
-        async def _run() -> None:
-            result = await engine.handle_slash_command(sid, "/session")
-            assert result is not None
-            assert result["command"] == "session"
-            assert result["data"]["session_id"] == sid
-
-        asyncio.run(_run())
-
-
-def test_handle_slash_command_session_for_web(tmp_path: Path, db_factory):
-    """``/session`` also works for web sessions."""
-    with _patch_sentinel():
-        engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session("user", user="thies")
-        sid = state.session_id
-        engine.get_or_activate(sid)
-
-        async def _run() -> None:
-            result = await engine.handle_slash_command(sid, "/session")
-            assert result is not None
-            assert result["command"] == "session"
-            assert result["data"]["session_id"] == sid
-            assert result["data"]["origin"] == "user"
-
-        asyncio.run(_run())
-
-
-def test_handle_slash_command_unknown(tmp_path: Path, db_factory):
-    """handle_slash_command returns None for unknown commands."""
-    with _patch_sentinel():
-        engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session("user", user="thies")
-        sid = state.session_id
-        engine.get_or_activate(sid)
-
-        async def _run() -> None:
-            assert await engine.handle_slash_command(sid, "/nonexistent") is None
-
-        asyncio.run(_run())
-
-
-def test_handle_slash_command_retitle_sets_title(tmp_path: Path, db_factory):
-    """``/retitle TEXT`` stores the title and returns a message."""
-    with _patch_sentinel():
-        engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session("user", user="thies")
-        sid = state.session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         active = engine.get_or_activate(sid)
 
-        async def _run() -> None:
-            result = await engine.handle_slash_command(sid, "/retitle Hello world")
-            assert result is not None
-            assert result["command"] == "retitle"
-            assert "Hello world" in result["data"]["message"]
-            assert active.state.title == "Hello world"
-            reloaded = engine.session_mgr.load_state(sid)
-            assert reloaded is not None
-            assert reloaded.title == "Hello world"
+        asyncio.run(engine.set_title(sid, "Hello world"))
 
-        asyncio.run(_run())
+        assert active.state.title == "Hello world"
+        assert engine.session_mgr.load_state(sid).title == "Hello world"
 
 
-def test_handle_slash_command_retitle_regenerates(tmp_path: Path, db_factory):
-    """``/retitle`` with no args runs title generation."""
+def test_generate_session_title_titles_it_from_the_conversation(tmp_path: Path, db_factory):
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session("user", user="thies")
-        sid = state.session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         active = engine.get_or_activate(sid)
         engine.session_mgr.append_events(sid, [{"role": "user", "content": "talk about cats"}])
 
-        async def _run() -> None:
-            with patch(
-                "carapace.session.engine.generate_title",
-                new=AsyncMock(return_value="📌 Cats chat"),
-            ):
-                result = await engine.handle_slash_command(sid, "/retitle")
-            assert result is not None
-            assert result["command"] == "retitle"
-            assert "Cats chat" in result["data"]["message"]
-            assert active.state.title == "📌 Cats chat"
+        with patch("carapace.session.engine.generate_title", new=AsyncMock(return_value="📌 Cats chat")):
+            title = asyncio.run(engine.generate_session_title(sid))
 
-        asyncio.run(_run())
+        assert title == active.state.title == "📌 Cats chat"
 
 
-def test_handle_slash_command_budget_sets_and_clears(tmp_path: Path, db_factory):
-    with _patch_sentinel():
-        engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session("user", user="thies")
-        sid = state.session_id
-        engine.get_or_activate(sid)
-
-        async def _run() -> None:
-            initial = await engine.handle_slash_command(sid, "/budget")
-            assert initial is not None
-            assert "usage_hint" in initial["data"]
-            assert "/budget input N" in initial["data"]["usage_hint"]
-            assert "/budget tools N" in initial["data"]["usage_hint"]
-
-            set_result = await engine.handle_slash_command(sid, "/budget input 1000")
-            assert set_result is not None
-            assert set_result["command"] == "budget"
-            assert set_result["data"]["message"] == "Set input token budget to 1,000 tokens."
-            assert set_result["data"]["gauges"][0]["key"] == "input"
-
-            cleared = await engine.handle_slash_command(sid, "/budget input 0")
-            assert cleared is not None
-            assert cleared["data"]["message"] == "Cleared input token budget."
-            assert cleared["data"]["gauges"] == []
-
-            reloaded = engine.session_mgr.load_state(sid)
-            assert reloaded is not None
-            assert reloaded.budget.input_tokens is None
-
-        asyncio.run(_run())
+def test_budget_limits_accept_k_and_m_suffixes():
+    assert parse_budget_limit("input", "100k") == 100_000
+    assert parse_budget_limit("output", "2M") == 2_000_000
 
 
-def test_handle_slash_command_budget_sets_tool_call_limit(tmp_path: Path, db_factory):
-    with _patch_sentinel():
-        engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session("user", user="thies")
-        sid = state.session_id
-        engine.get_or_activate(sid)
-
-        async def _run() -> None:
-            result = await engine.handle_slash_command(sid, "/budget tools 3")
-
-            assert result is not None
-            assert result["command"] == "budget"
-            assert result["data"]["message"] == "Set tool call budget to 3 tool calls."
-            assert result["data"]["gauges"][0]["key"] == "tool_calls"
-
-            reloaded = engine.session_mgr.load_state(sid)
-            assert reloaded is not None
-            assert reloaded.budget.tool_calls == 3
-
-        asyncio.run(_run())
-
-
-def test_handle_slash_command_budget_accepts_k_and_m_suffixes(tmp_path: Path, db_factory):
-    with _patch_sentinel():
-        engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session("user", user="thies")
-        sid = state.session_id
-        engine.get_or_activate(sid)
-
-        async def _run() -> None:
-            input_result = await engine.handle_slash_command(sid, "/budget input 100k")
-            assert input_result is not None
-            assert input_result["data"]["message"] == "Set input token budget to 100,000 tokens."
-
-            output_result = await engine.handle_slash_command(sid, "/budget output 2M")
-            assert output_result is not None
-            assert output_result["data"]["message"] == "Set output token budget to 2,000,000 tokens."
-
-            reloaded = engine.session_mgr.load_state(sid)
-            assert reloaded is not None
-            assert reloaded.budget.input_tokens == 100_000
-            assert reloaded.budget.output_tokens == 2_000_000
-
-        asyncio.run(_run())
-
-
-def test_handle_slash_command_budget_broadcasts_limits_to_all_subscribers(tmp_path: Path, db_factory):
+def test_update_session_budget_broadcasts_limits_to_all_subscribers(tmp_path: Path, db_factory):
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
         sid = engine.session_mgr.create_session("user", user="thies").session_id
@@ -208,7 +69,7 @@ def test_handle_slash_command_budget_broadcasts_limits_to_all_subscribers(tmp_pa
         engine.subscribe(sid, first)
         engine.subscribe(sid, second)
 
-        asyncio.run(engine.handle_slash_command(sid, "/budget tools 5"))
+        asyncio.run(engine.update_session_budget(sid, {"tool_calls": 5}))
 
         for sub in (first, second):
             [(usage, budget)] = sub.status_updates
@@ -217,19 +78,9 @@ def test_handle_slash_command_budget_broadcasts_limits_to_all_subscribers(tmp_pa
             assert [gauge.key for gauge in usage.budget_gauges] == ["tool_calls"]
 
 
-def test_handle_slash_command_budget_rejects_invalid_value_without_broadcast(tmp_path: Path, db_factory):
-    with _patch_sentinel():
-        engine = _make_engine(tmp_path, session_factory=db_factory)
-        sid = engine.session_mgr.create_session("user", user="thies").session_id
-        sub = _FakeSubscriber()
-        engine.subscribe(sid, sub)
-
-        result = asyncio.run(engine.handle_slash_command(sid, "/budget tools 1.5"))
-
-        assert result is not None
-        assert result["data"]["error"] == "Invalid tool call budget: 1.5"
-        assert engine.session_mgr.load_state(sid).budget == SessionBudget()
-        assert sub.status_updates == []
+def test_a_fractional_tool_call_budget_is_invalid():
+    with pytest.raises(ValueError, match=r"Invalid tool call budget: 1\.5"):
+        parse_budget_limit("tool_calls", "1.5")
 
 
 def test_update_session_budget_sets_and_clears_limits_in_one_write(tmp_path: Path, db_factory):
@@ -273,39 +124,15 @@ def test_update_session_budget_works_for_inactive_session(tmp_path: Path, db_fac
         assert engine.session_mgr.load_state(sid).budget == SessionBudget(output_tokens=2_000_000)
 
 
-def test_handle_slash_command_help_lists_budget(tmp_path: Path, db_factory):
+def test_usage_details_include_the_tool_call_total(tmp_path: Path, db_factory):
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session("user", user="thies")
-        sid = state.session_id
-        engine.get_or_activate(sid)
-
-        async def _run() -> None:
-            result = await engine.handle_slash_command(sid, "/help")
-            assert result is not None
-            commands = result["data"]["commands"]
-            assert any(item["command"] == "/budget" for item in commands)
-
-        asyncio.run(_run())
-
-
-def test_handle_slash_command_usage_includes_tool_call_total(tmp_path: Path, db_factory):
-    with _patch_sentinel():
-        engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session("user", user="thies")
-        sid = state.session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
         active = engine.get_or_activate(sid)
         active.usage_tracker.record_tool_call()
         active.usage_tracker.record_tool_call()
 
-        async def _run() -> None:
-            result = await engine.handle_slash_command(sid, "/usage")
-
-            assert result is not None
-            assert result["command"] == "usage"
-            assert result["data"]["total_tool_calls"] == 2
-
-        asyncio.run(_run())
+        assert engine.usage_details(active).total_tool_calls == 2
 
 
 def test_the_skill_catalog_is_frozen_per_session_until_compaction(tmp_path: Path, db_factory) -> None:
@@ -335,7 +162,7 @@ def test_the_skill_catalog_is_frozen_per_session_until_compaction(tmp_path: Path
         asyncio.run(_run())
 
 
-def test_handle_slash_command_skills_stays_owner_scoped_for_two_users(tmp_path: Path, db_factory) -> None:
+def test_the_skill_catalog_stays_owner_scoped_for_two_users(tmp_path: Path, db_factory) -> None:
     with _patch_sentinel():
         registry = KnowledgeRepoRegistry(tmp_path)
         catalogs = {
@@ -347,13 +174,6 @@ def test_handle_slash_command_skills_stays_owner_scoped_for_two_users(tmp_path: 
         skill_builds.refresh = AsyncMock(side_effect=lambda repo_dir: refreshed.append(repo_dir))
         skill_builds.catalog = MagicMock(
             side_effect=lambda repo_dir: catalogs[repo_dir] if repo_dir in refreshed else []
-        )
-        # The icon comes from the build, never from the catalog in the prompt.
-        icons = {"alpha": "🧭", "beta": None}
-        skill_builds.readable = MagicMock(
-            side_effect=lambda _repo_dir, name: SkillBuild(
-                skill=name, key="k" * 64, state="succeeded", store_paths=[], commands={}, detail="", icon=icons[name]
-            )
         )
 
         engine = None
@@ -373,17 +193,15 @@ def test_handle_slash_command_skills_stays_owner_scoped_for_two_users(tmp_path: 
         ada_state = engine.session_mgr.create_session("user", user="ada")
         thies_sid = thies_state.session_id
         ada_sid = ada_state.session_id
-        engine.get_or_activate(thies_sid)
-        engine.get_or_activate(ada_sid)
+        thies = engine.get_or_activate(thies_sid)
+        ada = engine.get_or_activate(ada_sid)
 
         async def _run() -> None:
-            thies_result = await engine.handle_slash_command(thies_sid, "/skills")
-            ada_result = await engine.handle_slash_command(ada_sid, "/skills")
+            await engine._ensure_skill_catalog(thies)
+            await engine._ensure_skill_catalog(ada)
 
-            assert thies_result is not None
-            assert ada_result is not None
-            assert thies_result["data"] == [{"name": "alpha", "description": "Owner skill", "icon": "🧭"}]
-            assert ada_result["data"] == [{"name": "beta", "description": "Other skill", "icon": None}]
+            assert engine._skill_catalog_for_session(thies_sid) == [SkillInfo(name="alpha", description="Owner skill")]
+            assert engine._skill_catalog_for_session(ada_sid) == [SkillInfo(name="beta", description="Other skill")]
 
         asyncio.run(_run())
         assert engine._knowledge_dir_for_session(thies_sid) != engine._knowledge_dir_for_session(ada_sid)
@@ -597,7 +415,7 @@ def test_mixed_session_blocks_on_the_equivalent_cost_limit_only(tmp_path: Path, 
         asyncio.run(_run())
 
 
-def test_usage_and_budget_commands_split_actual_and_equivalent_cost(tmp_path: Path, db_factory):
+def test_usage_and_budget_split_actual_and_equivalent_cost(tmp_path: Path, db_factory):
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
         sid = engine.session_mgr.create_session("user", user="thies").session_id
@@ -605,14 +423,11 @@ def test_usage_and_budget_commands_split_actual_and_equivalent_cost(tmp_path: Pa
         _record_mixed_usage(active.usage_tracker)
         total = active.usage_tracker.total_cost()
 
-        set_result = await engine.handle_slash_command(sid, "/budget equivalent_cost 20")
-        usage = await engine.handle_slash_command(sid, "/usage")
+        [message] = await engine.update_session_budget(sid, {"equivalent_cost": Decimal(20)})
 
-        assert set_result is not None
-        assert set_result["data"]["message"] == "Set equivalent cost budget to $20.0000."
+        assert message == "Set equivalent cost budget to $20.0000."
         assert active.state.budget.equivalent_cost_usd == Decimal(20)
-        assert usage is not None
-        data = usage["data"]
+        data = engine.usage_details(active).model_dump(mode="json")
         assert data["total_cost"] == {"actual": str(total.actual), "equivalent": str(total.equivalent)}
         assert data["model_costs"]["openai-codex:gpt-5.4"]["subscription"] is True
         assert data["model_costs"]["anthropic:claude-haiku-4-5"]["subscription"] is False

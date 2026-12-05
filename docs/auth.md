@@ -80,7 +80,9 @@ Changing a password increments `token_version`, which invalidates older cookies 
 
 Each user can create API keys under **Settings** -> **API Keys** (or `POST /api/keys`). The secret is shown once. Clients send it as `Authorization: Bearer <key>`, and the WebSocket accepts it as the `api_key` query parameter. Keys live in the `api_keys` table as hashes and are deleted together with their user.
 
-A key carries scopes of the form `<scope>:<access>` (`sessions`, `jobs`, `preferences`, `notifications`, `history`, `knowledge`, `admin`; `read` or `write`, where `write` includes `read`) and an optional expiry. Cookie sessions are not scope-limited. The `admin` scope additionally requires the owner's `admin` role.
+A key carries scopes of the form `<scope>:<access>` (`sessions`, `jobs`, `preferences`, `notifications`, `history`, `knowledge`, `admin`; `read` or `write`, where `write` includes `read`; for `sessions` also `approve`, a right of its own next to the level) and an optional expiry. Cookie sessions are not scope-limited.
+
+Answering approval and escalation requests needs `sessions:approve`. It is neither implied by `write` nor implies it: a key that drives a session (say, a script that sends messages) cannot approve what its own turns ask for, and a key that only approves (say, a phone shortcut) cannot send, cancel or change anything. Approve alone does not list the pending requests or read the session either; a key that should find what to answer gets `sessions:read` next to it, which the API key dialog points out. The `admin` scope additionally requires the owner's `admin` role.
 
 ## Scripting with the HTTP API
 
@@ -101,6 +103,26 @@ curl "${auth[@]}" -X PATCH "$CARAPACE_URL/api/sessions/$SESSION_ID" -H "Content-
 curl "${auth[@]}" "$CARAPACE_URL/api/sessions/$SESSION_ID/history"
 curl "${auth[@]}" "$CARAPACE_URL/api/sessions/$SESSION_ID/pending-approvals"
 
+# Drive a turn (sessions:write): 202 with the turn's id; the turn runs on in the server
+curl "${auth[@]}" -X POST "$CARAPACE_URL/api/sessions/$SESSION_ID/messages" -H "Content-Type: application/json" \
+  -d '{"content": "Summarize my unread mail"}'
+curl "${auth[@]}" -X POST "$CARAPACE_URL/api/sessions/$SESSION_ID/cancel"
+curl "${auth[@]}" -X POST "$CARAPACE_URL/api/sessions/$SESSION_ID/retry"
+curl "${auth[@]}" -X POST "$CARAPACE_URL/api/sessions/$SESSION_ID/reset" -H "Content-Type: application/json" \
+  -d '{"event_index": 3}'
+
+# Answer an approval or escalation by the id pending-approvals lists (sessions:approve)
+curl "${auth[@]}" -X POST "$CARAPACE_URL/api/sessions/$SESSION_ID/approvals/$REQUEST_ID" \
+  -H "Content-Type: application/json" -d '{"decision": "deny", "message": "not on a Sunday"}'
+
+# Title, models, budget, compaction (sessions:write)
+curl "${auth[@]}" -X PATCH "$CARAPACE_URL/api/sessions/$SESSION_ID" -H "Content-Type: application/json" \
+  -d '{"title": "Taxes 2026", "budget": {"cost_usd": "2.50"}}'
+curl "${auth[@]}" -X POST "$CARAPACE_URL/api/sessions/$SESSION_ID/title/generate"
+curl "${auth[@]}" -X POST "$CARAPACE_URL/api/sessions/$SESSION_ID/compaction" -H "Content-Type: application/json" \
+  -d '{"focus": "the open invoices"}'
+curl "${auth[@]}" -X DELETE "$CARAPACE_URL/api/sessions/$SESSION_ID/compaction"
+
 # Jobs (jobs:read / jobs:write); job.json is a job definition as GET returns it, without `user`
 curl "${auth[@]}" "$CARAPACE_URL/api/jobs"
 curl "${auth[@]}" -X POST "$CARAPACE_URL/api/jobs" -H "Content-Type: application/json" -d @job.json
@@ -109,7 +131,9 @@ curl "${auth[@]}" -X POST "$CARAPACE_URL/api/jobs/$JOB_ID/run"
 curl "${auth[@]}" -X DELETE "$CARAPACE_URL/api/jobs/$JOB_ID"
 ```
 
-Sending a message, cancelling a turn and answering an approval or escalation go over the session's WebSocket only for now ([websocket-session.md](websocket-session.md), [#792](https://github.com/thiesgerken/carapace/issues/792)).
+A script needs no WebSocket. To wait for a turn, poll `GET /api/sessions/$SESSION_ID` until `status.running` is `false`, then read the history; `status.needs_you` is `true` while the turn waits for an approval or escalation answer (list them with `pending-approvals`). The server parses no slash commands from REST messages: text starting with `/` goes to the agent like any other.
+
+Refusals are loud: a message or retry while a turn runs, a cancel with no turn running, and any action on an archived session get `409`; an approval request that is unknown or already answered, and a reset target that does not exist, get `404`.
 
 ## Owned Data
 

@@ -10,8 +10,7 @@ from pydantic import (
     Field,
     IPvAnyNetwork,
     SecretStr,
-    SerializerFunctionWrapHandler,
-    model_serializer,
+    field_serializer,
     model_validator,
 )
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -119,7 +118,7 @@ class AvailableModelEntry(ConfigModel):
     )
     id: str | None = Field(
         default=None,
-        description="Stable id for this row (slash commands, API). Defaults to provider:name.",
+        description="Stable id for this row (model switches, API). Defaults to provider:name.",
     )
     max_input_tokens: int | None = None
     compaction_threshold_tokens: int | None = Field(
@@ -191,11 +190,9 @@ class AvailableModelEntry(ConfigModel):
             return self.compaction_threshold_tokens
         return default_compaction_threshold(self.max_input_tokens)
 
-    @model_serializer(mode="wrap")
-    def _serialize(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
-        data = handler(self)
-        data["id"] = self.model_id
-        return data
+    @field_serializer("id")
+    def _serialize_id(self, _id: str | None) -> str:
+        return self.model_id
 
 
 def _default_agent_available_models() -> list[AvailableModelEntry]:

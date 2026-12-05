@@ -34,6 +34,15 @@ class CompactionNode(BaseModel):
     created_at: datetime | None = None
 
 
+class UncompactionReport(BaseModel):
+    """Outcome of undoing a session's compaction: the history rebuilt from its event transcript."""
+
+    restored: bool
+    before_tokens: int = 0
+    after_tokens: int = 0
+    message: str
+
+
 class CompactionReport(BaseModel):
     """Outcome of one compaction: a `/compact` run (returned to the client) or an automatic one (``auto``).
 

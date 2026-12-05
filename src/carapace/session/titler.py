@@ -62,15 +62,12 @@ async def generate_title(
     anchor the model keeps unless the topic has changed.
     """
     lines: list[str] = []
-    for index, e in enumerate(events):
+    for e in events:
         role = e.get("role")
         content = e.get("content", "")
         if role == "user":
             if not isinstance(content, str):
                 content = str(content)
-            next_event = events[index + 1] if index + 1 < len(events) else None
-            if content.startswith("/") and isinstance(next_event, dict) and next_event.get("role") == "command":
-                continue
             lines.append(f"User: {content[:MAX_MESSAGE_CHARS]}")
         elif role == "assistant":
             if not isinstance(content, str):
