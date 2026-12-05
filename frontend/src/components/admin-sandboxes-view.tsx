@@ -39,7 +39,8 @@ const SORT_KEYS = {
   // Pool members have no session; their cell shows only the resource name.
   session: (sandbox, untitled) => (sandbox.session_id ? sandbox.session_title || untitled : null),
   state: (sandbox) => STATUS_ORDER[sandbox.status],
-  age: (sandbox) => (sandbox.created_at ? Date.parse(sandbox.created_at) : null),
+  // Negated, so ascending means youngest first, like the shown age.
+  age: (sandbox) => (sandbox.created_at ? -Date.parse(sandbox.created_at) : null),
   image: (sandbox) => sandbox.image,
   cpu: (sandbox) => sandbox.cpu_percent,
   memory: (sandbox) => sandbox.memory_bytes,
@@ -167,7 +168,10 @@ export function AdminSandboxesTable({
                           <button
                             type="button"
                             onClick={() => toggleSort(column)}
-                            className={cn("inline-flex items-center gap-1 rounded transition-colors hover:text-foreground", direction && "text-foreground")}
+                            className={cn(
+                              "inline-flex items-center gap-1 rounded transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                              direction && "text-foreground",
+                            )}
                           >
                             {t(column)}
                             {direction === "asc" ? <ArrowUp className="h-3 w-3" /> : direction === "desc" ? <ArrowDown className="h-3 w-3" /> : null}

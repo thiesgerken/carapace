@@ -99,6 +99,16 @@ test("sorting puts sandboxes without a value last in both directions and keeps t
   assert.deepEqual(ids(sortSandboxes(sandboxes, { column: "disk", direction: "desc" }, "Untitled")), ["large", "large-too", "small", "pool"]);
 });
 
+test("age ascending lists the youngest sandbox first", () => {
+  const sandboxes: AdminSandbox[] = [
+    { ...base, sandbox_id: "old", created_at: "2026-11-01T10:00:00Z" },
+    { ...base, sandbox_id: "suspended", created_at: null },
+    { ...base, sandbox_id: "new", created_at: "2026-12-01T10:00:00Z" },
+  ];
+
+  assert.deepEqual(sortSandboxes(sandboxes, { column: "age", direction: "asc" }, "Untitled").map((sandbox) => sandbox.sandbox_id), ["new", "old", "suspended"]);
+});
+
 test("kind sorts in the server's order, session by its shown label", () => {
   const sandboxes: AdminSandbox[] = [
     { ...base, sandbox_id: "warm", kind: "warm", session_id: null, session_title: null },
