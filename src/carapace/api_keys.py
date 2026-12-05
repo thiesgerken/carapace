@@ -6,9 +6,10 @@ import uuid
 from collections.abc import Iterable
 from datetime import UTC, datetime
 from enum import StrEnum
+from typing import Self
 
 from loguru import logger
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 from sqlalchemy import select, update
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -33,18 +34,32 @@ class Scope(StrEnum):
 
 
 class Access(StrEnum):
+    """Levels, each implying the ones before it."""
+
     read = "read"
     write = "write"
+    # Answering approval and escalation requests. Separate from write, so a key that drives a
+    # session cannot approve its own requests unless it was given this explicitly.
+    approve = "approve"
+
+
+_ACCESS_LEVELS = list(Access)
+# The scopes that have something to approve.
+_APPROVE_SCOPES = frozenset({Scope.sessions})
 
 
 class ApiKeyGrant(BaseModel, frozen=True):
     scope: Scope
     access: Access
 
+    @model_validator(mode="after")
+    def _approve_only_where_there_is_something_to_approve(self) -> Self:
+        if self.access is Access.approve and self.scope not in _APPROVE_SCOPES:
+            raise ValueError(f"{self.scope.value} has no approve access")
+        return self
+
     def satisfies(self, scope: Scope, access: Access) -> bool:
-        if self.scope != scope:
-            return False
-        return self.access is Access.write or access is Access.read
+        return self.scope == scope and _ACCESS_LEVELS.index(self.access) >= _ACCESS_LEVELS.index(access)
 
     def to_str(self) -> str:
         return f"{self.scope.value}:{self.access.value}"
@@ -196,11 +211,11 @@ def _hash(token: str) -> str:
 
 
 def _normalize_grants(grants: Iterable[ApiKeyGrant]) -> set[ApiKeyGrant]:
-    """Collapse to one grant per scope, preferring write (which implies read)."""
+    """Collapse to one grant per scope, keeping the highest access (which implies the lower ones)."""
     by_scope: dict[Scope, Access] = {}
     for grant in grants:
         current = by_scope.get(grant.scope)
-        if current is None or grant.access is Access.write:
+        if current is None or _ACCESS_LEVELS.index(grant.access) > _ACCESS_LEVELS.index(current):
             by_scope[grant.scope] = grant.access
     return {ApiKeyGrant(scope=scope, access=access) for scope, access in by_scope.items()}
 

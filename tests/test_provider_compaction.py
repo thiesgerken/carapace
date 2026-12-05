@@ -274,7 +274,7 @@ def test_uncompact_removes_provider_compaction_and_its_marker(tmp_path: Path, db
 
         result = await engine.run_uncompaction(active)
 
-        assert result["restored"] is True
+        assert result.restored is True
         assert not any(e.get("role") == "compaction" for e in engine.session_mgr.load_events(sid))
         assert not has_foreign_compaction(engine.session_mgr.load_history(sid), keep_provider=None)
 

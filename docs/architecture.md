@@ -397,6 +397,7 @@ This map describes the Python modules under `src/carapace/`. It is meant as a na
 | `server/sandbox_api.py`   | `sandbox_app`, the API sandboxes call: knowledge repo git, credentials, `cgate` requests, OAuth access tokens.                         |
 | `server/session_events.py` | Live session list: a WebSocket (`/api/sessions/events`) that sends each status change of a session to its owner. |
 | `server/session_sandbox.py` | Sandbox usage, start, stop, wipe, upload and sent-file download routes.                                                             |
+| `server/session_actions.py` | REST actions on a session: send, cancel, answer approvals, retry, reset, title generation, compaction.                              |
 | `server/sessions.py`      | Session CRUD, search, fork, knowledge commit, usage, and artifacts.                                                                   |
 | `server/skill_catalogs.py` | Skill catalogs: reading other skills flakes for the Discover tab, adding and removing entries of `skills/catalogs.json`. |
 | `server/state.py`         | Helper for extracted route modules to access the mutable `carapace.server` facade.                                                    |

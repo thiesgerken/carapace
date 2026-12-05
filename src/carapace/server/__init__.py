@@ -90,6 +90,7 @@ from .platform_settings import router as platform_settings_router
 from .prompts import router as prompts_router
 from .runtime import KnowledgeGitConfig, KnowledgeGitRuntime
 from .sandbox_api import sandbox_app as sandbox_app
+from .session_actions import router as session_actions_router
 from .session_events import publish_session_change
 from .session_events import router as session_events_router
 from .session_sandbox import router as session_sandbox_router
@@ -985,6 +986,7 @@ def main() -> None:
 
 
 router.include_router(sessions_router)
+router.include_router(session_actions_router)
 router.include_router(knowledge_git_router)
 router.include_router(history_router)
 router.include_router(jobs_router)

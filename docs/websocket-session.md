@@ -4,6 +4,8 @@ This document describes JSON messages on the session chat WebSocket. The canonic
 
 For the broader notification backend, including presence, suppression, and push delivery, see [notifications.md](notifications.md).
 
+Every client → server action here also exists as a REST route, which runs the same engine code (see [Scripting with the HTTP API](auth.md#scripting-with-the-http-api)). The client → server messages are on their way out: the web UI moves to REST, and the socket becomes server → client only ([#811](https://github.com/thiesgerken/carapace/issues/811)).
+
 ## Endpoint and authentication
 
 - **URL:** `ws://<host>/api/chat/{session_id}` or `wss://…` for HTTPS deployments.
@@ -65,7 +67,9 @@ All messages are JSON objects with a `type` field. Invalid types or bodies yield
 | `retry_latest_turn`   | Rewind the latest completed turn and run it again      | (none)                                           |
 | `reset_to_turn`       | Rewind the session to a completed turn boundary        | `event_index`                                    |
 
-A message with empty `content` after trim and no attachments is ignored. The slash commands of the server's catalog (`SLASH_COMMANDS`, see [sessions.md](sessions.md#slash-commands)) are handled without starting an agent turn; `/quit` / `/exit` close the socket (code `1000`). Any other text starting with `/` goes to the agent as a normal message. In an archived session, `message`, `retry_latest_turn` and `reset_to_turn` get an `error` until it is unarchived.
+A message with empty `content` after trim and no attachments is ignored. The slash commands of the server's catalog (`SLASH_COMMANDS`, see [sessions.md](sessions.md#slash-commands)) are handled without starting an agent turn; `/quit` / `/exit` close the socket (code `1000`). Any other text starting with `/` goes to the agent as a normal message.
+
+`message`, `retry_latest_turn` and `reset_to_turn` get an `error` (to the sending socket only) while a turn runs or the session is archived, `retry_latest_turn` also without a completed turn, `reset_to_turn` for an unknown target. A `cancel` with no turn running, and an answer to a request that is no longer open, are dropped without an error: both happen when a click races the turn. An API key needs `sessions:approve` to answer requests (see [auth.md](auth.md#api-keys)); without it the answer gets an `error`.
 
 ## Server → client messages
 
