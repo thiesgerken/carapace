@@ -36,17 +36,18 @@ Quote room and event IDs in single quotes: they start with `!` and `$`.
 `bridge-management` where they apply, and the last message:
 
 ```text
-!abc:example.org  Alice  (whatsapp, direct, 2 unread)  last: [2026-12-05 12:03] Alice: At noon
+!abc:example.org  Alice  (whatsapp, direct, 2 unread)  last: [2026-12-05 12:03 UTC] Alice: At noon
 ```
 
 `messages` and `feed` print one line per message, oldest first and newest last:
 
 ```text
-[2026-12-05 12:01] Alice: (reply to $x1) The usual place  ($x2)
-[2026-12-05 12:02] Me: [image] plan.png (2.0 KB)  ($x3)
+[2026-12-05 12:01 UTC] Alice: (reply to $x1) The usual place  ($x2)
+[2026-12-05 12:02 UTC] Me: [image] plan.png (2.0 KB)  ($x3)
 ```
 
-`Me` is the user. Edited messages show their latest text, deleted ones are left out, and an
+`Me` is the user; anyone else whose display name is `Me` shows with their user ID. Times carry their zone, the sandbox's: convert them for the user where it
+matters. Edited messages show their latest text, deleted ones are left out, and an
 attachment is one line with its type, file name and size; its content cannot be fetched. `feed`
 puts the room's name and ID before each line.
 

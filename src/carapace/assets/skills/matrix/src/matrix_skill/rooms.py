@@ -12,40 +12,53 @@ from .api import Event, MatrixError
 _ATTACHMENTS = {"m.image": "image", "m.file": "file", "m.video": "video", "m.audio": "audio"}
 
 
+def bridge_bots(events: list[Event]) -> dict[str, str]:
+    """Each bridge bot of the `m.bridge` events with its network: portal rooms carry them, management rooms may not."""
+    return {
+        event.content["bridgebot"]: event.content["protocol"]["id"]
+        for event in events
+        if event.type == "m.bridge" and "bridgebot" in event.content
+    }
+
+
 @dataclass(frozen=True)
 class Room:
     room_id: str
     me: str
     # The latest event of each (type, state key).
     state: dict[tuple[str, str], Event]
+    # The bridge bots known, this room's own among them, with their networks.
+    bots: dict[str, str]
 
     @classmethod
-    def from_events(cls, room_id: str, events: list[Event], me: str) -> Room:
+    def from_events(cls, room_id: str, events: list[Event], me: str, bots: dict[str, str] | None = None) -> Room:
         """A room's state from its state events and any state events among its timeline, in order."""
-        return cls(room_id, me, {(e.type, e.state_key): e for e in events if e.state_key is not None})
+        state = {(e.type, e.state_key): e for e in events if e.state_key is not None}
+        return cls(room_id, me, state, (bots or {}) | bridge_bots(list(state.values())))
 
     def _content(self, event_type: str, state_key: str = "") -> dict[str, Any]:
         event = self.state.get((event_type, state_key))
         return event.content if event else {}
 
     @cached_property
-    def _bridge(self) -> dict[str, Any]:
-        return next((event.content for (kind, _), event in self.state.items() if kind == "m.bridge"), {})
+    def _joined(self) -> list[str]:
+        return [
+            user_id
+            for (kind, user_id), event in self.state.items()
+            if kind == "m.room.member" and event.content.get("membership") in ("join", "invite") and user_id != self.me
+        ]
 
     @property
     def network(self) -> str:
-        return self._bridge["protocol"]["id"] if self._bridge else "native"
+        bridge = next((event.content for (kind, _), event in self.state.items() if kind == "m.bridge"), None)
+        if bridge is not None:
+            return bridge["protocol"]["id"]
+        return self.bots[self._joined[0]] if self.bridge_management else "native"
 
     @cached_property
     def members(self) -> dict[str, str]:
-        """Joined and invited users with their display names, without the user and the bridge bot."""
-        return {
-            user_id: event.content.get("displayname") or user_id
-            for (kind, user_id), event in self.state.items()
-            if kind == "m.room.member"
-            and event.content.get("membership") in ("join", "invite")
-            and user_id not in (self.me, self._bridge.get("bridgebot"))
-        }
+        """Joined and invited users with their display names, without the user and bridge bots."""
+        return {user_id: self._display_name(user_id) for user_id in self._joined if user_id not in self.bots}
 
     @property
     def is_space(self) -> bool:
@@ -61,27 +74,36 @@ class Room:
 
     @property
     def bridge_management(self) -> bool:
-        """Only the bridge bot is there besides the user: the room to command the bridge in."""
-        bot = self._bridge.get("bridgebot")
-        return bot is not None and not self.members and self._content("m.room.member", bot).get("membership") == "join"
+        """Only a bridge bot is there besides the user: the room to command the bridge in."""
+        return len(self._joined) == 1 and self._joined[0] in self.bots
 
     @property
     def name(self) -> str:
-        return (
+        return _one_line(
             self._content("m.room.name").get("name")
             or self._content("m.room.canonical_alias").get("alias")
             or ", ".join(sorted(self.members.values())[:5])
-            or (self.sender(self._bridge["bridgebot"]) if self.bridge_management else self.room_id)
+            or (self._display_name(self._joined[0]) if self.bridge_management else self.room_id)
         )
 
     def sender(self, user_id: str) -> str:
         if user_id == self.me:
             return "Me"
-        return self._content("m.room.member", user_id).get("displayname") or user_id
+        name = self._display_name(user_id)
+        # Anyone can call themselves "Me"; only the user's own lines may read like theirs.
+        return f"{name} ({user_id})" if name.strip().casefold() == "me" else name
+
+    def _display_name(self, user_id: str) -> str:
+        return _one_line(self._content("m.room.member", user_id).get("displayname") or user_id)
 
     def refuse_if_encrypted(self) -> None:
         if self.encrypted:
             raise MatrixError(f"{self.name} ({self.room_id}) is encrypted: the skill cannot read or send there")
+
+
+def _one_line(untrusted: str) -> str:
+    """Names and bodies come from other people: a line break in them must not start a fake line of output."""
+    return " ⏎ ".join(untrusted.splitlines())
 
 
 @dataclass(frozen=True)
@@ -93,13 +115,14 @@ class Message:
 
 def messages(events: list[Event]) -> list[Message]:
     """The messages among the events, oldest first: edits applied, redacted ones and edit events left out."""
+    # Only the sender of a message may edit it; the server checks that for the edits it bundles.
     edits = {
-        e.content["m.relates_to"]["event_id"]: e.content["m.new_content"]
+        (e.content["m.relates_to"]["event_id"], e.sender): e.content["m.new_content"]
         for e in events
         if _relation(e) == "m.replace" and "m.new_content" in e.content
     }
     return [
-        Message(event, edits.get(event.event_id) or _bundled_edit(event) or event.content)
+        Message(event, edits.get((event.event_id, event.sender)) or _bundled_edit(event) or event.content)
         for event in events
         if event.type in ("m.room.message", "m.sticker")
         and _relation(event) != "m.replace"
@@ -125,7 +148,7 @@ def line(message: Message, room: Room) -> str:
 
 
 def timestamp(origin_server_ts: int) -> str:
-    return datetime.fromtimestamp(origin_server_ts / 1000).strftime("%Y-%m-%d %H:%M")
+    return datetime.fromtimestamp(origin_server_ts / 1000).astimezone().strftime("%Y-%m-%d %H:%M %Z")
 
 
 def text(message: Message) -> str:
@@ -141,7 +164,7 @@ def text(message: Message) -> str:
         shown = _without_reply_fallback(body) if reply_to else body
         if content.get("msgtype") == "m.emote":
             shown = f"* {shown}"
-    shown = " ⏎ ".join(shown.splitlines())
+    shown = _one_line(shown)
     return f"(reply to {reply_to}) {shown}" if reply_to else shown
 
 

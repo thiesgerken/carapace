@@ -110,7 +110,8 @@ class Homeserver:
     def sync(self, *, timeline_limit: int) -> Sync:
         """A one-shot initial sync of every joined room's full state and latest timeline events.
 
-        Nothing is stored, so every call is an initial sync.
+        Nothing is stored, so every call is an initial sync. It leaves the user's presence alone: the default
+        would set it to online, which bridges may pass on.
         """
         # ponytail: full state per room on every call; a stored since-token and lazy members if that gets slow.
         sync_filter = {
@@ -122,7 +123,8 @@ class Homeserver:
                 "account_data": {"not_types": ["*"]},
             },
         }
-        return Sync.model_validate(self._call("GET", "sync", params={"filter": json.dumps(sync_filter), "timeout": 0}))
+        params = {"filter": json.dumps(sync_filter), "timeout": 0, "set_presence": "offline"}
+        return Sync.model_validate(self._call("GET", "sync", params=params))
 
     def state(self, room_id: str) -> list[Event]:
         return [Event.model_validate(event) for event in self._call("GET", f"rooms/{_q(room_id)}/state")]

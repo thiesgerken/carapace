@@ -6,7 +6,7 @@ import argparse
 import sys
 
 from .api import Homeserver, JoinedRoom, MatrixError
-from .rooms import Message, Room, line, messages, text, timestamp
+from .rooms import Message, Room, bridge_bots, line, messages, text, timestamp
 
 # Enough timeline per room for the last message to be among it, past reactions and state changes.
 _PREVIEW_WINDOW = 20
@@ -39,9 +39,12 @@ def run(server: Homeserver, argv: list[str]) -> str:
 
 def _joined(server: Homeserver, *, timeline_limit: int) -> list[tuple[Room, JoinedRoom]]:
     me = server.whoami()
+    synced = server.sync(timeline_limit=timeline_limit).rooms.join
+    # A management room need not carry an `m.bridge` event of its own: its bot is known from the portals.
+    bots = bridge_bots([event for room in synced.values() for event in room.state.events + room.timeline.events])
     joined = [
-        (Room.from_events(room_id, room.state.events + room.timeline.events, me), room)
-        for room_id, room in server.sync(timeline_limit=timeline_limit).rooms.join.items()
+        (Room.from_events(room_id, room.state.events + room.timeline.events, me, bots), room)
+        for room_id, room in synced.items()
     ]
     return [(room, synced) for room, synced in joined if not room.is_space]
 
@@ -89,7 +92,8 @@ def _messages(server: Homeserver, room_id: str, *, limit: int, before: str | Non
 
 def _feed(server: Homeserver, *, limit: int) -> str:
     entries: list[tuple[Message, Room, bool]] = []
-    for room, synced in _joined(server, timeline_limit=limit):
+    # Reactions, edits and state changes take up timeline too: a wider window keeps a busy room's messages in it.
+    for room, synced in _joined(server, timeline_limit=max(limit, _PREVIEW_WINDOW)):
         if room.encrypted:
             continue
         recent = messages(synced.timeline.events)
