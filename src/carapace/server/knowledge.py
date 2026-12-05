@@ -47,7 +47,6 @@ from ..models.git import FileCommit
 from ..session.manager import SessionManager
 from ..session.sent_files import INLINE_MIME_TYPES, guess_mime
 from ..skills import ListedSkill, OriginLink, SkillsFlakeError, read_skills_flake
-from .artifact_rendering import artifact_headers
 from .auth import AuthContext, current_auth_context, require, require_browser_session
 from .state import server_module
 
@@ -949,15 +948,3 @@ async def browse_knowledge(
         content=None if mime in INLINE_MIME_TYPES else read_text_content(target, size),
         artifact=artifact,
     )
-
-
-@router.get("/artifacts/{slug}")
-async def render_artifact(
-    user: Annotated[UserIdentity, Depends(require(Scope.knowledge, Access.read))],
-    slug: str,
-) -> FileResponse:
-    handle = server._knowledge_repo_registry.get_for_user(user.username)
-    target = resolve_artifact_index(handle.knowledge_dir.resolve(), slug)
-    # Chat references reload this route after every push; revalidating keeps them on the current version.
-    headers = {**artifact_headers(), "Cache-Control": "no-cache"}
-    return FileResponse(target, media_type="text/html", headers=headers)

@@ -31,6 +31,7 @@ import carapace.server as srv
 import carapace.server.jobs as server_jobs
 import carapace.server.knowledge as knowledge_routes
 import carapace.server.platform_settings as platform_settings
+import carapace.server.sandbox_api as sandbox_api
 from carapace.api_keys import Access, ApiKeyGrant, ApiKeyStore, Scope
 from carapace.artifact_shares import ArtifactShareStore
 from carapace.auth import AuthStore, UserIdentity
@@ -87,7 +88,7 @@ from carapace.sandbox.state import SessionSandboxSnapshot
 from carapace.sandbox.stats import SandboxStats, StatsSample
 from carapace.sandbox.tunnels import ExecEndedError, Tunnel
 from carapace.security.context import CredentialAccessEntry, SentinelVerdict, SessionSecurity, SkillCommandOrigin
-from carapace.server import app, sandbox_app
+from carapace.server import app, internal_app, sandbox_app
 from carapace.server.runtime import KnowledgeGitRuntime
 from carapace.server.session_events import hub as session_events_hub
 from carapace.server.session_events import publish_session_change
@@ -3536,7 +3537,7 @@ def test_sandbox_fetch_credential_kind_reaches_the_sentinel(client, auth_headers
     mock_reg.require_supported = MagicMock()
     evaluate = AsyncMock(return_value=MagicMock(allowed=True))
     monkeypatch.setattr(srv, "_credential_registry_for_session", AsyncMock(return_value=mock_reg), raising=False)
-    monkeypatch.setattr(srv, "evaluate_credential_with", evaluate)
+    monkeypatch.setattr(sandbox_api, "evaluate_credential_with", evaluate)
     _running_exec("demo-sync")
     headers = _sandbox_basic_auth(sid)
     sb_client = TestClient(sandbox_app)
@@ -5150,7 +5151,7 @@ def test_internal_push_review_uses_live_owner_scoped_sharing(
     monkeypatch.setattr(active.sentinel, "_run_evaluation", capture)
     srv._artifact_share_store.enable("thies", "report")
     srv._artifact_share_store.enable("admin", "private-report")
-    internal = TestClient(srv.internal_app)
+    internal = TestClient(internal_app)
     for slug, expected in [("report", True), ("private-report", False)]:
         response = internal.post(
             "/internal/sentinel/evaluate-push",
@@ -5314,7 +5315,7 @@ def test_a_gate_approval_covers_the_access_token_and_only_the_token_leaves(clien
     sid = client.post("/api/sessions", headers=auth_headers).json()["session_id"]
     sentinel, mock_reg, running = _gate_setup(monkeypatch, sid, SentinelVerdict(decision="allow", explanation="ok"))
     issue = AsyncMock(return_value="access-token")
-    monkeypatch.setattr(srv, "oauth_access_token", issue)
+    monkeypatch.setattr(sandbox_api, "oauth_access_token", issue)
     headers = _sandbox_basic_auth(sid)
     sb_client = TestClient(sandbox_app)
 
@@ -5334,7 +5335,7 @@ def test_one_forced_refresh_per_exec(client, auth_headers, monkeypatch):
     sid = client.post("/api/sessions", headers=auth_headers).json()["session_id"]
     _gate_setup(monkeypatch, sid, SentinelVerdict(decision="allow", explanation="ok"))
     issue = AsyncMock(return_value="access-token")
-    monkeypatch.setattr(srv, "oauth_access_token", issue)
+    monkeypatch.setattr(sandbox_api, "oauth_access_token", issue)
     headers = _sandbox_basic_auth(sid)
     sb_client = TestClient(sandbox_app)
     sb_client.post("/gate", json={"oauth": ["demo/oauth"]}, headers=headers)
@@ -5343,7 +5344,7 @@ def test_one_forced_refresh_per_exec(client, auth_headers, monkeypatch):
     second = sb_client.get("/oauth-token/demo/oauth?refresh=true", headers=headers)
 
     assert first.status_code == 200
-    assert (second.status_code, second.text) == (403, srv._SECOND_REFRESH_REJECTION)
+    assert (second.status_code, second.text) == (403, sandbox_api._SECOND_REFRESH_REJECTION)
     issue.assert_awaited_once()
 
 
@@ -5387,7 +5388,7 @@ def test_internal_push_review_shows_flake_input_changes(monkeypatch: pytest.Monk
         ],
     }
 
-    response = TestClient(srv.internal_app).post("/internal/sentinel/evaluate-push", json=body)
+    response = TestClient(internal_app).post("/internal/sentinel/evaluate-push", json=body)
 
     assert response.json() == {"verdict": "allow"}
     assert (

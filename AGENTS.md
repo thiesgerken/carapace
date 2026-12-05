@@ -42,8 +42,12 @@ src/carapace/          # main package
   server/              # FastAPI server package (REST, WebSocket, startup wiring)
     __init__.py        # public facade: app, sandbox_app, main, shared runtime state
     auth.py            # FastAPI bearer/WebSocket auth dependencies
+    meta.py            # server version, model list, slash commands, VAPID public key
     notifications.py   # notification and presence routes
-    websocket.py       # WebSocket chat and small web-facing routes
+    knowledge_git.py   # sandbox git and global knowledge git routes
+    sandbox_api.py     # sandbox_app: the API sandboxes call (git, credentials, cgate, OAuth tokens)
+    internal_api.py    # internal_app: loopback-only API for the pre-receive hook's push review
+    websocket.py       # WebSocket chat
   auth.py              # Bearer token generation and validation
   bootstrap.py         # first-run directory and file seeding
   config.py            # configuration loading

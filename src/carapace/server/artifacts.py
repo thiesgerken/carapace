@@ -7,10 +7,11 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
+from ..api_keys import Access, Scope
 from ..artifact_shares import ArtifactShare
 from ..auth import UserIdentity
 from .artifact_rendering import artifact_headers
-from .auth import require_browser_session
+from .auth import require, require_browser_session
 from .knowledge import resolve_artifact_index, validate_artifact_slug
 from .state import server_module
 
@@ -27,6 +28,18 @@ def _share_state(share: ArtifactShare | None) -> ArtifactShareState:
     if share is None or share.share_token is None:
         return ArtifactShareState(url=None, shared_at=None)
     return ArtifactShareState(url=f"/api/public/a/{share.share_token}", shared_at=share.shared_at)
+
+
+@router.get("/artifacts/{slug}")
+async def render_artifact(
+    user: Annotated[UserIdentity, Depends(require(Scope.knowledge, Access.read))],
+    slug: str,
+) -> FileResponse:
+    handle = server._knowledge_repo_registry.get_for_user(user.username)
+    target = resolve_artifact_index(handle.knowledge_dir.resolve(), slug)
+    # Chat references reload this route after every push; revalidating keeps them on the current version.
+    headers = {**artifact_headers(), "Cache-Control": "no-cache"}
+    return FileResponse(target, media_type="text/html", headers=headers)
 
 
 @router.get("/artifacts/{slug}/share")
