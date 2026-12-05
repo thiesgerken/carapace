@@ -14,7 +14,7 @@ The socket is one-way: the server reports what happens in the session, and every
 - **Auth:** one of
   - `ticket=<ticket>` query parameter, from `POST /api/auth/ws-ticket` (needs the session cookie). The web UI uses this.
   - the `carapace_session` HttpOnly cookie issued by `POST /api/auth/login` (a script after a login).
-  - `api_key=<key>` query parameter; the key needs `sessions` write scope. Although the socket only sends, connecting registers presence (unless `observe=true`), which keeps push notifications from the user: that acts on their behalf.
+  - `api_key=<key>` query parameter; the key needs `sessions:read`. A key's connection registers no presence, like `observe=true`: a script that follows a stream is not the user looking at the session, so it must not keep their push notifications away.
 
 If no credential is valid, or an API key lacks the scope, the server closes the socket with policy violation (`1008`) before accepting.
 

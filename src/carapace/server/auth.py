@@ -300,17 +300,12 @@ async def current_ws_context(websocket: WebSocket) -> AuthContext:
     raise WebSocketException(code=status.WS_1008_POLICY_VIOLATION)
 
 
-async def current_ws_user(websocket: WebSocket) -> UserIdentity:
-    return await current_ws_user_scoped(websocket, Scope.sessions, Access.write)
-
-
-async def current_ws_user_scoped(websocket: WebSocket, scope: Scope, access: Access) -> UserIdentity:
+async def verify_ws_context(websocket: WebSocket) -> AuthContext:
+    """A live session stream's principal: the sockets only send, so following a session takes sessions:read."""
     ctx = await current_ws_context(websocket)
-    if not ctx.allows(scope, access):
+    if not ctx.allows(Scope.sessions, Access.read):
         raise WebSocketException(code=status.WS_1008_POLICY_VIOLATION)
-    if scope is Scope.admin and not has_admin_role(ctx.identity.roles):
-        raise WebSocketException(code=status.WS_1008_POLICY_VIOLATION)
-    return ctx.identity
+    return ctx
 
 
 async def verify_token(ctx: Annotated[AuthContext, Depends(current_auth_context)]) -> UserIdentity:
@@ -319,7 +314,7 @@ async def verify_token(ctx: Annotated[AuthContext, Depends(current_auth_context)
 
 
 async def verify_ws_token(websocket: WebSocket) -> UserIdentity:
-    return await current_ws_user(websocket)
+    return (await verify_ws_context(websocket)).identity
 
 
 async def verify_admin_user(ctx: Annotated[AuthContext, Depends(current_auth_context)]) -> UserIdentity:

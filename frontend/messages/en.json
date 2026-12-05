@@ -1848,6 +1848,8 @@
             "nameLabel": "Name",
             "namePlaceholder": "e.g. CI deploy bot",
             "scopesLabel": "Scopes",
+            "approveHint": "Approve answers approvals and escalations. It cannot send, cancel or change anything.",
+            "approveWithoutRead": "Approve alone cannot list pending requests: the key needs the request ids from elsewhere. Add Read to list them.",
             "expiryLabel": "Expires after (days)",
             "expiryPlaceholder": "Leave empty for no expiry",
             "submit": "Create key",

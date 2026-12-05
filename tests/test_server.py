@@ -639,9 +639,9 @@ def test_answering_approvals_with_an_api_key_needs_the_approve_grant(auth_header
     denied = client.post(url, headers=writer, json={"decision": "allow"})
     assert (denied.status_code, denied.json()["detail"]) == (403, "API key missing sessions:approve scope")
     assert client.post(url, headers=approver, json={"decision": "allow"}).status_code == 204
-    # Approve implies write and read.
-    assert client.get(f"/api/sessions/{sid}", headers=approver).status_code == 200
-    assert client.post(f"/api/sessions/{sid}/cancel", headers=approver).status_code == 409
+    # Approve is a right of its own: it neither reads nor drives the session.
+    assert client.get(f"/api/sessions/{sid}", headers=approver).status_code == 403
+    assert client.post(f"/api/sessions/{sid}/cancel", headers=approver).status_code == 403
 
 
 def test_approve_access_exists_only_for_sessions():
@@ -649,7 +649,7 @@ def test_approve_access_exists_only_for_sessions():
     client = TestClient(app)
     assert client.post("/api/keys", headers=cookie, json={"scopes": ["jobs:approve"]}).status_code == 400
     created = client.post("/api/keys", headers=cookie, json={"scopes": ["sessions:write", "sessions:approve"]})
-    assert created.json()["key"]["scopes"] == ["sessions:approve"]
+    assert created.json()["key"]["scopes"] == ["sessions:approve", "sessions:write"]
 
 
 def test_retry_without_a_completed_turn_is_a_conflict(auth_headers):
@@ -4417,11 +4417,20 @@ def test_the_session_list_socket_subscribes_until_the_client_leaves(client, auth
         pass
 
 
-def test_ws_api_key_read_only_rejected(client, auth_headers):
-    create_resp = client.post("/api/sessions", headers=auth_headers)
-    sid = create_resp.json()["session_id"]
+def test_ws_api_key_with_sessions_read_follows_without_silencing_notifications(client, auth_headers):
+    sid = client.post("/api/sessions", headers=auth_headers).json()["session_id"]
     _info, secret = srv._api_key_store.create_key(
         user="thies", name="ws", grants=[ApiKeyGrant(scope=Scope.sessions, access=Access.read)]
+    )
+    with client.websocket_connect(f"/api/chat/{sid}?api_key={secret}&client_id=bot") as ws:
+        _consume_status(ws)
+        assert srv._notification_presence.list_presence(session_id=sid) == []
+
+
+def test_ws_api_key_without_sessions_access_is_rejected(client, auth_headers):
+    sid = client.post("/api/sessions", headers=auth_headers).json()["session_id"]
+    _info, secret = srv._api_key_store.create_key(
+        user="thies", name="ws", grants=[ApiKeyGrant(scope=Scope.sessions, access=Access.approve)]
     )
     with pytest.raises(Exception), client.websocket_connect(f"/api/chat/{sid}?api_key={secret}"):  # noqa: B017
         pass
