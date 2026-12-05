@@ -1,6 +1,16 @@
 # CHANGELOG
 
 
+## v0.226.0 (2026-12-05)
+
+### ✨ Introduce new features
+
+- feat(admin): show sandbox disk usage in the sandbox list
+
+### ♻️ Refactor code
+
+- refactor(admin): render the disk cell through one wrapper
+
 ## v0.225.0 (2026-12-05)
 
 ### ✨ Introduce new features
