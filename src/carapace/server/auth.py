@@ -11,6 +11,7 @@ from ..api_keys import Access, ApiKeyGrant, ApiKeyStore, Scope
 from ..auth import AuthStore, AuthUser, UserIdentity, has_admin_role, normalize_username
 from ..bootstrap import ensure_knowledge_dir
 from ..models.credentials import BitwardenCredentialBackendConfig
+from ..models.session import SessionState
 from ..models.user import UserConfig
 from .state import server_module
 
@@ -232,6 +233,14 @@ async def current_auth_context(request: Request) -> AuthContext:
             return AuthContext(identity=identity, grants=frozenset(grants))
 
     raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
+
+
+def owned_session_state(session_id: str, user: UserIdentity) -> SessionState:
+    """The session's state if *user* owns it. A session of someone else's is as missing as one that does not exist."""
+    state = server._engine.session_mgr.load_state(session_id)
+    if state is None or not server._engine.session_mgr.is_owned_by(session_id, user.username):
+        raise HTTPException(status_code=404, detail="Session not found")
+    return state
 
 
 def _enforce_scope(ctx: AuthContext, scope: Scope, access: Access) -> UserIdentity:

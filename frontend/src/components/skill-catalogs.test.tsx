@@ -155,7 +155,7 @@ test("adding the URL of a folder in a repository adds it as a catalog, and Remov
 
     assert.deepEqual(requests, [
       'POST /api/knowledge/skills/catalogs {"ref":"github:bob/knowledge?dir=skills"}',
-      `POST /api/knowledge/skills/catalogs/remove {"ref":"${ALICE}"}`,
+      `DELETE /api/knowledge/skills/catalogs/${encodeURIComponent(ALICE)}`,
     ]);
     await view.unmount();
   } finally {

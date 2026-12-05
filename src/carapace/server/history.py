@@ -23,7 +23,7 @@ from ..session.open_approvals import ApprovalDecisionSource
 from ..session.timeline import TurnSummary, TurnTimeline, session_turns, turn_timeline
 from ..usage import LlmContext, LlmRequestRecord
 from ..ws_models import Attachment, FinalStatus
-from .auth import require
+from .auth import owned_session_state, require
 from .state import server_module
 
 server = server_module()
@@ -121,7 +121,7 @@ async def get_session_history(
     user: Annotated[UserIdentity, Depends(require(Scope.history, Access.read))],
     limit: Annotated[int, Query()] = -1,
 ) -> list[HistoryMessage]:
-    _require_owned_session(session_id, user)
+    owned_session_state(session_id, user)
 
     events = server._engine.session_mgr.load_events(session_id)
     result = (
@@ -199,7 +199,7 @@ async def get_llm_context(
     user: Annotated[UserIdentity, Depends(require(Scope.history, Access.read))],
 ) -> LlmContext | None:
     """The latest LLM context of *role* in the session, for the debug view; null before its first request."""
-    _require_owned_session(session_id, user)
+    owned_session_state(session_id, user)
     return server._engine.session_mgr.load_llm_context(session_id, role)
 
 
@@ -210,7 +210,7 @@ async def list_llm_requests(
     role: DebugRole | None = None,
 ) -> list[LlmRequestRecord]:
     """The session's recorded LLM requests in order, optionally of one *role*, for the debug view's timeline."""
-    _require_owned_session(session_id, user)
+    owned_session_state(session_id, user)
     records = server._engine.session_mgr.load_llm_request_log(session_id).records
     return [r for r in records if role is None or r.source == role]
 
@@ -221,7 +221,7 @@ async def list_turns(
     user: Annotated[UserIdentity, Depends(require(Scope.history, Access.read))],
 ) -> list[TurnSummary]:
     """The session's turns that have a timeline, oldest first, the running one included."""
-    _require_owned_session(session_id, user)
+    owned_session_state(session_id, user)
     return session_turns(server._engine.session_mgr, session_id, server._engine.get_active(session_id))
 
 
@@ -232,18 +232,11 @@ async def get_turn_timeline(
     user: Annotated[UserIdentity, Depends(require(Scope.history, Access.read))],
 ) -> TurnTimeline:
     """One turn's spans with its LLM requests joined in, for the debug view's timeline tab."""
-    _require_owned_session(session_id, user)
+    owned_session_state(session_id, user)
     timeline = turn_timeline(server._engine.session_mgr, session_id, turn_id, server._engine.get_active(session_id))
     if timeline is None:
         raise HTTPException(status_code=404, detail="Turn not found")
     return timeline
-
-
-def _require_owned_session(session_id: str, user: UserIdentity) -> None:
-    if server._engine.session_mgr.load_state(session_id) is None or not server._engine.session_mgr.is_owned_by(
-        session_id, user.username
-    ):
-        raise HTTPException(status_code=404, detail="Session not found")
 
 
 def _history_from_messages(session_id: str) -> list[HistoryMessage]:

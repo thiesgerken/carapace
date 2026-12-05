@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Any
+from typing import Annotated
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
 from ..api_keys import Access, Scope
 from ..auth import UserIdentity
+from ..models.config import AvailableModelEntry
 from ..notifications.vapid import derive_vapid_public_key
 from ..ws_models import SLASH_COMMANDS
 from .auth import require
@@ -50,5 +51,6 @@ async def get_vapid_public_key() -> VapidPublicKeyResponse:
 @router.get("/models")
 async def list_models(
     _user: Annotated[UserIdentity, Depends(require(Scope.sessions, Access.read))],
-) -> list[dict[str, Any]]:
-    return [e.model_dump(mode="json", by_alias=True) for e in server._engine.enabled_model_entries]
+) -> list[AvailableModelEntry]:
+    """The models offered for selection; ``api_key`` never leaves the server."""
+    return server._engine.enabled_model_entries

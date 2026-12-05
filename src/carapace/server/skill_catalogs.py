@@ -86,9 +86,10 @@ async def add_skill_catalog(
     return await _commit_catalogs(user, change, add=True)
 
 
-@router.post("/knowledge/skills/catalogs/remove")
+# A flake ref holds slashes and a query: clients send it percent-encoded, as one path segment.
+@router.delete("/knowledge/skills/catalogs/{ref:path}")
 async def remove_skill_catalog(
-    change: CatalogChange,
+    ref: FlakeRef,
     user: Annotated[UserIdentity, Depends(require_browser_session)],
 ) -> CatalogsView:
-    return await _commit_catalogs(user, change, add=False)
+    return await _commit_catalogs(user, CatalogChange(ref=ref), add=False)

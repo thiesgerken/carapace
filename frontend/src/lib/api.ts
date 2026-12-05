@@ -2101,7 +2101,7 @@ export async function saveSkillConfig(server: string, name: string, change: Skil
  * The server answers 409 while another update of the repo runs.
  */
 export async function applySkillUpdates(server: string, names: string[]): Promise<KnowledgeSkillSources> {
-  const res = await fetch(`${server}/api/knowledge/skills/update`, {
+  const res = await fetch(`${server}/api/knowledge/skills/updates/apply`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ names }),
@@ -2231,11 +2231,14 @@ export async function refreshSkillCatalogs(server: string): Promise<SkillCatalog
 
 /** Add (or remove) a catalog in skills/catalogs.json: one commit as the user. */
 export async function changeSkillCatalog(server: string, ref: string, change: "add" | "remove"): Promise<SkillCatalogs> {
-  const res = await fetch(`${server}/api/knowledge/skills/catalogs${change === "remove" ? "/remove" : ""}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ref }),
-  });
+  const res =
+    change === "add"
+      ? await fetch(`${server}/api/knowledge/skills/catalogs`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ref }),
+        })
+      : await fetch(`${server}/api/knowledge/skills/catalogs/${encodeURIComponent(ref)}`, { method: "DELETE" });
   if (!res.ok) throw new Error(await readErrorMessage(res, `Failed to ${change} the catalog`));
   return (await res.json()) as SkillCatalogs;
 }

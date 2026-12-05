@@ -83,8 +83,6 @@ from .jobs import router as jobs_router
 from .knowledge import router as knowledge_router
 from .knowledge_git import router as knowledge_git_router
 from .memory import router as memory_router
-from .meta import ServerMeta as ServerMeta
-from .meta import VapidPublicKeyResponse as VapidPublicKeyResponse
 from .meta import router as meta_router
 from .notifications import _set_notification_presence as _set_notification_presence
 from .notifications import router as notifications_router
@@ -98,8 +96,6 @@ from .session_sandbox import router as session_sandbox_router
 from .sessions import router as sessions_router
 from .skill_catalogs import router as skill_catalogs_router
 from .user_settings import router as user_settings_router
-from .websocket import WebSocketSubscriber as WebSocketSubscriber
-from .websocket import _llm_activity_payload as _llm_activity_payload
 from .websocket import _send as _send
 from .websocket import router as websocket_router
 
