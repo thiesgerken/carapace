@@ -136,11 +136,11 @@
       },
       "locked": {
         "dir": "src/carapace/assets/skills/matrix",
-        "lastModified": 1796483267,
-        "narHash": "sha256-4VInP9/WF7Ynp5KbkV0Ui39JUgNv4aFcOgDW/30kkEs=",
+        "lastModified": 1796483742,
+        "narHash": "sha256-1pAquINGG/poUGJsd9zZc6d3lCHFyEEeYG07rSvAGQ0=",
         "owner": "thiesgerken",
         "repo": "carapace",
-        "rev": "2f5fa748ecfdb59f01eca392ebffcaacc1df4dca",
+        "rev": "7eec33403de18d61f016a0d13ea96bced444ce98",
         "type": "github"
       },
       "original": {
