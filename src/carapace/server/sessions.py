@@ -28,7 +28,7 @@ from ..session.transcript import is_turn_terminal_event
 from ..session.usage_budget import BUDGET_METRIC_FIELDS, parse_budget_limit
 from ..usage import BudgetMetric, CostSplit, SessionUsageDetails
 from ..user_defaults import apply_user_model_defaults, effective_user_budget
-from .auth import require
+from .auth import owned_session_state, require
 from .history import _history_from_messages
 from .state import server_module
 
@@ -220,13 +220,6 @@ def _session_message_count(session_id: str) -> int:
     return sum(1 for message in history if message.role in {"user", "assistant"})
 
 
-def _load_owned_state(session_id: str, user: UserIdentity) -> SessionState:
-    state = server._engine.session_mgr.load_state(session_id)
-    if state is None or not server._engine.session_mgr.is_owned_by(session_id, user.username):
-        raise HTTPException(status_code=404, detail="Session not found")
-    return state
-
-
 def _parse_session_cursor(cursor: str | None) -> int:
     if cursor is None:
         return 0
@@ -364,7 +357,7 @@ def search_sessions(
 async def get_session(
     session_id: str, user: Annotated[UserIdentity, Depends(require(Scope.sessions, Access.read))]
 ) -> SessionInfo:
-    return session_info(_load_owned_state(session_id, user))
+    return session_info(owned_session_state(session_id, user))
 
 
 async def archive_session(session_id: str) -> None:
@@ -410,7 +403,7 @@ async def update_session(
     body: SessionUpdateRequest,
     user: Annotated[UserIdentity, Depends(require(Scope.sessions, Access.write))],
 ) -> SessionInfo:
-    state = _load_owned_state(session_id, user)
+    state = owned_session_state(session_id, user)
 
     # Parsed up front but applied last, so an invalid limit or a failed attribute/model change leaves
     # the whole session untouched.
@@ -505,11 +498,11 @@ async def update_session(
 
     if body.title is not None:
         await server._engine.set_title(session_id, body.title)
-        state = _load_owned_state(session_id, user)
+        state = owned_session_state(session_id, user)
 
     if budget_limits is not None:
         await server._engine.update_session_budget(session_id, budget_limits)
-        state = _load_owned_state(session_id, user)
+        state = owned_session_state(session_id, user)
 
     return session_info(state)
 
@@ -520,7 +513,7 @@ async def fork_session(
     body: SessionForkRequest,
     user: Annotated[UserIdentity, Depends(require(Scope.sessions, Access.write))],
 ) -> SessionInfo:
-    _load_owned_state(session_id, user)
+    owned_session_state(session_id, user)
 
     try:
         forked = server._engine.fork_session(
@@ -545,7 +538,7 @@ async def commit_session_knowledge(
     session_id: str,
     user: Annotated[UserIdentity, Depends(require(Scope.sessions, Access.write))],
 ) -> SessionArchiveCommitResponse:
-    state = _load_owned_state(session_id, user)
+    state = owned_session_state(session_id, user)
     if not server._session_archive.enabled:
         raise HTTPException(status_code=503, detail="Session archive is disabled")
     if state.attributes.private:
@@ -575,7 +568,7 @@ async def commit_session_knowledge(
 async def delete_session(
     session_id: str, user: Annotated[UserIdentity, Depends(require(Scope.sessions, Access.write))]
 ) -> None:
-    state = _load_owned_state(session_id, user)
+    state = owned_session_state(session_id, user)
     server._engine.deactivate(session_id)
     await server._engine.sandbox_mgr.destroy_session(session_id)
     if server._session_archive.enabled and server._config.sessions.commit.delete_from_knowledge_on_session_delete:
@@ -600,7 +593,7 @@ async def get_pending_approvals(
     user: Annotated[UserIdentity, Depends(require(Scope.sessions, Access.read))],
 ) -> PendingApprovalsResponse:
     """List approval/escalation requests the running turn is currently parked on (by id)."""
-    _load_owned_state(session_id, user)
+    owned_session_state(session_id, user)
     active = server._engine.get_active(session_id)
     if active is None:
         return PendingApprovalsResponse()
@@ -618,7 +611,7 @@ async def get_session_usage(
     user: Annotated[UserIdentity, Depends(require(Scope.sessions, Access.read))],
 ) -> SessionUsageDetails:
     """The ``/usage`` breakdown, also while a turn runs: unlike slash commands it never waits for one."""
-    _load_owned_state(session_id, user)
+    owned_session_state(session_id, user)
     return server._engine.usage_details(server._engine.get_or_activate(session_id))
 
 
@@ -637,7 +630,7 @@ async def list_session_artifacts(
     user: Annotated[UserIdentity, Depends(require(Scope.sessions, Access.read))],
 ) -> list[SessionArtifact]:
     """The session artifacts, read from the session's commit trailers in the owner's knowledge repo."""
-    _load_owned_state(session_id, user)
+    owned_session_state(session_id, user)
     handle = server._knowledge_repo_registry.get_for_user(user.username)
     root = handle.knowledge_dir.resolve()
     artifacts: list[SessionArtifact] = []
@@ -661,5 +654,5 @@ async def get_compaction_preview(
     user: Annotated[UserIdentity, Depends(require(Scope.sessions, Access.read))],
 ) -> CompactionPreview:
     """Dry run of `/compact` (no LLM call), for the compaction dialog."""
-    _load_owned_state(session_id, user)
+    owned_session_state(session_id, user)
     return server._engine.preview_compaction(server._engine.get_or_activate(session_id))

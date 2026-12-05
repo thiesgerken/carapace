@@ -10,8 +10,7 @@ from loguru import logger
 from ..api_keys import Access, Scope
 from ..auth import UserIdentity
 from ..models.git import GitActionResult, GlobalGitStatus, SandboxGitStatus
-from .auth import require
-from .sessions import _load_owned_state
+from .auth import owned_session_state, require
 from .state import server_module
 
 server = server_module()
@@ -30,7 +29,7 @@ async def get_sandbox_git(
     user: Annotated[UserIdentity, Depends(require(Scope.sessions, Access.read))],
     fetch: Annotated[bool, Query()] = True,
 ) -> SandboxGitStatus:
-    _load_owned_state(session_id, user)
+    owned_session_state(session_id, user)
     try:
         return await server._engine.sandbox_mgr.sandbox_git_status(session_id, fetch=fetch)
     except Exception as exc:
@@ -42,7 +41,7 @@ async def get_sandbox_git(
 async def pull_sandbox_git(
     session_id: str, user: Annotated[UserIdentity, Depends(require(Scope.sessions, Access.write))]
 ) -> GitActionResult:
-    _load_owned_state(session_id, user)
+    owned_session_state(session_id, user)
     return await server._engine.sandbox_mgr.sandbox_git_pull(session_id)
 
 
@@ -50,7 +49,7 @@ async def pull_sandbox_git(
 async def push_sandbox_git(
     session_id: str, user: Annotated[UserIdentity, Depends(require(Scope.sessions, Access.write))]
 ) -> GitActionResult:
-    _load_owned_state(session_id, user)
+    owned_session_state(session_id, user)
     return await server._engine.sandbox_mgr.sandbox_git_push(session_id)
 
 

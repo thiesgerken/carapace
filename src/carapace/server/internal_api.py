@@ -1,4 +1,7 @@
-"""Loopback-only API for the knowledge repo's pre-receive hook: the sentinel's review of a sandbox push."""
+"""The pre-receive hook's API: the sentinel's review of a sandbox push.
+
+Served on 127.0.0.1 only, so sandbox containers cannot reach it; that is why its routes carry no auth.
+"""
 
 from __future__ import annotations
 

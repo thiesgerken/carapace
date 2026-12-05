@@ -526,7 +526,7 @@ class KnowledgeSkillUpdateRequest(BaseModel):
 _update_locks: defaultdict[Path, asyncio.Lock] = defaultdict(asyncio.Lock)
 
 
-@router.post("/knowledge/skills/update")
+@router.post("/knowledge/skills/updates/apply")
 async def update_skills(
     request: KnowledgeSkillUpdateRequest,
     user: Annotated[UserIdentity, Depends(require(Scope.knowledge, Access.write))],

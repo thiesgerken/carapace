@@ -5943,7 +5943,7 @@ def test_a_skill_update_is_committed_as_the_user_and_pushed(
     monkeypatch.setattr(srv, "_after_push", after_push)
     git_store = srv._knowledge_repo_registry.get_for_user("thies").git_store
 
-    response = client.post("/api/knowledge/skills/update", json={"names": ["tracker"]}, headers=auth_headers)
+    response = client.post("/api/knowledge/skills/updates/apply", json={"names": ["tracker"]}, headers=auth_headers)
 
     assert response.status_code == 200
     builds.updates.pending_update.assert_awaited_once_with(
@@ -6007,12 +6007,12 @@ def test_an_applied_skill_update_is_current_at_once_and_leaves_the_others_applic
         assert response.status_code == 200, response.text
         return {skill["name"]: skill["update"]["state"] for skill in response.json()["skills"]}
 
-    first = client.post("/api/knowledge/skills/update", json={"names": ["tracker"]}, headers=auth_headers)
+    first = client.post("/api/knowledge/skills/updates/apply", json={"names": ["tracker"]}, headers=auth_headers)
 
     assert states(first) == {"news": "available", "tracker": "current", "weather": "current"}
     assert first.json()["checking"] is False
 
-    second = client.post("/api/knowledge/skills/update", json={"names": ["news"]}, headers=auth_headers)
+    second = client.post("/api/knowledge/skills/updates/apply", json={"names": ["news"]}, headers=auth_headers)
 
     assert states(second) == {"news": "current", "tracker": "current", "weather": "current"}
     assert second.json()["checking"] is False
@@ -6028,7 +6028,7 @@ def test_a_skill_update_that_cannot_be_applied_is_a_conflict(
     refused = UpdateRefusedError("skills/ changed since the last check; check for updates again.")
     monkeypatch.setattr(builds.updates, "pending_update", AsyncMock(side_effect=refused))
 
-    response = client.post("/api/knowledge/skills/update", json={"names": ["tracker"]}, headers=auth_headers)
+    response = client.post("/api/knowledge/skills/updates/apply", json={"names": ["tracker"]}, headers=auth_headers)
 
     assert (response.status_code, response.json()["detail"]) == (409, str(refused))
 
@@ -6053,11 +6053,13 @@ def test_a_skill_update_while_another_runs_is_a_conflict_at_once(
         monkeypatch.setattr(builds.updates, "pending_update", slow_pending_update)
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=srv.app), base_url="http://test") as http:
             body = {"names": ["tracker"]}
-            first = asyncio.create_task(http.post("/api/knowledge/skills/update", json=body, headers=auth_headers))
+            first = asyncio.create_task(
+                http.post("/api/knowledge/skills/updates/apply", json=body, headers=auth_headers)
+            )
             await started.wait()
             # No queueing: the second request is answered while the first still holds the repo.
             second = await asyncio.wait_for(
-                http.post("/api/knowledge/skills/update", json={"names": ["weather"]}, headers=auth_headers), 5
+                http.post("/api/knowledge/skills/updates/apply", json={"names": ["weather"]}, headers=auth_headers), 5
             )
             release.set()
             return await first, second
@@ -6591,7 +6593,7 @@ def test_managing_catalogs_takes_a_browser_session_and_reading_them_does_not(
 
     listed = client.get("/api/knowledge/skills/catalogs", headers=headers)
     added = client.post("/api/knowledge/skills/catalogs", headers=headers, json=body)
-    removed = client.post("/api/knowledge/skills/catalogs/remove", headers=headers, json=body)
+    removed = client.delete("/api/knowledge/skills/catalogs", headers=headers, params=body)
 
     assert (listed.status_code, added.status_code, removed.status_code) == (200, 403, 403)
     assert [catalog["ref"] for catalog in listed.json()["catalogs"]] == [CARAPACE_CATALOG]
@@ -6623,19 +6625,53 @@ def test_adding_a_catalog_commits_catalogs_json_as_the_user(
     srv._after_push.assert_awaited_once_with("thies")
 
 
+_SIBLING_CATALOGS = [
+    "github:alice/knowledge",
+    "github:alice/knowledge?dir=skills",
+    "github:owner/repo/v1.2?dir=nested/skills",
+]
+
+
+@pytest.mark.parametrize("ref", _SIBLING_CATALOGS[1:])
+def test_removing_a_catalog_takes_its_whole_ref_and_keeps_its_siblings(
+    client: TestClient, auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch, ref: str
+) -> None:
+    root = _committed_skills(["notes"], [], [])
+    (root / "skills" / "catalogs.json").write_text(json.dumps(_SIBLING_CATALOGS) + "\n")
+    git = ["git", "-C", str(root), "-c", "user.name=T", "-c", "user.email=t@example.com"]
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-qm", "catalogs"], check=True)
+    _catalogs(monkeypatch)
+    git_store = srv._knowledge_repo_registry.get_for_user("thies").git_store
+
+    response = client.delete("/api/knowledge/skills/catalogs", headers=auth_headers, params={"ref": ref})
+
+    assert response.status_code == 200
+    [changes], kwargs = git_store.commit_replacing.await_args
+    kept = [catalog for catalog in _SIBLING_CATALOGS if catalog != ref]
+    assert changes == {"skills/catalogs.json": json.dumps(kept, indent=2) + "\n"}
+    assert kwargs["message"] == f"🔧 skills: remove catalog {ref}"
+
+
+def test_the_model_list_has_a_typed_schema() -> None:
+    schema = app.openapi()["components"]["schemas"]["AvailableModelEntry"]
+    assert {"provider", "name", "id"} <= schema["properties"].keys()
+    assert "api_key" not in schema["properties"]
+
+
 @pytest.mark.parametrize(
-    ("path", "ref", "detail"),
+    ("method", "ref", "detail"),
     [
-        ("/api/knowledge/skills/catalogs", CARAPACE_CATALOG, "already a catalog"),
-        ("/api/knowledge/skills/catalogs/remove", CARAPACE_CATALOG, "built in"),
-        ("/api/knowledge/skills/catalogs/remove", "github:alice/knowledge?dir=skills", "not in skills/catalogs.json"),
+        ("POST", CARAPACE_CATALOG, "already a catalog"),
+        ("DELETE", CARAPACE_CATALOG, "built in"),
+        ("DELETE", "github:alice/knowledge?dir=skills", "not in skills/catalogs.json"),
     ],
 )
 def test_a_catalog_change_that_cannot_be_made_is_a_conflict(
     client: TestClient,
     auth_headers: dict[str, str],
     monkeypatch: pytest.MonkeyPatch,
-    path: str,
+    method: str,
     ref: str,
     detail: str,
 ) -> None:
@@ -6643,7 +6679,11 @@ def test_a_catalog_change_that_cannot_be_made_is_a_conflict(
     _catalogs(monkeypatch)
     git_store = srv._knowledge_repo_registry.get_for_user("thies").git_store
 
-    response = client.post(path, headers=auth_headers, json={"ref": ref})
+    response = (
+        client.post("/api/knowledge/skills/catalogs", headers=auth_headers, json={"ref": ref})
+        if method == "POST"
+        else client.delete("/api/knowledge/skills/catalogs", headers=auth_headers, params={"ref": ref})
+    )
 
     assert response.status_code == 409 and detail in response.json()["detail"]
     git_store.commit_replacing.assert_not_awaited()
