@@ -63,8 +63,11 @@ def _rooms(server: Homeserver, *, query: str | None, limit: int) -> str:
 
 
 def _last_activity(synced: JoinedRoom) -> int:
-    # A reaction to an old message does not make the room recent.
-    return max((e.origin_server_ts for e in synced.timeline.events if e.type != "m.reaction"), default=0)
+    # A reaction to an old message does not make the room recent, but a window of nothing but reactions does not
+    # make it look dead either.
+    events = synced.timeline.events
+    newest = max((e.origin_server_ts for e in events), default=0)
+    return max((e.origin_server_ts for e in events if e.type != "m.reaction"), default=newest)
 
 
 def _room_line(room: Room, synced: JoinedRoom) -> str:

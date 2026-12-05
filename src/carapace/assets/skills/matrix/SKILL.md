@@ -53,6 +53,8 @@ attachment is one line with its type, file name and size; its content cannot be 
 puts the room's name and ID before each line.
 
 Reactions show in brackets on the message they belong to, grouped by emoji, with who reacted.
+A reaction that is more than an emoji shows in quotes, and someone whose name could be read as
+part of the bracket or as `Me` shows by user ID.
 Only reactions among the loaded events show: one to a message further back than the window
 does not, and one that arrived after a message's own window is missing from it. A reaction
 never counts as a message or as recent activity.

@@ -163,7 +163,7 @@ Every new knowledge repo lists them in its seeded `skills/flake.nix`, as inputs 
 | `create-skill` | Write and refine skills.                                                       |
 | `credentials`  | List, fetch, and use secrets from the vault.                                   |
 | `ferret`       | Personal indexed-source discovery over MCP. Off by default; [setup](../src/carapace/assets/skills/ferret/SETUP.md). |
-| `matrix`       | Read and send chat messages as the user's Matrix account, bridged networks (WhatsApp, Signal, …) included. Two commands, `matrix-rx` reads and `matrix-tx` sends, so the sentinel tells them apart. No end-to-end encryption: encrypted rooms are listed but cannot be read or written. Off by default; needs Matrix Authentication Service, [setup](../src/carapace/assets/skills/matrix/SETUP.md). |
+| `matrix`       | Read and send chat messages and emoji reactions as the user's Matrix account, bridged networks (WhatsApp, Signal, …) included. Two commands, `matrix-rx` reads and `matrix-tx` sends, so the sentinel tells them apart. No end-to-end encryption: encrypted rooms are listed but cannot be read or written. Off by default; needs Matrix Authentication Service, [setup](../src/carapace/assets/skills/matrix/SETUP.md). |
 | `mermaid`      | Write Mermaid diagrams; the web UI renders ` ```mermaid ` fences as pictures.   |
 | `web`          | Web search and page fetch. Off by default; bind its `BRAVE_API_KEY` slot to a Brave Search API key in `skills/config.json` and remove its `"enable": false`. |
 | `wikipedia`    | Wikipedia search and article fetch.                                            |

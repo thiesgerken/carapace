@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from datetime import datetime
 from functools import cached_property
-from typing import Any, Literal
+from typing import Any
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from .api import Event, MatrixError
 
@@ -112,6 +113,14 @@ class Room:
         # Anyone can call themselves "Me"; only the user's own lines may read like theirs.
         return f"{name} ({user_id})" if name.strip().casefold() == "me" else name
 
+    def reactor(self, user_id: str) -> str:
+        """A reactor in the reactions bracket: a name that could pass for its separators or for the user shows as the
+        user ID instead."""
+        name = self.sender(user_id)
+        if user_id == self.me:
+            return name
+        return user_id if any(_looks_like_markup(word) for word in name.split()) else name
+
     def _display_name(self, user_id: str) -> str:
         return _one_line(self._content("m.room.member", user_id).get("displayname") or user_id)
 
@@ -125,11 +134,53 @@ def _one_line(untrusted: str) -> str:
     return " ⏎ ".join(untrusted.splitlines())
 
 
+class _Info(BaseModel):
+    size: int | None = None
+
+
+class MessageContent(BaseModel):
+    """The part of a message's content it shows. Any member writes it: a message whose content does not fit is left
+    out instead of failing the whole listing."""
+
+    body: str
+    msgtype: str | None = None
+    filename: str | None = None
+    info: _Info = _Info()
+
+
+class _InReplyTo(BaseModel):
+    event_id: str
+
+
+class _Relation(BaseModel):
+    """An event's `m.relates_to`. Any member writes it: a malformed one counts as none."""
+
+    rel_type: str | None = None
+    event_id: str | None = None
+    key: str | None = None
+    in_reply_to: _InReplyTo | None = Field(default=None, alias="m.in_reply_to")
+
+
+def _relation(event: Event) -> _Relation:
+    try:
+        return _Relation.model_validate(event.content.get("m.relates_to", {}))
+    except ValidationError:
+        return _Relation()
+
+
+def _content(raw: Any) -> MessageContent | None:
+    try:
+        return MessageContent.model_validate(raw)
+    except ValidationError:
+        return None
+
+
 @dataclass(frozen=True)
 class Message:
     event: Event
-    # The content the message shows, its latest edit applied.
-    content: dict[str, Any]
+    # What the message shows, its latest edit applied.
+    content: MessageContent
+    reply_to: str | None
     # The reactions within the loaded events: each key with who reacted with it, in order.
     reactions: dict[str, list[str]]
 
@@ -137,57 +188,41 @@ class Message:
 def messages(events: list[Event]) -> list[Message]:
     """The messages among the events, oldest first: edits and reactions applied, redacted ones, edits and reactions
     left out as events of their own."""
-    # Only the sender of a message may edit it; the server checks that for the edits it bundles.
-    edits = {
-        (e.content["m.relates_to"]["event_id"], e.sender): e.content["m.new_content"]
-        for e in events
-        if _relation(e) == "m.replace" and "m.new_content" in e.content
-    }
+    edits: dict[tuple[str, str], MessageContent] = {}
     # The server bundles no reactions the way it does edits, so those outside the window are not seen.
     reactions: dict[str, dict[str, list[str]]] = {}
     for e in events:
-        if annotation := _annotation(e):
-            senders = reactions.setdefault(annotation.event_id, {}).setdefault(annotation.key, [])
+        relation = _relation(e)
+        if relation.event_id is None or "redacted_because" in e.unsigned:
+            continue
+        if e.type == "m.room.message" and relation.rel_type == "m.replace":
+            # Only the sender of a message may edit it; the server checks that for the edits it bundles.
+            if new_content := _content(e.content.get("m.new_content")):
+                edits[(relation.event_id, e.sender)] = new_content
+        elif e.type == "m.reaction" and relation.rel_type == "m.annotation" and relation.key is not None:
+            senders = reactions.setdefault(relation.event_id, {}).setdefault(relation.key, [])
             if e.sender not in senders:
                 senders.append(e.sender)
-    return [
-        Message(
-            event,
-            edits.get((event.event_id, event.sender)) or _bundled_edit(event) or event.content,
-            reactions.get(event.event_id, {}),
-        )
-        for event in events
-        if event.type in ("m.room.message", "m.sticker")
-        and _relation(event) != "m.replace"
-        and "redacted_because" not in event.unsigned
-        and "body" in event.content
-    ]
+    shown = []
+    for event in events:
+        relation = _relation(event)
+        if (
+            event.type not in ("m.room.message", "m.sticker")
+            or relation.rel_type == "m.replace"
+            or "redacted_because" in event.unsigned
+        ):
+            continue
+        content = edits.get((event.event_id, event.sender)) or _bundled_edit(event) or _content(event.content)
+        if content is not None:
+            reply_to = relation.in_reply_to.event_id if relation.in_reply_to else None
+            shown.append(Message(event, content, reply_to, reactions.get(event.event_id, {})))
+    return shown
 
 
-class _Annotation(BaseModel):
-    rel_type: Literal["m.annotation"]
-    event_id: str
-    key: str
-
-
-def _annotation(event: Event) -> _Annotation | None:
-    """A reaction's target and key; a malformed or redacted one counts as none."""
-    if event.type != "m.reaction" or "redacted_because" in event.unsigned:
-        return None
-    try:
-        return _Annotation.model_validate(event.content.get("m.relates_to"))
-    except ValidationError:
-        return None
-
-
-def _relation(event: Event) -> str | None:
-    return event.content.get("m.relates_to", {}).get("rel_type")
-
-
-def _bundled_edit(event: Event) -> dict[str, Any] | None:
+def _bundled_edit(event: Event) -> MessageContent | None:
     """The latest edit, which the server bundles with the event even when it lies outside the window."""
     edit = event.unsigned.get("m.relations", {}).get("m.replace")
-    return edit["content"].get("m.new_content") if edit else None
+    return _content(edit["content"].get("m.new_content")) if edit else None
 
 
 def line(message: Message, room: Room) -> str:
@@ -199,7 +234,7 @@ def preview(message: Message, room: Room, shown: str) -> str:
     """`[time] sender: shown  [reactions]`, the message without its event ID."""
     event = message.event
     reacted = ", ".join(
-        f"{_key(key)} {' & '.join(room.sender(user_id) for user_id in senders)}"
+        f"{_key(key)} {' & '.join(room.reactor(user_id) for user_id in senders)}"
         for key, senders in message.reactions.items()
     )
     return f"[{timestamp(event.origin_server_ts)}] {room.sender(event.sender)}: {shown}" + (
@@ -208,8 +243,15 @@ def preview(message: Message, room: Room, shown: str) -> str:
 
 
 def _key(key: str) -> str:
+    """A reaction key as the bracket shows it: one that could pass for the bracket's own parts is quoted."""
     key = _one_line(key)
-    return key if len(key) <= _MAX_KEY else key[: _MAX_KEY - 1] + "…"
+    key = key if len(key) <= _MAX_KEY else key[: _MAX_KEY - 1] + "…"
+    return json.dumps(key, ensure_ascii=False) if _looks_like_markup(key) else key
+
+
+def _looks_like_markup(text: str) -> bool:
+    """Whether *text* holds a separator of the reactions bracket, or a word that reads as the user."""
+    return any(char.isspace() or char in ',&[]"' for char in text) or text.casefold() == "me"
 
 
 def timestamp(origin_server_ts: int) -> str:
@@ -218,19 +260,17 @@ def timestamp(origin_server_ts: int) -> str:
 
 def text(message: Message) -> str:
     content = message.content
-    body: str = content["body"]
-    reply_to = message.event.content.get("m.relates_to", {}).get("m.in_reply_to", {}).get("event_id")
     if message.event.type == "m.sticker":
-        shown = f"[sticker] {body}"
-    elif kind := _ATTACHMENTS.get(content.get("msgtype", "")):
-        size = content.get("info", {}).get("size")
-        shown = f"[{kind}] {content.get('filename') or body}" + (f" ({_size(size)})" if size else "")
+        shown = f"[sticker] {content.body}"
+    elif kind := _ATTACHMENTS.get(content.msgtype or ""):
+        size = content.info.size
+        shown = f"[{kind}] {content.filename or content.body}" + (f" ({_size(size)})" if size else "")
     else:
-        shown = _without_reply_fallback(body) if reply_to else body
-        if content.get("msgtype") == "m.emote":
+        shown = _without_reply_fallback(content.body) if message.reply_to else content.body
+        if content.msgtype == "m.emote":
             shown = f"* {shown}"
     shown = _one_line(shown)
-    return f"(reply to {reply_to}) {shown}" if reply_to else shown
+    return f"(reply to {message.reply_to}) {shown}" if message.reply_to else shown
 
 
 def _without_reply_fallback(body: str) -> str:
