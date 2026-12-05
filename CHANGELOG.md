@@ -1,6 +1,48 @@
 # CHANGELOG
 
 
+## v0.227.0 (2026-12-05)
+
+### ✨ Introduce new features
+
+- feat(ui): the chat acts over REST, the WebSocket only sends
+- feat(api): drive sessions over REST: send, cancel, approve, retry, reset, title, compaction
+
+### 🐛 Fix a bug
+
+- fix(migration): remap the current extraction's facts too, drop dead command renderings
+- fix: compaction claims the session; best-effort retitle; stale answers are no error
+- fix(api): typed OpenAPI schema for model entries; catalog removal keeps its siblings
+- fix(api): session actions use the shared owned-session check after the merge of #814
+- fix(api): compaction refuses archived sessions, sends claim the turn before awaiting
+
+### ♻️ Refactor code
+
+- refactor(api): remove a catalog by ?ref= instead of a path segment
+- refactor(api): REST names for catalog removal and skill updates, typed /models
+- refactor(server): move the sandbox, internal, meta and git APIs into their own modules
+
+### 🗃️ Perform database related changes
+
+- feat(db): delete persisted slash command events and renumber what follows
+
+### 🔒️ Fix security or privacy issues
+
+- fix(auth): make sessions:approve a right of its own, keep read-only sockets out of presence
+
+### 🔥 Remove code or files
+
+- refactor(session): remove server-side slash commands
+- test: drop the tab list change detector
+
+### 🚧 Work in progress
+
+- chore: start the API restructuring integration branch (#811)
+
+### 🚚 Move or rename resources (e.g.: files, paths, routes)
+
+- ui: move jobs and admin out of settings into their own pages
+
 ## v0.226.1 (2026-12-05)
 
 ### 🐛 Fix a bug
