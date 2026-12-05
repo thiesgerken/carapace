@@ -5,7 +5,7 @@ import { NextIntlClientProvider } from "next-intl";
 
 import messages from "../../messages/en.json";
 import { flushReact, installDom, renderReact, runInAct, setInputValue } from "../../test/react-test-utils";
-import type { CredentialEntry, CredentialSlotType } from "@/lib/api";
+import type { CredentialEntry } from "@/lib/api";
 
 import { CredentialPicker } from "./credential-picker";
 
@@ -47,14 +47,13 @@ function fakeServer(hits: CredentialEntry[], known: CredentialEntry[] = []): { r
   return { requests, restore: () => (globalThis.fetch = originalFetch) };
 }
 
-function Harness({ initial, slotType, changes }: { initial: string | null; slotType: CredentialSlotType; changes: string[] }) {
+function Harness({ initial, changes }: { initial: string | null; changes: string[] }) {
   const [value, setValue] = useState(initial);
   return (
     <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
       <CredentialPicker
         id="picker"
         server={SERVER}
-        slotType={slotType}
         value={value}
         onChange={(next) => {
           changes.push(next);
@@ -65,9 +64,9 @@ function Harness({ initial, slotType, changes }: { initial: string | null; slotT
   );
 }
 
-async function render(initial: string | null, slotType: CredentialSlotType = "secret") {
+async function render(initial: string | null) {
   const changes: string[] = [];
-  const view = await renderReact(<Harness initial={initial} slotType={slotType} changes={changes} />);
+  const view = await renderReact(<Harness initial={initial} changes={changes} />);
   await flushReact();
   const input = view.container.querySelector<HTMLInputElement>("#picker");
   assert.ok(input);
@@ -95,14 +94,14 @@ test("the picker searches the server from two characters on and binds a hit by k
   const restore = installDom();
   const server = fakeServer([note, login]);
   try {
-    const { view, input, changes, text } = await render(null, "oauth");
+    const { view, input, changes, text } = await render(null);
 
     await type(input, "g");
     assert.deepEqual(server.requests, []);
     assert.match(text(), /Type at least 2 characters/);
 
     await type(input, "goo");
-    assert.deepEqual(server.requests, ["/api/knowledge/credentials?q=goo&slot=oauth"]);
+    assert.deepEqual(server.requests, ["/api/knowledge/credentials?q=goo"]);
     assert.equal(input.getAttribute("aria-expanded"), "true");
     const options = Array.from(view.container.querySelectorAll('[role="listbox"] [role="option"]'));
     assert.equal(options.length, 2);

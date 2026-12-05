@@ -2060,11 +2060,11 @@ export interface CredentialEntry {
 }
 
 /**
- * The user's password-manager entries matching *q*, to bind a credential slot, those of the type *slot* usually binds
- * first. The server answers a query of fewer than 2 characters with no entries, and at most 20 otherwise.
+ * The user's password-manager entries matching *q*, to bind a credential slot, logins first. The server answers a query
+ * of fewer than 2 characters with no entries, and at most 20 otherwise.
  */
-export async function searchCredentials(server: string, q: string, slot: CredentialSlotType, signal?: AbortSignal): Promise<CredentialEntry[]> {
-  const params = new URLSearchParams({ q, slot });
+export async function searchCredentials(server: string, q: string, signal?: AbortSignal): Promise<CredentialEntry[]> {
+  const params = new URLSearchParams({ q });
   const res = await fetch(`${server}/api/knowledge/credentials?${params}`, { signal });
   if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to search the password manager"));
   return (await res.json()) as CredentialEntry[];
