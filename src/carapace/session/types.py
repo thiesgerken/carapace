@@ -139,6 +139,8 @@ class ActiveSession:
     security: SessionSecurity | None = None
     sentinel: Sentinel | None = None
     agent_task: asyncio.Task[None] | None = None
+    # A compaction or uncompaction rewriting the history: no turn may start on the history it replaces.
+    rewriting_history: bool = False
     subscribers: list[SessionSubscriber] = field(default_factory=list)
     tool_approval_queue: asyncio.Queue[ApprovalResponse | None] = field(default_factory=asyncio.Queue)
     escalation_waiters: EscalationWaiters = field(default_factory=EscalationWaiters)

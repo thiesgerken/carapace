@@ -12,7 +12,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import secrets
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Generator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -544,6 +544,8 @@ class SessionEngine(
         """Refuse what changes the conversation while a turn runs or the session is archived."""
         if active.agent_task and not active.agent_task.done():
             raise SessionConflictError("Agent is busy — cancel first")
+        if active.rewriting_history:
+            raise SessionConflictError("The history is being compacted; try again when it is done")
         if active.state.attributes.archived:
             raise SessionConflictError("Archived sessions must be unarchived before use")
 
@@ -741,13 +743,23 @@ class SessionEngine(
 
     async def compact(self, session_id: str, *, focus: str | None = None) -> CompactionReport:
         active = self._ensure_active(session_id)
-        self._assert_idle_and_unarchived(active)
-        return await self.run_compaction(active, focus=focus)
+        with self._rewriting_history(active):
+            return await self.run_compaction(active, focus=focus)
 
     async def uncompact(self, session_id: str) -> UncompactionReport:
         active = self._ensure_active(session_id)
+        with self._rewriting_history(active):
+            return await self.run_uncompaction(active)
+
+    @contextlib.contextmanager
+    def _rewriting_history(self, active: ActiveSession) -> Generator[None]:
+        """Claim the session while its history is rewritten, so no turn, retry or reset starts on the old one."""
         self._assert_idle_and_unarchived(active)
-        return await self.run_uncompaction(active)
+        active.rewriting_history = True
+        try:
+            yield
+        finally:
+            active.rewriting_history = False
 
     def _completed_event_turns(self, events: list[dict[str, Any]]) -> list[CompletedEventTurn]:
         return completed_event_turns(events)

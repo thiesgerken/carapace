@@ -669,7 +669,10 @@ export async function cancelTurn(server: string, sessionId: string): Promise<voi
   if (!res.ok && res.status !== 409) throw new Error(await readErrorMessage(res, "Failed to stop the turn"));
 }
 
-/** Answer a tool approval or a sentinel escalation by its request id. */
+/**
+ * Answer a tool approval or a sentinel escalation by its request id. A request no longer open (answered in
+ * another tab, a double click, a turn that ended) is no error: the click raced it.
+ */
 export async function answerApproval(
   server: string,
   sessionId: string,
@@ -677,7 +680,12 @@ export async function answerApproval(
   decision: "allow" | "deny",
   message: string | undefined,
 ): Promise<void> {
-  await sessionAction(server, sessionId, `approvals/${encodeURIComponent(requestId)}`, "Failed to send the answer", { decision, message });
+  const res = await fetch(`${server}/api/sessions/${sessionId}/approvals/${encodeURIComponent(requestId)}`, {
+    method: "POST",
+    headers: headers(""),
+    body: JSON.stringify({ decision, message }),
+  });
+  if (!res.ok && res.status !== 404) throw new Error(await readErrorMessage(res, "Failed to send the answer"));
 }
 
 export async function retryLatestTurn(server: string, sessionId: string): Promise<string> {

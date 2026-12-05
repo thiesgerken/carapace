@@ -730,6 +730,22 @@ def test_compaction_while_a_turn_runs_is_a_conflict(auth_headers):
     active.agent_task = None
 
 
+def test_nothing_starts_while_the_history_is_compacted(auth_headers):
+    sid = _two_turn_session(auth_headers)
+    active = srv._engine.get_or_activate(sid)
+    active.rewriting_history = True
+    client = TestClient(app)
+    busy = "The history is being compacted; try again when it is done"
+    for resp in (
+        client.post(f"/api/sessions/{sid}/messages", headers=auth_headers, json={"content": "hi"}),
+        client.post(f"/api/sessions/{sid}/retry", headers=auth_headers),
+        client.post(f"/api/sessions/{sid}/reset", headers=auth_headers, json={"event_index": 1}),
+        client.post(f"/api/sessions/{sid}/compaction", headers=auth_headers),
+    ):
+        assert (resp.status_code, resp.json()["detail"]) == (409, busy)
+    active.rewriting_history = False
+
+
 def test_compaction_of_an_archived_session_is_a_conflict(auth_headers):
     sid = _two_turn_session(auth_headers)
     client = TestClient(app)

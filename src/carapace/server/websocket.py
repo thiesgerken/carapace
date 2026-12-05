@@ -295,6 +295,8 @@ class WebSocketSubscriber:
 async def chat_ws(
     websocket: WebSocket,
     session_id: str,
+    # sessions:write although the socket only sends: connecting registers presence, which keeps push
+    # notifications from the user, an act on their behalf.
     user: Annotated[UserIdentity, Depends(verify_ws_token)],
     client_id: Annotated[str | None, Query()] = None,
     observe: Annotated[bool, Query()] = False,

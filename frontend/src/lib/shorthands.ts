@@ -132,12 +132,18 @@ function currentModel(session: SessionInfo | null, role: ModelRole, defaultLabel
   return session?.[`${role}_model_name`] ?? defaultLabel;
 }
 
-async function setModels(context: ShorthandContext, roles: readonly ModelRole[], name: string | null): Promise<void> {
+/** Set *roles* to *name*; returns a note when the follow-up retitle produced no title. */
+async function setModels(context: ShorthandContext, roles: readonly ModelRole[], name: string | null): Promise<string> {
   const patch = Object.fromEntries(roles.map((role) => [`${role}_model_name`, name]));
   context.onSessionUpdate(await updateSession(context.server, "", context.sessionId, patch));
-  // Switching the title model retitles the session with it, as `/model title` always did.
-  if (roles.length === 1 && roles[0] === "title") {
+  if (!(roles.length === 1 && roles[0] === "title")) return "";
+  // Switching the title model retitles the session with it, as `/model title` always did. Best effort: the
+  // switch already happened, and a session without messages has nothing to title yet.
+  try {
     context.onSessionUpdate(await generateSessionTitle(context.server, context.sessionId));
+    return "";
+  } catch {
+    return " (no title generated yet)";
   }
 }
 
@@ -163,8 +169,8 @@ async function runModel(args: string[], context: ShorthandContext): Promise<Shor
   const value = args.slice(1).join(" ");
   if (!value) return { command, data: { current: currentModel(context.session, role, label), default: label } };
   const name = value === "reset" ? null : value;
-  await setModels(context, [role], name);
-  return { command, data: { message: name === null ? `Reset to default: ${label}` : `Switched to: ${name}` } };
+  const note = await setModels(context, [role], name);
+  return { command, data: { message: (name === null ? `Reset to default: ${label}` : `Switched to: ${name}`) + note } };
 }
 
 async function runBudget(args: string[], context: ShorthandContext): Promise<ShorthandResult> {

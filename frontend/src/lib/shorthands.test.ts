@@ -78,3 +78,19 @@ test("a refused call fails with the server's reason", async () => {
   globalThis.fetch = (async () => Response.json({ detail: "Cannot compact while a turn runs" }, { status: 409 })) as typeof fetch;
   await assert.rejects(runShorthand("/compact", context()), /Cannot compact while a turn runs/);
 });
+
+test("a title model switch in a session without messages still succeeds, without a title", async () => {
+  const requests: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = new URL(String(input)).pathname;
+    requests.push(`${init?.method ?? "GET"} ${path}`);
+    return path.endsWith("/title/generate")
+      ? Response.json({ detail: "Could not generate a title" }, { status: 409 })
+      : Response.json(SESSION);
+  }) as typeof fetch;
+
+  const result = await runShorthand("/model title reset", context());
+
+  assert.deepEqual(requests, ["PATCH /api/sessions/s1", "POST /api/sessions/s1/title/generate"]);
+  assert.deepEqual(result, { command: "model-title", data: { message: "Reset to default: default (no title generated yet)" } });
+});
