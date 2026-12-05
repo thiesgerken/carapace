@@ -125,6 +125,31 @@
         "type": "github"
       }
     },
+    "matrix": {
+      "inputs": {
+        "carapace": [
+          "carapace"
+        ],
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "dir": "src/carapace/assets/skills/matrix",
+        "lastModified": 1796483267,
+        "narHash": "sha256-4VInP9/WF7Ynp5KbkV0Ui39JUgNv4aFcOgDW/30kkEs=",
+        "owner": "thiesgerken",
+        "repo": "carapace",
+        "rev": "2f5fa748ecfdb59f01eca392ebffcaacc1df4dca",
+        "type": "github"
+      },
+      "original": {
+        "dir": "src/carapace/assets/skills/matrix",
+        "owner": "thiesgerken",
+        "repo": "carapace",
+        "type": "github"
+      }
+    },
     "mermaid": {
       "inputs": {
         "carapace": [
@@ -223,6 +248,7 @@
         "create-skill": "create-skill",
         "credentials": "credentials",
         "ferret": "ferret",
+        "matrix": "matrix",
         "mermaid": "mermaid",
         "nixpkgs": "nixpkgs",
         "web": "web",

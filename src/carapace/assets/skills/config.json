@@ -2,6 +2,9 @@
   "ferret": {
     "enable": false
   },
+  "matrix": {
+    "enable": false
+  },
   "web": {
     "enable": false
   }
