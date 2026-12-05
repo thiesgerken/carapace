@@ -1,6 +1,13 @@
 # CHANGELOG
 
 
+## v0.222.3 (2026-12-05)
+
+### 🐛 Fix a bug
+
+- fix(skills): read the forges' file, tag and commit views in URLs
+- fix(skills): a repository URL names its root flake, a path after it the folder
+
 ## v0.222.2 (2026-12-04)
 
 ### 🐛 Fix a bug
