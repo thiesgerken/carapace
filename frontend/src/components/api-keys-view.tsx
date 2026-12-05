@@ -9,14 +9,11 @@ import { normalizeServer } from "@/lib/server-url";
 import { getServer } from "@/lib/storage";
 import { cn } from "@/lib/utils";
 
-type Access = "none" | "read" | "write" | "approve";
+type Access = "none" | "read" | "write";
+
+const ACCESS_LEVELS: readonly Access[] = ["none", "read", "write"];
 
 const BASE_SCOPES = ["sessions", "jobs", "preferences", "notifications", "history", "knowledge"] as const;
-
-// Answering approvals is a level of its own above write, so a key that drives sessions cannot approve unless granted it.
-function accessLevels(scope: string): readonly Access[] {
-  return scope === "sessions" ? ["none", "read", "write", "approve"] : ["none", "read", "write"];
-}
 
 const inputClassName = cn(
   "w-full rounded-lg border border-border bg-background px-3 py-2 text-base sm:text-sm",
@@ -54,6 +51,8 @@ export function ApiKeysView({ server: serverProp, token, isAdmin }: ApiKeysViewP
   const [error, setError] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [grants, setGrants] = useState<Record<string, Access>>({});
+  // Answering approvals is a right of its own, not a level: it neither implies nor needs write.
+  const [approvesSessions, setApprovesSessions] = useState(false);
   const [expiresInDays, setExpiresInDays] = useState("");
   const [createdSecret, setCreatedSecret] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -96,9 +95,10 @@ export function ApiKeysView({ server: serverProp, token, isAdmin }: ApiKeysViewP
   }
 
   function selectedScopeStrings(): string[] {
-    return Object.entries(grants)
+    const levels = Object.entries(grants)
       .filter(([, access]) => access !== "none")
       .map(([scope, access]) => `${scope}:${access}`);
+    return approvesSessions ? [...levels, "sessions:approve"] : levels;
   }
 
   async function handleCreate(event: React.FormEvent<HTMLFormElement>): Promise<void> {
@@ -123,6 +123,7 @@ export function ApiKeysView({ server: serverProp, token, isAdmin }: ApiKeysViewP
       setCopied(false);
       setName("");
       setGrants({});
+      setApprovesSessions(false);
       setExpiresInDays("");
       await refresh();
     } catch (createError) {
@@ -217,25 +218,50 @@ export function ApiKeysView({ server: serverProp, token, isAdmin }: ApiKeysViewP
               {scopes.map((scope) => {
                 const value = grants[scope] ?? "none";
                 return (
-                  <div key={scope} className="flex items-center justify-between gap-3 rounded-lg border border-border/70 bg-background px-3 py-2">
-                    <span className="text-sm font-medium">{t(`scopes.${scope}`)}</span>
-                    <div className="flex items-center gap-1">
-                      {accessLevels(scope).map((access) => (
-                        <button
-                          key={access}
-                          type="button"
-                          onClick={() => setAccess(scope, access)}
-                          className={cn(
-                            "rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
-                            value === access
-                              ? "bg-primary text-primary-foreground"
-                              : "text-muted-foreground hover:bg-muted hover:text-foreground",
-                          )}
-                        >
-                          {t(`access.${access}`)}
-                        </button>
-                      ))}
+                  <div key={scope} className="rounded-lg border border-border/70 bg-background px-3 py-2">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <span className="text-sm font-medium">{t(`scopes.${scope}`)}</span>
+                      <div className="flex items-center gap-1">
+                        {ACCESS_LEVELS.map((access) => (
+                          <button
+                            key={access}
+                            type="button"
+                            onClick={() => setAccess(scope, access)}
+                            className={cn(
+                              "rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
+                              value === access
+                                ? "bg-primary text-primary-foreground"
+                                : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                            )}
+                          >
+                            {t(`access.${access}`)}
+                          </button>
+                        ))}
+                        {scope === "sessions" ? (
+                          <>
+                            <span aria-hidden className="mx-1 h-4 w-px bg-border" />
+                            <button
+                              type="button"
+                              aria-pressed={approvesSessions}
+                              onClick={() => setApprovesSessions((current) => !current)}
+                              className={cn(
+                                "rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
+                                approvesSessions
+                                  ? "bg-primary text-primary-foreground"
+                                  : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                              )}
+                            >
+                              {t("access.approve")}
+                            </button>
+                          </>
+                        ) : null}
+                      </div>
                     </div>
+                    {scope === "sessions" && approvesSessions ? (
+                      <p className={cn("mt-1.5 text-xs", value === "none" ? "text-warning" : "text-muted-foreground")}>
+                        {t(value === "none" ? "create.approveWithoutRead" : "create.approveHint")}
+                      </p>
+                    ) : null}
                   </div>
                 );
               })}

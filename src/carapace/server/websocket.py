@@ -7,7 +7,6 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, Query, WebSocket, WebSocketDisconnect
 from loguru import logger
 
-from ..auth import UserIdentity
 from ..models.session import SessionBudget
 from ..models.tooling import ToolResult, normalize_tool_call_args
 from ..security.context import ApprovalSource, ApprovalVerdict
@@ -37,7 +36,7 @@ from ..ws_models import (
     TurnUsage,
     UserMessageNotification,
 )
-from .auth import verify_ws_token
+from .auth import AuthContext, verify_ws_context
 from .notifications import _set_notification_presence
 from .state import server_module
 
@@ -295,14 +294,12 @@ class WebSocketSubscriber:
 async def chat_ws(
     websocket: WebSocket,
     session_id: str,
-    # sessions:write although the socket only sends: connecting registers presence, which keeps push
-    # notifications from the user, an act on their behalf.
-    user: Annotated[UserIdentity, Depends(verify_ws_token)],
+    ctx: Annotated[AuthContext, Depends(verify_ws_context)],
     client_id: Annotated[str | None, Query()] = None,
     observe: Annotated[bool, Query()] = False,
 ) -> None:
     current_state = server._engine.session_mgr.load_state(session_id)
-    if current_state is None or not server._engine.session_mgr.is_owned_by(session_id, user.username):
+    if current_state is None or not server._engine.session_mgr.is_owned_by(session_id, ctx.identity.username):
         logger.warning(f"WebSocket rejected — session {session_id} not found")
         await websocket.close(code=4004, reason="Session not found")
         return
@@ -310,9 +307,11 @@ async def chat_ws(
     await websocket.accept()
     logger.info(f"WebSocket connected for session {session_id}")
 
-    # An observer (the debug view) shows no approvals, so it must not count as someone handling the
-    # session: that would suppress the notifications the user needs to answer them.
-    ws_source_id = None if observe else (client_id.strip() if client_id else "") or f"ws:{uuid.uuid4().hex}"
+    # Presence keeps push notifications from the user, so only the user reading along registers it: a browser
+    # session that is not an observer (the debug view shows no approvals). An API key that follows the stream
+    # (a script, a bot) is not the user watching and must not silence their notifications.
+    reads_along = ctx.grants is None and not observe
+    ws_source_id = ((client_id.strip() if client_id else "") or f"ws:{uuid.uuid4().hex}") if reads_along else None
     if ws_source_id is not None:
         await _set_notification_presence(
             session_id=session_id,

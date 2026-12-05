@@ -80,9 +80,9 @@ Changing a password increments `token_version`, which invalidates older cookies 
 
 Each user can create API keys under **Settings** -> **API Keys** (or `POST /api/keys`). The secret is shown once. Clients send it as `Authorization: Bearer <key>`, and the WebSocket accepts it as the `api_key` query parameter. Keys live in the `api_keys` table as hashes and are deleted together with their user.
 
-A key carries scopes of the form `<scope>:<access>` (`sessions`, `jobs`, `preferences`, `notifications`, `history`, `knowledge`, `admin`; `read` or `write`, where `write` includes `read`; for `sessions` also `approve`, which includes `write`) and an optional expiry. Cookie sessions are not scope-limited.
+A key carries scopes of the form `<scope>:<access>` (`sessions`, `jobs`, `preferences`, `notifications`, `history`, `knowledge`, `admin`; `read` or `write`, where `write` includes `read`; for `sessions` also `approve`, a right of its own next to the level) and an optional expiry. Cookie sessions are not scope-limited.
 
-Answering approval and escalation requests needs `sessions:approve`, over REST and on the chat WebSocket alike. It is a level above `write` rather than part of it: a key that drives a session (say, a script that sends messages) cannot approve what its own turns ask for unless it was given that right explicitly. A level rather than a scope of its own, because a key holds one access per scope, and approving without reading the session would be blind. The `admin` scope additionally requires the owner's `admin` role.
+Answering approval and escalation requests needs `sessions:approve`. It is neither implied by `write` nor implies it: a key that drives a session (say, a script that sends messages) cannot approve what its own turns ask for, and a key that only approves (say, a phone shortcut) cannot send, cancel or change anything. Approve alone does not list the pending requests or read the session either; a key that should find what to answer gets `sessions:read` next to it, which the API key dialog points out. The `admin` scope additionally requires the owner's `admin` role.
 
 ## Scripting with the HTTP API
 

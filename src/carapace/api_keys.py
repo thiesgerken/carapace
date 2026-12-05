@@ -34,16 +34,16 @@ class Scope(StrEnum):
 
 
 class Access(StrEnum):
-    """Levels, each implying the ones before it."""
+    """``read`` and ``write`` are levels: write includes read. ``approve`` is a right of its own."""
 
     read = "read"
     write = "write"
-    # Answering approval and escalation requests. Separate from write, so a key that drives a
-    # session cannot approve its own requests unless it was given this explicitly.
+    # Answering approval and escalation requests, and nothing else: it neither includes nor needs write, so
+    # a key that drives a session cannot approve its own requests, and an approver cannot drive it.
     approve = "approve"
 
 
-_ACCESS_LEVELS = list(Access)
+_LEVELS = [Access.read, Access.write]
 # The scopes that have something to approve.
 _APPROVE_SCOPES = frozenset({Scope.sessions})
 
@@ -59,7 +59,11 @@ class ApiKeyGrant(BaseModel, frozen=True):
         return self
 
     def satisfies(self, scope: Scope, access: Access) -> bool:
-        return self.scope == scope and _ACCESS_LEVELS.index(self.access) >= _ACCESS_LEVELS.index(access)
+        if self.scope != scope:
+            return False
+        if Access.approve in (self.access, access):
+            return self.access is access
+        return _LEVELS.index(self.access) >= _LEVELS.index(access)
 
     def to_str(self) -> str:
         return f"{self.scope.value}:{self.access.value}"
@@ -211,13 +215,15 @@ def _hash(token: str) -> str:
 
 
 def _normalize_grants(grants: Iterable[ApiKeyGrant]) -> set[ApiKeyGrant]:
-    """Collapse to one grant per scope, keeping the highest access (which implies the lower ones)."""
-    by_scope: dict[Scope, Access] = {}
+    """One level per scope, the highest (it includes the lower one), plus the separate approve right."""
+    levels: dict[Scope, Access] = {}
+    approvals: set[ApiKeyGrant] = set()
     for grant in grants:
-        current = by_scope.get(grant.scope)
-        if current is None or _ACCESS_LEVELS.index(grant.access) > _ACCESS_LEVELS.index(current):
-            by_scope[grant.scope] = grant.access
-    return {ApiKeyGrant(scope=scope, access=access) for scope, access in by_scope.items()}
+        if grant.access is Access.approve:
+            approvals.add(grant)
+        elif (current := levels.get(grant.scope)) is None or _LEVELS.index(grant.access) > _LEVELS.index(current):
+            levels[grant.scope] = grant.access
+    return {ApiKeyGrant(scope=scope, access=access) for scope, access in levels.items()} | approvals
 
 
 def _row_to_info(row: ApiKeyRow, *, keep_admin: bool = True) -> ApiKeyInfo:
