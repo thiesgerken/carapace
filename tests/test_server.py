@@ -6625,12 +6625,19 @@ def test_adding_a_catalog_commits_catalogs_json_as_the_user(
     srv._after_push.assert_awaited_once_with("thies")
 
 
-def test_removing_a_catalog_takes_a_ref_with_slashes_and_a_query(
-    client: TestClient, auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
+_SIBLING_CATALOGS = [
+    "github:alice/knowledge",
+    "github:alice/knowledge?dir=skills",
+    "github:owner/repo/v1.2?dir=nested/skills",
+]
+
+
+@pytest.mark.parametrize("ref", _SIBLING_CATALOGS[1:])
+def test_removing_a_catalog_takes_its_whole_ref_and_keeps_its_siblings(
+    client: TestClient, auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch, ref: str
 ) -> None:
     root = _committed_skills(["notes"], [], [])
-    ref = "github:owner/repo/v1.2?dir=nested/skills"
-    (root / "skills" / "catalogs.json").write_text(f'["{ref}", "github:bob/knowledge?dir=skills"]\n')
+    (root / "skills" / "catalogs.json").write_text(json.dumps(_SIBLING_CATALOGS) + "\n")
     git = ["git", "-C", str(root), "-c", "user.name=T", "-c", "user.email=t@example.com"]
     subprocess.run([*git, "add", "-A"], check=True)
     subprocess.run([*git, "commit", "-qm", "catalogs"], check=True)
@@ -6641,8 +6648,15 @@ def test_removing_a_catalog_takes_a_ref_with_slashes_and_a_query(
 
     assert response.status_code == 200
     [changes], kwargs = git_store.commit_replacing.await_args
-    assert changes == {"skills/catalogs.json": '[\n  "github:bob/knowledge?dir=skills"\n]\n'}
+    kept = [catalog for catalog in _SIBLING_CATALOGS if catalog != ref]
+    assert changes == {"skills/catalogs.json": json.dumps(kept, indent=2) + "\n"}
     assert kwargs["message"] == f"🔧 skills: remove catalog {ref}"
+
+
+def test_the_model_list_has_a_typed_schema() -> None:
+    schema = app.openapi()["components"]["schemas"]["AvailableModelEntry"]
+    assert {"provider", "name", "id"} <= schema["properties"].keys()
+    assert "api_key" not in schema["properties"]
 
 
 @pytest.mark.parametrize(
