@@ -22,8 +22,8 @@ from .manager import SessionManager
 ArchiveTrigger = Literal["manual", "autosave", "archive"]
 
 # Consumers outside this repo parse the archives and refuse a version they don't know, so every
-# breaking change to the payload's shape bumps it. v2: `session.origin` and `session.job_id`
-# instead of `session.channel_type` and `session.channel_ref`.
+# breaking change to the payload's shape bumps it. "Knowledge commits" in docs/sessions.md lists
+# what each version looks like.
 _SCHEMA_VERSION = 2
 
 
