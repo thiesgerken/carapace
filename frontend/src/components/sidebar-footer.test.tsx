@@ -8,7 +8,7 @@ import { click, installDom, renderReact, runInAct } from "../../test/react-test-
 import type { GlobalGit } from "./git-sync";
 import { accountNeedsAttention, SidebarFooter } from "./sidebar-footer";
 
-function renderFooter(pathname = "/") {
+function renderFooter(pathname = "/", isAdmin = false) {
   return renderReact(
     <PathnameContext.Provider value={pathname}>
       <NextIntlClientProvider locale="en" messages={english} timeZone="UTC">
@@ -16,6 +16,7 @@ function renderFooter(pathname = "/") {
           server=""
           token="demo"
           currentUser={{ username: "demo", display_name: "Demo User" } as never}
+          isAdmin={isAdmin}
           frontendVersion="1.0.0"
           backendVersion="1.0.0"
           githubUrl="https://github.com/thiesgerken/carapace"
@@ -93,6 +94,7 @@ test("the account menu holds the navigation, marks the current route and closes 
             server=""
             token="demo"
             currentUser={{ username: "demo", display_name: "Demo User" } as never}
+            isAdmin={false}
             frontendVersion="1.0.0"
             backendVersion="1.0.0"
             githubUrl="https://github.com/thiesgerken/carapace"
@@ -107,13 +109,35 @@ test("the account menu holds the navigation, marks the current route and closes 
     assert.deepEqual(items(), []);
 
     await click(view.container.querySelector('button[aria-haspopup="menu"]')!);
-    assert.deepEqual(items().map((item) => item.textContent), ["Knowledge", "Skills", "Memory", "Settings", "thiesgerken/carapacev1.0.0", "Log out"]);
-    assert.deepEqual(items().map((item) => item.getAttribute("aria-current")), [null, null, "page", null, null, null]);
+    assert.deepEqual(items().map((item) => item.textContent), ["Knowledge", "Skills", "Memory", "Jobs", "Settings", "thiesgerken/carapacev1.0.0", "Log out"]);
+    assert.deepEqual(items().map((item) => item.getAttribute("aria-current")), [null, null, "page", null, null, null, null]);
 
     await click(items()[0]);
     assert.deepEqual(navigated, ["nav"]);
     assert.deepEqual(items(), []);
     await view.unmount();
+  } finally {
+    globalThis.fetch = originalFetch;
+    restore();
+  }
+});
+
+test("only admins get the Admin entry, marked on the admin pages", async () => {
+  const restore = installDom();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = withSkills(async () => new Response(JSON.stringify({ configured: false })));
+  try {
+    const adminEntry = (view: View) => view.container.querySelector('a[href="/admin"]');
+    const member = await renderFooter("/admin/sandboxes");
+    await openMenu(member);
+    assert.equal(adminEntry(member), null);
+    await member.unmount();
+
+    const admin = await renderFooter("/admin/sandboxes", true);
+    await openMenu(admin);
+    assert.equal(adminEntry(admin)?.textContent, "Admin");
+    assert.equal(adminEntry(admin)?.getAttribute("aria-current"), "page");
+    await admin.unmount();
   } finally {
     globalThis.fetch = originalFetch;
     restore();

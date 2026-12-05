@@ -28,6 +28,7 @@ interface SidebarProps {
   frontendVersion?: string | null;
   backendVersion?: string | null;
   currentUser?: AuthUserInfo | null;
+  isAdmin: boolean;
   onSelect: (sessionId: string) => void;
   onNew: (options?: NewSessionOptions) => void;
   /** Called before every action that navigates, e.g. to close the mobile drawer. */
@@ -119,6 +120,7 @@ export function Sidebar({
   frontendVersion = null,
   backendVersion = null,
   currentUser = null,
+  isAdmin,
   onSelect,
   onNew,
   onNavigate,
@@ -613,6 +615,7 @@ export function Sidebar({
         server={server}
         token={token}
         currentUser={currentUser}
+        isAdmin={isAdmin}
         frontendVersion={frontendVersion}
         backendVersion={backendVersion}
         githubUrl={githubUrl}

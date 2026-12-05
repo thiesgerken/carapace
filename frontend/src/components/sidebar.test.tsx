@@ -40,6 +40,7 @@ test("a session row is a title and one meta line, with its actions behind a ⋯ 
             <Sidebar
               server=""
               token="demo"
+              isAdmin={false}
               sessions={[session]}
               activeSessionId={null}
               onSelect={(id) => calls.push(`select ${id}`)}
@@ -95,6 +96,7 @@ test("the header's magnifier opens the search row focused; Escape or its X close
             <Sidebar
               server=""
               token="demo"
+              isAdmin={false}
               sessions={[session]}
               activeSessionId={null}
               onSelect={() => {}}
@@ -164,6 +166,7 @@ test("a row shows one icon for its most pressing state: needs you, then running,
             <Sidebar
               server=""
               token="demo"
+              isAdmin={false}
               sessions={[
                 withStatus("waiting", { needs_you: true, running: true, unread: true }),
                 withStatus("busy", { running: true, unread: true }),

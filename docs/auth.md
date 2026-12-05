@@ -51,7 +51,7 @@ that omit an existing proxy password keep the stored value.
 
 Set `CARAPACE_TOKEN` to a random bootstrap password in the server environment, then start the server. If the database does not contain any enabled user with the `admin` role, carapace creates an `admin` user with this password. The password must be at least 16 characters long. If it is missing or too short while the bootstrap user is needed, the server exits and prints a suggested 24-character replacement.
 
-Log in as `admin` with that bootstrap password. In **Settings**, admin users see an **Admin** group with a **Users** tab. There is no standalone admin portal; user management lives inside Settings. The users panel can create users, edit passwords, profile fields, and roles, enable or disable users, and delete users.
+Log in as `admin` with that bootstrap password. Admin users get an **Admin** entry in the account menu (`/admin`), with **Models**, **Users** and **Sandboxes** tabs; other users don't see it, and the pages send them back to the start page. The users panel can create users, edit passwords, profile fields, and roles, enable or disable users, and delete users.
 
 You can also create users through the admin API after logging in and storing the session cookie:
 

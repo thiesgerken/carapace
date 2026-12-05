@@ -287,7 +287,7 @@ The history is kept in memory and lost on a server restart: 10 s samples for an 
 
 ### Admin overview
 
-Admins see every sandbox of the instance under Settings → Admin → Sandboxes (`GET /api/admin/sandboxes`, admin scope, read-only). The page polls every 10 s. One row per sandbox:
+Admins see every sandbox of the instance under Admin → Sandboxes (`GET /api/admin/sandboxes`, admin scope, read-only). The page polls every 10 s. One row per sandbox:
 
 - **Kind**: `warm` (an unclaimed warm-pool member), `hot` (a pool member pre-assigned to a user, see [Hot sandboxes](#hot-sandboxes)), `assigned` (a session's sandbox that has a container or pod) or `scaled down` (a session's sandbox that kept only its storage: a StatefulSet at 0 replicas on Kubernetes, a workspace directory without a container on Docker).
 - **User and session**: the session's owner and title, joined from the session table, as plain text: session pages are their owner's only, admins included. A hot member shows the user it is pre-assigned to; other pool members have neither.
