@@ -1,6 +1,16 @@
 # CHANGELOG
 
 
+## v0.226.1 (2026-12-05)
+
+### 🐛 Fix a bug
+
+- fix(admin): sort the age column by age, and show focus on sort headers
+
+### 💄 Add or update the UI and style files
+
+- ui(admin): sort the sandbox table by any column
+
 ## v0.226.0 (2026-12-05)
 
 ### ✨ Introduce new features
