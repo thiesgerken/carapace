@@ -71,6 +71,14 @@ class ToolResultEntry(BaseModel):
     status: Literal["success", "error"] = "success"
 
 
+class SkillReadEntry(BaseModel):
+    """What a successful `read_skill` returned to the agent, so the sentinel knows the skill's rules for it."""
+
+    type: Literal["skill_read"] = "skill_read"
+    skill: str
+    output: str
+
+
 class AgentResponseEntry(BaseModel):
     """Text the agent showed the user: its final answer, or what it wrote between tool calls."""
 
@@ -118,6 +126,7 @@ ActionLogEntry = Annotated[
     UserMessageEntry
     | ToolCallEntry
     | ToolResultEntry
+    | SkillReadEntry
     | AgentResponseEntry
     | ApprovalEntry
     | UserVouchedEntry
@@ -513,6 +522,10 @@ class SessionSecurity:
     def unsynced_entries(self) -> list[ActionLogEntry]:
         """Action log entries the shadow conversation has not been told about yet."""
         return self.action_log[self._last_synced_idx :]
+
+    def synced_entries(self) -> list[ActionLogEntry]:
+        """Action log entries the shadow conversation has been told about."""
+        return self.action_log[: self._last_synced_idx]
 
     def record_sentinel_evaluation(self, messages: list[ModelMessage] | None, *, synced_entries: int) -> None:
         """Count an evaluation; a completed one (*messages* set) also advances the shadow conversation.

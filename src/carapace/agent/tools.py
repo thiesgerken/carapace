@@ -31,7 +31,7 @@ from ..llm import (
 from ..models.tooling import CapturedStream, ExecStreams, SentFileInfo, ToolResult, normalize_tool_call_args
 from ..prompt_prefix import join_prompt_sections, shared_prompt_prefix
 from ..sandbox.manager import READ_TOOL_MAX_LINE_WINDOW, SandboxLimitError, UploadError, UploadTooLargeError
-from ..security.context import ToolResultEntry
+from ..security.context import SkillReadEntry, ToolResultEntry
 from ..spans import ToolSpanCapability, span
 from ..usage import LlmRequestLogCapability
 from .autonomy import AutonomyLimitCapability
@@ -634,7 +634,9 @@ def create_agent(deps: Deps) -> Agent[Deps, str | TaskDone | TaskFailed | Deferr
         parts = (sources.get(skill_name, ""), commands, config_error)
         text = "\n\n".join(part for part in parts if part)
         # The agent needs the whole SKILL.md: its end often lists the commands and files to use.
-        return _emit_tool_result(ctx, "read_skill", text, skill_icon=build.icon, header=instructions.rstrip())
+        result = _emit_tool_result(ctx, "read_skill", text, skill_icon=build.icon, header=instructions.rstrip())
+        ctx.deps.security.append(SkillReadEntry(skill=skill_name, output=result))
+        return result
 
     # --- Filesystem (sandboxed — runs inside the sandbox container) ---
 
