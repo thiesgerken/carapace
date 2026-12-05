@@ -498,7 +498,7 @@ async def update_session(
 
     if body.title is not None:
         await server._engine.set_title(session_id, body.title)
-        state = _load_owned_state(session_id, user)
+        state = owned_session_state(session_id, user)
 
     if budget_limits is not None:
         await server._engine.update_session_budget(session_id, budget_limits)
