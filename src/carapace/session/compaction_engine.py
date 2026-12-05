@@ -30,6 +30,7 @@ from ..models.compaction import (
     CompactionPreviewToolOutput,
     CompactionReport,
     SessionCompaction,
+    UncompactionReport,
 )
 from ..models.skills import SkillInfo
 from ..prompt_prefix import shared_prompt_prefix
@@ -447,7 +448,7 @@ class SessionCompactionMixin:
         self._session_mgr.save_events(session_id, events)
         self._session_mgr.save_usage(session_id, active.usage_tracker)
 
-    async def run_uncompaction(self, active: ActiveSession) -> dict[str, Any]:
+    async def run_uncompaction(self, active: ActiveSession) -> UncompactionReport:
         """Debug aid: rebuild the uncompacted model history from events and drop all compaction state.
 
         Reverses every fold, tool-output and provider compaction by reconstructing the history from the
@@ -462,7 +463,7 @@ class SessionCompactionMixin:
 
         had_annotations = any(isinstance(e.get("compaction"), dict) or e.get("role") == "compaction" for e in events)
         if not tree.nodes and not had_annotations:
-            return {"restored": False, "message": "Nothing to uncompact — this session is not compacted."}
+            return UncompactionReport(restored=False, message="Nothing to uncompact — this session is not compacted.")
 
         before = _sent_tokens(self._session_mgr.load_history(session_id), model_name)
         rebuilt = rebuild_model_history_from_events(events)
@@ -477,7 +478,7 @@ class SessionCompactionMixin:
 
         message = f"Uncompacted {before:,}→{after:,} tokens — restored {len(rebuilt)} messages from the transcript."
         logger.info(f"Uncompaction session={session_id} {message}")
-        return {"restored": True, "before_tokens": before, "after_tokens": after, "message": message}
+        return UncompactionReport(restored=True, before_tokens=before, after_tokens=after, message=message)
 
     async def _summarize_fold(self, active: ActiveSession, plan: FoldPlan, *, focus: str | None = None) -> _Fold:
         model = self._compaction_model(active)

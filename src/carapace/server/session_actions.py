@@ -1,0 +1,158 @@
+"""What a client does to a session over REST: send, cancel, answer approvals, rewind, retitle, compact.
+
+Each route calls the one engine method behind the action; the engine's refusals become 4xx answers.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Generator
+from contextlib import contextmanager
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Response
+from pydantic import BaseModel, StringConstraints
+
+from ..api_keys import Access, Scope
+from ..auth import UserIdentity
+from ..models.compaction import CompactionReport, UncompactionReport
+from ..session.compaction_engine import CompactionError
+from ..session.errors import SessionConflictError, UnknownTargetError
+from ..ws_models import Attachment, EscalationDecision
+from .auth import require
+from .sessions import SessionInfo, _load_owned_state, session_info
+from .state import server_module
+
+server = server_module()
+
+router = APIRouter()
+
+_Writer = Annotated[UserIdentity, Depends(require(Scope.sessions, Access.write))]
+
+
+def uploaded_attachments(attachments: list[Attachment]) -> list[Attachment]:
+    """The attachments whose path the upload endpoint could have produced (under /tmp).
+
+    Clients echo the paths back, so anything pointing elsewhere is dropped.
+    """
+    return [a for a in attachments if a.path.startswith("/tmp/")]
+
+
+@contextmanager
+def _refusals_as_http() -> Generator[None]:
+    try:
+        yield
+    except SessionConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except UnknownTargetError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+class MessageRequest(BaseModel):
+    content: str = ""
+    attachments: list[Attachment] = []
+
+
+class TurnStarted(BaseModel):
+    """The turn a request started. It runs on: poll ``GET /sessions/{id}`` until ``status.running`` is false."""
+
+    turn_id: str
+
+
+@router.post("/sessions/{session_id}/messages", status_code=202)
+async def send_message(session_id: str, body: MessageRequest, user: _Writer) -> TurnStarted:
+    """Start a turn with *body* as the user's message. Text is sent as is: a leading ``/`` is no command."""
+    _load_owned_state(session_id, user)
+    content = body.content.strip()
+    attachments = uploaded_attachments(body.attachments)
+    if not content and not attachments:
+        raise HTTPException(status_code=422, detail="A message needs content or an attachment")
+    with _refusals_as_http():
+        turn_id = await server._engine.submit_message(session_id, content, attachments=attachments)
+    return TurnStarted(turn_id=turn_id)
+
+
+@router.post("/sessions/{session_id}/cancel", status_code=204)
+async def cancel_turn(session_id: str, user: _Writer) -> Response:
+    _load_owned_state(session_id, user)
+    with _refusals_as_http():
+        await server._engine.submit_cancel(session_id)
+    return Response(status_code=204)
+
+
+class ApprovalAnswer(BaseModel):
+    decision: EscalationDecision
+    # Why, for the agent: it reads the message with the decision.
+    message: str | None = None
+
+
+@router.post("/sessions/{session_id}/approvals/{request_id}", status_code=204)
+async def answer_approval(
+    session_id: str,
+    request_id: str,
+    body: ApprovalAnswer,
+    user: Annotated[UserIdentity, Depends(require(Scope.sessions, Access.approve))],
+) -> Response:
+    """Answer an open approval or escalation request, by the ``id`` that ``GET …/pending-approvals`` lists."""
+    _load_owned_state(session_id, user)
+    with _refusals_as_http():
+        await server._engine.answer_request(
+            session_id, request_id, allowed=body.decision == "allow", message=body.message
+        )
+    return Response(status_code=204)
+
+
+@router.post("/sessions/{session_id}/retry", status_code=202)
+async def retry_latest_turn(session_id: str, user: _Writer) -> TurnStarted:
+    """Drop the latest completed turn and run its prompt again."""
+    _load_owned_state(session_id, user)
+    with _refusals_as_http():
+        turn_id = await server._engine.retry_latest_turn(session_id)
+    return TurnStarted(turn_id=turn_id)
+
+
+class ResetRequest(BaseModel):
+    # The event to keep as the conversation's last: a user prompt, an assistant answer or a turn's error.
+    event_index: int
+
+
+@router.post("/sessions/{session_id}/reset", status_code=204)
+async def reset_to_turn(session_id: str, body: ResetRequest, user: _Writer) -> Response:
+    _load_owned_state(session_id, user)
+    with _refusals_as_http():
+        await server._engine.reset_to_turn(session_id, body.event_index)
+    return Response(status_code=204)
+
+
+@router.post("/sessions/{session_id}/title/generate")
+async def generate_title(session_id: str, user: _Writer) -> SessionInfo:
+    """Title the session from its conversation with the title model."""
+    _load_owned_state(session_id, user)
+    if not await server._engine.generate_session_title(session_id):
+        raise HTTPException(
+            status_code=409, detail="Could not generate a title (no eligible messages yet, or generation failed)"
+        )
+    return session_info(_load_owned_state(session_id, user))
+
+
+class CompactionRequest(BaseModel):
+    # What the summaries should keep in particular.
+    focus: Annotated[str, StringConstraints(strip_whitespace=True)] | None = None
+
+
+@router.post("/sessions/{session_id}/compaction")
+async def compact_session(session_id: str, body: CompactionRequest, user: _Writer) -> CompactionReport:
+    """Compact the conversation now: drop thinking, fold old turns, summarize tool outputs."""
+    _load_owned_state(session_id, user)
+    with _refusals_as_http():
+        try:
+            return await server._engine.compact(session_id, focus=body.focus or None)
+        except CompactionError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.delete("/sessions/{session_id}/compaction")
+async def uncompact_session(session_id: str, user: _Writer) -> UncompactionReport:
+    """Undo all compaction: rebuild the history from the event transcript (a debug aid, loses thinking)."""
+    _load_owned_state(session_id, user)
+    with _refusals_as_http():
+        return await server._engine.uncompact(session_id)

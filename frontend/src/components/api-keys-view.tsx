@@ -9,9 +9,14 @@ import { normalizeServer } from "@/lib/server-url";
 import { getServer } from "@/lib/storage";
 import { cn } from "@/lib/utils";
 
-type Access = "none" | "read" | "write";
+type Access = "none" | "read" | "write" | "approve";
 
 const BASE_SCOPES = ["sessions", "jobs", "preferences", "notifications", "history", "knowledge"] as const;
+
+// Answering approvals is a level of its own above write, so a key that drives sessions cannot approve unless granted it.
+function accessLevels(scope: string): readonly Access[] {
+  return scope === "sessions" ? ["none", "read", "write", "approve"] : ["none", "read", "write"];
+}
 
 const inputClassName = cn(
   "w-full rounded-lg border border-border bg-background px-3 py-2 text-base sm:text-sm",
@@ -215,7 +220,7 @@ export function ApiKeysView({ server: serverProp, token, isAdmin }: ApiKeysViewP
                   <div key={scope} className="flex items-center justify-between gap-3 rounded-lg border border-border/70 bg-background px-3 py-2">
                     <span className="text-sm font-medium">{t(`scopes.${scope}`)}</span>
                     <div className="flex items-center gap-1">
-                      {(["none", "read", "write"] as const).map((access) => (
+                      {accessLevels(scope).map((access) => (
                         <button
                           key={access}
                           type="button"

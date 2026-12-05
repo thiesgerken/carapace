@@ -396,6 +396,7 @@ This map describes the Python modules under `src/carapace/`. It is meant as a na
 | `server/runtime.py`       | Per-user knowledge Git runtime.                                                                                                       |
 | `server/sandbox_api.py`   | `sandbox_app`, the API sandboxes call: knowledge repo git, credentials, `cgate` requests, OAuth access tokens.                         |
 | `server/session_sandbox.py` | Sandbox usage, start, stop, wipe, upload and sent-file download routes.                                                             |
+| `server/session_actions.py` | REST actions on a session: send, cancel, answer approvals, retry, reset, title generation, compaction.                              |
 | `server/sessions.py`      | Session CRUD, search, fork, knowledge commit, usage, and artifacts.                                                                   |
 | `server/state.py`         | Helper for extracted route modules to access the mutable `carapace.server` facade.                                                    |
 | `server/user_settings.py` | User settings routes (credential backends, git, default models).                                                                      |

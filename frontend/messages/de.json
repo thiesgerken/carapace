@@ -1867,7 +1867,8 @@
         "access": {
             "none": "Keine",
             "read": "Lesen",
-            "write": "Schreiben"
+            "write": "Schreiben",
+            "approve": "Genehmigen"
         },
         "scopes": {
             "sessions": "Sessions",

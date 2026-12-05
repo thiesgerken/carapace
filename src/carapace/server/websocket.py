@@ -7,10 +7,11 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, Query, WebSocket, WebSocketDisconnect
 from loguru import logger
 
-from ..auth import UserIdentity
+from ..api_keys import Access, Scope
 from ..models.session import SessionBudget
 from ..models.tooling import ToolResult, normalize_tool_call_args
 from ..security.context import ApprovalSource, ApprovalVerdict
+from ..session.errors import SessionConflictError, UnknownTargetError
 from ..spans import SpanNotice
 from ..usage import LlmContextStatus, LlmRequestState, LlmSource
 from ..ws_models import (
@@ -45,8 +46,9 @@ from ..ws_models import (
     UserMessageNotification,
     parse_client_message,
 )
-from .auth import verify_ws_token
+from .auth import AuthContext, chat_ws_context
 from .notifications import _set_notification_presence
+from .session_actions import uploaded_attachments
 from .state import server_module
 
 server = server_module()
@@ -303,12 +305,12 @@ class WebSocketSubscriber:
 async def chat_ws(
     websocket: WebSocket,
     session_id: str,
-    user: Annotated[UserIdentity, Depends(verify_ws_token)],
+    ctx: Annotated[AuthContext, Depends(chat_ws_context)],
     client_id: Annotated[str | None, Query()] = None,
     observe: Annotated[bool, Query()] = False,
 ) -> None:
     current_state = server._engine.session_mgr.load_state(session_id)
-    if current_state is None or not server._engine.session_mgr.is_owned_by(session_id, user.username):
+    if current_state is None or not server._engine.session_mgr.is_owned_by(session_id, ctx.identity.username):
         logger.warning(f"WebSocket rejected — session {session_id} not found")
         await websocket.close(code=4004, reason="Session not found")
         return
@@ -394,35 +396,40 @@ async def chat_ws(
                 await _send(websocket, ErrorMessage(detail=str(exc)))
                 continue
 
-            current_state = server._engine.session_mgr.load_state(session_id)
-            archived_session = current_state is not None and current_state.attributes.archived
-
             if isinstance(client_msg, CancelRequest):
-                await server._engine.submit_cancel(session_id)
-                continue
-
-            if archived_session and isinstance(client_msg, RetryLatestTurnRequest | ResetToTurnRequest | UserMessage):
-                await _send(websocket, ErrorMessage(detail="Archived sessions must be unarchived before use"))
+                # A stop click can race the turn's own end; that is no error worth showing.
+                with contextlib.suppress(SessionConflictError):
+                    await server._engine.submit_cancel(session_id)
                 continue
 
             if isinstance(client_msg, RetryLatestTurnRequest):
-                await server._engine.retry_latest_turn(session_id, origin=sub)
+                try:
+                    await server._engine.retry_latest_turn(session_id, origin=sub)
+                except SessionConflictError as exc:
+                    await _send(websocket, ErrorMessage(detail=str(exc)))
                 continue
 
             if isinstance(client_msg, ResetToTurnRequest):
-                reset_applied = await server._engine.reset_to_turn(session_id, client_msg.event_index)
-                if reset_applied:
-                    await _send(
-                        websocket,
-                        CommandResult(
-                            command="reset_to_turn",
-                            data={"event_index": client_msg.event_index},
-                        ),
-                    )
+                try:
+                    await server._engine.reset_to_turn(session_id, client_msg.event_index)
+                except (SessionConflictError, UnknownTargetError) as exc:
+                    await _send(websocket, ErrorMessage(detail=str(exc)))
+                    continue
+                await _send(
+                    websocket,
+                    CommandResult(command="reset_to_turn", data={"event_index": client_msg.event_index}),
+                )
                 continue
 
             if isinstance(client_msg, ApprovalResponse | EscalationResponse):
-                await server._engine.submit_approval(session_id, client_msg)
+                if not ctx.allows(Scope.sessions, Access.approve):
+                    await _send(websocket, ErrorMessage(detail="API key missing sessions:approve scope"))
+                    continue
+                try:
+                    await server._engine.submit_approval(session_id, client_msg)
+                except UnknownTargetError as exc:
+                    # A second click, or a request the turn closed meanwhile: the client's view was stale.
+                    logger.info(f"Dropping answer in session {session_id}: {exc}")
                 continue
 
             if not isinstance(client_msg, UserMessage):
@@ -430,9 +437,7 @@ async def chat_ws(
                 continue
 
             user_input = client_msg.content.strip()
-            # Only trust attachment paths the upload endpoint could have produced (under /tmp);
-            # the client echoes these back, so drop anything pointing elsewhere.
-            attachments = [a for a in client_msg.attachments if a.path.startswith("/tmp/")]
+            attachments = uploaded_attachments(client_msg.attachments)
             if not user_input and not attachments:
                 continue
 
@@ -459,7 +464,10 @@ async def chat_ws(
                     )
                     continue
 
-            await server._engine.submit_message(session_id, user_input, origin=sub, attachments=attachments)
+            try:
+                await server._engine.submit_message(session_id, user_input, origin=sub, attachments=attachments)
+            except SessionConflictError as exc:
+                await _send(websocket, ErrorMessage(detail=str(exc)))
 
     except WebSocketDisconnect as exc:
         logger.info(f"Client disconnected from session {session_id} (code={exc.code})")

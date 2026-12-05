@@ -316,6 +316,8 @@ Pulling from and pushing to an external Git remote are not slash commands; the w
 
 The WebSocket protocol also supports non-slash turn controls for retry and reset. See [websocket-session.md](websocket-session.md).
 
+Every slash command that changes something has a REST route that runs the same code (see [Scripting with the HTTP API](auth.md#scripting-with-the-http-api)): `PATCH /api/sessions/{id}` sets the title, a model role (`agent_model_name`, `sentinel_model_name`, `title_model_name`, `compaction_model_name`; `null` resets it) and budgets; `POST …/title/generate` regenerates the title; `POST` and `DELETE …/compaction` compact and uncompact; `POST …/sandbox/wipe` is `/reload`. The read-only ones (`/help`, `/session`, `/skills`, `/models`, `/usage`) have `GET` routes. Slash commands themselves are going away ([#811](https://github.com/thiesgerken/carapace/issues/811)).
+
 ---
 
 ## Approval gate
@@ -326,7 +328,7 @@ The approval gate holds tool calls over the [autonomy limit](#autonomy-limit) fo
 2. `ApprovalRequest` is broadcast to all session subscribers (WebSocket clients)
 3. The request includes the reason ("Autonomy limit reached (N tool calls without you)"), tool name, and arguments
 4. Agent loop blocks waiting on the approval queue
-5. User approves or denies in the web UI
+5. User approves or denies in the web UI, or a script with `POST /api/sessions/{id}/approvals/{request_id}`
 6. `ApprovalResponse` is routed back through the approval queue
 7. Agent resumes with the approved tools (denied tools receive a `ToolDenied` message)
 

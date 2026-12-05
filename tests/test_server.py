@@ -94,9 +94,11 @@ from carapace.server.session_events import hub as session_events_hub
 from carapace.server.session_events import publish_session_change
 from carapace.session import SessionEngine, SessionManager, sent_files
 from carapace.session.archive import SessionArchiveResult, SessionArchiveService
+from carapace.session.errors import SessionConflictError
 from carapace.skill_usage import SkillUsageStore
 from carapace.spans import TurnTrace
 from carapace.usage import CostSplit, LlmRequestLog, LlmRequestRecord, LlmRequestState
+from carapace.ws_models import ApprovalResponse
 from tests.fake_bitwarden import FakeBitwardenClient, FakeResponse
 from tests.skills_flake import write_skills_flake
 from tests.test_skill_installs import FakeBuilder as FakeInstallBuilder
@@ -520,6 +522,228 @@ def test_pending_approvals_lists_by_id(auth_headers):
     assert "type" not in body["approvals"][0]
     assert body["escalations"][0]["id"] == "r1"
     assert body["escalations"][0]["kind"] == "domain_access"
+
+
+# --- Session actions over REST ---
+
+
+def _two_turn_session(headers: dict[str, str]) -> str:
+    sid = _create_session(headers)
+    srv._engine.session_mgr.save_events(
+        sid,
+        [
+            {"role": "user", "content": "first"},
+            {"role": "assistant", "content": "first answer"},
+            {"role": "user", "content": "second"},
+            {"role": "assistant", "content": "second answer"},
+        ],
+    )
+    srv._engine.session_mgr.save_history(
+        sid,
+        [
+            ModelRequest(parts=[UserPromptPart(content="first")]),
+            ModelResponse(parts=[TextPart(content="first answer")]),
+            ModelRequest(parts=[UserPromptPart(content="second")]),
+            ModelResponse(parts=[TextPart(content="second answer")]),
+        ],
+    )
+    return sid
+
+
+def test_send_message_starts_a_turn_and_names_it(auth_headers, monkeypatch):
+    sid = _create_session(auth_headers)
+    submit_message = AsyncMock(return_value="t1")
+    monkeypatch.setattr(srv._engine, "submit_message", submit_message)
+    attachments = [{"name": "a.txt", "path": "/tmp/a.txt"}, {"name": "b.txt", "path": "/etc/passwd"}]
+
+    resp = TestClient(app).post(
+        f"/api/sessions/{sid}/messages", headers=auth_headers, json={"content": " /help ", "attachments": attachments}
+    )
+
+    assert (resp.status_code, resp.json()) == (202, {"turn_id": "t1"})
+    (session_id, content), kwargs = submit_message.await_args
+    # The server parses no commands: a leading slash is message text. Only uploaded paths survive.
+    assert (session_id, content) == (sid, "/help")
+    assert [a.path for a in kwargs["attachments"]] == ["/tmp/a.txt"]
+
+
+def test_send_message_refuses_an_empty_message(auth_headers):
+    sid = _create_session(auth_headers)
+    resp = TestClient(app).post(f"/api/sessions/{sid}/messages", headers=auth_headers, json={"content": "  "})
+    assert resp.status_code == 422
+
+
+def test_send_message_while_a_turn_runs_is_a_conflict(auth_headers, monkeypatch):
+    sid = _create_session(auth_headers)
+    busy = AsyncMock(side_effect=SessionConflictError("Agent is busy — cancel first"))
+    monkeypatch.setattr(srv._engine, "submit_message", busy)
+    resp = TestClient(app).post(f"/api/sessions/{sid}/messages", headers=auth_headers, json={"content": "hi"})
+    assert (resp.status_code, resp.json()["detail"]) == (409, "Agent is busy — cancel first")
+
+
+def test_send_message_to_an_archived_session_is_a_conflict(auth_headers):
+    sid = _create_session(auth_headers)
+    client = TestClient(app)
+    client.patch(f"/api/sessions/{sid}", headers=auth_headers, json={"attributes": {"archived": True}})
+    resp = client.post(f"/api/sessions/{sid}/messages", headers=auth_headers, json={"content": "hi"})
+    assert (resp.status_code, resp.json()["detail"]) == (409, "Archived sessions must be unarchived before use")
+
+
+def test_send_message_to_someone_elses_session_is_not_found(auth_headers, admin_auth_headers):
+    sid = _create_session(auth_headers)
+    resp = TestClient(app).post(f"/api/sessions/{sid}/messages", headers=admin_auth_headers, json={"content": "hi"})
+    assert resp.status_code == 404
+
+
+def test_cancel_without_a_running_turn_is_a_conflict(auth_headers):
+    sid = _create_session(auth_headers)
+    resp = TestClient(app).post(f"/api/sessions/{sid}/cancel", headers=auth_headers)
+    assert (resp.status_code, resp.json()["detail"]) == (409, "No turn is running")
+
+
+def test_answering_a_tool_approval_hands_it_to_the_turn_once(auth_headers):
+    sid = _create_session(auth_headers)
+    active = srv._engine.get_or_activate(sid)
+    active.pending_approval_requests.append(
+        {"type": "approval_request", "tool_call_id": "tc1", "tool": "bash", "args": {}}
+    )
+    client = TestClient(app)
+    url = f"/api/sessions/{sid}/approvals/tc1"
+
+    assert client.post(url, headers=auth_headers, json={"decision": "deny", "message": "not now"}).status_code == 204
+    assert active.tool_approval_queue.get_nowait() == ApprovalResponse(
+        tool_call_id="tc1", approved=False, message="not now"
+    )
+    assert client.get(f"/api/sessions/{sid}", headers=auth_headers).json()["status"]["needs_you"] is False
+
+    again = client.post(url, headers=auth_headers, json={"decision": "allow"})
+    assert (again.status_code, again.json()["detail"]) == (404, "No open approval request tc1")
+
+
+def test_answering_an_unknown_request_is_not_found(auth_headers):
+    sid = _create_session(auth_headers)
+    resp = TestClient(app).post(f"/api/sessions/{sid}/approvals/nope", headers=auth_headers, json={"decision": "allow"})
+    assert (resp.status_code, resp.json()["detail"]) == (404, "No open approval request nope")
+
+
+def test_answering_approvals_with_an_api_key_needs_the_approve_grant(auth_headers):
+    sid = _create_session(auth_headers)
+    active = srv._engine.get_or_activate(sid)
+    active.pending_approval_requests.append(
+        {"type": "approval_request", "tool_call_id": "tc1", "tool": "bash", "args": {}}
+    )
+    client = TestClient(app)
+    url = f"/api/sessions/{sid}/approvals/tc1"
+    writer = _api_key_headers("thies", [ApiKeyGrant(scope=Scope.sessions, access=Access.write)])
+    approver = _api_key_headers("thies", [ApiKeyGrant(scope=Scope.sessions, access=Access.approve)])
+
+    denied = client.post(url, headers=writer, json={"decision": "allow"})
+    assert (denied.status_code, denied.json()["detail"]) == (403, "API key missing sessions:approve scope")
+    assert client.post(url, headers=approver, json={"decision": "allow"}).status_code == 204
+    # Approve implies write and read.
+    assert client.get(f"/api/sessions/{sid}", headers=approver).status_code == 200
+    assert client.post(f"/api/sessions/{sid}/cancel", headers=approver).status_code == 409
+
+
+def test_approve_access_exists_only_for_sessions():
+    cookie = _headers_for_user("thies")
+    client = TestClient(app)
+    assert client.post("/api/keys", headers=cookie, json={"scopes": ["jobs:approve"]}).status_code == 400
+    created = client.post("/api/keys", headers=cookie, json={"scopes": ["sessions:write", "sessions:approve"]})
+    assert created.json()["key"]["scopes"] == ["sessions:approve"]
+
+
+def test_ws_approval_answer_needs_the_approve_grant(client, auth_headers):
+    sid = _create_session(auth_headers)
+    active = srv._engine.get_or_activate(sid)
+    active.pending_approval_requests.append(
+        {"type": "approval_request", "tool_call_id": "tc1", "tool": "bash", "args": {}}
+    )
+    _info, secret = srv._api_key_store.create_key(
+        user="thies", name="ws", grants=[ApiKeyGrant(scope=Scope.sessions, access=Access.write)]
+    )
+    with client.websocket_connect(f"/api/chat/{sid}?api_key={secret}") as ws:
+        _consume_status(ws)
+        ws.receive_json()  # the pending request, replayed
+        ws.send_json({"type": "approval_response", "tool_call_id": "tc1", "approved": True})
+        msg = ws.receive_json()
+    assert (msg["type"], msg["detail"]) == ("error", "API key missing sessions:approve scope")
+    assert active.tool_approval_queue.empty()
+
+
+def test_retry_without_a_completed_turn_is_a_conflict(auth_headers):
+    sid = _create_session(auth_headers)
+    resp = TestClient(app).post(f"/api/sessions/{sid}/retry", headers=auth_headers)
+    assert (resp.status_code, resp.json()["detail"]) == (409, "No completed turn available to retry")
+
+
+def test_retry_reruns_the_latest_prompt(auth_headers, monkeypatch):
+    sid = _two_turn_session(auth_headers)
+    submit_message = AsyncMock(return_value="t2")
+    monkeypatch.setattr(srv._engine, "submit_message", submit_message)
+
+    resp = TestClient(app).post(f"/api/sessions/{sid}/retry", headers=auth_headers)
+
+    assert (resp.status_code, resp.json()) == (202, {"turn_id": "t2"})
+    assert submit_message.await_args.args == (sid, "second")
+    assert [e["content"] for e in srv._engine.session_mgr.load_events(sid)] == ["first", "first answer"]
+
+
+def test_reset_cuts_the_conversation_after_the_event(auth_headers):
+    sid = _two_turn_session(auth_headers)
+    client = TestClient(app)
+
+    missing = client.post(f"/api/sessions/{sid}/reset", headers=auth_headers, json={"event_index": 99})
+    assert (missing.status_code, missing.json()["detail"]) == (404, "Unknown reset target: event 99")
+    assert client.post(f"/api/sessions/{sid}/reset", headers=auth_headers, json={"event_index": 1}).status_code == 204
+    assert [e["content"] for e in srv._engine.session_mgr.load_events(sid)] == ["first", "first answer"]
+
+
+def test_patch_sets_the_title_and_every_model_role(auth_headers):
+    sid = _create_session(auth_headers)
+    model = srv._config.agent.model
+    resp = TestClient(app).patch(
+        f"/api/sessions/{sid}",
+        headers=auth_headers,
+        json={"title": "  Taxes 2026 ", "title_model_name": model, "compaction_model_name": model},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert (body["title"], body["title_model_name"], body["compaction_model_name"]) == ("Taxes 2026", model, model)
+
+
+def test_generate_title_that_yields_nothing_is_a_conflict(auth_headers, monkeypatch):
+    sid = _create_session(auth_headers)
+    monkeypatch.setattr(srv._engine, "generate_session_title", AsyncMock(return_value=""))
+    resp = TestClient(app).post(f"/api/sessions/{sid}/title/generate", headers=auth_headers)
+    assert resp.status_code == 409
+
+
+def test_generate_title_returns_the_titled_session(auth_headers, monkeypatch):
+    sid = _create_session(auth_headers)
+
+    async def generate(session_id: str) -> str:
+        await srv._engine.set_title(session_id, "Generated")
+        return "Generated"
+
+    monkeypatch.setattr(srv._engine, "generate_session_title", generate)
+    resp = TestClient(app).post(f"/api/sessions/{sid}/title/generate", headers=auth_headers)
+    assert (resp.status_code, resp.json()["title"]) == (200, "Generated")
+
+
+def test_uncompacting_an_uncompacted_session_restores_nothing(auth_headers):
+    sid = _two_turn_session(auth_headers)
+    resp = TestClient(app).delete(f"/api/sessions/{sid}/compaction", headers=auth_headers)
+    assert resp.status_code == 200
+    assert resp.json()["restored"] is False
+
+
+def test_compaction_while_a_turn_runs_is_a_conflict(auth_headers, monkeypatch):
+    sid = _two_turn_session(auth_headers)
+    monkeypatch.setattr(srv._engine, "is_agent_running", lambda _sid: True)
+    client = TestClient(app)
+    assert client.post(f"/api/sessions/{sid}/compaction", headers=auth_headers, json={}).status_code == 409
+    assert client.delete(f"/api/sessions/{sid}/compaction", headers=auth_headers).status_code == 409
 
 
 def test_pending_approvals_non_owner_404(auth_headers, admin_auth_headers):

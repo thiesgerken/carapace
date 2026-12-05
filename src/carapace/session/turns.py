@@ -9,7 +9,6 @@ against the host surface provided by session.engine.
 from __future__ import annotations
 
 import asyncio
-import secrets
 import sys
 import time
 import traceback
@@ -221,12 +220,12 @@ class SessionTurnMixin(SessionTurnHost):
         active: ActiveSession,
         user_input: str,
         *,
+        turn_id: str,
         origin: SessionSubscriber | None = None,
         attachments: list[Attachment] | None = None,
     ) -> None:
         """Execute a single agent turn, timed as the root span of its timeline."""
         session_id = active.state.session_id
-        turn_id = secrets.token_hex(4)
         trace = TurnTrace(turn_id, on_change=partial(self._broadcast_span, active))
         root = trace.start("turn", "turn", parent_id=None, attrs={"prompt": _truncate_for_log(user_input, 60)})
         active.turn_trace = trace
