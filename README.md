@@ -36,7 +36,7 @@ carapace is a self-hosted AI agent with a web UI for operators who want an assis
 - 🗃️ Git-native per-user knowledge repos. `SOUL.md`, `USER.md`, `SECURITY.md`, skills, and archived sessions live in files you can inspect, diff, sync, and push upstream.
 - 🚫 No-direct-internet sandboxes. Sandbox workloads do not get ambient internet access; outbound traffic is forced through the proxy path.
 - 🔑 Exec-scoped credentials. Secrets stay in your vault, with native Bitwarden support, and are fetched on demand by the command that needs them, approved for that one exec. Neither the agent nor the backend have a giant `.env` with all of your secrets.
-- 👥 Multi-user. Bootstrap an admin user, then manage users, roles, passwords, per-user models, Git, and credential backends from Settings. Invite your family!
+- 👥 Multi-user. Bootstrap an admin user, then manage users and roles under Admin, and per-user models, Git, and credential backends from Settings. Invite your family!
 - 📊 Diagrams in chat. ` ```mermaid ` blocks render as diagrams in the web UI (source toggle, copy, SVG download), and a bundled `mermaid` skill teaches the agent when and how to draw them.
 - 🧠 Long-term memory you can inspect. Archived sessions are distilled into per-session extractions and weekly and monthly digests of what was on your mind and what was learned about you, each with full provenance (model, prompt version, input, cost). LLM work runs as tasks in a budgeted queue that you control, and the results are mirrored as Markdown into your knowledge repo.
 - ⏰ Built-in jobs and scheduling. Saved jobs can run on demand or by cron, either in fresh unattended sessions or in reused attended sessions.
@@ -184,7 +184,7 @@ This starts the proxy at `http://localhost:3001`, serving the frontend and routi
 
 Published images target Linux x64. On Apple Silicon, build native ARM Linux images ([instructions](docs/development.md#native-linux-images-on-apple-silicon)) and run them in Compose as described in [testing images locally](docs/development.md#testing-images-locally), instead of x86 emulation. Nix is the single build/check definition for all images, the sandbox included. The maintained Compose and Helm configurations run the application images non-root with read-only roots.
 
-The web UI uses the same username/password login and stores the session in an HttpOnly cookie. Admin users can manage local users and platform model defaults from **Settings**; normal users manage their own account defaults, Git remote, and credential backends there too.
+The web UI uses the same username/password login and stores the session in an HttpOnly cookie. Admin users manage local users and platform model defaults under **Admin**; every user manages their own account defaults, Git remote, and credential backends in **Settings**.
 
 You can use whichever LLM backend fits your setup: hosted APIs, self-hosted `vllm`, `llama.cpp`, LM Studio, or anything else that exposes a compatible endpoint.
 

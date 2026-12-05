@@ -132,7 +132,7 @@ Manual and API-triggered runs may include an optional free-form payload string. 
 
 ## Web UI
 
-The web app exposes jobs in Settings:
+The web app exposes jobs on the Jobs page (`/jobs`, in the account menu):
 
 - create, edit, and delete jobs
 - enable or disable scheduled execution

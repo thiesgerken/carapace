@@ -18,7 +18,7 @@ Upgrading an install from before skill flakes? Follow [Upgrading to skill flakes
 ```bash
 # 1. Create a secret with your API key and bootstrap admin password (or use an ExternalSecret / SealedSecret).
 #    The ANTHROPIC_API_KEY line is optional: drop it and the server still starts, so an admin can
-#    configure the model catalog under Settings -> Admin -> Models first.
+#    configure the model catalog under Admin -> Models first.
 kubectl create namespace carapace
 kubectl label namespace carapace pod-security.kubernetes.io/enforce=baseline
 kubectl create secret generic carapace-secrets -n carapace \

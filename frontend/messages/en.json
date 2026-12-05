@@ -10,7 +10,7 @@
         "jobs": "Jobs",
         "account": "Account",
         "preferences": "Preferences",
-        "platform": "Admin",
+        "admin": "Admin",
         "models": "Models",
         "users": "Users",
         "sandboxes": "Sandboxes",
@@ -842,6 +842,7 @@
         }
     },
     "admin": {
+        "sections": "Admin sections",
         "title": "Admin",
         "backToApp": "Back to app",
         "serverLabel": "Server URL",

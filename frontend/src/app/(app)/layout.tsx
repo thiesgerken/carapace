@@ -84,6 +84,7 @@ function AppChrome({ children }: { children: ReactNode }) {
           frontendVersion={BUILD_APP_VERSION}
           backendVersion={shell.serverVersion}
           currentUser={shell.currentUser}
+          isAdmin={shell.isAdmin}
           onSelect={shell.onSelectSession}
           onNew={shell.onNewSession}
           onNavigate={() => setSidebarOpen(false)}
