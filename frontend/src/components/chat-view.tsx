@@ -601,7 +601,7 @@ function latestCompletedTurnStartMessageIndex(messages: ChatMessage[]): number {
 
   for (let index = latestTerminalIndex; index >= 0; index--) {
     const message = messages[index];
-    if (message.kind === "user" && !message.content.startsWith("/")) {
+    if (message.kind === "user") {
       return index;
     }
   }
@@ -718,7 +718,7 @@ function groupFoldedMessages(messages: ChatMessage[]): ChatMessage[] {
 export function projectHistoryToMessages(history: HistoryMessage[]): ChatMessage[] {
   const messages: ChatMessage[] = [];
   const pendingToolCallIndices = new Map<string, number[]>();
-  // Turn = one submitted (non-slash) user prompt plus the agent work that follows it.
+  // Turn = one submitted user prompt plus the agent work that follows it.
   let turn = 0;
   let turnStartTs: string | undefined;
   let turnToolCount = 0;
@@ -727,7 +727,7 @@ export function projectHistoryToMessages(history: HistoryMessage[]): ChatMessage
     const entry = history[index];
 
     if (entry.role === "user") {
-      if (!entry.content.startsWith("/")) turn++;
+      turn++;
       turnStartTs = entry.timestamp;
       turnToolCount = 0;
       messages.push({
@@ -961,15 +961,6 @@ export function projectHistoryToMessages(history: HistoryMessage[]): ChatMessage
       continue;
     }
 
-    if (entry.role === "command") {
-      messages.push({
-        kind: "command",
-        command: entry.command ?? "",
-        data: entry.data,
-      });
-      continue;
-    }
-
     if (entry.role === "error") {
       messages.push({
         kind: "error",
@@ -1080,9 +1071,7 @@ export function appendEscalationCard(
 }
 
 export function countSubmittedUserMessages(messages: ChatMessage[]): number {
-  return messages.filter(
-    (message) => message.kind === "user" && !message.content.startsWith("/"),
-  ).length;
+  return messages.filter((message) => message.kind === "user").length;
 }
 
 export function nextUnattendedInputLockBaseline({
@@ -1957,7 +1946,6 @@ export function ChatView({
   /** Run a shorthand and show its result; a slash line that is none goes to the agent. Neither is kept in the history. */
   async function submitShorthand(line: string) {
     setWaiting(false);
-    const echo: ChatMessage = { kind: "user", content: line };
     let result;
     try {
       result = await runShorthand(line, {
@@ -1969,18 +1957,18 @@ export function ChatView({
         onSessionUpdate: (updated) => onSessionUpdate?.(updated),
       });
     } catch (error) {
-      setMessages((prev) => [...prev, echo, { kind: "error", detail: errorDetail(error, t) }]);
+      setMessages((prev) => [...prev, { kind: "error", detail: `${line}: ${errorDetail(error, t)}` }]);
       return;
     }
     if (result === null) {
       postMessage(line, []);
       return;
     }
-    const card: ChatMessage = { kind: "command", command: result.command, data: result.data, live: true };
+    const card: ChatMessage = { kind: "command", line, command: result.command, data: result.data };
     let baseline = 0;
     setMessages((prev) => {
       baseline = prev.length;
-      return [...prev, echo, card];
+      return [...prev, card];
     });
     if (!result.historyChanged) return;
     try {

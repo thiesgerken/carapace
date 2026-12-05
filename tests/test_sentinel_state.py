@@ -95,7 +95,6 @@ def _seed_two_turns(engine) -> str:
         [
             {"role": "user", "content": "first"},
             {"role": "assistant", "content": "reply one"},
-            {"role": "user", "content": "/status"},
             {"role": "user", "content": "second"},
             {"role": "assistant", "content": "reply two"},
         ],

@@ -38,8 +38,8 @@ MODEL = "anthropic:claude-haiku-5-5"
 
 # Sunday 22:30 UTC is already Monday in Berlin: the session belongs to the next ISO week.
 EVENTS: list[dict[str, Any]] = [
-    {"role": "user", "content": "/model haiku", "timestamp": "2026-09-01T08:00:00+00:00"},
-    {"role": "command", "command": "model", "data": {}, "timestamp": "2026-09-01T08:00:00+00:00"},
+    {"role": "assistant", "content": "Hello, what can I do?", "timestamp": "2026-09-01T08:00:00+00:00"},
+    {"role": "thinking", "content": "hmm", "timestamp": "2026-09-01T08:00:00+00:00"},
     {"role": "user", "content": "My sister Anna moves to Lisbon.", "timestamp": "2026-09-06T22:30:00+00:00"},
     {"role": "assistant", "content": "Noted.", "timestamp": "2026-09-06T22:30:05+00:00"},
 ]
@@ -293,7 +293,7 @@ async def test_facts_cite_only_rendered_seqs() -> None:
         **EXTRACTION,
         "facts": [
             {**fact, "source_seqs": [2, 99]},  # 99 does not exist
-            {**fact, "source_seqs": [0]},  # the /model command is not part of the rendered input
+            {**fact, "source_seqs": [0]},  # precedes the first user message, so it is not rendered
             {**fact, "source_seqs": []},
         ],
     }

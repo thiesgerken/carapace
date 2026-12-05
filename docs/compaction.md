@@ -151,7 +151,9 @@ uncompacted. The compacted history is saved with the turn, also when the turn fa
 `/compact` runs every rung regardless of the target. It folds before it summarizes tool outputs, so
 it never pays for summaries the fold would discard.
 
-## The `/compact` command
+## Compacting on demand
+
+`POST /api/sessions/{id}/compaction` (optional `{"focus": "…"}`) compacts now and answers with the report; the chat's `/compact` shorthand calls it:
 
 ```
 /compact                          Run the full ladder: drop stale thinking → fold all but the last K turns → summarize big tool outputs
@@ -161,7 +163,7 @@ it never pays for summaries the fold would discard.
 `K` is *Keep recent turns* and the tool-output hot zone is *Verbatim tool turns* (see Configuration
 below); the command takes no numbers. The optional focus is free text appended to each summary
 request (after the material, so it does not split the cached prompt prefix). The reply shows tokens
-before/after and a breakdown of what was compacted.
+before/after and a breakdown of what was compacted. A send, retry or reset while it runs gets `409`. `DELETE /api/sessions/{id}/compaction` (`/uncompact`) undoes all compaction.
 
 The same lives in the chat inspector's **Usage** tab: **Compact** runs `/compact`, and the "…" button opens a
 dialog with a dry run from the planners (no LLM call): the last request's provider-reported input

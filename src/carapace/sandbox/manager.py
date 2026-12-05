@@ -719,9 +719,6 @@ class SandboxManager:
     def verify_session_token(self, session_id: str, token: str) -> bool:
         return self._session_lifecycle.verify_session_token(session_id, token)
 
-    def get_domain_info(self, session_id: str) -> list[dict[str, str]]:
-        return self._exec_coordinator.get_domain_info(session_id)
-
     def get_effective_domains(self, session_id: str) -> set[str]:
         return self._exec_coordinator.get_effective_domains(session_id)
 

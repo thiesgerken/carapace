@@ -1,10 +1,9 @@
 """Public session engine and cross-cutting session orchestration.
 
 This module owns the long-lived SessionEngine that wires together session
-state, security, sandbox integration, subscriber broadcasting, slash-command
-handling, and model selection. Turn execution itself lives in session.turns;
- this file remains the integration point that provides the concrete host
- behavior for that turn runner.
+state, security, sandbox integration, subscriber broadcasting and model
+selection. Turn execution itself lives in session.turns; this file remains the
+integration point that provides the concrete host behavior for that turn runner.
 """
 
 from __future__ import annotations
@@ -57,7 +56,6 @@ from ..ws_models import (
     EscalationResponse,
 )
 from .approvals import SessionApprovalMixin
-from .commands import SessionCommandMixin
 from .compaction import make_fold_message, slice_compacted_history, split_lead_folds
 from .compaction_engine import (
     SessionCompactionMixin,
@@ -96,7 +94,7 @@ def current_llm_request_state() -> LlmRequestState | None:
 
 
 def _user_prompts(events: list[dict[str, Any]]) -> list[str]:
-    """The turn-starting user messages in *events* (slash commands start no turn)."""
+    """The turn-starting user messages in *events*."""
     return [event["content"] for event in events if is_turn_prompt_event(event)]
 
 
@@ -113,7 +111,6 @@ def _rewind_entry(kept_events: list[dict[str, Any]], removed_events: list[dict[s
 
 
 class SessionEngine(
-    SessionCommandMixin,
     SessionModelMixin,
     SessionUsageBudgetMixin,
     SessionApprovalMixin,
@@ -230,15 +227,6 @@ class SessionEngine(
         if active is not None and active.state.skill_catalog is not None:
             return active.state.skill_catalog
         return self._skill_builds.catalog(self._knowledge_dir_for_session(session_id))
-
-    def _skill_icons_for_session(self, session_id: str) -> dict[str, str]:
-        """The icons of the catalog's skills, from their builds: kept apart, since the catalog is in the prompt."""
-        knowledge_dir = self._knowledge_dir_for_session(session_id)
-        builds = (
-            self._skill_builds.readable(knowledge_dir, skill.name)
-            for skill in self._skill_catalog_for_session(session_id)
-        )
-        return {build.skill: build.icon for build in builds if build is not None and build.icon is not None}
 
     async def _ensure_skill_catalog(self, active: ActiveSession) -> None:
         """Take the session's skill catalog from the builds once and keep it, like the memory block.
@@ -422,6 +410,11 @@ class SessionEngine(
     def is_agent_running(self, session_id: str) -> bool:
         active = self._active.get(session_id)
         return active is not None and active.agent_task is not None and not active.agent_task.done()
+
+    def is_busy(self, session_id: str) -> bool:
+        """A turn runs or the history is being rewritten: nothing new may start now."""
+        active = self._active.get(session_id)
+        return self.is_agent_running(session_id) or (active is not None and active.rewriting_history)
 
     def attach_sandbox_call(self, session_id: str) -> contextlib.AbstractContextManager[None]:
         """Nest the spans of a call from inside *session_id*'s sandbox in the session's running turn."""
@@ -818,7 +811,7 @@ class SessionEngine(
         return slice_compacted_history(history, tail_turns=tail_turns, keep_split_turn=survival.split_turn), tree
 
     def _first_user_event_index(self, events: list[dict[str, Any]], *, start: int) -> int | None:
-        """Index of the first non-slash user event at or after *start* (a turn's prompt)."""
+        """Index of the first user event at or after *start* (a turn's prompt)."""
         return next((index for index in range(start, len(events)) if is_turn_prompt_event(events[index])), None)
 
     def _sliced_transcript_for_event_cut(
@@ -837,11 +830,8 @@ class SessionEngine(
             return None
         cut_event = events[cut_index]
         role = cut_event.get("role")
-        content = cut_event.get("content")
         if role not in {"user", "assistant", "error"}:
             return None
-        if role == "user" and isinstance(content, str) and content.startswith("/"):
-            return None  # slash commands are not branch points
 
         prefix = events[: cut_index + 1]
         history = self._truncate_incomplete_model_history(self._session_mgr.load_history(session_id))

@@ -293,16 +293,14 @@ def test_search_sessions_fulltext_still_matches_titles(tmp_path: Path, db_factor
     assert _search(mgr, "fluffy", fulltext=True) == {sid: None}
 
 
-def test_search_sessions_fulltext_skips_tool_calls_results_and_slash_commands(tmp_path: Path, db_factory):
+def test_search_sessions_fulltext_skips_tool_calls_and_results(tmp_path: Path, db_factory):
     mgr = SessionManager(db_factory, tmp_path)
     _titled_session(
         mgr,
         "Sandbox tour",
         events=[
-            {"role": "user", "content": "/budget zebra"},
             {"role": "tool_call", "tool": "exec", "tool_id": "t1", "args": {"command": "echo zebra"}},
             {"role": "tool_result", "tool": "exec", "tool_id": "t1", "result": "zebra"},
-            {"role": "command", "command": "budget", "content": "zebra"},
             {"role": "thinking", "content": "zebra"},
         ],
     )

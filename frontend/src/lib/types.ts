@@ -334,8 +334,8 @@ export interface HistoryMessage {
   duration_ms?: number;
   /** On a read_skill result: the skill's icon for its card. */
   skill_icon?: string | null;
+  /** On a domain access approval: the exec command that asked. */
   command?: string;
-  data?: unknown;
   request_id?: string;
   domain?: string;
   decision?: string;
@@ -791,7 +791,8 @@ export type ChatMessage =
       request: CredentialApprovalRequest;
       decision?: EscalationDecision;
     }
-  | { kind: "command"; command: string; data: unknown; live?: boolean }
+  /** A chat shorthand the UI ran (`line`) and what its REST calls answered; never part of the history. */
+  | { kind: "command"; line: string; command: string; data: unknown }
   | {
       kind: "error";
       detail: string;
