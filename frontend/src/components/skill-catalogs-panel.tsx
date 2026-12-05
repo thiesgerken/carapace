@@ -13,7 +13,7 @@ import {
   type SkillCatalogs,
   type SkillInstallPreview,
 } from "@/lib/api";
-import { toCatalogRef } from "@/lib/flake-refs";
+import { toFlakeRef } from "@/lib/flake-refs";
 import { formatAbsoluteTime } from "@/lib/format-time";
 import { cn } from "@/lib/utils";
 
@@ -93,7 +93,7 @@ export function SkillCatalogsPanel({ server, onInstalled }: { server: string; on
     }
   }
 
-  const ref = toCatalogRef(adding);
+  const ref = toFlakeRef(adding);
   async function add(event: FormEvent) {
     event.preventDefault();
     if (await run(() => changeSkillCatalog(server, ref, "add"))) setAdding("");

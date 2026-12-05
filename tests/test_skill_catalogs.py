@@ -303,8 +303,10 @@ async def test_without_a_builder_every_catalog_says_so(repo: Path) -> None:
 
 
 class FakeNix:
-    def __init__(self, metadata: dict[str, Any] | None, batch_fails: bool = False) -> None:
-        self.metadata, self.batch_fails = metadata, batch_fails
+    def __init__(
+        self, metadata: dict[str, Any] | None, batch_fails: bool = False, metadata_error: str = "error: cannot fetch"
+    ) -> None:
+        self.metadata, self.batch_fails, self.metadata_error = metadata, batch_fails, metadata_error
         self.runs: list[tuple[tuple[str, ...], dict[str, str] | None]] = []
 
     async def run(
@@ -312,7 +314,7 @@ class FakeNix:
     ) -> tuple[int, str, str]:
         self.runs.append((args, env))
         if args[:3] == ("nix", "flake", "metadata"):
-            return (0, json.dumps(self.metadata), "") if self.metadata else (1, "", "error: cannot fetch")
+            return (0, json.dumps(self.metadata), "") if self.metadata else (1, "", self.metadata_error)
         assert args[:2] == ("nix", "eval")
         target = next(arg for arg in args if "#packages." in arg)
         if target.endswith(f"#packages.{_SYSTEM}"):
@@ -406,6 +408,19 @@ async def test_a_catalog_that_cannot_be_read_says_why(
 
     assert result.listing is None and message in result.log_tail
     assert not any(args[:2] == ("nix", "eval") for args, _ in fake.runs)
+
+
+async def test_a_repository_without_a_skills_flake_says_what_a_catalog_is(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    error = "error: path '«github:alice/skills/4444444»/flake.nix' does not exist"
+    monkeypatch.setattr(nix, "_run", FakeNix(None, metadata_error=error).run)
+
+    result = await nix.read_catalog("github:alice/skills", _SYSTEM, tmp_path, None, None)
+
+    assert result.listing is None
+    assert result.log_tail.startswith("github:alice/skills has no flake.nix. A catalog is a skills flake")
+    assert error in result.log_tail
 
 
 def test_listed_skills_carry_their_subdirectory() -> None:
