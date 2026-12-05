@@ -1,6 +1,20 @@
 # CHANGELOG
 
 
+## v0.225.0 (2026-12-05)
+
+### ✨ Introduce new features
+
+- feat(sentinel): give the sentinel what read_skill returned
+
+### ♻️ Refactor code
+
+- refactor(sentinel): persist the due skill-read re-injection, quote read lines
+
+### 📝 Add or update documentation
+
+- docs(skills): where a skill puts rules for the sentinel and what it sees
+
 ## v0.224.2 (2026-12-05)
 
 ### 🐛 Fix a bug
