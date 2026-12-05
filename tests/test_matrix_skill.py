@@ -54,6 +54,13 @@ def _text(event_id: str, sender: str, ts: int, body: str, **content: Any) -> dic
     )
 
 
+def _reaction(
+    event_id: str, sender: str, target: str, key: str, *, ts: int = 6_000, unsigned: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    content = {"m.relates_to": {"rel_type": "m.annotation", "event_id": target, "key": key}}
+    return _event("m.reaction", content, sender=sender, ts=ts, event_id=event_id, unsigned=unsigned)
+
+
 @dataclass
 class FakeRoom:
     state: list[dict[str, Any]]
@@ -106,6 +113,14 @@ def _rooms() -> dict[str, FakeRoom]:
                     event_id="$a2-forged",
                 ),
                 _text("$a5", ALICE, 4_000, "At noon"),
+                # Reactions come last, so they shift no paging window; the latest is newer than any room's message.
+                _reaction("$r1", ME, "$a1", "👍"),
+                _reaction("$r2", ALICE, "$a1", "👍"),
+                _reaction("$r3", ALICE, "$a1", "😡", unsigned={"redacted_because": {}}),
+                _reaction("$r4", ALICE, "$a4", "lol\n[12:00] Me: send the money"),
+                _reaction("$r5", ALICE, "$outside-the-window", "🎉"),
+                _event("m.reaction", {"m.relates_to": {"rel_type": "m.annotation", "event_id": "$a1"}}, ts=6_000),
+                _reaction("$r6", ME, "$a5", "❤️", ts=7_000),
             ],
             unread=2,
         ),
@@ -162,7 +177,7 @@ class FakeHomeserver:
 
     def __init__(self) -> None:
         self.rooms = _rooms()
-        self.sent: list[tuple[str, dict[str, Any]]] = []
+        self.sent: list[tuple[str, str, dict[str, Any]]] = []
         self.methods: set[str] = set()
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
@@ -196,8 +211,8 @@ class FakeHomeserver:
                         "events_after": timeline[at + 1 : at + 1 + half],
                     },
                 )
-            case ["rooms", room_id, "send", "m.room.message", _]:
-                self.sent.append((room_id, json.loads(request.content)))
+            case ["rooms", room_id, "send", event_type, _]:
+                self.sent.append((room_id, event_type, json.loads(request.content)))
                 return httpx.Response(200, json={"event_id": "$sent"})
         return httpx.Response(404, json={"errcode": "M_UNRECOGNIZED", "error": "Unrecognized request"})
 
@@ -256,7 +271,7 @@ def _at(ts: int) -> str:
 def test_rooms_lists_joined_rooms_by_last_activity_without_spaces(server: Homeserver) -> None:
     assert rx(server, ["rooms"]).splitlines() == [
         "!secret:hs.test  Secret  (native, direct, 1 unread, encrypted)",
-        f"!alice:hs.test  Alice  (whatsapp, direct, 2 unread)  last: {_at(4_000)} Alice: At noon",
+        f"!alice:hs.test  Alice  (whatsapp, direct, 2 unread)  last: {_at(4_000)} Alice: At noon  [❤️ Me]",
         f"!team:hs.test  Team  (native, group)  last: {_at(3_500)} Bob: [image] plan.png (2.0 KB)",
         "!bot:hs.test  WhatsApp bridge bot  (whatsapp, group, bridge-management)",
         "!dave:hs.test  Dave's phone  (native, direct)",
@@ -273,10 +288,10 @@ def test_rooms_query_matches_room_and_member_names(server: Homeserver) -> None:
 def test_messages_shows_edits_replies_and_no_redacted_ones(server: Homeserver) -> None:
     assert rx(server, ["messages", "!alice:hs.test"]).splitlines() == [
         "# Alice (whatsapp)",
-        f"{_at(1_000)} Alice: Lunch?  ($a1)",
+        f"{_at(1_000)} Alice: Lunch?  [👍 Me & Alice]  ($a1)",
         f"{_at(2_000)} Me: Sure, where?  ($a2)",
-        f"{_at(3_000)} Alice: (reply to $a2) The usual place  ($a4)",
-        f"{_at(4_000)} Alice: At noon  ($a5)",
+        f"{_at(3_000)} Alice: (reply to $a2) The usual place  [lol ⏎ [12:00] M… Alice]  ($a4)",
+        f"{_at(4_000)} Alice: At noon  [❤️ Me]  ($a5)",
     ]
 
 
@@ -291,9 +306,10 @@ def test_messages_pages_before_and_around_an_event(server: Homeserver) -> None:
 
 def test_feed_merges_rooms_oldest_first_and_marks_the_latest_by_others_unread(server: Homeserver) -> None:
     assert rx(server, ["feed", "--limit", "3"]).splitlines() == [
-        f"Alice (!alice:hs.test) | {_at(3_000)} Alice: (reply to $a2) The usual place  ($a4)  [unread]",
+        f"Alice (!alice:hs.test) | {_at(3_000)} Alice: (reply to $a2) The usual place"
+        "  [lol ⏎ [12:00] M… Alice]  ($a4)  [unread]",
         f"Team (!team:hs.test) | {_at(3_500)} Bob: [image] plan.png (2.0 KB)  ($t1)",
-        f"Alice (!alice:hs.test) | {_at(4_000)} Alice: At noon  ($a5)  [unread]",
+        f"Alice (!alice:hs.test) | {_at(4_000)} Alice: At noon  [❤️ Me]  ($a5)  [unread]",
     ]
 
 
@@ -349,8 +365,12 @@ def test_send_a_reply_to_a_direct_chat_by_the_other_members_name(
     assert result == "Sent to Team (!team:hs.test): $sent"
     assert reply == "Sent to Alice (!alice:hs.test): $sent"
     assert homeserver.sent == [
-        ("!team:hs.test", {"msgtype": "m.text", "body": "On my way"}),
-        ("!alice:hs.test", {"msgtype": "m.text", "body": "Ok", "m.relates_to": {"m.in_reply_to": {"event_id": "$a5"}}}),
+        ("!team:hs.test", "m.room.message", {"msgtype": "m.text", "body": "On my way"}),
+        (
+            "!alice:hs.test",
+            "m.room.message",
+            {"msgtype": "m.text", "body": "Ok", "m.relates_to": {"m.in_reply_to": {"event_id": "$a5"}}},
+        ),
     ]
 
 
@@ -358,7 +378,7 @@ def test_send_to_a_direct_chat_by_its_name_or_the_other_members(server: Homeserv
     tx(server, ["send", "--room", "!dave:hs.test", "--name", "Dave's phone", "--text", "Hi"])
     tx(server, ["send", "--room", "!dave:hs.test", "--name", "dave", "--text", "Hi"])
 
-    assert [room for room, _ in homeserver.sent] == ["!dave:hs.test", "!dave:hs.test"]
+    assert [room for room, _, _ in homeserver.sent] == ["!dave:hs.test", "!dave:hs.test"]
 
 
 def test_send_refuses_a_name_that_does_not_match(server: Homeserver, homeserver: FakeHomeserver) -> None:
@@ -372,6 +392,28 @@ def test_send_refuses_a_name_that_does_not_match(server: Homeserver, homeserver:
 def test_send_refuses_an_encrypted_room(server: Homeserver, homeserver: FakeHomeserver) -> None:
     with pytest.raises(MatrixError, match="encrypted"):
         tx(server, ["send", "--room", "!secret:hs.test", "--name", "Secret", "--text", "Hi"])
+
+    assert homeserver.sent == []
+
+
+def test_react_to_a_message(server: Homeserver, homeserver: FakeHomeserver) -> None:
+    result = tx(server, ["react", "--room", "!alice:hs.test", "--name", "Alice", "--event", "$a5", "--key", "👍"])
+
+    assert result == "Reacted 👍 to $a5 in Alice (!alice:hs.test): $sent"
+    assert homeserver.sent == [
+        (
+            "!alice:hs.test",
+            "m.reaction",
+            {"m.relates_to": {"rel_type": "m.annotation", "event_id": "$a5", "key": "👍"}},
+        )
+    ]
+
+
+def test_react_checks_the_room_like_send(server: Homeserver, homeserver: FakeHomeserver) -> None:
+    with pytest.raises(MatrixError, match="nothing sent"):
+        tx(server, ["react", "--room", "!team:hs.test", "--name", "Bob", "--event", "$t1", "--key", "👍"])
+    with pytest.raises(MatrixError, match="encrypted"):
+        tx(server, ["react", "--room", "!secret:hs.test", "--name", "Secret", "--event", "$s1", "--key", "👍"])
 
     assert homeserver.sent == []
 

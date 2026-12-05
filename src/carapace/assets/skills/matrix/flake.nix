@@ -44,7 +44,7 @@
               };
               matrix-tx = {
                 exec = "${env}/bin/matrix-tx";
-                description = "Send a text message as the user";
+                description = "Send a text message or a reaction as the user";
               };
             };
           };

@@ -5,13 +5,15 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 from functools import cached_property
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ValidationError
 
 from .api import Event, MatrixError
 
 _ATTACHMENTS = {"m.image": "image", "m.file": "file", "m.video": "video", "m.audio": "audio"}
+# A reaction's key is free text from whoever reacted, mostly one emoji.
+_MAX_KEY = 16
 
 
 class _Protocol(BaseModel):
@@ -128,24 +130,54 @@ class Message:
     event: Event
     # The content the message shows, its latest edit applied.
     content: dict[str, Any]
+    # The reactions within the loaded events: each key with who reacted with it, in order.
+    reactions: dict[str, list[str]]
 
 
 def messages(events: list[Event]) -> list[Message]:
-    """The messages among the events, oldest first: edits applied, redacted ones and edit events left out."""
+    """The messages among the events, oldest first: edits and reactions applied, redacted ones, edits and reactions
+    left out as events of their own."""
     # Only the sender of a message may edit it; the server checks that for the edits it bundles.
     edits = {
         (e.content["m.relates_to"]["event_id"], e.sender): e.content["m.new_content"]
         for e in events
         if _relation(e) == "m.replace" and "m.new_content" in e.content
     }
+    # The server bundles no reactions the way it does edits, so those outside the window are not seen.
+    reactions: dict[str, dict[str, list[str]]] = {}
+    for e in events:
+        if annotation := _annotation(e):
+            senders = reactions.setdefault(annotation.event_id, {}).setdefault(annotation.key, [])
+            if e.sender not in senders:
+                senders.append(e.sender)
     return [
-        Message(event, edits.get((event.event_id, event.sender)) or _bundled_edit(event) or event.content)
+        Message(
+            event,
+            edits.get((event.event_id, event.sender)) or _bundled_edit(event) or event.content,
+            reactions.get(event.event_id, {}),
+        )
         for event in events
         if event.type in ("m.room.message", "m.sticker")
         and _relation(event) != "m.replace"
         and "redacted_because" not in event.unsigned
         and "body" in event.content
     ]
+
+
+class _Annotation(BaseModel):
+    rel_type: Literal["m.annotation"]
+    event_id: str
+    key: str
+
+
+def _annotation(event: Event) -> _Annotation | None:
+    """A reaction's target and key; a malformed or redacted one counts as none."""
+    if event.type != "m.reaction" or "redacted_because" in event.unsigned:
+        return None
+    try:
+        return _Annotation.model_validate(event.content.get("m.relates_to"))
+    except ValidationError:
+        return None
 
 
 def _relation(event: Event) -> str | None:
@@ -159,9 +191,25 @@ def _bundled_edit(event: Event) -> dict[str, Any] | None:
 
 
 def line(message: Message, room: Room) -> str:
-    """`[time] sender: text  (event id)`."""
+    """`[time] sender: text  [👍 Me, ❤️ Ben & Ann]  (event id)`."""
+    return f"{preview(message, room, text(message))}  ({message.event.event_id})"
+
+
+def preview(message: Message, room: Room, shown: str) -> str:
+    """`[time] sender: shown  [reactions]`, the message without its event ID."""
     event = message.event
-    return f"[{timestamp(event.origin_server_ts)}] {room.sender(event.sender)}: {text(message)}  ({event.event_id})"
+    reacted = ", ".join(
+        f"{_key(key)} {' & '.join(room.sender(user_id) for user_id in senders)}"
+        for key, senders in message.reactions.items()
+    )
+    return f"[{timestamp(event.origin_server_ts)}] {room.sender(event.sender)}: {shown}" + (
+        f"  [{reacted}]" if reacted else ""
+    )
+
+
+def _key(key: str) -> str:
+    key = _one_line(key)
+    return key if len(key) <= _MAX_KEY else key[: _MAX_KEY - 1] + "…"
 
 
 def timestamp(origin_server_ts: int) -> str:
