@@ -125,6 +125,7 @@ test("the picker searches the server from two characters on and binds a hit by k
     assert.equal(server.requests.length, 1);
     assert.equal(input.value, "Google (alice@example.com)");
     assert.match(text(), /personal\/login-id/);
+    assert.doesNotMatch(text(), /not a login/);
     await view.unmount();
   } finally {
     server.restore();
@@ -167,6 +168,23 @@ test("a bound slot shows its entry's name, looked up by its path", async () => {
     assert.deepEqual(server.requests, ["/api/knowledge/credentials/personal/login-id"]);
     assert.equal(input.value, "Google (alice@example.com)");
     assert.match(text(), /personal\/login-id/);
+    assert.doesNotMatch(text(), /not a login/);
+    await view.unmount();
+  } finally {
+    server.restore();
+    restore();
+  }
+});
+
+test("a slot bound to an entry of another type warns that it needs a login, and stays bound", async () => {
+  const restore = installDom();
+  const server = fakeServer([], [note]);
+  try {
+    const { view, input, changes, text } = await render("personal/note-id");
+
+    assert.equal(input.value, "Google OAuth");
+    assert.match(text(), /Secure note, not a login/);
+    assert.deepEqual(changes, []);
     await view.unmount();
   } finally {
     server.restore();
