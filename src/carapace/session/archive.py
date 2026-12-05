@@ -21,7 +21,10 @@ from .manager import SessionManager
 
 ArchiveTrigger = Literal["manual", "autosave", "archive"]
 
-_SCHEMA_VERSION = 1
+# Consumers outside this repo parse the archives and refuse a version they don't know, so every
+# breaking change to the payload's shape bumps it. "Knowledge commits" in docs/sessions.md lists
+# what each version looks like.
+_SCHEMA_VERSION = 2
 
 
 @dataclass(frozen=True, slots=True)
