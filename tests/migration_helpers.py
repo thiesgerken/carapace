@@ -5,9 +5,9 @@ from __future__ import annotations
 from typing import Any
 
 from pydantic import BaseModel
-from sqlalchemy import JSON, Boolean, Connection, String, Text, column, insert, table
+from sqlalchemy import JSON, Boolean, Connection, Integer, String, Text, column, insert, table
 
-from carapace.database.base import UtcDateTime
+from carapace.database.base import ModelMessagesJson, UtcDateTime
 
 # `sessions` before 0024, which replaced channel_type/channel_ref with origin/job_id.
 _sessions_before_0024 = table(
@@ -33,3 +33,17 @@ def insert_session_before_0024(conn: Connection, row: dict[str, Any]) -> None:
     if state is not None:
         stored["state"] = state.model_dump(mode="json") if isinstance(state, BaseModel) else state
     conn.execute(insert(_sessions_before_0024), [{"archived": False, "pinned": False, "favorite": False} | stored])
+
+
+# `session_sentinel` before 0025, which added skill_reads_due.
+_sentinel_before_0025 = table(
+    "session_sentinel",
+    column("session_id", String),
+    column("messages", ModelMessagesJson),
+    column("synced_entries", Integer),
+    column("eval_count", Integer),
+)
+
+
+def insert_sentinel_before_0025(conn: Connection, rows: list[dict[str, Any]]) -> None:
+    conn.execute(insert(_sentinel_before_0025), rows)

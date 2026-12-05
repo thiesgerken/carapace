@@ -5,12 +5,12 @@ from datetime import UTC, datetime
 from alembic import command
 from sqlalchemy import JSON, Connection, String, column, insert, select, table, update
 
-from carapace.database.engine import _alembic_config, create_engine_and_factory
+from carapace.database.engine import _alembic_config, create_engine_and_factory, run_migrations
 from carapace.database.models import SessionActionLogRow, SessionRow, SessionSentinelRow
 from carapace.models.config import DatabaseConfig
 from carapace.models.session import SessionState
 from carapace.security.context import SessionSecurity
-from tests.migration_helpers import insert_session_before_0024
+from tests.migration_helpers import insert_sentinel_before_0025, insert_session_before_0024
 
 _raw_sessions = table("sessions", column("session_id", String), column("state", JSON))
 _GRANT = {"skill_name": "weather", "domains": ["api.example.com"], "tunnels": [], "credential_names": {}}
@@ -32,9 +32,8 @@ def _insert_pre_0018_session(conn: Connection, session_id: str, log: list[dict],
         insert(SessionActionLogRow),
         [{"session_id": session_id, "seq": seq, "data": data} for seq, data in enumerate(log)],
     )
-    conn.execute(
-        insert(SessionSentinelRow),
-        [{"session_id": session_id, "messages": [], "synced_entries": synced_entries, "eval_count": 1}],
+    insert_sentinel_before_0025(
+        conn, [{"session_id": session_id, "messages": [], "synced_entries": synced_entries, "eval_count": 1}]
     )
 
 
@@ -50,6 +49,7 @@ def test_a_session_from_before_0018_loads_without_its_activations_and_grants(tmp
             select(SessionActionLogRow.seq, SessionActionLogRow.data).order_by(SessionActionLogRow.seq)
         ).all()
         synced = conn.scalar(select(SessionSentinelRow.synced_entries))
+    run_migrations(engine)
     with factory() as db:
         state = db.scalar(select(SessionRow.state))
     security = SessionSecurity("s1", session_factory=factory)

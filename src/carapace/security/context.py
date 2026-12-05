@@ -304,6 +304,9 @@ class SessionSecurity:
         # The sentinel's shadow conversation; with the action log, this is the persisted sentinel state.
         self.sentinel_messages: list[ModelMessage] = []
         self.sentinel_eval_count: int = 0
+        # Whether a compaction may have folded the skill reads out of the shadow conversation, so the next
+        # evaluation's prompt brings them back.
+        self.skill_reads_due: bool = False
         self.max_sentinel_calls_per_exec = max_sentinel_calls_per_exec
         self.sentinel_domain_batch_window_ms = sentinel_domain_batch_window_ms
         self._last_synced_idx: int = 0
@@ -510,6 +513,7 @@ class SessionSecurity:
                 self.sentinel_messages = list(sentinel.messages)
                 self._last_synced_idx = sentinel.synced_entries
                 self.sentinel_eval_count = sentinel.eval_count
+                self.skill_reads_due = sentinel.skill_reads_due
 
     def append(self, entry: ActionLogEntry) -> None:
         seq = len(self.action_log)
@@ -527,21 +531,26 @@ class SessionSecurity:
         """Action log entries the shadow conversation has been told about."""
         return self.action_log[: self._last_synced_idx]
 
-    def record_sentinel_evaluation(self, messages: list[ModelMessage] | None, *, synced_entries: int) -> None:
+    def record_sentinel_evaluation(
+        self, messages: list[ModelMessage] | None, *, synced_entries: int, provider_compacted: bool = False
+    ) -> None:
         """Count an evaluation; a completed one (*messages* set) also advances the shadow conversation.
 
         Entries only count as synced once an evaluation completed with them in its prompt: a timed-out
-        evaluation leaves the conversation unchanged, so its entries must reach the next prompt.
+        evaluation leaves the conversation unchanged, so its entries must reach the next prompt. A completed
+        evaluation brought the skill reads back, unless the provider compacted inside it.
         """
         self.sentinel_eval_count += 1
         if messages is not None:
             self.sentinel_messages = messages
             self._last_synced_idx = synced_entries
+            self.skill_reads_due = provider_compacted
         self._save_sentinel_state()
 
     def replace_sentinel_messages(self, messages: list[ModelMessage]) -> None:
         """Swap in a compacted shadow conversation."""
         self.sentinel_messages = messages
+        self.skill_reads_due = True
         self._save_sentinel_state()
 
     def _save_sentinel_state(self) -> None:
@@ -555,6 +564,7 @@ class SessionSecurity:
             row.messages = self.sentinel_messages
             row.synced_entries = self._last_synced_idx
             row.eval_count = self.sentinel_eval_count
+            row.skill_reads_due = self.skill_reads_due
 
     def write_audit(self, entry: AuditEntry) -> None:
         if self._session_factory is None:
