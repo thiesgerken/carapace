@@ -258,7 +258,9 @@ never reset and **not** affected by `/compact`; instead it is compacted automati
   skill code does. Fold summaries are rendered with the verdicts' arguments, so the decisions reach
   the summarizer verbatim.
 - **Result:** the compacted conversation replaces the persisted one. The sentinel forgets which skill
-  files it was "already provided", so it reads them again in full when needed.
+  files it was "already provided", so it reads them again in full when needed, and the evaluation
+  puts the latest `read_skill` result of each skill the agent read back in front of its prompt (see
+  [security.md](security.md#action-log)). After a provider-side compaction the next evaluation does.
 - **Failure:** a failing compaction fails the evaluation through the regular sentinel error path. The
   sentinel never evaluates uncompacted. The sentinel timeout covers compaction and evaluation together.
 - **Visibility:** no transcript marker. The [debug view](debug-view.md) shows the request in the

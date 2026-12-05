@@ -64,7 +64,7 @@ The agent reads nothing else. Its tool result carries the skill's icon apart fro
 
 `read_skill` finds only skills that `skills/flake.nix` lists at the pushed `HEAD`; for any other name it says how to list one. A skill whose build ended before `SKILL.md` could be read (an evaluation error, a leftover frontmatter among them) returns the reason instead.
 
-Like every tool, the `read_skill` call itself is not reviewed, but it is in the action log, so the sentinel knows which skill the requests that follow belong to.
+Like every tool, the `read_skill` call itself is not reviewed, but it is in the action log together with its result, so the sentinel knows which skill the requests that follow belong to and what the skill's `SKILL.md` says ([Reading a skill as a security event](#reading-a-skill-as-a-security-event)).
 
 ## Discovery (progressive disclosure)
 
@@ -135,6 +135,8 @@ To share your skills, nothing else is needed: anyone who can read your knowledge
 ## Reading a skill as a security event
 
 A `read_skill` call is not reviewed and lands in the action log like any other tool call, so the sentinel knows which skill the agent has in mind when the next boundary request arrives. Reading grants nothing.
+
+A successful read also puts its whole result into the action log: exactly what the agent got, the `SKILL.md` first, then where the skill comes from, its commands and files. So the sentinel knows the skill as the agent does, without reading it itself, and a rule in the `SKILL.md` for the sentinel applies from the next evaluation on. Put such rules in a section of their own, by convention `## For the sentinel` (the bundled `matrix` skill has one: escalate every `matrix-tx` call). They reach the sentinel only once the agent has read the skill, which it does before it uses the skill's commands. A compaction of the sentinel's conversation does not lose them: the next evaluation gets the latest read of each skill again ([security.md](security.md#action-log)).
 
 The sentinel can also read skill files directly (via its `list_skill_files` and `read_skill_file` tools, served by the builder from the skill directory of the build at `HEAD`, or of the skill's last succeeded build while the current one runs) to understand what a skill's command will actually do, and which other skills a skill builds on. A skill that relies on another one for access (e.g. repo access through a gitea skill) should say so in its `SKILL.md`, ideally already in the `description`.
 
