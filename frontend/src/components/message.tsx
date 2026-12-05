@@ -905,7 +905,7 @@ export function Message({
       return (
         <div className="my-1">
           <p className="font-mono text-xs text-muted-foreground">{message.line}</p>
-          <CommandResultView command={message.command} data={message.data} defaultExpanded />
+          <CommandResultView command={message.command} data={message.data} />
         </div>
       );
 

@@ -45,7 +45,7 @@ async function renderUsage(data: unknown): Promise<{ summary: string; rows: stri
   try {
     const view = await renderReact(
       <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
-        <CommandResultView command="usage" data={data} defaultExpanded />
+        <CommandResultView command="usage" data={data} />
       </NextIntlClientProvider>,
     );
     const summary = view.container.querySelector("button")?.textContent ?? "";

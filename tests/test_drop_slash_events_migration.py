@@ -120,7 +120,7 @@ def _fact(conn, fact_id: int, session_id: str, source_seqs: list[int]) -> None:
                 "prompt_version": "1",
                 "input_format_version": 1,
                 "provenance": {},
-                "extraction": {},
+                "extraction": {"facts": [{"statement": "Anna moves to Lisbon.", "source_seqs": source_seqs}]},
                 "created_at": _NOW,
             }
         ],
@@ -209,6 +209,8 @@ def test_slash_events_go_and_what_points_at_later_events_moves_with_them(tmp_pat
             (3, _assistant("Fixed.")),
         ]
         assert conn.scalar(select(_facts.c.source_seqs).where(_facts.c.id == 1)) == [0, 2]
+        extraction = conn.scalar(select(_extractions.c.extraction).where(_extractions.c.id == 1))
+        assert extraction["facts"][0]["source_seqs"] == [0, 2]
         assert [seq for seq, _ in _events_of(conn, "fork")] == [0, 1, 2]
         fork_state = conn.scalar(select(_sessions.c.state).where(_sessions.c.session_id == "fork"))
         assert SessionState.model_validate(fork_state).forked_from == SessionFork(session_id="mixed", event_count=2)

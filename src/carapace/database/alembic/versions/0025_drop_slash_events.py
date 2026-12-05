@@ -6,9 +6,10 @@ Create Date: 2026-12-05 12:00:00.000000
 
 The server no longer has slash commands, so no reader should have to recognize their events. An event's
 position is its index (`seq` runs from 0 without gaps), so the events after a deleted one move up, and
-what stores an index moves with them: a fork's `forked_from.event_count` and memory facts'
-`source_seqs`. Memory extractions keep their `input_hash`; the rendered input of an affected session
-changes with the indexes, so the memory spawner extracts it once more.
+what stores an index moves with them: a fork's `forked_from.event_count` and the facts' `source_seqs`,
+both in the current extraction (the source) and in `memory_facts` (its projection). Memory extractions
+keep their `input_hash`; the rendered input of an affected session changes with the indexes, so the
+memory spawner extracts it once more.
 """
 
 from __future__ import annotations
@@ -35,6 +36,13 @@ _events = sa.table(
     sa.column("data", _JSON),
 )
 _sessions = sa.table("sessions", sa.column("session_id", sa.String), sa.column("state", _JSON))
+_extractions = sa.table(
+    "memory_session_extractions",
+    sa.column("id", sa.BigInteger),
+    sa.column("session_id", sa.String),
+    sa.column("is_current", sa.Boolean),
+    sa.column("extraction", _JSON),
+)
 _facts = sa.table(
     "memory_facts", sa.column("id", sa.BigInteger), sa.column("session_id", sa.String), sa.column("source_seqs", _JSON)
 )
@@ -56,6 +64,10 @@ def slash_event_indexes(events: list[dict[str, Any]]) -> set[int]:
 def moved(index: int, dropped: set[int]) -> int:
     """Where the event at *index* (or the count *index*) lands once the *dropped* events are gone."""
     return index - sum(1 for d in dropped if d < index)
+
+
+def remapped_seqs(source_seqs: list[int], dropped: set[int]) -> list[int]:
+    return [moved(seq, dropped) for seq in source_seqs if seq not in dropped]
 
 
 def upgrade() -> None:
@@ -85,9 +97,21 @@ def _drop_slash_events(bind: sa.Connection, session_id: str) -> None:
     for fact_id, source_seqs in bind.execute(
         sa.select(_facts.c.id, _facts.c.source_seqs).where(_facts.c.session_id == session_id)
     ).all():
-        remapped = [moved(seq, dropped) for seq in source_seqs if seq not in dropped]
-        if remapped != source_seqs:
+        if (remapped := remapped_seqs(source_seqs, dropped)) != source_seqs:
             bind.execute(sa.update(_facts).where(_facts.c.id == fact_id).values(source_seqs=remapped))
+
+    for extraction_id, extraction in bind.execute(
+        sa.select(_extractions.c.id, _extractions.c.extraction).where(
+            _extractions.c.session_id == session_id, _extractions.c.is_current
+        )
+    ).all():
+        facts = [fact | {"source_seqs": remapped_seqs(fact["source_seqs"], dropped)} for fact in extraction["facts"]]
+        if facts != extraction["facts"]:
+            bind.execute(
+                sa.update(_extractions)
+                .where(_extractions.c.id == extraction_id)
+                .values(extraction=extraction | {"facts": facts})
+            )
 
     state = bind.scalar(sa.select(_sessions.c.state).where(_sessions.c.session_id == session_id))
     fork = (state or {}).get("forked_from")

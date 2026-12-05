@@ -161,7 +161,7 @@ Per session, limits change in two places, which share one parser (`parse_budget_
 
 Both paths broadcast a `status` message with the new `budget` to every connected WebSocket client, so the budget gauges and the drawer refresh in every tab. `GET`/`PATCH /api/sessions/{id}` return the current limits as `budget`. The drawer's **Budget** section shows the current value of every gauge next to its limit.
 
-The **Usage** section of the drawer shows the `/usage` breakdown. Clicking a gauge under the input opens it. It loads `GET /api/sessions/{id}/usage` (the same payload as `/usage`), which reads in-memory state without the session lock, so unlike the slash command it answers while a turn runs. While open, it reloads when an LLM request starts or ends and on every usage update.
+The **Usage** section of the drawer shows the `/usage` breakdown. Clicking a gauge under the input opens it. It loads `GET /api/sessions/{id}/usage` (the same payload as the `/usage` shorthand), which reads in-memory state without the session lock, so it answers while a turn runs. While open, it reloads when an LLM request starts or ends and on every usage update.
 
 ### Actual and equivalent cost
 
@@ -250,7 +250,7 @@ The interactive client. A Next.js web app connects to the carapace server via We
 
 `GET /api/sessions` pages in a fixed order: active sessions before archived ones, pinned first within each, then most recently active.
 
-`GET /api/sessions/search` returns at most 50 of the user's sessions, active and archived alike, most recently active first. It matches `q` as a case-insensitive substring of the title; `fulltext=true` also matches the text of user and assistant messages (no tool calls, tool output or slash commands) and returns a snippet around the first matching message. It scans the event rows without a full-text index. A blank `q` is a 422.
+`GET /api/sessions/search` returns at most 50 of the user's sessions, active and archived alike, most recently active first. It matches `q` as a case-insensitive substring of the title; `fulltext=true` also matches the text of user and assistant messages (no tool calls or tool output) and returns a snippet around the first matching message. It scans the event rows without a full-text index. A blank `q` is a 422.
 
 **Notification API:**
 

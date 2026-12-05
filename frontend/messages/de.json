@@ -1279,17 +1279,6 @@
             "command": "Befehl",
             "description": "Beschreibung"
         },
-        "rules": {
-            "id": "ID",
-            "trigger": "Auslöser",
-            "mode": "Modus",
-            "status": {
-                "label": "Status",
-                "disabled": "deaktiviert",
-                "alwaysOn": "immer aktiv",
-                "activated": "aktiviert"
-            }
-        },
         "models": {
             "type": "Typ",
             "model": "Modell",

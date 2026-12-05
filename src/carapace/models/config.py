@@ -118,7 +118,7 @@ class AvailableModelEntry(ConfigModel):
     )
     id: str | None = Field(
         default=None,
-        description="Stable id for this row (slash commands, API). Defaults to provider:name.",
+        description="Stable id for this row (model switches, API). Defaults to provider:name.",
     )
     max_input_tokens: int | None = None
     compaction_threshold_tokens: int | None = Field(
