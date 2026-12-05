@@ -98,7 +98,7 @@ from carapace.session.errors import SessionConflictError
 from carapace.skill_usage import SkillUsageStore
 from carapace.spans import TurnTrace
 from carapace.usage import CostSplit, LlmRequestLog, LlmRequestRecord, LlmRequestState
-from carapace.ws_models import ApprovalResponse
+from carapace.ws_models import ApprovalResponse, EscalationResponse
 from tests.fake_bitwarden import FakeBitwardenClient, FakeResponse
 from tests.skills_flake import write_skills_flake
 from tests.test_skill_installs import FakeBuilder as FakeInstallBuilder
@@ -738,12 +738,47 @@ def test_uncompacting_an_uncompacted_session_restores_nothing(auth_headers):
     assert resp.json()["restored"] is False
 
 
-def test_compaction_while_a_turn_runs_is_a_conflict(auth_headers, monkeypatch):
+def test_compaction_while_a_turn_runs_is_a_conflict(auth_headers):
     sid = _two_turn_session(auth_headers)
-    monkeypatch.setattr(srv._engine, "is_agent_running", lambda _sid: True)
+    active = srv._engine.get_or_activate(sid)
+    active.agent_task = MagicMock(done=MagicMock(return_value=False))
     client = TestClient(app)
-    assert client.post(f"/api/sessions/{sid}/compaction", headers=auth_headers, json={}).status_code == 409
+    assert client.post(f"/api/sessions/{sid}/compaction", headers=auth_headers).status_code == 409
     assert client.delete(f"/api/sessions/{sid}/compaction", headers=auth_headers).status_code == 409
+    active.agent_task = None
+
+
+def test_compaction_of_an_archived_session_is_a_conflict(auth_headers):
+    sid = _two_turn_session(auth_headers)
+    client = TestClient(app)
+    client.patch(f"/api/sessions/{sid}", headers=auth_headers, json={"attributes": {"archived": True}})
+    for resp in (
+        client.post(f"/api/sessions/{sid}/compaction", headers=auth_headers),
+        client.delete(f"/api/sessions/{sid}/compaction", headers=auth_headers),
+    ):
+        assert (resp.status_code, resp.json()["detail"]) == (409, "Archived sessions must be unarchived before use")
+
+
+def test_answering_an_escalation_resolves_its_waiter_once(client, auth_headers):
+    sid = _create_session(auth_headers)
+    active = srv._engine.get_or_activate(sid)
+    active.pending_escalations.append(
+        {"request_id": "r1", "kind": "domain_access", "domain": "x.test", "command": "curl"}
+    )
+    url = f"/api/sessions/{sid}/approvals/r1"
+
+    async def _answer_twice() -> tuple[httpx.Response, httpx.Response, EscalationResponse | None]:
+        with active.escalation_waiters.waiting("r1") as answer:
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=srv.app), base_url="http://test") as http:
+                first = await http.post(url, json={"decision": "allow", "message": "ok"}, headers=auth_headers)
+                second = await http.post(url, json={"decision": "deny"}, headers=auth_headers)
+            return first, second, await answer
+
+    first, second, response = asyncio.run(_answer_twice())
+
+    assert first.status_code == 204
+    assert (second.status_code, second.json()["detail"]) == (404, "No open approval request r1")
+    assert response == EscalationResponse(request_id="r1", decision="allow", message="ok")
 
 
 def test_pending_approvals_non_owner_404(auth_headers, admin_auth_headers):

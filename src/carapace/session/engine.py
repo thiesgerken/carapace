@@ -540,7 +540,7 @@ class SessionEngine(
         active.state.memory = MemorySnapshot(text=text, as_of=datetime.now(tz=UTC))
         self._session_mgr.save_state(active.state)
 
-    def _assert_ready_for_turn(self, active: ActiveSession) -> None:
+    def _assert_idle_and_unarchived(self, active: ActiveSession) -> None:
         """Refuse what changes the conversation while a turn runs or the session is archived."""
         if active.agent_task and not active.agent_task.done():
             raise SessionConflictError("Agent is busy — cancel first")
@@ -557,19 +557,19 @@ class SessionEngine(
     ) -> str:
         """Start an agent turn and return its id.  Safe to call from any channel."""
         active = self._ensure_active(session_id)
-        self._assert_ready_for_turn(active)
+        self._assert_idle_and_unarchived(active)
 
         # Drain leftover approval responses
         while not active.tool_approval_queue.empty():
             active.tool_approval_queue.get_nowait()
 
-        await self.clear_pending_notifications(session_id)
-
+        # Claimed before the first await: a concurrent send must find the session busy.
         turn_id = secrets.token_hex(4)
         active.agent_task = asyncio.create_task(
             self._run_turn(active, content, turn_id=turn_id, origin=origin, attachments=attachments or []),
             name=f"agent-turn-{session_id}",
         )
+        await self.clear_pending_notifications(session_id)
         return turn_id
 
     async def retry_latest_turn(
@@ -580,7 +580,7 @@ class SessionEngine(
     ) -> str:
         """Drop the latest completed turn and run its prompt again; returns the new turn's id."""
         active = self._ensure_active(session_id)
-        self._assert_ready_for_turn(active)
+        self._assert_idle_and_unarchived(active)
 
         events = self._truncate_incomplete_events(self._session_mgr.load_events(session_id))
         turns = self._completed_event_turns(events)
@@ -596,7 +596,7 @@ class SessionEngine(
     async def reset_to_turn(self, session_id: str, event_index: int) -> None:
         """Cut the conversation back to the event at *event_index*, which stays."""
         active = self._ensure_active(session_id)
-        self._assert_ready_for_turn(active)
+        self._assert_idle_and_unarchived(active)
 
         events = self._truncate_incomplete_events(self._session_mgr.load_events(session_id))
         result = self._sliced_transcript_for_event_cut(session_id, events, event_index)
@@ -725,7 +725,7 @@ class SessionEngine(
             ]
             active.tool_approval_queue.put_nowait(response)
         elif active is None or not active.escalation_waiters.answer(response):
-            raise UnknownTargetError(f"No open escalation request {response.request_id}")
+            raise UnknownTargetError(f"No open approval request {response.request_id}")
 
     async def set_title(self, session_id: str, title: str) -> None:
         active = self._active.get(session_id)
@@ -744,14 +744,12 @@ class SessionEngine(
 
     async def compact(self, session_id: str, *, focus: str | None = None) -> CompactionReport:
         active = self._ensure_active(session_id)
-        if self.is_agent_running(session_id):
-            raise SessionConflictError("Cannot compact while a turn runs")
+        self._assert_idle_and_unarchived(active)
         return await self.run_compaction(active, focus=focus)
 
     async def uncompact(self, session_id: str) -> UncompactionReport:
         active = self._ensure_active(session_id)
-        if self.is_agent_running(session_id):
-            raise SessionConflictError("Cannot uncompact while a turn runs")
+        self._assert_idle_and_unarchived(active)
         return await self.run_uncompaction(active)
 
     def _completed_event_turns(self, events: list[dict[str, Any]]) -> list[CompletedEventTurn]:

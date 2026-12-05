@@ -140,12 +140,12 @@ class CompactionRequest(BaseModel):
 
 
 @router.post("/sessions/{session_id}/compaction")
-async def compact_session(session_id: str, body: CompactionRequest, user: _Writer) -> CompactionReport:
+async def compact_session(session_id: str, user: _Writer, body: CompactionRequest | None = None) -> CompactionReport:
     """Compact the conversation now: drop thinking, fold old turns, summarize tool outputs."""
     _load_owned_state(session_id, user)
     with _refusals_as_http():
         try:
-            return await server._engine.compact(session_id, focus=body.focus or None)
+            return await server._engine.compact(session_id, focus=(body.focus or None) if body else None)
         except CompactionError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
 
