@@ -108,7 +108,7 @@ flowchart TD
 
 ### FastAPI Server
 
-The HTTP/WebSocket entry point. `src/carapace/server/__init__.py` is the public facade that exposes `app`, `sandbox_app`, and `main`, owns process startup/shutdown wiring, and keeps shared runtime state for compatibility with tests and route modules. Routes are split into focused modules: `server/auth.py` for cookie-session auth and admin user-management routes, `server/notifications.py` for notification and presence endpoints, `server/websocket.py` for chat WebSocket and small web-facing metadata routes, and `server/state.py` for accessing the mutable facade state from extracted routes.
+The HTTP/WebSocket entry point. `src/carapace/server/__init__.py` is the public facade that exposes `app`, `sandbox_app`, and `main`, owns process startup/shutdown wiring, and keeps shared runtime state for compatibility with tests and route modules. Routes are split into focused modules: `server/auth.py` for cookie-session auth and admin user-management routes, `server/notifications.py` for notification and presence endpoints, `server/websocket.py` for the chat WebSocket, `server/meta.py` for server metadata, the model list and the VAPID key, `server/sandbox_api.py` for the API sandboxes call (`sandbox_app`), `server/internal_api.py` for the loopback-only pre-receive hook API (`internal_app`), and `server/state.py` for accessing the mutable facade state from extracted routes.
 
 `server/artifacts.py` serves authenticated artifact pages and browser-session-only
 sharing controls. The anonymous `GET /api/public/a/{token}` route resolves a
@@ -375,27 +375,31 @@ This map describes the Python modules under `src/carapace/`. It is meant as a na
 
 | Module                    | Responsibility                                                                                                                        |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `server/__init__.py`      | FastAPI app facade, startup/shutdown lifecycle, shared state, REST routes not yet split out, internal API, sandbox API, and `main()`. |
+| `server/__init__.py`      | FastAPI app facade, startup/shutdown lifecycle, shared state, router wiring, and `main()`.                                            |
 | `server/admin_sandboxes.py` | Admin sandbox overview route (`/api/admin/sandboxes`).                                                                              |
 | `server/api_keys.py`      | API key create, list, and revoke routes.                                                                                              |
 | `server/artifact_rendering.py` | CSP sandbox headers for artifact pages.                                                                                          |
-| `server/artifacts.py`     | Artifact share controls and the anonymous public artifact route.                                                                      |
+| `server/artifacts.py`     | Artifact pages, share controls, and the anonymous public artifact route.                                                              |
 | `server/auth.py`          | Login/logout, cookie-session and API-key FastAPI dependencies, WebSocket auth, and admin user-management routes.                      |
 | `server/codex_auth.py`    | ChatGPT subscription status, login, and disconnect routes.                                                                            |
 | `server/history.py`       | Session history, LLM contexts and requests, turn list and turn timeline routes.                                                       |
 | `server/jobs.py`          | Job CRUD and run routes.                                                                                                              |
-| `server/knowledge.py`     | Knowledge repo browsing, skill builds, updates and config, credentials list, and artifact pages.                                      |
+| `server/internal_api.py`  | Loopback-only `internal_app`: the sentinel's review of a sandbox push, called by the pre-receive hook.                                |
+| `server/knowledge.py`     | Knowledge repo browsing, skill builds, updates and config, and credentials list.                                                      |
+| `server/knowledge_git.py` | Sandbox git (`/sessions/{id}/sandbox/git…`) and global knowledge git routes (`/git/*`).                                               |
 | `server/home.py`          | Home page route (`/api/home`): notices from `MemoryService` and the engine's active sessions.                                         |
 | `server/memory.py`        | Long-term memory routes (`/api/memory`): status, tasks, sessions, periods, facts; delegates to `MemoryService`.                       |
+| `server/meta.py`          | Server version, enabled models, slash command list, and the VAPID public key.                                                         |
 | `server/notifications.py` | Notification subscription, test, and presence routes.                                                                                 |
 | `server/platform_settings.py` | Admin platform settings routes (model catalog, defaults, provider keys).                                                          |
 | `server/prompts.py`       | Prompt preview route (`/api/prompts/preview`).                                                                                        |
 | `server/runtime.py`       | Per-user knowledge Git runtime.                                                                                                       |
+| `server/sandbox_api.py`   | `sandbox_app`, the API sandboxes call: knowledge repo git, credentials, `cgate` requests, OAuth access tokens.                         |
 | `server/session_sandbox.py` | Sandbox usage, start, stop, wipe, upload and sent-file download routes.                                                             |
-| `server/sessions.py`      | Session CRUD, search, fork, knowledge commit, usage, artifacts, and sandbox/knowledge git routes.                                     |
+| `server/sessions.py`      | Session CRUD, search, fork, knowledge commit, usage, and artifacts.                                                                   |
 | `server/state.py`         | Helper for extracted route modules to access the mutable `carapace.server` facade.                                                    |
 | `server/user_settings.py` | User settings routes (credential backends, git, default models).                                                                      |
-| `server/websocket.py`     | Chat WebSocket route, `WebSocketSubscriber`, and small web-facing metadata/model routes.                                              |
+| `server/websocket.py`     | Chat WebSocket route and `WebSocketSubscriber`.                                                                                       |
 
 ### Session package
 
