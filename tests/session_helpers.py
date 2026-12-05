@@ -258,7 +258,6 @@ def _make_engine(
     sandbox_mgr = MagicMock(spec=SandboxManager)
     sandbox_mgr.refresh_sandbox_snapshot = AsyncMock()
     sandbox_mgr.reset_session = AsyncMock()
-    sandbox_mgr.get_domain_info.return_value = []
     registry_for_session = credential_registry or CredentialRegistry()
     git_store = MagicMock(spec=GitStore)
 

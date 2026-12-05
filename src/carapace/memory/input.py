@@ -69,16 +69,8 @@ def first_user_message_at(events: list[dict[str, Any]], session_created_at: date
 
 
 def _is_user_message(events: list[dict[str, Any]], seq: int) -> bool:
-    """A user line is a slash command only if the server answered it with a command event.
-
-    Anything else starting with ``/`` (``/etc/hosts is broken``) went to the agent as a normal turn.
-    """
     event = events[seq]
-    content = event.get("content")
-    if event.get("role") != "user" or not isinstance(content, str):
-        return False
-    next_event = events[seq + 1] if seq + 1 < len(events) else None
-    return not (content.startswith("/") and next_event is not None and next_event.get("role") == "command")
+    return event.get("role") == "user" and isinstance(event.get("content"), str)
 
 
 def _render_event(events: list[dict[str, Any]], seq: int) -> str | None:

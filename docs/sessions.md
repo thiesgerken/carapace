@@ -48,7 +48,7 @@ Sessions are stored in carapace's database (`database/models.py`), one table per
 | ---------------------- | --------------------------------------------------------------------------------------------------------- |
 | `sessions`             | Session metadata (`SessionState`, plus queryable columns such as owner, origin, job id, title, archived; a check constraint keeps `job_id` set exactly for job sessions), read tracking (see [Session status](#session-status)) and the latest sandbox snapshot |
 | `session_history`      | Raw Pydantic AI message history used as model conversation state                                          |
-| `session_events`       | User-facing session transcript and event stream (messages, tool calls/results, approvals, slash commands) |
+| `session_events`       | User-facing session transcript and event stream (messages, tool calls/results, approvals)                 |
 | `session_usage`        | Token usage breakdown by model                                                                            |
 | `session_llm_requests` | Log of every LLM request (see [debug-view.md](debug-view.md))                                             |
 | `session_llm_contexts` | Latest LLM context per role (see [debug-view.md](debug-view.md#roles-and-slots))                           |
@@ -64,7 +64,7 @@ Sessions persist across server restarts. The sentinel state (action log and shad
 History and events serve different purposes:
 
 - The history (`session_history`) stores the full `ModelMessage` sequence that is fed back into Pydantic AI on the next turn. This is the model-side conversation state.
-- The events (`session_events`) store the normalized session transcript used by the UI and APIs. It includes items that do not belong in model history, such as slash commands, approval requests/responses, and other operational events.
+- The events (`session_events`) store the normalized session transcript used by the UI and APIs. It includes items that do not belong in model history, such as approval requests/responses and other operational events.
 - The REST history endpoint reads the events as the user-facing transcript source.
 - Retry, reset, fork, and knowledge export align both by completed turns, but they do not collapse them into a single source of truth.
 
@@ -76,7 +76,7 @@ A turn that ends early (cancelled, blocked by a session budget, unusable model, 
 - The events get a synthetic `tool_result` (`exit_code` 130) for every tool call of this turn still waiting for a result (calls an earlier turn left open are not touched), then a `role: "error"` event with the terminal message. The error event ends the turn like a final assistant answer does: retry, reset, fork, and compaction treat it as the turn boundary, and the web UI renders it as an error both live and after a reload.
 - Access decisions (`proxy_domain`, `credential_access`, and `git_push` events, nested under the tool call that triggered them) and denied tool calls never get a `tool_result`, so a failed turn never adds synthetic results for them.
 
-A budget stop names the `/budget` command that raises each reached limit, e.g. `/budget cost N`.
+A budget stop names the `/budget` shorthand that raises each reached limit, e.g. `/budget cost N` ([Chat shorthands](#chat-shorthands); over REST it is `PATCH /api/sessions/{id}` with `budget`).
 
 ## Knowledge commits
 
@@ -161,7 +161,7 @@ Per session, limits change in two places, which share one parser (`parse_budget_
 
 Both paths broadcast a `status` message with the new `budget` to every connected WebSocket client, so the budget gauges and the drawer refresh in every tab. `GET`/`PATCH /api/sessions/{id}` return the current limits as `budget`. The drawer's **Budget** section shows the current value of every gauge next to its limit.
 
-The **Usage** section of the drawer shows the `/usage` breakdown. Clicking a gauge under the input opens it. It loads `GET /api/sessions/{id}/usage` (the same payload as `/usage`), which reads in-memory state without the session lock, so unlike the slash command it answers while a turn runs. While open, it reloads when an LLM request starts or ends and on every usage update.
+The **Usage** section of the drawer shows the `/usage` breakdown. Clicking a gauge under the input opens it. It loads `GET /api/sessions/{id}/usage` (the same payload as the `/usage` shorthand), which reads in-memory state without the session lock, so it answers while a turn runs. While open, it reloads when an LLM request starts or ends and on every usage update.
 
 ### Actual and equivalent cost
 
@@ -250,7 +250,7 @@ The interactive client. A Next.js web app connects to the carapace server via We
 
 `GET /api/sessions` pages in a fixed order: active sessions before archived ones, pinned first within each, then most recently active.
 
-`GET /api/sessions/search` returns at most 50 of the user's sessions, active and archived alike, most recently active first. It matches `q` as a case-insensitive substring of the title; `fulltext=true` also matches the text of user and assistant messages (no tool calls, tool output or slash commands) and returns a snippet around the first matching message. It scans the event rows without a full-text index. A blank `q` is a 422.
+`GET /api/sessions/search` returns at most 50 of the user's sessions, active and archived alike, most recently active first. It matches `q` as a case-insensitive substring of the title; `fulltext=true` also matches the text of user and assistant messages (no tool calls or tool output) and returns a snippet around the first matching message. It scans the event rows without a full-text index. A blank `q` is a 422.
 
 **Notification API:**
 
@@ -268,7 +268,6 @@ The interactive client. A Next.js web app connects to the carapace server via We
 
 | Endpoint        | Method         | Description                                               |
 | --------------- | -------------- | --------------------------------------------------------- |
-| `/api/commands` | `GET`          | Return the slash-command catalog advertised by the server |
 | `/api/models`   | `GET`          | Return the configured model catalog                       |
 | `/api/meta`     | `GET`          | Return server metadata such as version                    |
 | `/api/jobs`     | `GET` / `POST` | List or create jobs                                       |
@@ -297,7 +296,7 @@ The web UI's composer offers slash shorthands. The server parses no commands: th
 | `/retitle [title]`                              | `PATCH /api/sessions/{id}` with `title`, or `POST …/title/generate` without one |
 | `/budget [metric value]`                        | shows the budget gauges, or `PATCH /api/sessions/{id}` with `budget` (`0` clears a limit) |
 | `/usage`                                        | `GET /api/sessions/{id}/usage`                                 |
-| `/compact [focus]`                              | `POST /api/sessions/{id}/compaction` (see [compaction.md](compaction.md#the-compact-command)) |
+| `/compact [focus]`                              | `POST /api/sessions/{id}/compaction` (see [compaction.md](compaction.md#compacting-on-demand)) |
 | `/uncompact`                                    | `DELETE /api/sessions/{id}/compaction` (debug aid)            |
 | `/reload`                                       | `POST /api/sessions/{id}/sandbox/wipe`                         |
 | `/models`                                       | `GET /api/models`                                              |

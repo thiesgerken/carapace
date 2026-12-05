@@ -1279,17 +1279,6 @@
             "command": "Command",
             "description": "Description"
         },
-        "rules": {
-            "id": "ID",
-            "trigger": "Trigger",
-            "mode": "Mode",
-            "status": {
-                "label": "Status",
-                "disabled": "disabled",
-                "alwaysOn": "always-on",
-                "activated": "activated"
-            }
-        },
         "models": {
             "type": "Type",
             "model": "Model",

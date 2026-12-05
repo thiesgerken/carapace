@@ -147,7 +147,6 @@ def _setup_server(tmp_path, monkeypatch, db_factory):
     srv._session_list_cache = _FakeSessionListCache()
     session_mgr = SessionManager(db_factory, tmp_path, on_change=srv._session_list_cache.invalidate_sync)
     sandbox_mgr = MagicMock(spec=SandboxManager)
-    sandbox_mgr.get_domain_info.return_value = []
     sandbox_mgr.reset_session = AsyncMock()
     sandbox_mgr.destroy_session = AsyncMock()
     sandbox_mgr.refresh_git_identities = AsyncMock()
@@ -832,9 +831,6 @@ def test_session_usage_matches_usage_command(auth_headers, admin_auth_headers):
     # USD amounts travel as decimal strings, as the frontend reads them.
     assert isinstance(body["total_cost"]["actual"], str)
     assert body["model_costs"]["anthropic:claude-sonnet-4-6"]["subscription"] is False
-    command = asyncio.run(srv._engine.handle_slash_command(sid, "/usage"))
-    assert command is not None
-    assert resp.json() == command["data"]
     assert TestClient(app).get(f"/api/sessions/{sid}/usage", headers=admin_auth_headers).status_code == 404
 
 
@@ -2600,6 +2596,20 @@ def test_run_job_uses_existing_persistent_session(client, auth_headers, monkeypa
     assert session_id == state.session_id
     assert kwargs == {"opened_by_user": False}
     assert "Continue planning." in message
+
+
+def test_run_job_into_a_session_being_compacted_is_a_conflict(client, auth_headers, monkeypatch):
+    submit_message = AsyncMock()
+    monkeypatch.setattr(srv._engine, "submit_message", submit_message)
+    state = srv._engine.session_mgr.create_session("user", user="thies", unattended=False)
+    job = {"id": "planning", "name": "Planning", "prompt": "Go on.", "unattended": False, "triggers": []}
+    client.post("/api/jobs", headers=auth_headers, json={**job, "persistent_session_id": state.session_id})
+    srv._engine.get_or_activate(state.session_id).rewriting_history = True
+
+    run_resp = client.post("/api/jobs/planning/run", headers=auth_headers)
+
+    assert (run_resp.status_code, run_resp.json()["detail"]) == (409, "Target session is busy")
+    submit_message.assert_not_awaited()
 
 
 def test_run_job_rejects_missing_persistent_session(client, auth_headers, monkeypatch):
@@ -4473,18 +4483,6 @@ def test_ws_observer_registers_no_presence(client, auth_headers):
         _consume_status(ws)
         assert srv._notification_presence.list_presence(session_id=sid) == []
         assert srv._notification_presence.is_session_actively_handled(sid) is False
-
-
-def test_list_commands_excludes_removed_commands(client, auth_headers):
-    resp = client.get("/api/commands", headers=auth_headers)
-
-    assert resp.status_code == 200
-    commands = {entry["command"] for entry in resp.json()}
-    assert "/skills" in commands
-    assert "/session" in commands
-    assert "/security" not in commands
-    assert "/approve-context" not in commands
-    assert "/memory" not in commands
 
 
 def test_ws_status_includes_budget_gauges_for_configured_defaults(client, auth_headers):

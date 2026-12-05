@@ -40,7 +40,6 @@ _HistoryRole = Literal[
     "thinking",
     "tool_call",
     "tool_result",
-    "command",
     "proxy_approval",
     "domain_access_approval",
     "approval_request",
@@ -71,7 +70,6 @@ class HistoryMessage(BaseModel):
     approval_comment: str | None = None
     result: str | None = None
     command: str | None = None
-    data: Any = None
     request_id: str | None = None
     domain: str | None = None
     decision: str | None = None

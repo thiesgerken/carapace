@@ -13,42 +13,6 @@ from .usage import BudgetGauge, LlmContextStatus, LlmRequestPhase, LlmSource
 
 FinalStatus = Literal["success", "warning"]
 
-SLASH_COMMANDS: list[dict[str, str]] = [
-    {"command": "/session", "description": "Show current session state"},
-    {"command": "/skills", "description": "List available skills"},
-    {
-        "command": "/retitle",
-        "description": "Regenerate session title, or set it: /retitle My title",
-    },
-    {"command": "/reload", "description": "Reset sandbox (delete container + workspace, fresh git clone)"},
-    {
-        "command": "/models",
-        "description": "View all models and available options",
-    },
-    {
-        "command": "/model",
-        "description": "View models, switch all with /model all NAME, or target one role "
-        + "(agent/sentinel/title/compaction) with /model sentinel NAME",
-    },
-    {
-        "command": "/budget",
-        "description": "Show current budgets. Set with /budget input N, /budget output N, "
-        + "/budget cost N (billed per token), /budget equivalent_cost N (list price, subscription usage included), "
-        + "/budget tools N, or /budget autonomy N (tool calls without you)",
-    },
-    {"command": "/usage", "description": "Show token usage for this session"},
-    {
-        "command": "/compact",
-        "description": "Compact history to save context. /compact [focus] keeps what the focus names in the summaries",
-    },
-    {
-        "command": "/uncompact",
-        "description": "Undo compaction: rebuild the full history from the transcript (debug aid)",
-    },
-    {"command": "/quit", "description": "Disconnect"},
-    {"command": "/help", "description": "Show this help"},
-]
-
 # --- What a client hands the engine over REST (the socket only sends) ---
 
 
@@ -259,12 +223,6 @@ class Done(BaseModel):
     turn_id: str
 
 
-class CommandResult(BaseModel):
-    type: Literal["command_result"] = "command_result"
-    command: str
-    data: Any
-
-
 class ErrorMessage(BaseModel):
     type: Literal["error"] = "error"
     detail: str
@@ -351,7 +309,6 @@ ServerEnvelope = (
     | GitPushApprovalRequest
     | CredentialApprovalRequest
     | Done
-    | CommandResult
     | ErrorMessage
     | Cancelled
     | SessionTitleUpdate

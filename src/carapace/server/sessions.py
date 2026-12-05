@@ -610,7 +610,7 @@ async def get_session_usage(
     session_id: str,
     user: Annotated[UserIdentity, Depends(require(Scope.sessions, Access.read))],
 ) -> SessionUsageDetails:
-    """The ``/usage`` breakdown, also while a turn runs: unlike slash commands it never waits for one."""
+    """The usage breakdown: reads in-memory state without the session lock, so it answers while a turn runs."""
     owned_session_state(session_id, user)
     return server._engine.usage_details(server._engine.get_or_activate(session_id))
 
