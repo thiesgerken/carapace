@@ -5,12 +5,12 @@ from datetime import UTC, datetime
 from alembic import command
 from sqlalchemy import Connection, insert, select
 
-from carapace.database.engine import _alembic_config, create_engine_and_factory
+from carapace.database.engine import _alembic_config, create_engine_and_factory, run_migrations
 from carapace.database.models import SessionActionLogRow, SessionEventRow, SessionSentinelRow
 from carapace.models.config import DatabaseConfig
 from carapace.models.session import SessionState
 from carapace.security.context import SessionSecurity, UserMessageEntry
-from tests.migration_helpers import insert_session_before_0024
+from tests.migration_helpers import insert_sentinel_before_0025, insert_session_before_0024
 
 _USER = {"type": "user_message", "content": "push the fix"}
 _LEGACY_RESPONSE = {"type": "agent_response", "token_count": 1234}
@@ -26,9 +26,8 @@ def _insert_session(conn: Connection, session_id: str, log: list[dict], *, synce
         [{"session_id": session_id, "seq": seq, "data": data} for seq, data in enumerate(log)],
     )
     if synced_entries is not None:
-        conn.execute(
-            insert(SessionSentinelRow),
-            [{"session_id": session_id, "messages": [], "synced_entries": synced_entries, "eval_count": 1}],
+        insert_sentinel_before_0025(
+            conn, [{"session_id": session_id, "messages": [], "synced_entries": synced_entries, "eval_count": 1}]
         )
 
 
@@ -69,6 +68,9 @@ def test_upgrade_drops_textless_agent_responses_and_keeps_the_sync_position(tmp_
             conn.scalar(select(SessionSentinelRow.synced_entries).where(SessionSentinelRow.session_id == "untouched"))
             == 2
         )
+    # The current code reads the current schema. run_migrations gets there like a server does, with SQLite's
+    # foreign keys off, so the batch rebuild of `sessions` in 0024 does not cascade into the session's rows.
+    run_migrations(engine)
     try:
         security = SessionSecurity("synced", session_factory=factory)
         security.load_sentinel_state()

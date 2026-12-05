@@ -7,7 +7,7 @@ from alembic import command
 from pydantic_ai.messages import ModelMessagesTypeAdapter, ModelRequest, ModelResponse, ToolCallPart, UserPromptPart
 from sqlalchemy import JSON, Connection, String, column, insert, select, table
 
-from carapace.database.engine import _alembic_config, create_engine_and_factory
+from carapace.database.engine import _alembic_config, create_engine_and_factory, run_migrations
 from carapace.database.models import (
     SessionActionLogRow,
     SessionAuditRow,
@@ -128,6 +128,7 @@ def test_a_session_from_before_0019_loads_with_its_change_requests_as_denials(tm
         audit = conn.scalars(select(SessionAuditRow.data)).all()
         spans = dict(conn.execute(select(SessionSpanRow.span_id, SessionSpanRow.attrs)).all())
         shadow = conn.scalar(select(_raw_sentinel.c.messages))
+    run_migrations(engine)
     security = SessionSecurity("s1", session_factory=factory)
     security.load_sentinel_state()
     engine.dispose()

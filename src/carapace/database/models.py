@@ -251,6 +251,8 @@ class SessionSentinelRow(Base):
     # How many action log entries (by seq) the shadow conversation has already been told about.
     synced_entries: Mapped[int] = mapped_column(Integer, default=0)
     eval_count: Mapped[int] = mapped_column(Integer, default=0)
+    # Whether a compaction may have folded the agent's skill reads out of `messages`.
+    skill_reads_due: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class SessionActionLogRow(Base):

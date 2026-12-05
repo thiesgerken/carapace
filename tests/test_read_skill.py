@@ -34,7 +34,7 @@ from carapace.models.session import SessionState
 from carapace.models.tooling import ToolResult
 from carapace.sandbox.manager import SandboxLimitError, SandboxManager
 from carapace.sandbox.runtime import ExecResult
-from carapace.security.context import SessionSecurity, ToolCallEntry
+from carapace.security.context import SessionSecurity, SkillReadEntry, ToolCallEntry
 from carapace.usage import UsageTracker
 from tests.skills_flake import write_skills_flake
 
@@ -197,6 +197,15 @@ async def test_reading_a_skill_is_logged_for_the_sentinel(tmp_path: Path) -> Non
     [entry] = deps.security.action_log
     assert isinstance(entry, ToolCallEntry)
     assert (entry.tool, entry.args, entry.decision) == ("read_skill", {"skill_name": "weather"}, "auto_allowed")
+
+
+@pytest.mark.anyio
+async def test_the_sentinel_gets_exactly_what_the_agent_read(tmp_path: Path) -> None:
+    deps = _deps(tmp_path, [_build("weather", "succeeded", weather=_WEATHER)])
+
+    result = await _read_skill(deps, "weather")
+
+    assert deps.security.action_log[-1] == SkillReadEntry(skill="weather", output=result)
 
 
 @pytest.mark.anyio
