@@ -42,6 +42,21 @@ carapace is a self-hosted AI agent with a web UI for operators who want an assis
 - ⏰ Built-in jobs and scheduling. Saved jobs can run on demand or by cron, either in fresh unattended sessions or in reused attended sessions.
 - 🌐 Bring your own LLM — tested with Gemini, LMStudio and llama.cpp. The agent loop is handled by [Pydantic AI](https://github.com/pydantic/pydantic-ai), which supports lots of LLM backends.
 
+## Bundled skills
+
+Every new knowledge repo comes with a few skills. Three of them stay off until you give them what they need in `skills/config.json`. Details are in [docs/skills.md](docs/skills.md#bundled-skills).
+
+| Skill | What you can do with it | Needs |
+| --- | --- | --- |
+| `artifacts` | Get reports, dashboards and small tools as self-contained HTML files to open and keep. | |
+| `create-skill` | Have the agent write and refine new skills for you. | |
+| `credentials` | Let the agent use secrets from your vault, each one released for a single command. | |
+| `ferret` | Search what you indexed in [Ferret](https://github.com/thiesgerken/ferret) (mail, notes, documents) instead of the public web. | Off until set up: a Ferret endpoint and API key ([setup](src/carapace/assets/skills/ferret/SETUP.md)) |
+| `matrix` | Read and send messages and reactions as yourself on Matrix, including WhatsApp and Signal chats through bridges on your homeserver. | Off until set up: a homeserver session through Matrix Authentication Service ([setup](src/carapace/assets/skills/matrix/SETUP.md)) |
+| `mermaid` | Get diagrams in chat, drawn as Mermaid. | |
+| `web` | Search the web with Brave Search and read pages. | Off until set up: a Brave Search API key |
+| `wikipedia` | Look up and read Wikipedia articles. | |
+
 ## Motivation
 
 Who doesn't want a personal assistant? OpenClaw showed that this is achievable with LLMs right now. I just didn't like the whole setup — Letting my agent chat with other people is not really important for me. I want something that I can trust and that is not overloaded with features I don't need. I'm pretty sure that there will come another project that has all that stuff, but until then, I'm just going to code and use my own "personal agent harness".
@@ -124,7 +139,7 @@ Who doesn't want a personal assistant? OpenClaw showed that this is achievable w
 ## Remarks
 
 - Mandatory AI-Disclaimer: Of course I use AI for coding. Everything else just doesn't make sense. The frontend is almost purely vibe-coded, and the backend is review-coded. I try to not touch any files in the backend myself, but I do look at changes to critical code. The architectural and security ideas and decisions are my own. I do have over 20 years of experience in coding without AI.
-- Batteries are not included. The point is to use the agent to build out your own skills and workflows.
+- Some batteries included: a few [skills](#bundled-skills) ship with it. The point is still to use the agent to build out your own skills and workflows.
 - I made this for me! And because making stuff is fun. And sharing stuff is fun. I don't mind if `{{some cool project}}` is better or solves the same problem.
 - carapace is pre-1.0. Expect breaking changes before `1.0.0`.
 - The web UI is the only client. Scripts talk to the HTTP API ([docs/auth.md](docs/auth.md#scripting-with-the-http-api)).
