@@ -1,6 +1,16 @@
 # CHANGELOG
 
 
+## v0.223.1 (2026-12-05)
+
+### 🐛 Fix a bug
+
+- fix(credentials): the slot picker ranks logins first for OAuth slots too
+
+### 📝 Add or update documentation
+
+- docs: an OAuth vault entry is a login with the state as its password
+
 ## v0.223.0 (2026-12-05)
 
 ### ✨ Introduce new features
