@@ -1,6 +1,23 @@
 # CHANGELOG
 
 
+## v0.223.0 (2026-12-05)
+
+### ✨ Introduce new features
+
+- feat(skills): bundled matrix skill, reading and sending as the user's account
+
+### 📌 Pin dependencies to specific versions
+
+- chore(skills): seed matrix at the commit with the m.bridge fix
+- chore(skills): seed matrix at the commit with the review fixes
+- chore(skills): list matrix in the seeded skills flake, off until set up
+
+### 🐛 Fix a bug
+
+- fix(skills): a malformed m.bridge event no longer breaks matrix-rx
+- fix(skills): matrix output that other people's names and edits cannot fake
+
 ## v0.222.3 (2026-12-05)
 
 ### 🐛 Fix a bug
