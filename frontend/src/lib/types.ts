@@ -83,6 +83,11 @@ export interface AdminSandbox {
   cpu_cores: number | null;
   memory_bytes: number | null;
   memory_limit_bytes: number | null;
+  disk_bytes: number | null;
+  /** Set when `disk_bytes` is the usage measured after the session's last turn or scale-down, not a live value. */
+  disk_measured_at: string | null;
+  /** The provisioned workspace volume on Kubernetes; null on Docker. */
+  disk_limit_bytes: number | null;
   /** A hot sandbox's prefetch: skills in its store, of its user's recently used ones. Null before its first one. */
   prefetch_done: number | null;
   prefetch_total: number | null;

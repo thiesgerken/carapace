@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime
 
 from loguru import logger
@@ -49,17 +50,27 @@ def session_owner(session_factory: SessionFactory, session_id: str) -> str:
     return user
 
 
-def session_owners_and_titles(
-    session_factory: SessionFactory, session_ids: set[str]
-) -> dict[str, tuple[str, str | None]]:
-    """Owner and title of each of *session_ids* that has a session row."""
+@dataclass(frozen=True)
+class SandboxSession:
+    """What the admin sandbox overview shows of a sandbox's session."""
+
+    user: str
+    title: str | None
+    snapshot: SessionSandboxSnapshot | None
+
+
+def load_sandbox_sessions(session_factory: SessionFactory, session_ids: set[str]) -> dict[str, SandboxSession]:
+    """The session of each of *session_ids* that has a session row."""
     if not session_ids:
         return {}
-    stmt = select(SessionRow.session_id, SessionRow.user, SessionRow.title).where(
+    stmt = select(SessionRow.session_id, SessionRow.user, SessionRow.title, SessionRow.sandbox_snapshot).where(
         SessionRow.session_id.in_(session_ids)
     )
     with session_factory() as db:
-        return {session_id: (user, title) for session_id, user, title in db.execute(stmt)}
+        return {
+            session_id: SandboxSession(user=user, title=title, snapshot=snapshot)
+            for session_id, user, title, snapshot in db.execute(stmt)
+        }
 
 
 def users_by_recent_activity(session_factory: SessionFactory, since: datetime) -> list[str]:

@@ -76,10 +76,10 @@ def test_a_hot_member_shows_its_prefetch_progress_once_it_has_a_plan() -> None:
     }
 
 
-def test_a_sampled_session_sandbox_carries_its_newest_cpu_and_memory() -> None:
+def test_a_sampled_session_sandbox_carries_its_newest_cpu_memory_and_disk() -> None:
     history = SandboxStatsHistory()
     history.record("sess-a", "sess-a-0", _reading(0), None, _NOW - timedelta(seconds=10))
-    history.record("sess-a", "sess-a-0", _reading(5_000_000), None, _NOW)
+    history.record("sess-a", "sess-a-0", _reading(5_000_000), 40_000_000, _NOW)
 
     (entry,) = sandbox_overview([_listing("sess-a")], history, "sandbox:2", _NOW, hot={})
 
@@ -87,15 +87,17 @@ def test_a_sampled_session_sandbox_carries_its_newest_cpu_and_memory() -> None:
     assert entry.cpu_cores == 2
     assert entry.memory_bytes == 300_000_000
     assert entry.memory_limit_bytes == 2**31
+    assert entry.disk_bytes == 40_000_000
 
 
 @pytest.mark.parametrize("status", ["starting", "stopped", "scaled_down"])
 def test_a_sandbox_that_is_not_running_shows_no_old_sample(status: str) -> None:
     history = SandboxStatsHistory()
     history.record("sess-a", "sess-a-0", _reading(0), None, _NOW - timedelta(hours=2, seconds=10))
-    history.record("sess-a", "sess-a-0", _reading(5_000_000), None, _NOW - timedelta(hours=2))
+    history.record("sess-a", "sess-a-0", _reading(5_000_000), 40_000_000, _NOW - timedelta(hours=2))
 
     (entry,) = sandbox_overview([_listing("sess-a", status=status)], history, "sandbox:2", _NOW, hot={})
 
     assert entry.cpu_percent is None
     assert entry.memory_bytes is None
+    assert entry.disk_bytes is None

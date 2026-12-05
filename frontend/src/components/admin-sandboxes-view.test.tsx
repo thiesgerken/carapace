@@ -22,6 +22,9 @@ const base: AdminSandbox = {
   cpu_cores: 1,
   memory_bytes: 300 * 1024 ** 2,
   memory_limit_bytes: 2 * 1024 ** 3,
+  disk_bytes: 40 * 1024 ** 2,
+  disk_measured_at: null,
+  disk_limit_bytes: 1024 ** 3,
   prefetch_done: null,
   prefetch_total: null,
 };
@@ -71,4 +74,14 @@ test("a hot sandbox shows how far its prefetch got", () => {
   ]);
   assert.ok(html.includes("2/5 skills"));
   assert.ok(html.includes(`title="${english.admin.sandboxes.prefetchHint.replace("'", "&#x27;")}"`));
+});
+
+test("a live disk value reads like memory; a measured one is muted and says how old it is", () => {
+  const html = render([
+    base,
+    { ...base, sandbox_id: "demo-2", kind: "scaled_down", status: "scaled_down", cpu_percent: null, memory_bytes: null, disk_bytes: 312 * 1024 ** 2, disk_measured_at: "2026-12-01T09:00:00Z" },
+  ]);
+  assert.ok(html.includes('pr-4 tabular-nums"><span>40 MB<span class="text-muted-foreground"> / 1.0 GB</span></span>'));
+  assert.ok(html.includes('<span class="text-muted-foreground" title="Last measured 3 hours ago">312 MB'));
+  assert.equal(html.match(/Last measured/g)?.length, 1);
 });
