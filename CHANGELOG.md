@@ -1,6 +1,18 @@
 # CHANGELOG
 
 
+## v0.224.2 (2026-12-05)
+
+### 🐛 Fix a bug
+
+- fix(archive): write session archives as schema_version 2
+
+### 📝 Add or update documentation
+
+- docs(archive): point the schema version comment at the format docs
+- docs(agents): breaking archive changes bump the schema_version
+- docs(readme): an overview of the bundled skills, some batteries included
+
 ## v0.224.1 (2026-12-05)
 
 ### 🚸 Improve user experience / usability
