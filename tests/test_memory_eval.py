@@ -16,7 +16,7 @@ def _archive(path: Path, session_id: str, last_active: str, history: list[dict[s
         "created_at": "2026-09-01T08:00:00+00:00",
         "last_active": last_active,
     }
-    path.write_text(json.dumps({"schema_version": 1, "session": session, "archive": {}, "history": history}))
+    path.write_text(json.dumps({"schema_version": 2, "session": session, "archive": {}, "history": history}))
 
 
 def _run(*args: str) -> subprocess.CompletedProcess[str]:

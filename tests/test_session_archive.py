@@ -11,6 +11,7 @@ from carapace.git.store import GitStore
 from carapace.knowledge import KnowledgeRepoHandle
 from carapace.models.config import SessionCommitConfig
 from carapace.models.session import SessionFork
+from carapace.session import archive
 from carapace.session.archive import SessionArchiveService
 from carapace.session.manager import SessionManager
 
@@ -73,7 +74,10 @@ async def test_archive_service_commits_snapshot(tmp_path, db_factory) -> None:
     archive_file = tmp_path / result.archive_path
     assert archive_file.is_file()
     payload = json.loads(archive_file.read_text())
+    assert payload["schema_version"] == 2
     assert payload["session"]["session_id"] == state.session_id
+    assert payload["session"]["origin"] == "user"
+    assert payload["session"]["job_id"] is None
     assert payload["history"][0]["role"] == "user"
     assert "timestamp" in payload["history"][0]
     git_store.commit.assert_awaited_once_with(
@@ -200,6 +204,27 @@ async def test_archive_service_skips_unchanged_snapshot_for_different_trigger(tm
     assert second.committed is False
     assert second.reason == "No archive changes to commit"
     assert git_store.commit.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_archive_service_rewrites_unchanged_session_of_older_schema_version(
+    tmp_path, db_factory, monkeypatch
+) -> None:
+    mgr = SessionManager(db_factory, tmp_path)
+    state = mgr.create_session("user", user="thies", private=False)
+    mgr.append_events(state.session_id, [{"role": "user", "content": "hello"}])
+    git_store = MagicMock(spec=GitStore)
+    git_store.commit = AsyncMock(return_value=True)
+    service = _archive_service(mgr, knowledge_dir=tmp_path, git_store=git_store)
+    monkeypatch.setattr(archive, "_SCHEMA_VERSION", 1)
+    first = await service.commit_session(state.session_id, trigger="manual")
+    monkeypatch.undo()
+
+    second = await service.commit_session(state.session_id, trigger="manual")
+
+    assert first.committed is True and second.committed is True
+    assert second.archive_path is not None
+    assert json.loads((tmp_path / second.archive_path).read_text())["schema_version"] == 2
 
 
 @pytest.mark.asyncio
