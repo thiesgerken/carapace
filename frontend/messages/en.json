@@ -154,6 +154,7 @@
             "usePath": "Bind this vault path",
             "notFound": "Not found in your password manager. The binding stays as it is.",
             "lookupFailed": "Could not look up this entry: {error}. The binding stays as it is.",
+            "notLogin": "{type}, not a login: a slot reads its value from a login's password. Bind a login entry; this binding stays as it is.",
             "username": "Username",
             "host": "Website",
             "folder": "Folder",

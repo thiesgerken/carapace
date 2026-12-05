@@ -154,6 +154,7 @@
             "usePath": "Diesen Vault-Pfad verknüpfen",
             "notFound": "Nicht im Passwortmanager gefunden. Die Verknüpfung bleibt, wie sie ist.",
             "lookupFailed": "Eintrag konnte nicht nachgeschlagen werden: {error}. Die Verknüpfung bleibt, wie sie ist.",
+            "notLogin": "{type}, kein Login: Ein Slot liest seinen Wert aus dem Passwort eines Logins. Verknüpfe einen Login-Eintrag; diese Verknüpfung bleibt, wie sie ist.",
             "username": "Benutzername",
             "host": "Website",
             "folder": "Ordner",

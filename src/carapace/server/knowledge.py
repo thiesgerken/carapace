@@ -861,7 +861,7 @@ async def search_credentials(
 ) -> list[CredentialEntry]:
     """The user's password-manager entries matching *q*, to bind a skill's credential slot: metadata, no values.
 
-    Logins come first, as both kinds of slot bind one; none is left out for its type. No sentinel review, unlike
+    Only logins and untyped entries, the ones a slot can use. No sentinel review, unlike
     the sandbox's listing, since the user asks about their own vault; so a browser session only, never an API key
     that may sit in a sandbox.
     """
@@ -873,11 +873,9 @@ async def search_credentials(
         entries = await registry.search_entries(query)
     except CredentialBackendError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
-    # A secret slot binds a login's password, an OAuth slot a login whose password holds the OAuth state: the
-    # Bitwarden backend writes the rotated tokens there, and an entry without a login field fails that write.
-    # Untyped entries (a secrets file's) rank with the logins: they may be either, and would otherwise drop out under
-    # the cap. A stable sort, so within each group the backends' own order stays.
-    return sorted(entries, key=lambda entry: entry.type not in ("login", None))[:MAX_CREDENTIAL_HITS]
+    # A slot's value is the entry's password, and an OAuth slot's refreshed state is written back to it: an entry of
+    # another type has none, and would fail only at its first fetch. Untyped entries (a secrets file's) are values.
+    return [entry for entry in entries if entry.type in ("login", None)][:MAX_CREDENTIAL_HITS]
 
 
 @router.get("/knowledge/credentials/{vault_path:path}")

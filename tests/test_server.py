@@ -6011,7 +6011,7 @@ def test_a_credential_search_shorter_than_two_characters_lists_nothing(
     registry.search_entries.assert_not_awaited()
 
 
-def test_a_credential_search_ranks_logins_first(
+def test_a_credential_search_offers_only_logins_and_untyped_entries(
     client: TestClient, auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     entries = [
@@ -6026,22 +6026,22 @@ def test_a_credential_search_ranks_logins_first(
 
     response = client.get("/api/knowledge/credentials?q=go", headers=auth_headers)
 
-    # Secret and OAuth slots alike bind a login: the Bitwarden backend writes rotated OAuth state to its password.
-    assert [entry["name"] for entry in response.json()] == ["login-a", "login-b", "untyped", "note-a", "card", "note-b"]
+    # A slot's value is a password, which only logins have; an untyped entry (a secrets file's) is a value itself.
+    assert [entry["name"] for entry in response.json()] == ["login-a", "login-b", "untyped"]
 
 
-def test_a_credential_search_returns_at_most_twenty_entries_after_ranking(
+def test_a_credential_search_returns_at_most_twenty_entries_after_filtering(
     client: TestClient, auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     entries = [_entry(f"note-{i}", "secure_note") for i in range(25)] + [_entry("login", "login")]
-    entries += [_entry("file-secret", None)]
+    entries += [_entry("file-secret", None)] + [_entry(f"login-{i}", "login") for i in range(25)]
     _registry_for_user(monkeypatch, search_entries=AsyncMock(return_value=entries))
 
     response = client.get("/api/knowledge/credentials?q=go", headers=auth_headers)
 
     names = [entry["name"] for entry in response.json()]
-    # An untyped entry (the secrets file's) ranks with the logins, so the cap does not drop it either.
-    assert len(names) == 20 and names[:2] == ["login", "file-secret"]
+    # The notes go before the cap, so they take no place from the entries a slot can use.
+    assert len(names) == 20 and names[:3] == ["login", "file-secret", "login-0"]
 
 
 def test_a_credential_lookup_resolves_a_vault_path_to_its_entry(

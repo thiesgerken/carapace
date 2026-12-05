@@ -177,6 +177,9 @@ export function CredentialPicker({
             <Warning>{t("lookupFailed", { error: resolved.error })}</Warning>
           ) : resolved !== null && boundEntry === null ? (
             <Warning>{t("notFound")}</Warning>
+          ) : boundEntry?.type && boundEntry.type !== "login" ? (
+            // The slot's value is the entry's password, which only a login has: say so now, not at the first fetch.
+            <Warning>{t("notLogin", { type: t(`types.${boundEntry.type}`) })}</Warning>
           ) : null}
         </div>
       ) : null}
