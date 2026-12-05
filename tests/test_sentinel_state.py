@@ -123,7 +123,7 @@ async def test_rewind_keeps_sentinel_state_and_tells_the_sentinel(tmp_path: Path
         engine = _make_engine(tmp_path, session_factory=db_factory)
     sid = _seed_two_turns(engine)
 
-    assert await engine.reset_to_turn(sid, 1) is True
+    await engine.reset_to_turn(sid, 1)
 
     restarted = _restarted(sid, db_factory)
     assert restarted.action_log[:2] == [UserMessageEntry(content="first"), UserMessageEntry(content="second")]

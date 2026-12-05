@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+from collections.abc import Mapping
 from typing import Any, Literal, Protocol
 
 from loguru import logger
@@ -14,13 +15,6 @@ from ..models.config import AvailableModelEntry, Config, agent_available_model_e
 from ..models.session import SessionState
 from .manager import SessionManager
 from .types import ActiveSession
-
-
-class _UnsetType:
-    pass
-
-
-_UNSET = _UnsetType()
 
 ModelType = Literal["agent", "sentinel", "title", "compaction"]
 
@@ -217,34 +211,24 @@ class SessionModelMixin(SessionModelHost):
             self._session_mgr.save_state(active.state)
 
     def update_session_model_overrides(
-        self,
-        session_id: str,
-        *,
-        agent_model_name: str | _UnsetType | None = _UNSET,
-        sentinel_model_name: str | _UnsetType | None = _UNSET,
+        self, session_id: str, overrides: Mapping[ModelType, str | None]
     ) -> SessionState:
-        """Persist agent and sentinel model overrides without routing through slash commands."""
+        """Set or (with ``None``) reset the session's model per role; all or none apply.
+
+        Raises when a named model cannot be resolved for the session's owner.
+        """
         active = self._active.get(session_id)
         state = active.state if active is not None else self._session_mgr.load_state(session_id)
         if state is None:
             raise KeyError(session_id)
         owner = active.owner if active is not None else self._session_mgr.load_meta(session_id).user
+        resolved = {role: self._resolve_model(name, owner) for role, name in overrides.items() if name is not None}
 
-        if not isinstance(agent_model_name, _UnsetType):
-            next_agent_model = None if agent_model_name is None else self._resolve_model(agent_model_name, owner)
+        for role, name in overrides.items():
             if active is not None:
-                self._apply_model_override(active, "agent", agent_model_name, next_agent_model)
+                self._apply_model_override(active, role, name, resolved.get(role) if role == "agent" else None)
             else:
-                state.agent_model_name = agent_model_name
-
-        if not isinstance(sentinel_model_name, _UnsetType):
-            if sentinel_model_name is not None:
-                self._resolve_model(sentinel_model_name, owner)
-            if active is not None:
-                self._apply_model_override(active, "sentinel", sentinel_model_name, None)
-            else:
-                state.sentinel_model_name = sentinel_model_name
-
+                setattr(state, f"{role}_model_name", name)
         self._session_mgr.save_state(state)
         return state
 
@@ -305,10 +289,9 @@ class SessionModelMixin(SessionModelHost):
         if not arg:
             return {"command": "model", "data": {"models": models_view}}
 
+        session_id = active.state.session_id
         if arg == "reset":
-            for model_type in self._MODEL_TYPES:
-                self._apply_model_override(active, model_type, None, None)
-            self._session_mgr.save_state(active.state)
+            self.update_session_model_overrides(session_id, dict.fromkeys(self._MODEL_TYPES, None))
             reset_view = {t: {"current": defaults[t], "default": defaults[t]} for t in self._MODEL_TYPES}
             return {
                 "command": "model",
@@ -316,15 +299,10 @@ class SessionModelMixin(SessionModelHost):
             }
 
         try:
-            new_model = self._resolve_model(arg, active.owner)
+            self.update_session_model_overrides(session_id, dict.fromkeys(self._MODEL_TYPES, arg))
         except Exception as exc:
             return {"command": "model", "data": {"models": models_view, "error": str(exc)}}
 
-        self._apply_model_override(active, "agent", arg, new_model)
-        self._apply_model_override(active, "sentinel", arg, None)
-        self._apply_model_override(active, "title", arg, None)
-        self._apply_model_override(active, "compaction", arg, None)
-        self._session_mgr.save_state(active.state)
         switched = {t: {"current": arg, "default": defaults[t]} for t in self._MODEL_TYPES}
         return {
             "command": "model",
@@ -363,8 +341,7 @@ class SessionModelMixin(SessionModelHost):
             return {"command": cmd_name, "data": {"current": current, "default": default}}
 
         if arg == "reset":
-            self._apply_model_override(active, model_type, None, None)
-            self._session_mgr.save_state(active.state)
+            self.update_session_model_overrides(active.state.session_id, {model_type: None})
             if model_type == "title":
                 await self._regenerate_title(active, pending_user_line=slash_line)
             return {
@@ -373,12 +350,10 @@ class SessionModelMixin(SessionModelHost):
             }
 
         try:
-            new_model = self._resolve_model(arg, active.owner)
+            self.update_session_model_overrides(active.state.session_id, {model_type: arg})
         except Exception as exc:
             return {"command": cmd_name, "data": {"current": current, "default": default, "error": str(exc)}}
 
-        self._apply_model_override(active, model_type, arg, new_model if model_type == "agent" else None)
-        self._session_mgr.save_state(active.state)
         if model_type == "title":
             await self._regenerate_title(active, pending_user_line=slash_line)
         return {

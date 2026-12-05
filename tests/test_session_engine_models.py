@@ -635,9 +635,7 @@ def test_apply_platform_model_config_refreshes_active_sentinel_factory(tmp_path:
     )
     engine.apply_platform_model_config(config, model_factory=new_factory)
     updated = engine.update_session_model_overrides(
-        state.session_id,
-        agent_model_name="local:new-model",
-        sentinel_model_name="local:new-model",
+        state.session_id, {"agent": "local:new-model", "sentinel": "local:new-model"}
     )
 
     assert updated.agent_model_name == "local:new-model"

@@ -44,6 +44,7 @@ src/carapace/          # main package
     auth.py            # FastAPI bearer/WebSocket auth dependencies
     meta.py            # server version, model list, slash commands, VAPID public key
     notifications.py   # notification and presence routes
+    session_actions.py # REST actions on a session: send, cancel, approve, retry, reset, title, compaction
     knowledge_git.py   # sandbox git and global knowledge git routes
     sandbox_api.py     # sandbox_app: the API sandboxes call (git, credentials, cgate, OAuth tokens)
     internal_api.py    # internal_app: loopback-only API for the pre-receive hook's push review

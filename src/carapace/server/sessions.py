@@ -3,7 +3,7 @@ from __future__ import annotations
 import contextlib
 from datetime import datetime
 from decimal import Decimal
-from typing import Annotated, Any, Literal, Self
+from typing import Annotated, Any, Literal, Self, get_args
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from loguru import logger
@@ -23,6 +23,7 @@ from ..models.session import (
     SessionStatus,
 )
 from ..sandbox.state import SessionSandboxSnapshot
+from ..session.model_selection import ModelType
 from ..session.transcript import is_turn_terminal_event
 from ..session.usage_budget import BUDGET_METRIC_FIELDS, parse_budget_limit
 from ..usage import BudgetMetric, CostSplit, SessionUsageDetails
@@ -91,12 +92,18 @@ class SessionBudgetPatch(BaseModel):
 
 
 class SessionUpdateRequest(BaseModel):
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)] | None = None
     attributes: SessionAttributesPatch | None = None
     budget: SessionBudgetPatch | None = None
+    # Per role: a model name sets the session's model, ``null`` resets it to the default, omitted keeps it.
     agent_model_name: str | None = None
     sentinel_model_name: str | None = None
+    title_model_name: str | None = None
+    compaction_model_name: str | None = None
 
-    @field_validator("agent_model_name", "sentinel_model_name", mode="before")
+    @field_validator(
+        "agent_model_name", "sentinel_model_name", "title_model_name", "compaction_model_name", mode="before"
+    )
     @classmethod
     def _normalize_model_name_field(cls, value: str | None) -> str | None:
         return cls._normalize_optional_model_name(value)
@@ -131,6 +138,8 @@ class SessionInfo(BaseModel):
     title: str | None = None
     agent_model_name: str | None = None
     sentinel_model_name: str | None = None
+    title_model_name: str | None = None
+    compaction_model_name: str | None = None
     attributes: SessionAttributes
     budget: SessionBudget
     latest_job_run: SessionJobRunContext | None = None
@@ -163,6 +172,8 @@ class SessionInfo(BaseModel):
             title=state.title,
             agent_model_name=state.agent_model_name,
             sentinel_model_name=state.sentinel_model_name,
+            title_model_name=state.title_model_name,
+            compaction_model_name=state.compaction_model_name,
             attributes=state.attributes,
             budget=state.budget,
             latest_job_run=state.latest_job_run.model_copy(deep=True) if state.latest_job_run is not None else None,
@@ -448,20 +459,16 @@ async def update_session(
         if archive_changed and server._engine.is_agent_running(session_id):
             raise HTTPException(status_code=409, detail="Cannot archive a session while an agent turn is running")
 
-    model_changes: dict[str, str | None] = {}
-    if "agent_model_name" in body.model_fields_set:
-        model_changes["agent_model_name"] = body.agent_model_name
-    if "sentinel_model_name" in body.model_fields_set:
-        model_changes["sentinel_model_name"] = body.sentinel_model_name
-
-    previous_models: dict[str, str | None] = {}
+    model_changes: dict[ModelType, str | None] = {
+        role: getattr(body, f"{role}_model_name")
+        for role in get_args(ModelType)
+        if f"{role}_model_name" in body.model_fields_set
+    }
+    previous_models: dict[ModelType, str | None] = {}
     if model_changes:
-        previous_models = {
-            "agent_model_name": state.agent_model_name,
-            "sentinel_model_name": state.sentinel_model_name,
-        }
+        previous_models = {role: getattr(state, f"{role}_model_name") for role in model_changes}
         try:
-            state = server._engine.update_session_model_overrides(session_id, **model_changes)
+            state = server._engine.update_session_model_overrides(session_id, model_changes)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -489,12 +496,16 @@ async def update_session(
             if previous_history is not None:
                 server._engine.session_mgr.save_history(session_id, previous_history)
             if model_changes:
-                state = server._engine.update_session_model_overrides(session_id, **previous_models)
+                state = server._engine.update_session_model_overrides(session_id, previous_models)
             raise
 
         if archive_changed and archive_now:
             server._engine.deactivate(session_id)
             await server._engine.sandbox_mgr.destroy_session(session_id)
+
+    if body.title is not None:
+        await server._engine.set_title(session_id, body.title)
+        state = _load_owned_state(session_id, user)
 
     if budget_limits is not None:
         await server._engine.update_session_budget(session_id, budget_limits)

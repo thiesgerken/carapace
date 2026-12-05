@@ -93,7 +93,7 @@ def test_reset_warns_when_history_desynced_from_events(tmp_path: Path, db_factor
         logs: list[str] = []
         sink_id = logger.add(lambda m: logs.append(m.record["message"]), level="WARNING")
         try:
-            assert await engine.reset_to_turn(sid, 11) is True  # reset to turn 5
+            await engine.reset_to_turn(sid, 11)  # reset to turn 5
         finally:
             logger.remove(sink_id)
 
@@ -156,7 +156,7 @@ def test_reset_into_folded_region_collapses_to_lead_fold(tmp_path: Path, db_fact
         await _compact(engine, active, keep_turns=3)  # folds turns 0-6
 
         # Reset to turn 2 (assistant event index 5) — inside the folded region.
-        assert await engine.reset_to_turn(sid, 5) is True
+        await engine.reset_to_turn(sid, 5)
 
         history = engine.session_mgr.load_history(sid)
         lead, rest = split_lead_folds(history)
@@ -249,7 +249,7 @@ def test_uncompact_restores_history_from_events(tmp_path: Path, db_factory) -> N
         assert lead and engine.session_mgr.load_compaction(sid).nodes  # actually compacted
 
         res = await engine.run_uncompaction(active)
-        assert res["restored"] is True
+        assert res.restored is True
 
         restored = engine.session_mgr.load_history(sid)
         # No fold messages left, tree cleared, every turn's tool output back to full length.
@@ -265,7 +265,7 @@ def test_uncompact_restores_history_from_events(tmp_path: Path, db_factory) -> N
         assert all("compaction" not in e for e in engine.session_mgr.load_events(sid))
 
         # Idempotent: nothing left to undo.
-        assert (await engine.run_uncompaction(active))["restored"] is False
+        assert (await engine.run_uncompaction(active)).restored is False
 
     asyncio.run(_run())
 
@@ -282,7 +282,7 @@ def test_reset_after_fold_keeps_history_in_sync(tmp_path: Path, db_factory) -> N
         await _compact(engine, active, keep_turns=3)
 
         # Reset to turn 8 (assistant event index 17): drops turn 9, keeps the fold + turns 7,8.
-        assert await engine.reset_to_turn(sid, 17) is True
+        await engine.reset_to_turn(sid, 17)
 
         history = engine.session_mgr.load_history(sid)
         lead, rest = split_lead_folds(history)
@@ -782,7 +782,7 @@ def test_reset_and_fork_after_a_real_turn_keep_the_fold(tmp_path: Path, db_facto
         )
 
         forked = engine.fork_session(sid, event_index=last_answer)
-        assert await engine.reset_to_turn(sid, last_answer) is True
+        await engine.reset_to_turn(sid, last_answer)
 
         for session_id in (forked.session_id, sid):
             lead, rest = split_lead_folds(engine.session_mgr.load_history(session_id))
@@ -881,7 +881,7 @@ def test_reset_into_an_earlier_fold_falls_back_to_its_summary(tmp_path: Path, db
         events = list(engine.session_mgr.load_events(sid))
         answer_2 = next(i for i, e in enumerate(events) if e.get("content") == "answer 2")
 
-        assert await engine.reset_to_turn(sid, answer_2) is True
+        await engine.reset_to_turn(sid, answer_2)
 
         lead, rest = split_lead_folds(engine.session_mgr.load_history(sid))
         assert [fold_summary_text(f) for f in lead] == ["summary 1"] and rest == []
@@ -953,11 +953,11 @@ def test_compaction_during_a_run_folds_steps_of_the_running_turn(tmp_path: Path,
         engine.session_mgr.save_history(sid, [*compacted, final])
         engine.session_mgr.append_events(sid, [{"role": "assistant", "content": "job done"}])
         events = engine.session_mgr.load_events(sid)
-        assert await engine.reset_to_turn(sid, len(events) - 1) is True
+        await engine.reset_to_turn(sid, len(events) - 1)
         assert engine.session_mgr.load_history(sid) == [*compacted, final]
         # Rewinding to a turn the fold swallowed whole drops the split turn's tail.
         answer_1 = next(i for i, e in enumerate(events) if e.get("content") == "answer 1")
-        assert await engine.reset_to_turn(sid, answer_1) is True
+        await engine.reset_to_turn(sid, answer_1)
         assert engine.session_mgr.load_history(sid) == compacted[:1]
         assert [n.id for n in engine.session_mgr.load_compaction(sid).nodes] == [node.id]
 
@@ -1145,7 +1145,7 @@ def test_a_cut_inside_a_turn_a_step_fold_split_keeps_the_summary_and_the_unfolde
         assert [n.id for n in engine.session_mgr.load_compaction(forked.session_id).nodes] == [node.id]
 
         # A cut at the folded prompt leaves nothing of the turn verbatim.
-        assert await engine.reset_to_turn(sid, prompt) is True
+        await engine.reset_to_turn(sid, prompt)
         [fold] = engine.session_mgr.load_history(sid)
         assert fold_summary_text(fold) == node.summary
         assert all(e["compaction"]["folded_into"] == node.id for e in engine.session_mgr.load_events(sid)[2:])

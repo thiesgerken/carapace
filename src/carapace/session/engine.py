@@ -31,7 +31,7 @@ from ..credentials import SessionCredentialRegistry
 from ..git.store import GitStore
 from ..knowledge import KnowledgeRepoHandle, KnowledgeRepoResolver
 from ..llm import ModelFactory, SlotLimitedModel
-from ..models.compaction import SessionCompaction
+from ..models.compaction import CompactionReport, SessionCompaction, UncompactionReport
 from ..models.config import Config
 from ..models.credentials import CredentialRegistryProtocol
 from ..models.session import MemorySnapshot, SessionAttributes, SessionFork, SessionState, SessionStatus
@@ -65,6 +65,7 @@ from .compaction_engine import (
     history_for_folded_cut_turn,
     trim_compaction_tree,
 )
+from .errors import SessionConflictError, UnknownTargetError
 from .manager import SessionManager
 from .model_selection import SessionModelMixin
 from .titler import generate_title
@@ -539,6 +540,13 @@ class SessionEngine(
         active.state.memory = MemorySnapshot(text=text, as_of=datetime.now(tz=UTC))
         self._session_mgr.save_state(active.state)
 
+    def _assert_idle_and_unarchived(self, active: ActiveSession) -> None:
+        """Refuse what changes the conversation while a turn runs or the session is archived."""
+        if active.agent_task and not active.agent_task.done():
+            raise SessionConflictError("Agent is busy — cancel first")
+        if active.state.attributes.archived:
+            raise SessionConflictError("Archived sessions must be unarchived before use")
+
     async def submit_message(
         self,
         session_id: str,
@@ -546,63 +554,57 @@ class SessionEngine(
         *,
         origin: SessionSubscriber | None = None,
         attachments: list[Attachment] | None = None,
-    ) -> None:
-        """Start an agent turn.  Safe to call from any channel."""
+    ) -> str:
+        """Start an agent turn and return its id.  Safe to call from any channel."""
         active = self._ensure_active(session_id)
-
-        if active.agent_task and not active.agent_task.done():
-            await self._broadcast(active, "on_error", "Agent is busy — cancel first")
-            return
+        self._assert_idle_and_unarchived(active)
 
         # Drain leftover approval responses
         while not active.tool_approval_queue.empty():
             active.tool_approval_queue.get_nowait()
 
-        await self.clear_pending_notifications(session_id)
-
+        # Claimed before the first await: a concurrent send must find the session busy.
+        turn_id = secrets.token_hex(4)
         active.agent_task = asyncio.create_task(
-            self._run_turn(active, content, origin=origin, attachments=attachments or []),
+            self._run_turn(active, content, turn_id=turn_id, origin=origin, attachments=attachments or []),
             name=f"agent-turn-{session_id}",
         )
+        await self.clear_pending_notifications(session_id)
+        return turn_id
 
     async def retry_latest_turn(
         self,
         session_id: str,
         *,
         origin: SessionSubscriber | None = None,
-    ) -> None:
+    ) -> str:
+        """Drop the latest completed turn and run its prompt again; returns the new turn's id."""
         active = self._ensure_active(session_id)
-        if active.agent_task and not active.agent_task.done():
-            await self._broadcast(active, "on_error", "Agent is busy — cancel first")
-            return
+        self._assert_idle_and_unarchived(active)
 
         events = self._truncate_incomplete_events(self._session_mgr.load_events(session_id))
         turns = self._completed_event_turns(events)
         if not turns:
-            await self._broadcast(active, "on_error", "No completed turn available to retry")
-            return
+            raise SessionConflictError("No completed turn available to retry")
 
         target = turns[-1]
         user_event = events[target.start_event_index]
         attachments = [Attachment.model_validate(a) for a in user_event.get("attachments", [])]
         self._rewrite_session_transcript(active, events[: target.start_event_index])
-        await self.submit_message(session_id, target.user_content, origin=origin, attachments=attachments)
+        return await self.submit_message(session_id, target.user_content, origin=origin, attachments=attachments)
 
-    async def reset_to_turn(self, session_id: str, event_index: int) -> bool:
+    async def reset_to_turn(self, session_id: str, event_index: int) -> None:
+        """Cut the conversation back to the event at *event_index*, which stays."""
         active = self._ensure_active(session_id)
-        if active.agent_task and not active.agent_task.done():
-            await self._broadcast(active, "on_error", "Agent is busy — cancel first")
-            return False
+        self._assert_idle_and_unarchived(active)
 
         events = self._truncate_incomplete_events(self._session_mgr.load_events(session_id))
         result = self._sliced_transcript_for_event_cut(session_id, events, event_index)
         if result is None:
-            await self._broadcast(active, "on_error", "Unknown reset target")
-            return False
+            raise UnknownTargetError(f"Unknown reset target: event {event_index}")
 
         prefix_events, history, tree = result
         self._save_rewound_transcript(active, prefix_events, history, tree)
-        return True
 
     def fork_session(
         self,
@@ -682,28 +684,73 @@ class SessionEngine(
     async def submit_cancel(self, session_id: str) -> None:
         """Cancel the running agent turn for *session_id*."""
         active = self._active.get(session_id)
-        if not active:
-            return
-        if active.agent_task and not active.agent_task.done():
-            active.agent_task.cancel()
-            active.tool_approval_queue.put_nowait(None)
-            active.escalation_waiters.release_all()
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                await active.agent_task
-            active.agent_task = None
+        if active is None or active.agent_task is None or active.agent_task.done():
+            raise SessionConflictError("No turn is running")
+        active.agent_task.cancel()
+        active.tool_approval_queue.put_nowait(None)
+        active.escalation_waiters.release_all()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await active.agent_task
+        active.agent_task = None
+
+    async def answer_request(self, session_id: str, request_id: str, *, allowed: bool, message: str | None) -> None:
+        """Answer the running turn's open approval or escalation request *request_id*, whichever it is."""
+        active = self._active.get(session_id)
+        if active is not None and any(r["tool_call_id"] == request_id for r in active.pending_approval_requests):
+            response: ApprovalResponse | EscalationResponse = ApprovalResponse(
+                tool_call_id=request_id, approved=allowed, message=message
+            )
+        elif active is not None and any(e["request_id"] == request_id for e in active.pending_escalations):
+            response = EscalationResponse(
+                request_id=request_id, decision="allow" if allowed else "deny", message=message
+            )
+        else:
+            raise UnknownTargetError(f"No open approval request {request_id}")
+        await self.submit_approval(session_id, response)
 
     async def submit_approval(
         self,
         session_id: str,
         response: ApprovalResponse | EscalationResponse,
     ) -> None:
-        """Forward an approval / escalation response to the running turn."""
+        """Forward an approval / escalation response to the running turn that waits for it."""
         active = self._active.get(session_id)
-        if active:
-            if isinstance(response, ApprovalResponse):
-                active.tool_approval_queue.put_nowait(response)
-            elif not active.escalation_waiters.answer(response):
-                logger.info(f"Dropping answer to escalation {response.request_id}: nobody waits for it anymore")
+        if isinstance(response, ApprovalResponse):
+            tool_call_id = response.tool_call_id
+            if active is None or not any(r["tool_call_id"] == tool_call_id for r in active.pending_approval_requests):
+                raise UnknownTargetError(f"No open approval request {tool_call_id}")
+            # Answered, so no longer open: a second answer is refused, and the session stops waiting on it.
+            active.pending_approval_requests = [
+                r for r in active.pending_approval_requests if r["tool_call_id"] != tool_call_id
+            ]
+            active.tool_approval_queue.put_nowait(response)
+        elif active is None or not active.escalation_waiters.answer(response):
+            raise UnknownTargetError(f"No open approval request {response.request_id}")
+
+    async def set_title(self, session_id: str, title: str) -> None:
+        active = self._active.get(session_id)
+        state = active.state if active is not None else self._session_mgr.load_state(session_id)
+        if state is None:
+            raise KeyError(session_id)
+        state.title = title
+        self._session_mgr.save_state(state)
+        if active is not None:
+            await self._broadcast(active, "on_title_update", title)
+
+    async def generate_session_title(self, session_id: str) -> str:
+        """Title the session from its conversation; empty when there is nothing to title yet or generation failed."""
+        active = self._ensure_active(session_id)
+        return await self._generate_title(active, list(self._session_mgr.load_events(session_id)))
+
+    async def compact(self, session_id: str, *, focus: str | None = None) -> CompactionReport:
+        active = self._ensure_active(session_id)
+        self._assert_idle_and_unarchived(active)
+        return await self.run_compaction(active, focus=focus)
+
+    async def uncompact(self, session_id: str) -> UncompactionReport:
+        active = self._ensure_active(session_id)
+        self._assert_idle_and_unarchived(active)
+        return await self.run_uncompaction(active)
 
     def _completed_event_turns(self, events: list[dict[str, Any]]) -> list[CompletedEventTurn]:
         return completed_event_turns(events)

@@ -329,9 +329,8 @@ async def test_reset_to_user_message_cuts_after_prompt(tmp_path: Path, db_factor
         engine = _make_engine(tmp_path, session_factory=db_factory)
     sid = _seed_two_turn_session(engine)
 
-    ok = await engine.reset_to_turn(sid, 2)  # the "second" user prompt
+    await engine.reset_to_turn(sid, 2)  # the "second" user prompt
 
-    assert ok is True
     assert _without_timestamps(engine.session_mgr.load_events(sid)) == [
         {"role": "user", "content": "first"},
         {"role": "assistant", "content": "reply one"},
@@ -364,7 +363,7 @@ async def test_resetting_a_fork_into_its_inherited_events_trims_its_origin(tmp_p
     sid = _seed_two_turn_session(engine)
     fork_id = engine.fork_session(sid, event_index=3).session_id
 
-    assert await engine.reset_to_turn(fork_id, 1)
+    await engine.reset_to_turn(fork_id, 1)
 
     state = engine.session_mgr.load_state(fork_id)
     assert state is not None

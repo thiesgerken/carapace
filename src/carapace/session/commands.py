@@ -8,12 +8,14 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from loguru import logger
 
+from ..models.compaction import CompactionReport, UncompactionReport
 from ..models.config import Config
 from ..models.skills import SkillInfo
 from ..sandbox.manager import SandboxManager
 from ..usage import BudgetMetric, SessionUsageDetails
 from ..ws_models import SLASH_COMMANDS
 from .compaction_engine import CompactionError
+from .errors import SessionConflictError
 from .manager import SessionManager
 from .types import ActiveSession
 from .usage_budget import parse_budget_limit
@@ -25,14 +27,14 @@ class SessionCommandHost(Protocol):
     _sandbox_mgr: SandboxManager
     _session_mgr: SessionManager
 
-    async def _broadcast(self, active: ActiveSession, method: str, *args: Any, **kwargs: Any) -> None: ...
-    async def _generate_title(self, active: ActiveSession, events: list[dict[str, Any]]) -> str: ...
+    async def set_title(self, session_id: str, title: str) -> None: ...
+    async def generate_session_title(self, session_id: str) -> str: ...
     def _handle_models_command(self, active: ActiveSession) -> dict[str, Any]: ...
     async def _handle_model_selector_command(
         self, active: ActiveSession, arg: str, *, slash_line: str
     ) -> dict[str, Any]: ...
-    async def run_compaction(self, active: ActiveSession, *, focus: str | None = None) -> Any: ...
-    async def run_uncompaction(self, active: ActiveSession) -> dict[str, Any]: ...
+    async def compact(self, session_id: str, *, focus: str | None = None) -> CompactionReport: ...
+    async def uncompact(self, session_id: str) -> UncompactionReport: ...
     def _skill_catalog_for_session(self, session_id: str) -> list[SkillInfo]: ...
     def _skill_icons_for_session(self, session_id: str) -> dict[str, str]: ...
     async def _ensure_skill_catalog(self, active: ActiveSession) -> None: ...
@@ -51,14 +53,14 @@ class SessionCommandMixin:
 
     if TYPE_CHECKING:
 
-        async def _broadcast(self, active: ActiveSession, method: str, *args: Any, **kwargs: Any) -> None: ...
-        async def _generate_title(self, active: ActiveSession, events: list[dict[str, Any]]) -> str: ...
+        async def set_title(self, session_id: str, title: str) -> None: ...
+        async def generate_session_title(self, session_id: str) -> str: ...
         def _handle_models_command(self, active: ActiveSession) -> dict[str, Any]: ...
         async def _handle_model_selector_command(
             self, active: ActiveSession, arg: str, *, slash_line: str
         ) -> dict[str, Any]: ...
-        async def run_compaction(self, active: ActiveSession, *, focus: str | None = None) -> Any: ...
-        async def run_uncompaction(self, active: ActiveSession) -> dict[str, Any]: ...
+        async def compact(self, session_id: str, *, focus: str | None = None) -> CompactionReport: ...
+        async def uncompact(self, session_id: str) -> UncompactionReport: ...
         def _skill_catalog_for_session(self, session_id: str) -> list[SkillInfo]: ...
         def _skill_icons_for_session(self, session_id: str) -> dict[str, str]: ...
         async def _ensure_skill_catalog(self, active: ActiveSession) -> None: ...
@@ -102,12 +104,9 @@ class SessionCommandMixin:
         if cmd == "/retitle":
             arg = parts[1].strip() if len(parts) > 1 else ""
             if arg:
-                active.state.title = arg
-                self._session_mgr.save_state(active.state)
-                await self._broadcast(active, "on_title_update", arg)
+                await self.set_title(session_id, arg)
                 return {"command": "retitle", "data": {"message": f"Title set to: {arg}"}}
-            events = list(self._session_mgr.load_events(session_id))
-            new_title = await self._generate_title(active, events)
+            new_title = await self.generate_session_title(session_id)
             if not new_title:
                 return {
                     "command": "retitle",
@@ -132,23 +131,32 @@ class SessionCommandMixin:
             return await self._handle_budget_command(active, parts)
 
         if cmd == "/compact":
-            return await self._handle_compact_command(active, parts[1].strip() if len(parts) > 1 else "")
+            return await self._handle_compact_command(session_id, parts[1].strip() if len(parts) > 1 else "")
 
         if cmd == "/uncompact":
-            return {"command": "uncompact", "data": await self.run_uncompaction(active)}
+            return await self._handle_uncompact_command(session_id)
 
         if cmd == "/reload":
             return await self._handle_reload_command(session_id)
 
         return None
 
-    async def _handle_compact_command(self, active: ActiveSession, focus: str) -> dict[str, Any]:
+    async def _handle_compact_command(self, session_id: str, focus: str) -> dict[str, Any]:
         try:
-            report = await self.run_compaction(active, focus=focus or None)
+            report = await self.compact(session_id, focus=focus or None)
+        except SessionConflictError as exc:
+            return {"command": "compact", "data": {"error": str(exc)}}
         except CompactionError as exc:
-            logger.opt(exception=exc).error(f"/compact failed in session {active.state.session_id}")
+            logger.opt(exception=exc).error(f"/compact failed in session {session_id}")
             return {"command": "compact", "data": {"error": str(exc)}}
         return {"command": "compact", "data": report.model_dump(mode="json")}
+
+    async def _handle_uncompact_command(self, session_id: str) -> dict[str, Any]:
+        try:
+            report = await self.uncompact(session_id)
+        except SessionConflictError as exc:
+            return {"command": "uncompact", "data": {"restored": False, "message": str(exc)}}
+        return {"command": "uncompact", "data": report.model_dump(mode="json")}
 
     async def _handle_budget_command(self, active: ActiveSession, parts: list[str]) -> dict[str, Any]:
         if len(parts) == 1:
