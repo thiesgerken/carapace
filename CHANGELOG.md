@@ -1,6 +1,12 @@
 # CHANGELOG
 
 
+## v0.224.1 (2026-12-05)
+
+### 🚸 Improve user experience / usability
+
+- feat(credentials): the slot picker offers only logins and warns on other types
+
 ## v0.224.0 (2026-12-05)
 
 ### ✨ Introduce new features
