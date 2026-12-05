@@ -1,6 +1,21 @@
 # CHANGELOG
 
 
+## v0.224.0 (2026-12-05)
+
+### ✨ Introduce new features
+
+- feat(skills): matrix shows and sends emoji reactions
+
+### 📌 Pin dependencies to specific versions
+
+- chore(skills): seed matrix at the commit with the reaction fixes
+- chore(skills): seed matrix at the commit with reactions
+
+### 🐛 Fix a bug
+
+- fix(skills): matrix reactions and malformed events cannot fake or break output
+
 ## v0.223.1 (2026-12-05)
 
 ### 🐛 Fix a bug
