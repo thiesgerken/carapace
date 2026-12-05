@@ -4,7 +4,7 @@ import { NextIntlClientProvider } from "next-intl";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import english from "../../messages/en.json";
-import { AdminSandboxesTable, imageLabel } from "./admin-sandboxes-view";
+import { AdminSandboxesTable, imageLabel, sortSandboxes } from "./admin-sandboxes-view";
 import type { AdminSandbox } from "@/lib/types";
 
 const base: AdminSandbox = {
@@ -84,4 +84,38 @@ test("a live disk value reads like memory; a measured one is muted and says how 
   assert.ok(html.includes('pr-4 tabular-nums"><span>40 MB<span class="text-muted-foreground"> / 1.0 GB</span></span>'));
   assert.ok(html.includes('<span class="text-muted-foreground" title="Last measured 3 hours ago">312 MB'));
   assert.equal(html.match(/Last measured/g)?.length, 1);
+});
+
+test("sorting puts sandboxes without a value last in both directions and keeps the server's order on ties", () => {
+  const sandboxes: AdminSandbox[] = [
+    { ...base, sandbox_id: "small", disk_bytes: 10 },
+    { ...base, sandbox_id: "pool", kind: "warm", session_id: null, session_title: null, disk_bytes: null },
+    { ...base, sandbox_id: "large", disk_bytes: 300 },
+    { ...base, sandbox_id: "large-too", disk_bytes: 300 },
+  ];
+  const ids = (sorted: AdminSandbox[]) => sorted.map((sandbox) => sandbox.sandbox_id);
+
+  assert.deepEqual(ids(sortSandboxes(sandboxes, { column: "disk", direction: "asc" }, "Untitled")), ["small", "large", "large-too", "pool"]);
+  assert.deepEqual(ids(sortSandboxes(sandboxes, { column: "disk", direction: "desc" }, "Untitled")), ["large", "large-too", "small", "pool"]);
+});
+
+test("kind sorts in the server's order, session by its shown label", () => {
+  const sandboxes: AdminSandbox[] = [
+    { ...base, sandbox_id: "warm", kind: "warm", session_id: null, session_title: null },
+    { ...base, sandbox_id: "scaled", kind: "scaled_down", session_title: "Zebra facts" },
+    { ...base, sandbox_id: "untitled", session_title: null },
+    { ...base, sandbox_id: "hot", kind: "hot", session_id: null, session_title: null },
+    { ...base, sandbox_id: "assigned", session_title: "Apple pie" },
+  ];
+  const ids = (sorted: AdminSandbox[]) => sorted.map((sandbox) => sandbox.sandbox_id);
+
+  assert.deepEqual(ids(sortSandboxes(sandboxes, { column: "kind", direction: "asc" }, "Untitled")), ["untitled", "assigned", "hot", "warm", "scaled"]);
+  assert.deepEqual(ids(sortSandboxes(sandboxes, { column: "session", direction: "asc" }, "Untitled")), ["assigned", "untitled", "scaled", "warm", "hot"]);
+});
+
+test("the headers are buttons, and only prefetch can't sort", () => {
+  const html = render([base]);
+  assert.equal(html.match(/<button type="button"[^>]*>(Kind|User|Session|State|Age|Image|CPU|Memory|Disk)</g)?.length, 9);
+  assert.ok(html.includes(">Prefetch</th>"));
+  assert.ok(!html.includes("aria-sort"));
 });

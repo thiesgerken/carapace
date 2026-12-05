@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, Copy, Loader2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, Copy, Loader2 } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
 
@@ -26,6 +26,45 @@ const KIND_BADGE: Record<AdminSandbox["kind"], string> = {
   warm: "bg-info/10 text-info",
   scaled_down: "bg-muted text-muted-foreground",
 };
+
+/** The order the server lists sandboxes in, so sorting by kind matches the unsorted list. */
+const KIND_ORDER: Record<AdminSandbox["kind"], number> = { assigned: 0, hot: 1, warm: 2, scaled_down: 3 };
+
+/** Lifecycle order rather than the labels' alphabetical one, which differs per language. */
+const STATUS_ORDER: Record<AdminSandbox["status"], number> = { running: 0, starting: 1, stopped: 2, scaled_down: 3 };
+
+const SORT_KEYS = {
+  kind: (sandbox) => KIND_ORDER[sandbox.kind],
+  user: (sandbox) => sandbox.user,
+  // Pool members have no session; their cell shows only the resource name.
+  session: (sandbox, untitled) => (sandbox.session_id ? sandbox.session_title || untitled : null),
+  state: (sandbox) => STATUS_ORDER[sandbox.status],
+  age: (sandbox) => (sandbox.created_at ? Date.parse(sandbox.created_at) : null),
+  image: (sandbox) => sandbox.image,
+  cpu: (sandbox) => sandbox.cpu_percent,
+  memory: (sandbox) => sandbox.memory_bytes,
+  disk: (sandbox) => sandbox.disk_bytes,
+} satisfies Record<string, (sandbox: AdminSandbox, untitled: string) => string | number | null>;
+
+export type SortColumn = keyof typeof SORT_KEYS;
+export type SandboxSort = { column: SortColumn; direction: "asc" | "desc" };
+
+const COLUMNS: (SortColumn | "prefetch")[] = ["kind", "user", "session", "state", "age", "image", "prefetch", "cpu", "memory", "disk"];
+
+/** Sorted by *sort*, sandboxes without a value last in both directions; ties keep the server's order. *untitled* is
+ * the label an untitled session shows. */
+export function sortSandboxes(sandboxes: AdminSandbox[], sort: SandboxSort, untitled: string): AdminSandbox[] {
+  const key = SORT_KEYS[sort.column];
+  const sign = sort.direction === "asc" ? 1 : -1;
+  return sandboxes.toSorted((a, b) => {
+    const left = key(a, untitled);
+    const right = key(b, untitled);
+    if (left === right) return 0;
+    if (left === null) return 1;
+    if (right === null) return -1;
+    return sign * (typeof left === "number" && typeof right === "number" ? left - right : String(left).localeCompare(String(right)));
+  });
+}
 
 /** Long enough to tell two images apart, short enough for the column; the full reference is in the tooltip. */
 const IMAGE_LABEL_LENGTH = 12;
@@ -85,6 +124,15 @@ export function AdminSandboxesTable({
 }) {
   const t = useTranslations("admin.sandboxes");
   const locale = useLocale();
+  // Unset until a header is clicked: the server's order stays.
+  const [sort, setSort] = useState<SandboxSort | null>(null);
+  const rows = sandboxes && sort ? sortSandboxes(sandboxes, sort, t("untitled")) : sandboxes;
+
+  function toggleSort(column: SortColumn): void {
+    setSort((current) =>
+      current?.column === column && current.direction === "asc" ? { column, direction: "desc" } : { column, direction: "asc" },
+    );
+  }
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6">
@@ -92,27 +140,46 @@ export function AdminSandboxesTable({
         <p className="text-sm text-muted-foreground">{t("description")}</p>
         {failed ? <p className="text-sm text-destructive">{t("error")}</p> : null}
 
-        {sandboxes === null ? (
+        {rows === null ? (
           <p className="flex items-center gap-2 text-sm text-muted-foreground">
             <Loader2 className="h-4 w-4 animate-spin" />
             {t("loading")}
           </p>
-        ) : sandboxes.length === 0 ? (
+        ) : rows.length === 0 ? (
           <p className="text-sm text-muted-foreground">{t("empty")}</p>
         ) : (
           <div className="overflow-x-auto rounded-2xl bg-surface">
             <table className="w-full min-w-[60rem] text-left text-sm">
               <thead className="text-xs text-muted-foreground">
                 <tr className="border-b border-border/70">
-                  {["kind", "user", "session", "state", "age", "image", "prefetch", "cpu", "memory", "disk"].map((column) => (
-                    <th key={column} scope="col" className="whitespace-nowrap px-2.5 py-2.5 font-medium first:pl-4 last:pr-4">
-                      {t(column)}
-                    </th>
-                  ))}
+                  {COLUMNS.map((column) => {
+                    const direction = sort?.column === column ? sort.direction : null;
+                    return (
+                      <th
+                        key={column}
+                        scope="col"
+                        aria-sort={direction === "asc" ? "ascending" : direction === "desc" ? "descending" : undefined}
+                        className="whitespace-nowrap px-2.5 py-2.5 font-medium first:pl-4 last:pr-4"
+                      >
+                        {column === "prefetch" ? (
+                          t(column)
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => toggleSort(column)}
+                            className={cn("inline-flex items-center gap-1 rounded transition-colors hover:text-foreground", direction && "text-foreground")}
+                          >
+                            {t(column)}
+                            {direction === "asc" ? <ArrowUp className="h-3 w-3" /> : direction === "desc" ? <ArrowDown className="h-3 w-3" /> : null}
+                          </button>
+                        )}
+                      </th>
+                    );
+                  })}
                 </tr>
               </thead>
               <tbody>
-                {sandboxes.map((sandbox) => (
+                {rows.map((sandbox) => (
                   <tr key={sandbox.sandbox_id} className="border-b border-border/40 last:border-0">
                     <td className="px-2.5 py-2.5 pl-4">
                       <span className={cn("whitespace-nowrap rounded-md px-2 py-0.5 text-xs font-medium", KIND_BADGE[sandbox.kind])}>
