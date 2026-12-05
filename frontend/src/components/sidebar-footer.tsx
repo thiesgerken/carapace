@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { BookOpen, Brain, Loader2, LogOut, Puzzle, RefreshCw, Settings2, type LucideIcon } from "lucide-react";
+import { BookOpen, Brain, Loader2, LogOut, Puzzle, RefreshCw, Settings2, ShieldCheck, Workflow, type LucideIcon } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { AheadBehind, type GlobalGit, useGlobalGit } from "@/components/git-sync";
 import { VersionBadge, versionMismatch } from "@/components/version-badge";
@@ -11,11 +11,18 @@ import { useDismiss } from "@/hooks/use-dismiss";
 import { fetchSkillSources, type AuthUserInfo } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
-const NAV_ITEMS: { href: string; labelKey: "knowledge" | "skills" | "memory" | "settings"; icon: LucideIcon }[] = [
+const NAV_ITEMS: {
+  href: string;
+  labelKey: "knowledge" | "skills" | "memory" | "jobs" | "settings" | "admin";
+  icon: LucideIcon;
+  adminOnly?: boolean;
+}[] = [
   { href: "/knowledge", labelKey: "knowledge", icon: BookOpen },
   { href: "/skills", labelKey: "skills", icon: Puzzle },
   { href: "/memory", labelKey: "memory", icon: Brain },
+  { href: "/jobs", labelKey: "jobs", icon: Workflow },
   { href: "/settings", labelKey: "settings", icon: Settings2 },
+  { href: "/admin", labelKey: "admin", icon: ShieldCheck, adminOnly: true },
 ];
 
 const menuItemClassName = "flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
@@ -103,6 +110,7 @@ export function SidebarFooter({
   server,
   token,
   currentUser,
+  isAdmin,
   frontendVersion,
   backendVersion,
   githubUrl,
@@ -112,6 +120,7 @@ export function SidebarFooter({
   server: string;
   token: string;
   currentUser: AuthUserInfo | null;
+  isAdmin: boolean;
   frontendVersion: string | null;
   backendVersion: string | null;
   githubUrl: string;
@@ -171,7 +180,7 @@ export function SidebarFooter({
             aria-label={t("account.menu")}
             className="absolute inset-x-0 bottom-full z-50 mb-1 rounded-lg border border-border bg-background p-1 text-foreground shadow-lg"
           >
-            {NAV_ITEMS.map(({ href, labelKey, icon: Icon }) => {
+            {NAV_ITEMS.filter((item) => isAdmin || !item.adminOnly).map(({ href, labelKey, icon: Icon }) => {
               const active = isActiveRoute(pathname, href);
               const link = (
                 <Link

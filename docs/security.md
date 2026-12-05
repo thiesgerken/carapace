@@ -94,7 +94,7 @@ The autonomy limit (see [sessions.md](sessions.md)) pauses a long run of tool ca
 
 ## The sentinel agent
 
-The sentinel is a Pydantic AI agent with its own LLM model, configured from **Settings** -> **Admin** -> **Models** (`agent.sentinel_model` in the backing config). It has two key properties:
+The sentinel is a Pydantic AI agent with its own LLM model, configured from **Admin** -> **Models** (`agent.sentinel_model` in the backing config). It has two key properties:
 
 ### Shadow conversation
 

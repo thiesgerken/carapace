@@ -636,7 +636,7 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
   }, [router]);
 
   const onOpenJobSettings = useCallback((jobId: string) => {
-    router.push(`/settings/jobs?job=${encodeURIComponent(jobId)}`);
+    router.push(`/jobs?job=${encodeURIComponent(jobId)}`);
   }, [router]);
 
   const value = useMemo<AppShell>(() => ({

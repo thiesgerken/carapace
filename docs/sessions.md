@@ -152,7 +152,7 @@ Status changes reach the web UI over `/api/sessions/events`, a WebSocket per use
 
 ### Session budgets
 
-`SessionBudget` caps a session's totals: input tokens, output tokens, actual and equivalent cost in USD (see below), and tool calls. It also holds the autonomy limit (see below). A new session starts from the user's default budget (**Settings** -> **Account**) if it sets any limit, otherwise from the platform default (**Settings** -> **Admin** -> **Models**). Once one of the totals is reached, the next LLM call ends the turn with a "Session budget reached" error.
+`SessionBudget` caps a session's totals: input tokens, output tokens, actual and equivalent cost in USD (see below), and tool calls. It also holds the autonomy limit (see below). A new session starts from the user's default budget (**Settings** -> **Account**) if it sets any limit, otherwise from the platform default (**Admin** -> **Models**). Once one of the totals is reached, the next LLM call ends the turn with a "Session budget reached" error.
 
 Per session, limits change in two places, which share one parser (`parse_budget_limit`) and one setter (`SessionEngine.update_session_budget`):
 

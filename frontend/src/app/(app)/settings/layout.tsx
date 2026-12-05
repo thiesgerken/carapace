@@ -4,7 +4,6 @@ import { useEffect, type ReactNode } from "react";
 import Link from "next/link";
 import { useSelectedLayoutSegment } from "next/navigation";
 import { useTranslations } from "next-intl";
-import { useAppShell } from "@/components/app-shell-context";
 import { useBrand } from "@/hooks/use-brand";
 import type { SettingsTab } from "@/lib/settings-tabs";
 import { handleTabListKeyDown, tabbedPageClassName, tabLinkClassName } from "@/lib/tabs";
@@ -13,23 +12,13 @@ import { cn } from "@/lib/utils";
 export default function SettingsLayout({ children }: { children: ReactNode }) {
   const t = useTranslations();
   const tJobs = useTranslations("jobs");
-  const { isAdmin } = useAppShell();
   const { name: brand } = useBrand();
   const segment = useSelectedLayoutSegment() as SettingsTab | null;
   const activeTab: SettingsTab = segment ?? "preferences";
 
   useEffect(() => {
-    const viewTitle = activeTab === "jobs"
-      ? t("navigation.jobs")
-      : activeTab === "platform-models"
-        ? t("navigation.models")
-        : activeTab === "platform-users"
-          ? t("navigation.users")
-          : activeTab === "platform-sandboxes"
-            ? t("navigation.sandboxes")
-            : t("navigation.settings");
-    document.title = `${viewTitle} • ${brand}`;
-  }, [activeTab, brand, t]);
+    document.title = `${t("navigation.settings")} • ${brand}`;
+  }, [brand, t]);
 
   // On phones the tab row scrolls horizontally; keep the active tab visible after navigation.
   useEffect(() => {
@@ -74,20 +63,8 @@ export default function SettingsLayout({ children }: { children: ReactNode }) {
               {tab("preferences", t("navigation.preferences"))}
               {tab("account", t("navigation.account"))}
               {tab("prompts", t("navigation.systemPrompts"))}
-              {tab("jobs", t("navigation.jobs"))}
               {tab("api-keys", t("navigation.apiKeys"))}
             </div>
-
-            {isAdmin ? (
-              <div className="flex items-end gap-1 border-l border-border/80 pl-4">
-                <span className="pb-2 pr-1 text-xs font-medium text-muted-foreground">
-                  {t("navigation.platform")}
-                </span>
-                {tab("platform-models", t("navigation.models"))}
-                {tab("platform-users", t("navigation.users"))}
-                {tab("platform-sandboxes", t("navigation.sandboxes"))}
-              </div>
-            ) : null}
           </div>
         </div>
       </div>

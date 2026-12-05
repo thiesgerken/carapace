@@ -5,7 +5,6 @@ import { useTranslations } from "next-intl";
 
 import { useAppShell } from "@/components/app-shell-context";
 import { resolveBundledEmojiAsset } from "@/lib/emoji";
-import { ADMIN_SETTINGS_TABS } from "@/lib/settings-tabs";
 
 export const DEFAULT_BRAND_ICON = "/icon.svg";
 
@@ -18,7 +17,7 @@ export function useBrand(): { name: string; icon: string } {
   const shell = useAppShell();
   const pathname = usePathname() ?? "";
 
-  if (ADMIN_SETTINGS_TABS.some((tab) => pathname.startsWith(`/settings/${tab}`))) {
+  if (pathname === "/admin" || pathname.startsWith("/admin/")) {
     return { name: t("app.name"), icon: DEFAULT_BRAND_ICON };
   }
 
