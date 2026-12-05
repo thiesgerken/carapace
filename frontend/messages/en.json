@@ -215,7 +215,7 @@
             "filter": "Filter by name or description",
             "refresh": "Refresh",
             "refreshing": "Reading…",
-            "addPlaceholder": "Add a catalog: github:owner/repo?dir=skills or a repository URL",
+            "addPlaceholder": "Add a catalog: the URL of a repository or a folder in it, e.g. https://github.com/owner/repo/skills",
             "add": "Add",
             "converted": "Adds <code>{ref}</code>",
             "skills": "{count, plural, one {# skill} other {# skills}}",

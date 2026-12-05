@@ -585,6 +585,10 @@ _CATALOG_SKILLS = f"builtins.mapAttrs (_name: {_CATALOG_SKILL})"
 _SKILL_ERROR_CHARS = 2000
 
 
+# What `nix flake metadata` says when the reference's folder has no flake.nix.
+_NO_FLAKE = "/flake.nix' does not exist"
+
+
 async def read_catalog(
     ref: str, system: str, store: Path, known: str | None, credential: FetchCredential | None
 ) -> CatalogResult:
@@ -602,6 +606,13 @@ async def read_catalog(
         store, "nix", "flake", "metadata", "--json", "--no-update-lock-file", ref, credential=credential
     )
     if code != 0:
+        if _NO_FLAKE in log:
+            # The usual mistake, a repository or folder that holds skills but no skills flake; Nix only names a path.
+            return CatalogResult(
+                log_tail=f"{ref} has no flake.nix. A catalog is a skills flake: a flake.nix written with "
+                "carapace.lib.skillsFlake, and its flake.lock. Name the folder that holds it in the URL "
+                f"(…/owner/repo/skills) or with ?dir=.\n\n{_tail(log)}"
+            )
         return CatalogResult(log_tail=_tail(log))
     metadata = json.loads(stdout)
     if "locks" not in metadata:

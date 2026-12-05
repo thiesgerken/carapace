@@ -28,18 +28,23 @@ function webUrl(input: string): URL | null {
   }
 }
 
+/** A tarball or zip a flake reference may point at directly; such a URL is no repository. */
+const ARCHIVE = /\.(zip|tgz|tar(\.\w+)?)$/;
+
 /**
  * The flake reference a forge URL points at; anything unrecognized as it is, since it may already be one.
  *
- * GitHub `github.com/o/r[/tree/<ref>/<path>]` becomes `github:o/r[/<ref>][?dir=<path>]`, GitLab `…/-/tree/<ref>/<path>`
- * `gitlab:` (with `host=` when self-hosted), Gitea and Forgejo `…/src/branch/<ref>/<path>`
- * `git+https://host/owner/repo[?ref=<ref>&dir=<path>]`. `main` and `master` are dropped, so the input follows the
- * default branch. A ref is assumed to be one path segment.
+ * A repository URL names the flake at its root; a path after it names the flake in that folder, with the forge's
+ * branch form or without: `host/owner/repo/skills` is the folder `skills` on the default branch. GitHub becomes
+ * `github:o/r[/<ref>][?dir=<path>]` (`…/tree/<ref>/<path>`), GitLab `gitlab:` (`…/-/tree/<ref>/<path>`, with `host=`
+ * when self-hosted; a bare gitlab.com URL is all project, since groups nest), and any other host
+ * `git+https://host/owner/repo[?ref=<ref>&dir=<path>]`, Gitea's and Forgejo's `…/src/branch/<ref>/<path>` included.
+ * `main` and `master` are dropped, so the input follows the default branch. A ref is assumed to be one path segment.
  */
 export function toFlakeRef(input: string): string {
   const trimmed = input.trim();
   const url = webUrl(trimmed);
-  if (!url) return trimmed;
+  if (!url || ARCHIVE.test(url.pathname)) return trimmed;
   const segments = url.pathname.split("/").filter(Boolean).map(decodeURIComponent);
   const dir = (rest: string[]) => (rest.length ? rest.join("/") : null);
   const host = url.host.toLowerCase();
@@ -51,29 +56,14 @@ export function toFlakeRef(input: string): string {
   }
   const [owner, repo, ...rest] = segments;
   if (!owner || !repo) return trimmed;
+  if (host === "gitlab.com") return gitlabRef(host, segments, undefined, null);
   const name = repo.replace(/\.git$/, "");
   if (host === "github.com") {
-    if (rest.length && rest[0] !== "tree") return trimmed;
-    const ref = branch(rest[1]);
-    return withQuery(`github:${owner}/${name}${ref ? `/${ref}` : ""}`, { dir: dir(rest.slice(2)) });
+    const [ref, path] = rest[0] === "tree" ? [branch(rest[1]), rest.slice(2)] : [null, rest];
+    return withQuery(`github:${owner}/${name}${ref ? `/${ref}` : ""}`, { dir: dir(path) });
   }
-  if (host === "gitlab.com" && rest.length === 0) return gitlabRef(host, segments, undefined, null);
-  if (rest[0] === "src" && rest[1] === "branch") {
-    return withQuery(`git+${url.protocol}//${url.host}/${owner}/${name}`, { ref: branch(rest[2]), dir: dir(rest.slice(3)) });
-  }
-  return trimmed;
-}
-
-/**
- * A catalog's flake reference: as toFlakeRef, and a repository without a directory points at its `skills/`, where a
- * knowledge repo keeps its skills flake.
- */
-export function toCatalogRef(input: string): string {
-  const ref = toFlakeRef(input);
-  if (!ref) return ref;
-  const [, query = ""] = ref.split("?", 2);
-  if (new URLSearchParams(query).has("dir")) return ref;
-  return `${ref}${query ? "&" : "?"}dir=skills`;
+  const [ref, path] = rest[0] === "src" && rest[1] === "branch" ? [branch(rest[2]), rest.slice(3)] : [null, rest];
+  return withQuery(`git+${url.protocol}//${url.host}/${owner}/${name}`, { ref, dir: dir(path) });
 }
 
 function gitlabRef(host: string, project: string[], ref: string | undefined, dir: string | null): string {

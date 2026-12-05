@@ -139,14 +139,14 @@ test("a catalog's Install opens the install dialog on its reference and name", a
   }
 });
 
-test("adding a repository URL adds its skills/ as a catalog, and Remove takes one out", async () => {
+test("adding the URL of a folder in a repository adds it as a catalog, and Remove takes one out", async () => {
   const restore = installDom();
   const originalFetch = globalThis.fetch;
   const requests: string[] = [];
   globalThis.fetch = serve(requests);
   try {
     const view = await renderDiscover();
-    await setInputValue(view.container.querySelector<HTMLInputElement>('input[aria-label^="Add a catalog"]')!, "https://github.com/bob/knowledge");
+    await setInputValue(view.container.querySelector<HTMLInputElement>('input[aria-label^="Add a catalog"]')!, "https://github.com/bob/knowledge/skills");
     assert.match(view.container.textContent ?? "", /Adds github:bob\/knowledge\?dir=skills/);
     await click(buttonIn(view.container, "Add")!);
     await runInAct(() => new Promise((resolve) => setTimeout(resolve, 0)));

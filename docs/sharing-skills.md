@@ -100,7 +100,7 @@ Follow a branch for skills you trust to stay compatible, such as the bundled one
 
 ## Publishing a skill
 
-Your knowledge repo's `skills/` is already a catalog: others add `github:<you>/<repo>?dir=skills` on their Discover tab and see every skill it lists, the ones you take from elsewhere included ([skills.md](skills.md#discovering-skills-catalogs)). Put the skill in its own directory, in your knowledge repo or a repository of its own: `SKILL.md`, `flake.nix`, the committed `flake.lock`, and the code and its lock files if it has commands. [skill-flakes.md](skill-flakes.md) has the formats. A skill with only instructions is a flake of a few lines ([skills with only instructions](skill-flakes.md#skills-with-only-instructions)); one with commands uses `mkSkill` with `uvEnv`, `npmApp` or plain nixpkgs.
+Your knowledge repo's `skills/` is already a catalog: others add `github:<you>/<repo>?dir=skills` (or `https://github.com/<you>/<repo>/skills`) on their Discover tab and see every skill it lists, the ones you take from elsewhere included ([skills.md](skills.md#discovering-skills-catalogs)). Put the skill in its own directory, in your knowledge repo or a repository of its own: `SKILL.md`, `flake.nix`, the committed `flake.lock`, and the code and its lock files if it has commands. [skill-flakes.md](skill-flakes.md) has the formats. A skill with only instructions is a flake of a few lines ([skills with only instructions](skill-flakes.md#skills-with-only-instructions)); one with commands uses `mkSkill` with `uvEnv`, `npmApp` or plain nixpkgs.
 
 Keep everything instance-specific out of it, so it works in any knowledge repo:
 

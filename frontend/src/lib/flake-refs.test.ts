@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { defaultSkillName, toCatalogRef, toFlakeRef } from "./flake-refs";
+import { defaultSkillName, toFlakeRef } from "./flake-refs";
 
 test("toFlakeRef turns GitHub repository and tree URLs into github: references", () => {
   assert.equal(toFlakeRef("https://github.com/alice/knowledge"), "github:alice/knowledge");
@@ -35,8 +35,6 @@ test("toFlakeRef turns Gitea and Forgejo branch URLs into git+https references",
 test("toFlakeRef passes anything it does not recognize through as a flake reference", () => {
   assert.equal(toFlakeRef("  github:alice/knowledge?dir=skills/weather  "), "github:alice/knowledge?dir=skills/weather");
   assert.equal(toFlakeRef("git+https://gitea.example.org/alice/knowledge"), "git+https://gitea.example.org/alice/knowledge");
-  assert.equal(toFlakeRef("https://github.com/alice/knowledge/pulls"), "https://github.com/alice/knowledge/pulls");
-  assert.equal(toFlakeRef("https://gitea.example.org/alice/knowledge"), "https://gitea.example.org/alice/knowledge");
   assert.equal(toFlakeRef("https://example.org/skill.tar.gz"), "https://example.org/skill.tar.gz");
   assert.equal(toFlakeRef(""), "");
 });
@@ -50,10 +48,11 @@ test("defaultSkillName takes the last segment of dir, else the repository's name
   assert.equal(defaultSkillName(""), null);
 });
 
-test("toCatalogRef points a repository without a directory at its skills/", () => {
-  assert.equal(toCatalogRef("https://github.com/alice/knowledge"), "github:alice/knowledge?dir=skills");
-  assert.equal(toCatalogRef("github:alice/knowledge/dev"), "github:alice/knowledge/dev?dir=skills");
-  assert.equal(toCatalogRef("https://gitea.example.org/alice/knowledge/src/branch/dev/shared"), "git+https://gitea.example.org/alice/knowledge?ref=dev&dir=shared");
-  assert.equal(toCatalogRef("git+https://gitea.example.org/alice/knowledge?ref=dev"), "git+https://gitea.example.org/alice/knowledge?ref=dev&dir=skills");
-  assert.equal(toCatalogRef(""), "");
+test("toFlakeRef reads a path after the repository as the folder of the flake, on the default branch", () => {
+  assert.equal(toFlakeRef("https://github.com/alice/knowledge/skills"), "github:alice/knowledge?dir=skills");
+  assert.equal(toFlakeRef("https://gitea.example.org/alice/skills"), "git+https://gitea.example.org/alice/skills");
+  assert.equal(toFlakeRef("gitea.example.org/alice/skills/weather/"), "git+https://gitea.example.org/alice/skills?dir=weather");
+  assert.equal(toFlakeRef("https://gitea.example.org/alice/knowledge.git/skills/weather"), "git+https://gitea.example.org/alice/knowledge?dir=skills/weather");
+  assert.equal(toFlakeRef("https://gitlab.com/group/sub/knowledge"), "gitlab:group%2Fsub/knowledge");
+  assert.equal(toFlakeRef("https://example.org/releases/v1/skill.tar.gz"), "https://example.org/releases/v1/skill.tar.gz");
 });
