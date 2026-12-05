@@ -637,7 +637,7 @@ def test_retry_latest_turn_rewinds_and_restarts(tmp_path: Path, db_factory):
             )
 
         with patch("carapace.session.engine.run_agent_turn", new=_fake_run_turn):
-            await engine.retry_latest_turn(sid, origin=sub)
+            await engine.retry_latest_turn(sid)
             active = engine.get_active(sid)
             assert active is not None and active.agent_task is not None
             await active.agent_task

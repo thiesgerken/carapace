@@ -65,8 +65,6 @@ def test_import_ws_models():
         ErrorMessage,
         TokenChunk,
         ToolCallInfo,
-        UserMessage,
-        parse_client_message,
     )
 
 

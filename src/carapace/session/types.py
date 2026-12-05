@@ -30,7 +30,7 @@ from .escalation_waiters import EscalationWaiters
 class SessionSubscriber(Protocol):
     """Channel callback surface for session events."""
 
-    async def on_user_message(self, content: str, *, from_self: bool, attachments: list[Any] | None = None) -> None: ...
+    async def on_user_message(self, content: str, *, attachments: list[Any] | None = None) -> None: ...
     async def on_tool_call(
         self,
         tool: str,

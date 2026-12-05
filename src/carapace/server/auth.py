@@ -300,14 +300,6 @@ async def current_ws_context(websocket: WebSocket) -> AuthContext:
     raise WebSocketException(code=status.WS_1008_POLICY_VIOLATION)
 
 
-async def chat_ws_context(websocket: WebSocket) -> AuthContext:
-    """The chat WebSocket's principal (``sessions:write``), with the grants its approval answers need."""
-    ctx = await current_ws_context(websocket)
-    if not ctx.allows(Scope.sessions, Access.write):
-        raise WebSocketException(code=status.WS_1008_POLICY_VIOLATION)
-    return ctx
-
-
 async def current_ws_user(websocket: WebSocket) -> UserIdentity:
     return await current_ws_user_scoped(websocket, Scope.sessions, Access.write)
 

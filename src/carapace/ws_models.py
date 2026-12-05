@@ -49,7 +49,7 @@ SLASH_COMMANDS: list[dict[str, str]] = [
     {"command": "/help", "description": "Show this help"},
 ]
 
-# --- Client → Server ---
+# --- What a client hands the engine over REST (the socket only sends) ---
 
 
 class Attachment(BaseModel):
@@ -66,14 +66,9 @@ class Attachment(BaseModel):
     mime: str | None = None
 
 
-class UserMessage(BaseModel):
-    type: Literal["message"] = "message"
-    content: str
-    attachments: list[Attachment] = []
-
-
 class ApprovalResponse(BaseModel):
-    type: Literal["approval_response"] = "approval_response"
+    """The user's decision on a tool approval request, for the turn that waits on it."""
+
     tool_call_id: str
     approved: bool
     message: str | None = None
@@ -83,55 +78,11 @@ EscalationDecision = Literal["allow", "deny"]
 
 
 class EscalationResponse(BaseModel):
-    """Client → Server: user's decision on a sentinel escalation (proxy domain or git push)."""
+    """The user's decision on a sentinel escalation (domain, credential or git push), for the turn that waits on it."""
 
-    type: Literal["escalation_response"] = "escalation_response"
     request_id: str
     decision: EscalationDecision
     message: str | None = None
-
-
-class CancelRequest(BaseModel):
-    """Client → Server: cancel the in-flight agent turn."""
-
-    type: Literal["cancel"] = "cancel"
-
-
-class RetryLatestTurnRequest(BaseModel):
-    """Client → Server: rewind the latest completed turn and run it again."""
-
-    type: Literal["retry_latest_turn"] = "retry_latest_turn"
-
-
-class ResetToTurnRequest(BaseModel):
-    """Client → Server: rewind session chat state to a completed turn boundary."""
-
-    type: Literal["reset_to_turn"] = "reset_to_turn"
-    event_index: int
-
-
-ClientEnvelope = (
-    UserMessage | ApprovalResponse | EscalationResponse | CancelRequest | RetryLatestTurnRequest | ResetToTurnRequest
-)
-
-
-def parse_client_message(raw: dict[str, Any]) -> ClientEnvelope:
-    match raw.get("type"):
-        case "message":
-            return UserMessage.model_validate(raw)
-        case "approval_response":
-            return ApprovalResponse.model_validate(raw)
-        case "escalation_response":
-            return EscalationResponse.model_validate(raw)
-        case "cancel":
-            return CancelRequest.model_validate(raw)
-        case "retry_latest_turn":
-            return RetryLatestTurnRequest.model_validate(raw)
-        case "reset_to_turn":
-            return ResetToTurnRequest.model_validate(raw)
-        case other:
-            msg = f"Unknown client message type: {other}"
-            raise ValueError(msg)
 
 
 # --- Server → Client ---

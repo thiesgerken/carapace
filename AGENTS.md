@@ -48,7 +48,7 @@ src/carapace/          # main package
     knowledge_git.py   # sandbox git and global knowledge git routes
     sandbox_api.py     # sandbox_app: the API sandboxes call (git, credentials, cgate, OAuth tokens)
     internal_api.py    # internal_app: loopback-only API for the pre-receive hook's push review
-    websocket.py       # WebSocket chat
+    websocket.py       # chat WebSocket: live updates only, actions go over REST
   auth.py              # Bearer token generation and validation
   bootstrap.py         # first-run directory and file seeding
   config.py            # configuration loading
