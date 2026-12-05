@@ -42,7 +42,7 @@ from ..builder.skills_head import SkillsFlakeAtHead, object_id, skills_flake_at_
 from ..credentials import CredentialBackendError
 from ..git.store import ConcurrentChangeError, GitStore
 from ..knowledge import contained_target
-from ..models.credentials import CredentialEntry, CredentialEntryType
+from ..models.credentials import CredentialEntry
 from ..models.git import FileCommit
 from ..session.manager import SessionManager
 from ..session.sent_files import INLINE_MIME_TYPES, guess_mime
@@ -852,19 +852,16 @@ async def put_skill_config(
 # A shorter query matches most of the vault, and the browser is never handed the whole vault.
 MIN_CREDENTIAL_QUERY = 2
 MAX_CREDENTIAL_HITS = 20
-# An OAuth slot binds the secure note that holds the OAuth state, a secret slot mostly a login's password.
-_SLOT_PREFERRED_TYPE: dict[str, CredentialEntryType] = {"oauth": "secure_note", "secret": "login"}
 
 
 @router.get("/knowledge/credentials")
 async def search_credentials(
     user: Annotated[UserIdentity, Depends(require_browser_session)],
-    slot: Literal["secret", "oauth"],
     q: str = "",
 ) -> list[CredentialEntry]:
     """The user's password-manager entries matching *q*, to bind a skill's credential slot: metadata, no values.
 
-    Entries of the type *slot* usually binds come first; none is left out for its type. No sentinel review, unlike
+    Logins come first, as both kinds of slot bind one; none is left out for its type. No sentinel review, unlike
     the sandbox's listing, since the user asks about their own vault; so a browser session only, never an API key
     that may sit in a sandbox.
     """
@@ -876,10 +873,11 @@ async def search_credentials(
         entries = await registry.search_entries(query)
     except CredentialBackendError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
-    preferred = _SLOT_PREFERRED_TYPE[slot]
-    # Untyped entries (a secrets file's) rank with the preferred ones: they may be either, and would otherwise drop
-    # out under the cap. A stable sort, so within each group the backends' own order stays.
-    return sorted(entries, key=lambda entry: entry.type not in (preferred, None))[:MAX_CREDENTIAL_HITS]
+    # A secret slot binds a login's password, an OAuth slot a login whose password holds the OAuth state: the
+    # Bitwarden backend writes the rotated tokens there, and an entry without a login field fails that write.
+    # Untyped entries (a secrets file's) rank with the logins: they may be either, and would otherwise drop out under
+    # the cap. A stable sort, so within each group the backends' own order stays.
+    return sorted(entries, key=lambda entry: entry.type not in ("login", None))[:MAX_CREDENTIAL_HITS]
 
 
 @router.get("/knowledge/credentials/{vault_path:path}")

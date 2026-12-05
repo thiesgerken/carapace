@@ -179,7 +179,6 @@ export function SkillConfigForm({
               <CredentialPicker
                 id={`skill-credential-${slot.name}`}
                 server={server}
-                slotType={slot.type}
                 value={bindings[slot.name] ?? null}
                 onChange={(vaultPath) => setBindings((current) => ({ ...current, [slot.name]: vaultPath }))}
               />

@@ -4,7 +4,7 @@ import { Check, CircleAlert, Folder, Globe, KeyRound, Loader2, User } from "luci
 import { useEffect, useId, useState } from "react";
 import { useTranslations } from "next-intl";
 
-import { fetchCredential, searchCredentials, type CredentialEntry, type CredentialSlotType } from "@/lib/api";
+import { fetchCredential, searchCredentials, type CredentialEntry } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 const MIN_QUERY = 2;
@@ -31,13 +31,11 @@ export function entryLabel(entry: CredentialEntry): string {
 export function CredentialPicker({
   id,
   server,
-  slotType,
   value,
   onChange,
 }: {
   id: string;
   server: string;
-  slotType: CredentialSlotType;
   value: string | null;
   onChange: (vaultPath: string) => void;
 }) {
@@ -67,7 +65,7 @@ export function CredentialPicker({
     if (!open || trimmed.length < MIN_QUERY) return;
     const controller = new AbortController();
     const timer = setTimeout(() => {
-      searchCredentials(server, trimmed, slotType, controller.signal)
+      searchCredentials(server, trimmed, controller.signal)
         .then((found) => setSearch({ query: trimmed, entries: found }))
         .catch((err) => !controller.signal.aborted && setSearch({ query: trimmed, error: errorMessage(err) }));
     }, DEBOUNCE_MS);
@@ -75,7 +73,7 @@ export function CredentialPicker({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [open, server, slotType, trimmed]);
+  }, [open, server, trimmed]);
 
   // Looked up per path, never from a preloaded list: the browser only ever sees the entries it asks about.
   useEffect(() => {

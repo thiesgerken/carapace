@@ -5992,7 +5992,7 @@ def test_credential_search_lists_the_users_entries_without_values(
     )
     registry = _registry_for_user(monkeypatch, search_entries=AsyncMock(return_value=[entry]))
 
-    response = client.get("/api/knowledge/credentials?q=weath&slot=secret", headers=auth_headers)
+    response = client.get("/api/knowledge/credentials?q=weath", headers=auth_headers)
 
     assert response.json() == [entry.model_dump()]
     registry.search_entries.assert_awaited_once_with("weath")
@@ -6005,21 +6005,14 @@ def test_a_credential_search_shorter_than_two_characters_lists_nothing(
 ) -> None:
     registry = _registry_for_user(monkeypatch, search_entries=AsyncMock(return_value=[_entry("weather", "login")]))
 
-    response = client.get("/api/knowledge/credentials", params={"q": query, "slot": "secret"}, headers=auth_headers)
+    response = client.get("/api/knowledge/credentials", params={"q": query}, headers=auth_headers)
 
     assert response.json() == []
     registry.search_entries.assert_not_awaited()
 
 
-@pytest.mark.parametrize(
-    ("slot", "expected"),
-    [
-        ("secret", ["login-a", "login-b", "untyped", "note-a", "card", "note-b"]),
-        ("oauth", ["note-a", "note-b", "untyped", "login-a", "card", "login-b"]),
-    ],
-)
-def test_a_credential_search_ranks_the_type_the_slot_binds_first(
-    client: TestClient, auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch, slot: str, expected: list[str]
+def test_a_credential_search_ranks_logins_first(
+    client: TestClient, auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     entries = [
         _entry("note-a", "secure_note"),
@@ -6031,9 +6024,10 @@ def test_a_credential_search_ranks_the_type_the_slot_binds_first(
     ]
     _registry_for_user(monkeypatch, search_entries=AsyncMock(return_value=entries))
 
-    response = client.get(f"/api/knowledge/credentials?q=go&slot={slot}", headers=auth_headers)
+    response = client.get("/api/knowledge/credentials?q=go", headers=auth_headers)
 
-    assert [entry["name"] for entry in response.json()] == expected
+    # Secret and OAuth slots alike bind a login: the Bitwarden backend writes rotated OAuth state to its password.
+    assert [entry["name"] for entry in response.json()] == ["login-a", "login-b", "untyped", "note-a", "card", "note-b"]
 
 
 def test_a_credential_search_returns_at_most_twenty_entries_after_ranking(
@@ -6043,7 +6037,7 @@ def test_a_credential_search_returns_at_most_twenty_entries_after_ranking(
     entries += [_entry("file-secret", None)]
     _registry_for_user(monkeypatch, search_entries=AsyncMock(return_value=entries))
 
-    response = client.get("/api/knowledge/credentials?q=go&slot=secret", headers=auth_headers)
+    response = client.get("/api/knowledge/credentials?q=go", headers=auth_headers)
 
     names = [entry["name"] for entry in response.json()]
     # An untyped entry (the secrets file's) ranks with the logins, so the cap does not drop it either.
@@ -6171,7 +6165,7 @@ def test_an_api_key_cannot_list_vault_entries_or_bind_a_slot(
     headers = _api_key_headers("thies", _KNOWLEDGE_KEY)
     git_store = srv._knowledge_repo_registry.get_for_user("thies").git_store
 
-    listing = client.get("/api/knowledge/credentials?q=weather&slot=secret", headers=headers)
+    listing = client.get("/api/knowledge/credentials?q=weather", headers=headers)
     lookup = client.get("/api/knowledge/credentials/personal/weather", headers=headers)
     binding = client.put(
         "/api/knowledge/skills/weather/config",

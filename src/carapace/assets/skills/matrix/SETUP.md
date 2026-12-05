@@ -71,8 +71,9 @@ python scripts/mcp_oauth_blob.py --token-url "$TOKEN_URL" --client-id "$CLIENT_I
   --refresh-token "$(jq -r .refresh_token token.json)"
 ```
 
-Store its output as a secure note in the vault (a backend that supports writes: Carapace writes
-every rotated refresh token back) and note its `<backend>/<id>` path. Then delete `device.json`
+Store its output in the vault as a login entry, the output as its password (a backend that
+supports writes: Carapace writes every rotated refresh token back into the password field, so a
+secure note, which has none, does not work), and note its `<backend>/<id>` path. Then delete `device.json`
 and `token.json`. Use this session nowhere else: MAS rotates the refresh token on every refresh,
 so a second user of it would log Carapace out. Access tokens live five minutes; Carapace
 refreshes them, and the refresh token never enters the sandbox.

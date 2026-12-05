@@ -93,7 +93,7 @@ A skill declares the credentials its commands need as credential slots in its fl
 
 A command that needs a credential in a file writes it itself (`ccred get <vault_path> -o <file>`) and removes it when done.
 
-The web UI binds slots with a server-side search ([skill-flakes.md](skill-flakes.md#skillsconfigjson)): `GET /api/knowledge/credentials?q=…&slot=…` and `GET /api/knowledge/credentials/<vault path>` (browser session only, no sentinel review, since the user looks at their own vault) return name, username, URI host, folder, entry type and backend, never values, and apply the exposure controls like every other access. Those extra fields exist only there: the sandbox's listing below keeps to name, vault path and description.
+The web UI binds slots with a server-side search ([skill-flakes.md](skill-flakes.md#skillsconfigjson)): `GET /api/knowledge/credentials?q=…` and `GET /api/knowledge/credentials/<vault path>` (browser session only, no sentinel review, since the user looks at their own vault) return name, username, URI host, folder, entry type and backend, never values, and apply the exposure controls like every other access. Those extra fields exist only there: the sandbox's listing below keeps to name, vault path and description.
 
 ## On-demand use with `ccred`
 
