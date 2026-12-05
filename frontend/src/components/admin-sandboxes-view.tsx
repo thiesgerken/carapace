@@ -101,10 +101,10 @@ export function AdminSandboxesTable({
           <p className="text-sm text-muted-foreground">{t("empty")}</p>
         ) : (
           <div className="overflow-x-auto rounded-2xl bg-surface">
-            <table className="w-full min-w-[54rem] text-left text-sm">
+            <table className="w-full min-w-[60rem] text-left text-sm">
               <thead className="text-xs text-muted-foreground">
                 <tr className="border-b border-border/70">
-                  {["kind", "user", "session", "state", "age", "image", "prefetch", "cpu", "memory"].map((column) => (
+                  {["kind", "user", "session", "state", "age", "image", "prefetch", "cpu", "memory", "disk"].map((column) => (
                     <th key={column} scope="col" className="whitespace-nowrap px-2.5 py-2.5 font-medium first:pl-4 last:pr-4">
                       {t(column)}
                     </th>
@@ -176,16 +176,25 @@ export function AdminSandboxesTable({
                         <Dash title={t("notSampled")} />
                       )}
                     </td>
-                    <td className="whitespace-nowrap px-2.5 py-2.5 pr-4 tabular-nums">
+                    <td className="whitespace-nowrap px-2.5 py-2.5 tabular-nums">
                       {sandbox.memory_bytes !== null ? (
-                        <>
-                          {formatBytes(sandbox.memory_bytes)}
-                          {sandbox.memory_limit_bytes !== null ? (
-                            <span className="text-muted-foreground"> / {formatBytes(sandbox.memory_limit_bytes)}</span>
-                          ) : null}
-                        </>
+                        <Usage bytes={sandbox.memory_bytes} limit={sandbox.memory_limit_bytes} />
                       ) : (
                         <Dash title={t("notSampled")} />
+                      )}
+                    </td>
+                    <td className="whitespace-nowrap px-2.5 py-2.5 pr-4 tabular-nums">
+                      {sandbox.disk_bytes === null ? (
+                        <Dash title={t("notSampled")} />
+                      ) : sandbox.disk_measured_at ? (
+                        <span
+                          className="text-muted-foreground"
+                          title={t("diskMeasured", { age: formatRelativeTime(sandbox.disk_measured_at, locale, now, t("justNow")) })}
+                        >
+                          <Usage bytes={sandbox.disk_bytes} limit={sandbox.disk_limit_bytes} />
+                        </span>
+                      ) : (
+                        <Usage bytes={sandbox.disk_bytes} limit={sandbox.disk_limit_bytes} />
                       )}
                     </td>
                   </tr>
@@ -235,6 +244,16 @@ function ResourceName({ name }: { name: string }) {
         <Copy className="h-3 w-3 shrink-0 opacity-60 group-hover:opacity-100" />
       )}
     </button>
+  );
+}
+
+/** Usage against its limit, `312 MB / 1 GB`, the limit muted; without a limit just the usage. */
+function Usage({ bytes, limit }: { bytes: number; limit: number | null }) {
+  return (
+    <>
+      {formatBytes(bytes)}
+      {limit !== null ? <span className="text-muted-foreground"> / {formatBytes(limit)}</span> : null}
+    </>
   );
 }
 

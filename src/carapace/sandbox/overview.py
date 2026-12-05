@@ -38,6 +38,7 @@ class SandboxOverviewEntry(BaseModel):
     cpu_cores: float | None = None
     memory_bytes: int | None = None
     memory_limit_bytes: int | None = None
+    disk_bytes: int | None = None
     # A hot member's prefetch: skills whose closures are in its store, of its user's recently used ones.
     # None before its first prefetch and for every other kind.
     prefetch_done: int | None = None
@@ -82,6 +83,7 @@ def sandbox_overview(
             entry.cpu_cores = stats.cpu_cores
             entry.memory_bytes = stats.latest.memory_bytes
             entry.memory_limit_bytes = stats.memory_limit_bytes
+            entry.disk_bytes = stats.latest.disk_bytes
         entries.append(entry)
     entries.sort(key=lambda e: -(e.created_at.timestamp()) if e.created_at else 0)
     entries.sort(key=lambda e: _KIND_ORDER[e.kind])

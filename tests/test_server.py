@@ -83,7 +83,7 @@ from carapace.sandbox.exec_flow import EXEC_ENDED_REJECTION, ORPHANED_REQUEST_RE
 from carapace.sandbox.exec_scope import CredentialGrant, RunningExec
 from carapace.sandbox.manager import SandboxLimitError, SandboxManager
 from carapace.sandbox.overview import SandboxOverviewEntry
-from carapace.sandbox.state import SessionSandboxSnapshot
+from carapace.sandbox.state import SessionSandboxSnapshot, save_sandbox_snapshot
 from carapace.sandbox.stats import SandboxStats, StatsSample
 from carapace.sandbox.tunnels import ExecEndedError, Tunnel
 from carapace.security.context import CredentialAccessEntry, SentinelVerdict, SessionSecurity, SkillCommandOrigin
@@ -6472,4 +6472,39 @@ def test_admin_sandboxes_lists_every_sandbox_with_its_session_and_user(auth_head
         (f"carapace-sandbox-{sid}", "thies", "Demo"),
         ("carapace-sandbox-pool-2", "ada", None),
         ("carapace-sandbox-pool-1", None, None),
+    ]
+
+
+def test_admin_sandboxes_show_the_live_disk_usage_or_else_the_last_measured_one(admin_auth_headers):
+    running, scaled_down = _create_session(admin_auth_headers), _create_session(admin_auth_headers)
+    measured_at = datetime(2026, 12, 1, 9, tzinfo=UTC)
+    for sid in (running, scaled_down):
+        snapshot = SessionSandboxSnapshot(
+            provisioned_bytes=2**30, last_measured_used_bytes=200_000_000, last_measured_at=measured_at
+        )
+        save_sandbox_snapshot(srv._session_factory, sid, snapshot)
+    entries = [
+        SandboxOverviewEntry(
+            sandbox_id=sid,
+            name=f"carapace-sandbox-{sid}",
+            kind=kind,
+            status=status,
+            session_id=sid,
+            image="sandbox:2",
+            stale=False,
+            created_at=None,
+            disk_bytes=disk_bytes,
+        )
+        for sid, kind, status, disk_bytes in (
+            (running, "assigned", "running", 300_000_000),
+            (scaled_down, "scaled_down", "scaled_down", None),
+        )
+    ]
+    cast(Any, srv._engine.sandbox_mgr).overview = AsyncMock(return_value=entries)
+
+    body = TestClient(app).get("/api/admin/sandboxes", headers=admin_auth_headers).json()
+
+    assert [(e["disk_bytes"], e["disk_measured_at"], e["disk_limit_bytes"]) for e in body] == [
+        (300_000_000, None, 2**30),
+        (200_000_000, "2026-12-01T09:00:00Z", 2**30),
     ]

@@ -918,6 +918,8 @@
             "image": "Image",
             "cpu": "CPU",
             "memory": "Memory",
+            "disk": "Disk",
+            "diskMeasured": "Last measured {age}",
             "stale": "stale",
             "staleHint": "Runs another image than the configured one",
             "staleScaledDownHint": "Scaled down: resuming the session switches it to the configured image",
