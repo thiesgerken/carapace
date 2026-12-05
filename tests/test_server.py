@@ -15,7 +15,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock
-from urllib.parse import parse_qs, quote, urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
@@ -6334,7 +6334,7 @@ def test_managing_catalogs_takes_a_browser_session_and_reading_them_does_not(
 
     listed = client.get("/api/knowledge/skills/catalogs", headers=headers)
     added = client.post("/api/knowledge/skills/catalogs", headers=headers, json=body)
-    removed = client.delete(f"/api/knowledge/skills/catalogs/{quote(body['ref'], safe='')}", headers=headers)
+    removed = client.delete("/api/knowledge/skills/catalogs", headers=headers, params=body)
 
     assert (listed.status_code, added.status_code, removed.status_code) == (200, 403, 403)
     assert [catalog["ref"] for catalog in listed.json()["catalogs"]] == [CARAPACE_CATALOG]
@@ -6366,6 +6366,26 @@ def test_adding_a_catalog_commits_catalogs_json_as_the_user(
     srv._after_push.assert_awaited_once_with("thies")
 
 
+def test_removing_a_catalog_takes_a_ref_with_slashes_and_a_query(
+    client: TestClient, auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _committed_skills(["notes"], [], [])
+    ref = "github:owner/repo/v1.2?dir=nested/skills"
+    (root / "skills" / "catalogs.json").write_text(f'["{ref}", "github:bob/knowledge?dir=skills"]\n')
+    git = ["git", "-C", str(root), "-c", "user.name=T", "-c", "user.email=t@example.com"]
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-qm", "catalogs"], check=True)
+    _catalogs(monkeypatch)
+    git_store = srv._knowledge_repo_registry.get_for_user("thies").git_store
+
+    response = client.delete("/api/knowledge/skills/catalogs", headers=auth_headers, params={"ref": ref})
+
+    assert response.status_code == 200
+    [changes], kwargs = git_store.commit_replacing.await_args
+    assert changes == {"skills/catalogs.json": '[\n  "github:bob/knowledge?dir=skills"\n]\n'}
+    assert kwargs["message"] == f"🔧 skills: remove catalog {ref}"
+
+
 @pytest.mark.parametrize(
     ("method", "ref", "detail"),
     [
@@ -6389,7 +6409,7 @@ def test_a_catalog_change_that_cannot_be_made_is_a_conflict(
     response = (
         client.post("/api/knowledge/skills/catalogs", headers=auth_headers, json={"ref": ref})
         if method == "POST"
-        else client.delete(f"/api/knowledge/skills/catalogs/{quote(ref, safe='')}", headers=auth_headers)
+        else client.delete("/api/knowledge/skills/catalogs", headers=auth_headers, params={"ref": ref})
     )
 
     assert response.status_code == 409 and detail in response.json()["detail"]

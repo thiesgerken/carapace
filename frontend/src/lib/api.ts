@@ -2238,7 +2238,7 @@ export async function changeSkillCatalog(server: string, ref: string, change: "a
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ ref }),
         })
-      : await fetch(`${server}/api/knowledge/skills/catalogs/${encodeURIComponent(ref)}`, { method: "DELETE" });
+      : await fetch(`${server}/api/knowledge/skills/catalogs?${new URLSearchParams({ ref })}`, { method: "DELETE" });
   if (!res.ok) throw new Error(await readErrorMessage(res, `Failed to ${change} the catalog`));
   return (await res.json()) as SkillCatalogs;
 }

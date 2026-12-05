@@ -86,8 +86,9 @@ async def add_skill_catalog(
     return await _commit_catalogs(user, change, add=True)
 
 
-# A flake ref holds slashes and a query: clients send it percent-encoded, as one path segment.
-@router.delete("/knowledge/skills/catalogs/{ref:path}")
+# A query parameter, not a path segment: a flake ref holds slashes and a query of its own, and proxies on the way
+# decode or refuse a percent-encoded slash in a path.
+@router.delete("/knowledge/skills/catalogs")
 async def remove_skill_catalog(
     ref: FlakeRef,
     user: Annotated[UserIdentity, Depends(require_browser_session)],
