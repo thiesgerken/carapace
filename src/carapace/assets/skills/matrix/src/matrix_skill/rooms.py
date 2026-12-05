@@ -7,18 +7,35 @@ from datetime import datetime
 from functools import cached_property
 from typing import Any
 
+from pydantic import BaseModel, ValidationError
+
 from .api import Event, MatrixError
 
 _ATTACHMENTS = {"m.image": "image", "m.file": "file", "m.video": "video", "m.audio": "audio"}
 
 
+class _Protocol(BaseModel):
+    id: str
+
+
+class _BridgeInfo(BaseModel):
+    bridgebot: str
+    protocol: _Protocol
+
+
+def _bridge_info(event: Event) -> _BridgeInfo | None:
+    """An `m.bridge` event's content. Any room admin can set one, so a malformed one counts as none."""
+    if event.type != "m.bridge":
+        return None
+    try:
+        return _BridgeInfo.model_validate(event.content)
+    except ValidationError:
+        return None
+
+
 def bridge_bots(events: list[Event]) -> dict[str, str]:
     """Each bridge bot of the `m.bridge` events with its network: portal rooms carry them, management rooms may not."""
-    return {
-        event.content["bridgebot"]: event.content["protocol"]["id"]
-        for event in events
-        if event.type == "m.bridge" and "bridgebot" in event.content
-    }
+    return {info.bridgebot: info.protocol.id for event in events if (info := _bridge_info(event))}
 
 
 @dataclass(frozen=True)
@@ -50,9 +67,9 @@ class Room:
 
     @property
     def network(self) -> str:
-        bridge = next((event.content for (kind, _), event in self.state.items() if kind == "m.bridge"), None)
+        bridge = next((info for event in self.state.values() if (info := _bridge_info(event))), None)
         if bridge is not None:
-            return bridge["protocol"]["id"]
+            return bridge.protocol.id
         return self.bots[self._joined[0]] if self.bridge_management else "native"
 
     @cached_property

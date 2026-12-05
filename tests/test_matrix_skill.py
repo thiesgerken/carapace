@@ -115,6 +115,8 @@ def _rooms() -> dict[str, FakeRoom]:
                 _member(BOB, "Bob"),
                 _member("@carol:hs.test", "Carol"),
                 _event("m.room.name", {"name": "Team"}, state_key=""),
+                # Any room admin can set one, malformed too.
+                _event("m.bridge", {"bridgebot": "@carol:hs.test", "protocol": "whatsapp"}, state_key="bogus"),
             ],
             timeline=[
                 _event(
@@ -323,6 +325,14 @@ def test_names_cannot_fake_lines_or_the_user() -> None:
     assert room.sender(BOB) == f"me ({BOB})"
     assert room.sender(ME) == "Me"
     assert room.name == "Team ⏎ evil"
+
+
+def test_a_malformed_bridge_event_counts_as_none(server: Homeserver) -> None:
+    rooms = rx(server, ["rooms"]).splitlines()
+
+    assert rooms[2].startswith("!team:hs.test  Team  (native, group)")
+    assert "Team (!team:hs.test) | " in rx(server, ["feed"])
+    assert rx(server, ["messages", "!team:hs.test"]).startswith("# Team (native)")
 
 
 def test_an_encrypted_room_cannot_be_read(server: Homeserver) -> None:
