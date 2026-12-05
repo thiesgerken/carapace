@@ -60,13 +60,10 @@ def test_import_ws_models():
     from carapace.ws_models import (  # noqa: F401
         ApprovalRequest,
         ApprovalResponse,
-        CommandResult,
         Done,
         ErrorMessage,
         TokenChunk,
         ToolCallInfo,
-        UserMessage,
-        parse_client_message,
     )
 
 

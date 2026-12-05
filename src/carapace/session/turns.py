@@ -9,7 +9,6 @@ against the host surface provided by session.engine.
 from __future__ import annotations
 
 import asyncio
-import secrets
 import sys
 import time
 import traceback
@@ -54,8 +53,8 @@ from ..ws_models import ApprovalRequest, ApprovalResponse, Attachment, FinalStat
 from .attachments import augment_prompt
 from .manager import SessionManager
 from .open_approvals import closing_events_for_open_approvals
-from .transcript import awaits_tool_result, completed_event_turns
-from .types import ActiveSession, RunningToolCall, SessionSubscriber, TurnExecutionResult
+from .transcript import awaits_tool_result, completed_event_turns, is_turn_prompt_event
+from .types import ActiveSession, RunningToolCall, TurnExecutionResult
 
 _TURN_CANCELLED_TOOL_MESSAGE = "Tool call was canceled because the turn ended before it completed."
 
@@ -65,19 +64,6 @@ def _error_summary(exc: Exception) -> str:
     # request, and the full message may carry server internals (the traceback goes to the UI only).
     first_line = str(exc).splitlines()[0][:200] if str(exc) else ""
     return f"{type(exc).__name__}: {first_line}"
-
-
-def _non_slash_user_message_count(events: list[dict[str, Any]]) -> int:
-    """Count user lines that were routed to the agent, not command-result echoes."""
-    count = 0
-    for index, event in enumerate(events):
-        if event.get("role") != "user" or not isinstance(content := event.get("content"), str):
-            continue
-        next_event = events[index + 1] if index + 1 < len(events) else None
-        if content.startswith("/") and isinstance(next_event, dict) and next_event.get("role") == "command":
-            continue
-        count += 1
-    return count
 
 
 def _truncate_for_log(text: str, limit: int = 160) -> str:
@@ -221,12 +207,12 @@ class SessionTurnMixin(SessionTurnHost):
         active: ActiveSession,
         user_input: str,
         *,
-        origin: SessionSubscriber | None = None,
+        turn_id: str,
+        opened_by_user: bool = True,
         attachments: list[Attachment] | None = None,
     ) -> None:
         """Execute a single agent turn, timed as the root span of its timeline."""
         session_id = active.state.session_id
-        turn_id = secrets.token_hex(4)
         trace = TurnTrace(turn_id, on_change=partial(self._broadcast_span, active))
         root = trace.start("turn", "turn", parent_id=None, attrs={"prompt": _truncate_for_log(user_input, 60)})
         active.turn_trace = trace
@@ -235,7 +221,7 @@ class SessionTurnMixin(SessionTurnHost):
         try:
             with attach(trace, root.span_id):
                 status = await self._run_turn_steps(
-                    active, user_input, turn_id=turn_id, origin=origin, attachments=attachments
+                    active, user_input, turn_id=turn_id, opened_by_user=opened_by_user, attachments=attachments
                 )
         except asyncio.CancelledError:
             status = "interrupted"
@@ -260,7 +246,7 @@ class SessionTurnMixin(SessionTurnHost):
         user_input: str,
         *,
         turn_id: str,
-        origin: SessionSubscriber | None,
+        opened_by_user: bool,
         attachments: list[Attachment] | None,
     ) -> SpanStatus:
         """Run the turn and finalize it; returns how it ended as the root span's status."""
@@ -393,7 +379,6 @@ class SessionTurnMixin(SessionTurnHost):
                         session_id,
                         user_input,
                         turn_id=turn_id,
-                        origin=origin,
                         attachments=attachments,
                         tool_call_callback=_tool_call_cb,
                         tool_result_callback=_tool_result_cb,
@@ -430,8 +415,7 @@ class SessionTurnMixin(SessionTurnHost):
                     turn_record_start=turn_record_start,
                     turn_id=turn_id,
                     turn_event_start=turn_event_start,
-                    # Only a job submits a turn without a channel subscriber behind it.
-                    opened_by_user=origin is not None,
+                    opened_by_user=opened_by_user,
                 )
             return "ok"
 
@@ -542,7 +526,6 @@ class SessionTurnMixin(SessionTurnHost):
         user_input: str,
         *,
         turn_id: str,
-        origin: SessionSubscriber | None,
         attachments: list[Attachment] | None = None,
         tool_call_callback: ToolCallCallback,
         tool_result_callback: Callable[[ToolResult], None],
@@ -571,7 +554,7 @@ class SessionTurnMixin(SessionTurnHost):
         self._session_mgr.append_events(session_id, [event])
         for sub in list(active.subscribers):
             try:
-                await sub.on_user_message(user_input, from_self=(sub is origin), attachments=attachments)
+                await sub.on_user_message(user_input, attachments=attachments)
             except Exception as exc:
                 logger.warning(f"Subscriber on_user_message failed: {exc}")
 
@@ -710,7 +693,7 @@ class SessionTurnMixin(SessionTurnHost):
         session_id: str,
         events: list[dict[str, Any]],
     ) -> None:
-        match _non_slash_user_message_count(events):
+        match sum(1 for event in events if is_turn_prompt_event(event)):
             case 1:
                 previous_title = None
             case 3:

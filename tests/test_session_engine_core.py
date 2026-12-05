@@ -329,9 +329,8 @@ async def test_reset_to_user_message_cuts_after_prompt(tmp_path: Path, db_factor
         engine = _make_engine(tmp_path, session_factory=db_factory)
     sid = _seed_two_turn_session(engine)
 
-    ok = await engine.reset_to_turn(sid, 2)  # the "second" user prompt
+    await engine.reset_to_turn(sid, 2)  # the "second" user prompt
 
-    assert ok is True
     assert _without_timestamps(engine.session_mgr.load_events(sid)) == [
         {"role": "user", "content": "first"},
         {"role": "assistant", "content": "reply one"},
@@ -364,7 +363,7 @@ async def test_resetting_a_fork_into_its_inherited_events_trims_its_origin(tmp_p
     sid = _seed_two_turn_session(engine)
     fork_id = engine.fork_session(sid, event_index=3).session_id
 
-    assert await engine.reset_to_turn(fork_id, 1)
+    await engine.reset_to_turn(fork_id, 1)
 
     state = engine.session_mgr.load_state(fork_id)
     assert state is not None
@@ -638,37 +637,7 @@ def test_available_model_entries_override_default_with_metadata(tmp_path: Path, 
     assert ids == sorted(ids)
 
 
-def test_user_message_from_self(tmp_path: Path, db_factory):
-    """Origin subscriber gets from_self=True, others get from_self=False."""
-
-    async def _run() -> None:
-        engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session("user", user="thies")
-        sid = state.session_id
-        active = engine.get_or_activate(sid)
-
-        origin = _FakeSubscriber()
-        other = _FakeSubscriber()
-        engine.subscribe(sid, origin)
-        engine.subscribe(sid, other)
-
-        async def _noop_turn(*_a: Any, **_kw: Any) -> tuple[list[Any], str, str, None]:
-            return [], "ok", "", None
-
-        with patch("carapace.agent.loop.run_agent_turn", new=_noop_turn):
-            await engine.submit_message(sid, "hello", origin=origin)
-            await _until(lambda: origin.user_messages and other.user_messages)
-
-        assert origin.user_messages == [("hello", True)]
-        assert other.user_messages == [("hello", False)]
-        await _drain_background_tasks(active)
-
-    with _patch_sentinel():
-        asyncio.run(_run())
-
-
-def test_user_message_no_origin(tmp_path: Path, db_factory):
-    """When origin is None, all subscribers get from_self=False."""
+def test_every_subscriber_sees_the_user_message(tmp_path: Path, db_factory):
 
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
@@ -688,8 +657,8 @@ def test_user_message_no_origin(tmp_path: Path, db_factory):
             await engine.submit_message(sid, "hi")
             await _until(lambda: sub_a.user_messages and sub_b.user_messages)
 
-        assert sub_a.user_messages == [("hi", False)]
-        assert sub_b.user_messages == [("hi", False)]
+        assert sub_a.user_messages == ["hi"]
+        assert sub_b.user_messages == ["hi"]
         await _drain_background_tasks(active)
 
     with _patch_sentinel():

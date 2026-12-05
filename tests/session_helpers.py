@@ -52,7 +52,7 @@ class _FakeSubscriber(SessionSubscriber):
     """Minimal subscriber that records calls."""
 
     def __init__(self) -> None:
-        self.user_messages: list[tuple[str, bool]] = []
+        self.user_messages: list[str] = []
         self.token_chunks: list[str] = []
         self.thinking_chunks: list[str] = []
         self.errors: list[str] = []
@@ -69,8 +69,8 @@ class _FakeSubscriber(SessionSubscriber):
         self.tool_call_stream: list[ToolCallStream] = []
         self.tool_calls: list[tuple[str, str | None]] = []
 
-    async def on_user_message(self, content: str, *, from_self: bool, attachments: list | None = None) -> None:
-        self.user_messages.append((content, from_self))
+    async def on_user_message(self, content: str, *, attachments: list | None = None) -> None:
+        self.user_messages.append(content)
 
     async def on_tool_call(
         self,
@@ -258,7 +258,6 @@ def _make_engine(
     sandbox_mgr = MagicMock(spec=SandboxManager)
     sandbox_mgr.refresh_sandbox_snapshot = AsyncMock()
     sandbox_mgr.reset_session = AsyncMock()
-    sandbox_mgr.get_domain_info.return_value = []
     registry_for_session = credential_registry or CredentialRegistry()
     git_store = MagicMock(spec=GitStore)
 

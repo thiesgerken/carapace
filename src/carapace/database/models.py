@@ -161,7 +161,7 @@ class SessionEventRow(Base):
     )
     seq: Mapped[int] = mapped_column(Integer)
     timestamp: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
-    # Heterogeneous UI/display event payload (slash commands, tool calls, approvals, ...).
+    # Heterogeneous UI/display event payload (messages, tool calls, approvals, ...).
     data: Mapped[dict[str, Any]] = mapped_column(JsonType)
 
     __table_args__ = (Index("ix_session_events_session_seq", "session_id", "seq"),)

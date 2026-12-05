@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getWebSocketTicket } from "@/lib/api";
-import type { ClientMessage, ServerMessage } from "@/lib/types";
+import type { ServerMessage } from "@/lib/types";
 
 type Status = "disconnected" | "connecting" | "connected";
 
@@ -13,7 +13,7 @@ const RECONNECT_DELAYS = [500, 1000, 2000, 4000];
 const STABLE_CONNECTION_MS = 5000;
 
 /**
- * A session WebSocket that reconnects on its own. *onReconnect* runs when a connection opens after an
+ * A session WebSocket that reconnects on its own. It only receives: actions go over REST. *onReconnect* runs when a connection opens after an
  * earlier one dropped: whatever the server sent in between is lost, so the caller catches up then.
  * *onOpen* runs on every open, the first one included.
  */
@@ -137,13 +137,7 @@ export function useWebSocket<Message = ServerMessage>(
     };
   }, [connect]);
 
-  const send = useCallback((msg: ClientMessage) => {
-    if (wsRef.current?.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify(msg));
-    }
-  }, []);
-
-  return { status, send };
+  return { status };
 }
 
 /**

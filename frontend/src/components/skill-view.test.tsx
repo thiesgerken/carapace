@@ -65,7 +65,7 @@ function serve(skills: Record<string, KnowledgeSkillDetail>, config: KnowledgeSk
     requests.push(`${method} ${path}`);
     const name = decodeURIComponent(path.split("/")[4]);
     if (path.endsWith("/build/retry")) return Response.json({ ...skills[name].build, state: "building", log_tail: "" });
-    if (path.endsWith("/update")) return Response.json({});
+    if (path.endsWith("/updates/apply")) return Response.json({});
     const skill = skills[name];
     return skill ? Response.json(skill) : Response.json({ detail: `skills/flake.nix lists no skill ${name}` }, { status: 404 });
   }) as typeof fetch;
@@ -132,7 +132,7 @@ test("a shared skill's page reads SKILL.md from its build, has no files link and
 
     assert.deepEqual(requests, [
       "GET /api/knowledge/skills/tracker",
-      "POST /api/knowledge/skills/update",
+      "POST /api/knowledge/skills/updates/apply",
       "GET /api/knowledge/skills/tracker",
     ]);
     await view.unmount();

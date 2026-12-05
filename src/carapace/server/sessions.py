@@ -3,7 +3,7 @@ from __future__ import annotations
 import contextlib
 from datetime import datetime
 from decimal import Decimal
-from typing import Annotated, Any, Literal, Self
+from typing import Annotated, Any, Literal, Self, get_args
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from loguru import logger
@@ -14,7 +14,6 @@ from ..api_keys import Access, Scope
 from ..artifacts import artifact_index, artifact_title
 from ..auth import UserIdentity
 from ..models.compaction import CompactionPreview
-from ..models.git import GitActionResult, GlobalGitStatus, SandboxGitStatus
 from ..models.session import (
     SessionAttributes,
     SessionBudget,
@@ -24,11 +23,12 @@ from ..models.session import (
     SessionStatus,
 )
 from ..sandbox.state import SessionSandboxSnapshot
+from ..session.model_selection import ModelType
 from ..session.transcript import is_turn_terminal_event
 from ..session.usage_budget import BUDGET_METRIC_FIELDS, parse_budget_limit
 from ..usage import BudgetMetric, CostSplit, SessionUsageDetails
 from ..user_defaults import apply_user_model_defaults, effective_user_budget
-from .auth import require
+from .auth import owned_session_state, require
 from .history import _history_from_messages
 from .state import server_module
 
@@ -92,12 +92,18 @@ class SessionBudgetPatch(BaseModel):
 
 
 class SessionUpdateRequest(BaseModel):
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)] | None = None
     attributes: SessionAttributesPatch | None = None
     budget: SessionBudgetPatch | None = None
+    # Per role: a model name sets the session's model, ``null`` resets it to the default, omitted keeps it.
     agent_model_name: str | None = None
     sentinel_model_name: str | None = None
+    title_model_name: str | None = None
+    compaction_model_name: str | None = None
 
-    @field_validator("agent_model_name", "sentinel_model_name", mode="before")
+    @field_validator(
+        "agent_model_name", "sentinel_model_name", "title_model_name", "compaction_model_name", mode="before"
+    )
     @classmethod
     def _normalize_model_name_field(cls, value: str | None) -> str | None:
         return cls._normalize_optional_model_name(value)
@@ -132,6 +138,8 @@ class SessionInfo(BaseModel):
     title: str | None = None
     agent_model_name: str | None = None
     sentinel_model_name: str | None = None
+    title_model_name: str | None = None
+    compaction_model_name: str | None = None
     attributes: SessionAttributes
     budget: SessionBudget
     latest_job_run: SessionJobRunContext | None = None
@@ -164,6 +172,8 @@ class SessionInfo(BaseModel):
             title=state.title,
             agent_model_name=state.agent_model_name,
             sentinel_model_name=state.sentinel_model_name,
+            title_model_name=state.title_model_name,
+            compaction_model_name=state.compaction_model_name,
             attributes=state.attributes,
             budget=state.budget,
             latest_job_run=state.latest_job_run.model_copy(deep=True) if state.latest_job_run is not None else None,
@@ -208,13 +218,6 @@ def _session_message_count(session_id: str) -> int:
 
     history = _history_from_messages(session_id)
     return sum(1 for message in history if message.role in {"user", "assistant"})
-
-
-def _load_owned_state(session_id: str, user: UserIdentity) -> SessionState:
-    state = server._engine.session_mgr.load_state(session_id)
-    if state is None or not server._engine.session_mgr.is_owned_by(session_id, user.username):
-        raise HTTPException(status_code=404, detail="Session not found")
-    return state
 
 
 def _parse_session_cursor(cursor: str | None) -> int:
@@ -354,7 +357,7 @@ def search_sessions(
 async def get_session(
     session_id: str, user: Annotated[UserIdentity, Depends(require(Scope.sessions, Access.read))]
 ) -> SessionInfo:
-    return session_info(_load_owned_state(session_id, user))
+    return session_info(owned_session_state(session_id, user))
 
 
 async def archive_session(session_id: str) -> None:
@@ -400,7 +403,7 @@ async def update_session(
     body: SessionUpdateRequest,
     user: Annotated[UserIdentity, Depends(require(Scope.sessions, Access.write))],
 ) -> SessionInfo:
-    state = _load_owned_state(session_id, user)
+    state = owned_session_state(session_id, user)
 
     # Parsed up front but applied last, so an invalid limit or a failed attribute/model change leaves
     # the whole session untouched.
@@ -449,20 +452,16 @@ async def update_session(
         if archive_changed and server._engine.is_agent_running(session_id):
             raise HTTPException(status_code=409, detail="Cannot archive a session while an agent turn is running")
 
-    model_changes: dict[str, str | None] = {}
-    if "agent_model_name" in body.model_fields_set:
-        model_changes["agent_model_name"] = body.agent_model_name
-    if "sentinel_model_name" in body.model_fields_set:
-        model_changes["sentinel_model_name"] = body.sentinel_model_name
-
-    previous_models: dict[str, str | None] = {}
+    model_changes: dict[ModelType, str | None] = {
+        role: getattr(body, f"{role}_model_name")
+        for role in get_args(ModelType)
+        if f"{role}_model_name" in body.model_fields_set
+    }
+    previous_models: dict[ModelType, str | None] = {}
     if model_changes:
-        previous_models = {
-            "agent_model_name": state.agent_model_name,
-            "sentinel_model_name": state.sentinel_model_name,
-        }
+        previous_models = {role: getattr(state, f"{role}_model_name") for role in model_changes}
         try:
-            state = server._engine.update_session_model_overrides(session_id, **model_changes)
+            state = server._engine.update_session_model_overrides(session_id, model_changes)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -490,16 +489,20 @@ async def update_session(
             if previous_history is not None:
                 server._engine.session_mgr.save_history(session_id, previous_history)
             if model_changes:
-                state = server._engine.update_session_model_overrides(session_id, **previous_models)
+                state = server._engine.update_session_model_overrides(session_id, previous_models)
             raise
 
         if archive_changed and archive_now:
             server._engine.deactivate(session_id)
             await server._engine.sandbox_mgr.destroy_session(session_id)
 
+    if body.title is not None:
+        await server._engine.set_title(session_id, body.title)
+        state = owned_session_state(session_id, user)
+
     if budget_limits is not None:
         await server._engine.update_session_budget(session_id, budget_limits)
-        state = _load_owned_state(session_id, user)
+        state = owned_session_state(session_id, user)
 
     return session_info(state)
 
@@ -510,7 +513,7 @@ async def fork_session(
     body: SessionForkRequest,
     user: Annotated[UserIdentity, Depends(require(Scope.sessions, Access.write))],
 ) -> SessionInfo:
-    _load_owned_state(session_id, user)
+    owned_session_state(session_id, user)
 
     try:
         forked = server._engine.fork_session(
@@ -535,7 +538,7 @@ async def commit_session_knowledge(
     session_id: str,
     user: Annotated[UserIdentity, Depends(require(Scope.sessions, Access.write))],
 ) -> SessionArchiveCommitResponse:
-    state = _load_owned_state(session_id, user)
+    state = owned_session_state(session_id, user)
     if not server._session_archive.enabled:
         raise HTTPException(status_code=503, detail="Session archive is disabled")
     if state.attributes.private:
@@ -565,7 +568,7 @@ async def commit_session_knowledge(
 async def delete_session(
     session_id: str, user: Annotated[UserIdentity, Depends(require(Scope.sessions, Access.write))]
 ) -> None:
-    state = _load_owned_state(session_id, user)
+    state = owned_session_state(session_id, user)
     server._engine.deactivate(session_id)
     await server._engine.sandbox_mgr.destroy_session(session_id)
     if server._session_archive.enabled and server._config.sessions.commit.delete_from_knowledge_on_session_delete:
@@ -590,7 +593,7 @@ async def get_pending_approvals(
     user: Annotated[UserIdentity, Depends(require(Scope.sessions, Access.read))],
 ) -> PendingApprovalsResponse:
     """List approval/escalation requests the running turn is currently parked on (by id)."""
-    _load_owned_state(session_id, user)
+    owned_session_state(session_id, user)
     active = server._engine.get_active(session_id)
     if active is None:
         return PendingApprovalsResponse()
@@ -607,8 +610,8 @@ async def get_session_usage(
     session_id: str,
     user: Annotated[UserIdentity, Depends(require(Scope.sessions, Access.read))],
 ) -> SessionUsageDetails:
-    """The ``/usage`` breakdown, also while a turn runs: unlike slash commands it never waits for one."""
-    _load_owned_state(session_id, user)
+    """The usage breakdown: reads in-memory state without the session lock, so it answers while a turn runs."""
+    owned_session_state(session_id, user)
     return server._engine.usage_details(server._engine.get_or_activate(session_id))
 
 
@@ -627,7 +630,7 @@ async def list_session_artifacts(
     user: Annotated[UserIdentity, Depends(require(Scope.sessions, Access.read))],
 ) -> list[SessionArtifact]:
     """The session artifacts, read from the session's commit trailers in the owner's knowledge repo."""
-    _load_owned_state(session_id, user)
+    owned_session_state(session_id, user)
     handle = server._knowledge_repo_registry.get_for_user(user.username)
     root = handle.knowledge_dir.resolve()
     artifacts: list[SessionArtifact] = []
@@ -651,78 +654,5 @@ async def get_compaction_preview(
     user: Annotated[UserIdentity, Depends(require(Scope.sessions, Access.read))],
 ) -> CompactionPreview:
     """Dry run of `/compact` (no LLM call), for the compaction dialog."""
-    _load_owned_state(session_id, user)
+    owned_session_state(session_id, user)
     return server._engine.preview_compaction(server._engine.get_or_activate(session_id))
-
-
-# ----------------------------------------------------------------------
-# Sandbox git (B1: /workspace clone ↔ backend repo)
-# ----------------------------------------------------------------------
-
-
-@router.get("/sessions/{session_id}/sandbox/git", response_model=SandboxGitStatus)
-async def get_sandbox_git(
-    session_id: str,
-    user: Annotated[UserIdentity, Depends(require(Scope.sessions, Access.read))],
-    fetch: Annotated[bool, Query()] = True,
-) -> SandboxGitStatus:
-    _load_owned_state(session_id, user)
-    try:
-        return await server._engine.sandbox_mgr.sandbox_git_status(session_id, fetch=fetch)
-    except Exception as exc:
-        logger.warning(f"Sandbox git status failed for {session_id}: {exc}")
-        raise HTTPException(status_code=502, detail="Could not read sandbox git status") from exc
-
-
-@router.post("/sessions/{session_id}/sandbox/git/pull", response_model=GitActionResult)
-async def pull_sandbox_git(
-    session_id: str, user: Annotated[UserIdentity, Depends(require(Scope.sessions, Access.write))]
-) -> GitActionResult:
-    _load_owned_state(session_id, user)
-    return await server._engine.sandbox_mgr.sandbox_git_pull(session_id)
-
-
-@router.post("/sessions/{session_id}/sandbox/git/push", response_model=GitActionResult)
-async def push_sandbox_git(
-    session_id: str, user: Annotated[UserIdentity, Depends(require(Scope.sessions, Access.write))]
-) -> GitActionResult:
-    _load_owned_state(session_id, user)
-    return await server._engine.sandbox_mgr.sandbox_git_push(session_id)
-
-
-# ----------------------------------------------------------------------
-# Global git (B2: backend per-user repo ↔ external remote)
-# ----------------------------------------------------------------------
-
-
-@router.get("/git/status", response_model=GlobalGitStatus)
-async def get_global_git(
-    user: Annotated[UserIdentity, Depends(require(Scope.sessions, Access.read))],
-) -> GlobalGitStatus:
-    try:
-        return await server._knowledge_git_runtime.status_for_user(user.username)
-    except Exception as exc:
-        logger.warning(f"Global git status failed for {user.username}: {exc}")
-        raise HTTPException(status_code=502, detail="Could not read global git status") from exc
-
-
-@router.post("/git/pull", response_model=GitActionResult)
-async def pull_global_git(
-    user: Annotated[UserIdentity, Depends(require(Scope.sessions, Access.write))],
-) -> GitActionResult:
-    try:
-        ok, message = await server._knowledge_git_runtime.pull_for_user(user.username)
-    except Exception as exc:
-        return GitActionResult(ok=False, message=f"Pull failed: {exc}")
-    return GitActionResult(ok=ok, message=message)
-
-
-@router.post("/git/push", response_model=GitActionResult)
-async def push_global_git(
-    user: Annotated[UserIdentity, Depends(require(Scope.sessions, Access.write))],
-) -> GitActionResult:
-    try:
-        ok, message = await server._knowledge_git_runtime.push_for_user(user.username)
-    except Exception as exc:
-        return GitActionResult(ok=False, message=f"Push failed: {exc}")
-    return GitActionResult(ok=ok, message=message)

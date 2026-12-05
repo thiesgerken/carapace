@@ -6,35 +6,24 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query, WebSocket, WebSocketDisconnect
 from loguru import logger
-from pydantic import BaseModel
 
-from ..api_keys import Access, Scope
-from ..auth import UserIdentity
 from ..models.session import SessionBudget
 from ..models.tooling import ToolResult, normalize_tool_call_args
-from ..notifications.vapid import derive_vapid_public_key
 from ..security.context import ApprovalSource, ApprovalVerdict
 from ..spans import SpanNotice
 from ..usage import LlmContextStatus, LlmRequestState, LlmSource
 from ..ws_models import (
-    SLASH_COMMANDS,
     ApprovalRequest,
-    ApprovalResponse,
     Cancelled,
-    CancelRequest,
-    CommandResult,
     CredentialApprovalRequest,
     DomainAccessApprovalRequest,
     Done,
     ErrorMessage,
-    EscalationResponse,
     FinalStatus,
     GitPushApprovalRequest,
     LlmActivity,
     LlmActivityUpdate,
     LlmContextUpdate,
-    ResetToTurnRequest,
-    RetryLatestTurnRequest,
     ServerEnvelope,
     SessionTitleUpdate,
     SpanUpdate,
@@ -45,25 +34,15 @@ from ..ws_models import (
     ToolCallStream,
     ToolResultInfo,
     TurnUsage,
-    UserMessage,
     UserMessageNotification,
-    parse_client_message,
 )
-from .auth import require, verify_ws_token
+from .auth import AuthContext, verify_ws_context
 from .notifications import _set_notification_presence
 from .state import server_module
 
 server = server_module()
 
 router = APIRouter()
-
-
-class ServerMeta(BaseModel):
-    version: str
-
-
-class VapidPublicKeyResponse(BaseModel):
-    vapid_public_key: str
 
 
 async def _send(ws: WebSocket, msg: ServerEnvelope) -> None:
@@ -87,33 +66,6 @@ def _llm_activity_payload(activity: LlmRequestState | None) -> LlmActivity | Non
     )
 
 
-@router.get("/commands")
-async def list_commands(
-    _user: Annotated[UserIdentity, Depends(require(Scope.sessions, Access.read))],
-) -> list[dict[str, str]]:
-    return SLASH_COMMANDS
-
-
-@router.get("/meta", response_model=ServerMeta)
-async def get_meta(_user: Annotated[UserIdentity, Depends(require(Scope.sessions, Access.read))]) -> ServerMeta:
-    return ServerMeta(version=server._APP_VERSION)
-
-
-@router.get("/config/vapid-public-key", response_model=VapidPublicKeyResponse)
-async def get_vapid_public_key() -> VapidPublicKeyResponse:
-    vapid_private_key = server._config.notifications.vapid_private_key
-    assert vapid_private_key is not None
-    vapid_public_key = derive_vapid_public_key(vapid_private_key)
-    return VapidPublicKeyResponse(vapid_public_key=vapid_public_key)
-
-
-@router.get("/models")
-async def list_models(
-    _user: Annotated[UserIdentity, Depends(require(Scope.sessions, Access.read))],
-) -> list[dict[str, Any]]:
-    return [e.model_dump(mode="json", by_alias=True) for e in server._engine.enabled_model_entries]
-
-
 class WebSocketSubscriber:
     """Thin adapter: forwards ``SessionEngine`` events to a WebSocket."""
 
@@ -126,7 +78,7 @@ class WebSocketSubscriber:
         except Exception as exc:
             logger.warning(f"WebSocket send failed: {exc}")
 
-    async def on_user_message(self, content: str, *, from_self: bool, attachments: list[Any] | None = None) -> None:
+    async def on_user_message(self, content: str, *, attachments: list[Any] | None = None) -> None:
         await self._safe_send(UserMessageNotification(content=content, attachments=list(attachments or [])))
 
     async def on_tool_call(
@@ -342,12 +294,12 @@ class WebSocketSubscriber:
 async def chat_ws(
     websocket: WebSocket,
     session_id: str,
-    user: Annotated[UserIdentity, Depends(verify_ws_token)],
+    ctx: Annotated[AuthContext, Depends(verify_ws_context)],
     client_id: Annotated[str | None, Query()] = None,
     observe: Annotated[bool, Query()] = False,
 ) -> None:
     current_state = server._engine.session_mgr.load_state(session_id)
-    if current_state is None or not server._engine.session_mgr.is_owned_by(session_id, user.username):
+    if current_state is None or not server._engine.session_mgr.is_owned_by(session_id, ctx.identity.username):
         logger.warning(f"WebSocket rejected — session {session_id} not found")
         await websocket.close(code=4004, reason="Session not found")
         return
@@ -355,9 +307,11 @@ async def chat_ws(
     await websocket.accept()
     logger.info(f"WebSocket connected for session {session_id}")
 
-    # An observer (the debug view) shows no approvals, so it must not count as someone handling the
-    # session: that would suppress the notifications the user needs to answer them.
-    ws_source_id = None if observe else (client_id.strip() if client_id else "") or f"ws:{uuid.uuid4().hex}"
+    # Presence keeps push notifications from the user, so only the user reading along registers it: a browser
+    # session that is not an observer (the debug view shows no approvals). An API key that follows the stream
+    # (a script, a bot) is not the user watching and must not silence their notifications.
+    reads_along = ctx.grants is None and not observe
+    ws_source_id = ((client_id.strip() if client_id else "") or f"ws:{uuid.uuid4().hex}") if reads_along else None
     if ws_source_id is not None:
         await _set_notification_presence(
             session_id=session_id,
@@ -425,81 +379,12 @@ async def chat_ws(
                 )
 
     try:
-        while True:
-            raw = await websocket.receive_json()
-            try:
-                client_msg = parse_client_message(raw)
-            except (ValueError, Exception) as exc:
-                await _send(websocket, ErrorMessage(detail=str(exc)))
-                continue
-
-            current_state = server._engine.session_mgr.load_state(session_id)
-            archived_session = current_state is not None and current_state.attributes.archived
-
-            if isinstance(client_msg, CancelRequest):
-                await server._engine.submit_cancel(session_id)
-                continue
-
-            if archived_session and isinstance(client_msg, RetryLatestTurnRequest | ResetToTurnRequest | UserMessage):
-                await _send(websocket, ErrorMessage(detail="Archived sessions must be unarchived before use"))
-                continue
-
-            if isinstance(client_msg, RetryLatestTurnRequest):
-                await server._engine.retry_latest_turn(session_id, origin=sub)
-                continue
-
-            if isinstance(client_msg, ResetToTurnRequest):
-                reset_applied = await server._engine.reset_to_turn(session_id, client_msg.event_index)
-                if reset_applied:
-                    await _send(
-                        websocket,
-                        CommandResult(
-                            command="reset_to_turn",
-                            data={"event_index": client_msg.event_index},
-                        ),
-                    )
-                continue
-
-            if isinstance(client_msg, ApprovalResponse | EscalationResponse):
-                await server._engine.submit_approval(session_id, client_msg)
-                continue
-
-            if not isinstance(client_msg, UserMessage):
-                await _send(websocket, ErrorMessage(detail="Expected a message"))
-                continue
-
-            user_input = client_msg.content.strip()
-            # Only trust attachment paths the upload endpoint could have produced (under /tmp);
-            # the client echoes these back, so drop anything pointing elsewhere.
-            attachments = [a for a in client_msg.attachments if a.path.startswith("/tmp/")]
-            if not user_input and not attachments:
-                continue
-
-            # Slash commands carry no attachments; an attachment-only message is a normal turn.
-            if user_input.startswith("/") and not attachments:
-                if user_input.lower() in ("/quit", "/exit"):
-                    await websocket.close(code=1000)
-                    break
-
-                cmd_result = await server._engine.handle_slash_command(session_id, user_input)
-                if cmd_result:
-                    result = CommandResult(
-                        command=cmd_result["command"],
-                        data=cmd_result["data"],
-                    )
-                    await _send(websocket, UserMessageNotification(content=user_input))
-                    await _send(websocket, result)
-                    server._engine.session_mgr.append_events(
-                        session_id,
-                        [
-                            {"role": "user", "content": user_input},
-                            {"role": "command", "command": result.command, "data": result.data},
-                        ],
-                    )
-                    continue
-
-            await server._engine.submit_message(session_id, user_input, origin=sub, attachments=attachments)
-
+        # The socket only sends: actions go over REST. Anything a client sends ends the connection.
+        message = await websocket.receive()
+        if message["type"] == "websocket.disconnect":
+            logger.info(f"Client disconnected from session {session_id} (code={message.get('code')})")
+        else:
+            await websocket.close(code=1003, reason="This socket only sends; use the REST API for actions")
     except WebSocketDisconnect as exc:
         logger.info(f"Client disconnected from session {session_id} (code={exc.code})")
     except Exception as exc:

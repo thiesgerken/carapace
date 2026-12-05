@@ -111,7 +111,7 @@ The web UI has two Git sync panels with refresh, pull, and push buttons: **Works
 | `/api/git/pull`                               | `POST` | Fetch and fast-forward merge from the user's upstream remote into their server repo.      |
 | `/api/git/push`                               | `POST` | Push the user's server repo to their upstream remote. Fails if no remote is configured.   |
 
-The `/reload` slash command destroys the session's sandbox and re-creates it on the next command. The new sandbox reclones the same owner's repo and picks up any changes pulled or pushed.
+The `/reload` shorthand (`POST /api/sessions/{id}/sandbox/wipe`) destroys the session's sandbox and re-creates it on the next command. The new sandbox reclones the same owner's repo and picks up any changes pulled or pushed.
 
 ## Local-only mode
 

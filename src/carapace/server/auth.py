@@ -11,6 +11,7 @@ from ..api_keys import Access, ApiKeyGrant, ApiKeyStore, Scope
 from ..auth import AuthStore, AuthUser, UserIdentity, has_admin_role, normalize_username
 from ..bootstrap import ensure_knowledge_dir
 from ..models.credentials import BitwardenCredentialBackendConfig
+from ..models.session import SessionState
 from ..models.user import UserConfig
 from .state import server_module
 
@@ -203,6 +204,10 @@ class AuthContext(BaseModel):
     identity: UserIdentity
     grants: frozenset[ApiKeyGrant] | None = None
 
+    def allows(self, scope: Scope, access: Access) -> bool:
+        """Whether an API key's grants cover *scope*/*access*; a cookie session passes any scope check."""
+        return self.grants is None or any(grant.satisfies(scope, access) for grant in self.grants)
+
 
 async def current_user(request: Request) -> UserIdentity:
     """Cookie-session identity only. Used by login-bootstrap and key-management routes."""
@@ -234,8 +239,16 @@ async def current_auth_context(request: Request) -> AuthContext:
     raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
 
 
+def owned_session_state(session_id: str, user: UserIdentity) -> SessionState:
+    """The session's state if *user* owns it. A session of someone else's is as missing as one that does not exist."""
+    state = server._engine.session_mgr.load_state(session_id)
+    if state is None or not server._engine.session_mgr.is_owned_by(session_id, user.username):
+        raise HTTPException(status_code=404, detail="Session not found")
+    return state
+
+
 def _enforce_scope(ctx: AuthContext, scope: Scope, access: Access) -> UserIdentity:
-    if ctx.grants is not None and not any(grant.satisfies(scope, access) for grant in ctx.grants):
+    if not ctx.allows(scope, access):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=f"API key missing {scope.value}:{access.value} scope",
@@ -287,17 +300,12 @@ async def current_ws_context(websocket: WebSocket) -> AuthContext:
     raise WebSocketException(code=status.WS_1008_POLICY_VIOLATION)
 
 
-async def current_ws_user(websocket: WebSocket) -> UserIdentity:
-    return await current_ws_user_scoped(websocket, Scope.sessions, Access.write)
-
-
-async def current_ws_user_scoped(websocket: WebSocket, scope: Scope, access: Access) -> UserIdentity:
+async def verify_ws_context(websocket: WebSocket) -> AuthContext:
+    """A live session stream's principal: the sockets only send, so following a session takes sessions:read."""
     ctx = await current_ws_context(websocket)
-    if ctx.grants is not None and not any(grant.satisfies(scope, access) for grant in ctx.grants):
+    if not ctx.allows(Scope.sessions, Access.read):
         raise WebSocketException(code=status.WS_1008_POLICY_VIOLATION)
-    if scope is Scope.admin and not has_admin_role(ctx.identity.roles):
-        raise WebSocketException(code=status.WS_1008_POLICY_VIOLATION)
-    return ctx.identity
+    return ctx
 
 
 async def verify_token(ctx: Annotated[AuthContext, Depends(current_auth_context)]) -> UserIdentity:
@@ -306,7 +314,7 @@ async def verify_token(ctx: Annotated[AuthContext, Depends(current_auth_context)
 
 
 async def verify_ws_token(websocket: WebSocket) -> UserIdentity:
-    return await current_ws_user(websocket)
+    return (await verify_ws_context(websocket)).identity
 
 
 async def verify_admin_user(ctx: Annotated[AuthContext, Depends(current_auth_context)]) -> UserIdentity:

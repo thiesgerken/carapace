@@ -21,6 +21,7 @@ from pydantic_ai.messages import (
 
 import carapace.usage as usage_mod
 from carapace.security.context import ApprovalEntry
+from carapace.session.errors import SessionConflictError, UnknownTargetError
 from carapace.session.open_approvals import ORPHANED_APPROVAL_MESSAGE
 from carapace.usage import LlmContext, LlmRequestState, ModelUsage
 from carapace.ws_models import ApprovalRequest, EscalationResponse
@@ -145,8 +146,7 @@ def test_unsubscribe_saves_usage_when_last(tmp_path: Path, db_factory):
         assert reloaded.total_input == 42
 
 
-def test_submit_message_busy_broadcasts_error(tmp_path: Path, db_factory):
-    """submit_message rejects with an error if agent is already running."""
+def test_submit_message_refuses_while_a_turn_runs(tmp_path: Path, db_factory):
 
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
@@ -160,9 +160,8 @@ def test_submit_message_busy_broadcasts_error(tmp_path: Path, db_factory):
         assert active is not None
         active.agent_task = asyncio.create_task(asyncio.sleep(999))
 
-        await engine.submit_message(sid, "should fail")
-
-        assert any("busy" in e.lower() for e in sub.errors)
+        with pytest.raises(SessionConflictError, match="busy"):
+            await engine.submit_message(sid, "should fail")
 
         active.agent_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
@@ -310,12 +309,11 @@ def test_submit_cancel_persists_interrupted_llm_request_log(tmp_path: Path, db_f
         asyncio.run(_run())
 
 
-def test_submit_cancel_noop_when_inactive(tmp_path: Path, db_factory):
-    """submit_cancel is a no-op when session is not active."""
-
+def test_submit_cancel_refuses_when_no_turn_runs(tmp_path: Path, db_factory):
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        await engine.submit_cancel("nonexistent")
+        with pytest.raises(SessionConflictError, match="No turn is running"):
+            await engine.submit_cancel("nonexistent")
 
     asyncio.run(_run())
 
@@ -639,7 +637,7 @@ def test_retry_latest_turn_rewinds_and_restarts(tmp_path: Path, db_factory):
             )
 
         with patch("carapace.session.engine.run_agent_turn", new=_fake_run_turn):
-            await engine.retry_latest_turn(sid, origin=sub)
+            await engine.retry_latest_turn(sid)
             active = engine.get_active(sid)
             assert active is not None and active.agent_task is not None
             await active.agent_task
@@ -739,9 +737,7 @@ def test_reset_to_turn_rewinds_later_turns(tmp_path: Path, db_factory):
             ],
         )
 
-        reset_applied = await engine.reset_to_turn(sid, 1)
-
-        assert reset_applied is True
+        await engine.reset_to_turn(sid, 1)
 
         events = engine.session_mgr.load_events(sid)
         assert _without_timestamps(events) == [
@@ -782,7 +778,7 @@ def test_reset_to_turn_accepts_a_failed_turns_error_as_boundary(tmp_path: Path, 
             ],
         )
 
-        assert await engine.reset_to_turn(sid, 1) is True
+        await engine.reset_to_turn(sid, 1)
 
         assert _without_timestamps(engine.session_mgr.load_events(sid)) == [
             {"role": "user", "content": "first"},
@@ -809,11 +805,10 @@ def test_reset_to_turn_rejects_unknown_target(tmp_path: Path, db_factory):
             ],
         )
 
-        reset_applied = await engine.reset_to_turn(sid, 99)
+        with pytest.raises(UnknownTargetError, match="Unknown reset target"):
+            await engine.reset_to_turn(sid, 99)
 
-        assert reset_applied is False
-        assert sub.errors == ["Unknown reset target"]
-        assert sub.error_events == [("Unknown reset target", False)]
+        assert sub.errors == []
 
     with _patch_sentinel():
         asyncio.run(_run())
