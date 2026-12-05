@@ -151,7 +151,7 @@ async def _run_job_definition(
         cron_expression=cron_expression,
         timezone=resolved_trigger_timezone,
     )
-    await server._engine.submit_message(state.session_id, message)
+    await server._engine.submit_message(state.session_id, message, opened_by_user=False)
 
     refreshed = server._engine.session_mgr.load_state(state.session_id)
     if refreshed is None:

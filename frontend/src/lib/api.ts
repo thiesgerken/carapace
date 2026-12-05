@@ -1,4 +1,5 @@
 import type {
+  Attachment,
   DebugRole,
   HistoryMessage,
   HomeData,
@@ -514,9 +515,12 @@ export async function updateSession(
   token: string,
   sessionId: string,
   body: {
+    title?: string;
     attributes?: SessionAttributesPatch;
     agent_model_name?: string | null;
     sentinel_model_name?: string | null;
+    title_model_name?: string | null;
+    compaction_model_name?: string | null;
     budget?: SessionBudgetPatch;
   },
 ): Promise<SessionInfo> {
@@ -637,6 +641,75 @@ export async function stopSandbox(
     headers: headers(token),
   });
   if (!res.ok) throw new Error(`Failed to scale down sandbox: ${res.status}`);
+  return res.json();
+}
+
+// Session actions -------------------------------------------------------
+// Everything the chat does to a session goes over REST; the WebSocket only reports what happens.
+
+async function sessionAction(server: string, sessionId: string, path: string, failure: string, body?: unknown, method = "POST"): Promise<Response> {
+  const res = await fetch(`${server}/api/sessions/${sessionId}/${path}`, {
+    method,
+    headers: headers(""),
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(await readErrorMessage(res, failure));
+  return res;
+}
+
+/** Start a turn with the user's message; the turn's events then arrive over the WebSocket. Returns its id. */
+export async function sendSessionMessage(server: string, sessionId: string, content: string, attachments: Attachment[]): Promise<string> {
+  const res = await sessionAction(server, sessionId, "messages", "Failed to send the message", { content, attachments });
+  return ((await res.json()) as { turn_id: string }).turn_id;
+}
+
+/** Stop the running turn. A turn that already ended on its own (the click raced it) is no error. */
+export async function cancelTurn(server: string, sessionId: string): Promise<void> {
+  const res = await fetch(`${server}/api/sessions/${sessionId}/cancel`, { method: "POST", headers: headers("") });
+  if (!res.ok && res.status !== 409) throw new Error(await readErrorMessage(res, "Failed to stop the turn"));
+}
+
+/**
+ * Answer a tool approval or a sentinel escalation by its request id. A request no longer open (answered in
+ * another tab, a double click, a turn that ended) is no error: the click raced it.
+ */
+export async function answerApproval(
+  server: string,
+  sessionId: string,
+  requestId: string,
+  decision: "allow" | "deny",
+  message: string | undefined,
+): Promise<void> {
+  const res = await fetch(`${server}/api/sessions/${sessionId}/approvals/${encodeURIComponent(requestId)}`, {
+    method: "POST",
+    headers: headers(""),
+    body: JSON.stringify({ decision, message }),
+  });
+  if (!res.ok && res.status !== 404) throw new Error(await readErrorMessage(res, "Failed to send the answer"));
+}
+
+export async function retryLatestTurn(server: string, sessionId: string): Promise<string> {
+  const res = await sessionAction(server, sessionId, "retry", "Failed to retry the turn");
+  return ((await res.json()) as { turn_id: string }).turn_id;
+}
+
+export async function resetToTurn(server: string, sessionId: string, eventIndex: number): Promise<void> {
+  await sessionAction(server, sessionId, "reset", "Failed to reset the session", { event_index: eventIndex });
+}
+
+export async function generateSessionTitle(server: string, sessionId: string): Promise<SessionInfo> {
+  const res = await sessionAction(server, sessionId, "title/generate", "Failed to generate a title");
+  return (await res.json()) as SessionInfo;
+}
+
+/** Compact the history now; the report is what the `compact` result card shows. */
+export async function compactSession(server: string, sessionId: string, focus: string | undefined): Promise<unknown> {
+  const res = await sessionAction(server, sessionId, "compaction", "Failed to compact the session", { focus });
+  return res.json();
+}
+
+export async function uncompactSession(server: string, sessionId: string): Promise<unknown> {
+  const res = await sessionAction(server, sessionId, "compaction", "Failed to uncompact the session", undefined, "DELETE");
   return res.json();
 }
 
@@ -1082,25 +1155,6 @@ export function decodeSlashCommand(raw: unknown): SlashCommand | null {
   if (!command || description === undefined) return null;
 
   return { command, description };
-}
-
-function decodeSlashCommands(raw: unknown): SlashCommand[] {
-  if (!Array.isArray(raw)) return [];
-  return raw
-    .map((item) => decodeSlashCommand(item))
-    .filter((item): item is SlashCommand => item !== null);
-}
-
-export async function fetchCommands(
-  server: string,
-  token: string,
-): Promise<SlashCommand[]> {
-  const res = await fetch(`${server}/api/commands`, {
-    headers: headers(token),
-  });
-  if (!res.ok) return [];
-  const raw: unknown = await res.json();
-  return decodeSlashCommands(raw);
 }
 
 export interface AvailableModelInfo {

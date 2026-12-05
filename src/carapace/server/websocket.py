@@ -7,31 +7,24 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, Query, WebSocket, WebSocketDisconnect
 from loguru import logger
 
-from ..api_keys import Access, Scope
+from ..auth import UserIdentity
 from ..models.session import SessionBudget
 from ..models.tooling import ToolResult, normalize_tool_call_args
 from ..security.context import ApprovalSource, ApprovalVerdict
-from ..session.errors import SessionConflictError, UnknownTargetError
 from ..spans import SpanNotice
 from ..usage import LlmContextStatus, LlmRequestState, LlmSource
 from ..ws_models import (
     ApprovalRequest,
-    ApprovalResponse,
     Cancelled,
-    CancelRequest,
-    CommandResult,
     CredentialApprovalRequest,
     DomainAccessApprovalRequest,
     Done,
     ErrorMessage,
-    EscalationResponse,
     FinalStatus,
     GitPushApprovalRequest,
     LlmActivity,
     LlmActivityUpdate,
     LlmContextUpdate,
-    ResetToTurnRequest,
-    RetryLatestTurnRequest,
     ServerEnvelope,
     SessionTitleUpdate,
     SpanUpdate,
@@ -42,13 +35,10 @@ from ..ws_models import (
     ToolCallStream,
     ToolResultInfo,
     TurnUsage,
-    UserMessage,
     UserMessageNotification,
-    parse_client_message,
 )
-from .auth import AuthContext, chat_ws_context
+from .auth import verify_ws_token
 from .notifications import _set_notification_presence
-from .session_actions import uploaded_attachments
 from .state import server_module
 
 server = server_module()
@@ -89,7 +79,7 @@ class WebSocketSubscriber:
         except Exception as exc:
             logger.warning(f"WebSocket send failed: {exc}")
 
-    async def on_user_message(self, content: str, *, from_self: bool, attachments: list[Any] | None = None) -> None:
+    async def on_user_message(self, content: str, *, attachments: list[Any] | None = None) -> None:
         await self._safe_send(UserMessageNotification(content=content, attachments=list(attachments or [])))
 
     async def on_tool_call(
@@ -305,12 +295,14 @@ class WebSocketSubscriber:
 async def chat_ws(
     websocket: WebSocket,
     session_id: str,
-    ctx: Annotated[AuthContext, Depends(chat_ws_context)],
+    # sessions:write although the socket only sends: connecting registers presence, which keeps push
+    # notifications from the user, an act on their behalf.
+    user: Annotated[UserIdentity, Depends(verify_ws_token)],
     client_id: Annotated[str | None, Query()] = None,
     observe: Annotated[bool, Query()] = False,
 ) -> None:
     current_state = server._engine.session_mgr.load_state(session_id)
-    if current_state is None or not server._engine.session_mgr.is_owned_by(session_id, ctx.identity.username):
+    if current_state is None or not server._engine.session_mgr.is_owned_by(session_id, user.username):
         logger.warning(f"WebSocket rejected — session {session_id} not found")
         await websocket.close(code=4004, reason="Session not found")
         return
@@ -388,87 +380,12 @@ async def chat_ws(
                 )
 
     try:
-        while True:
-            raw = await websocket.receive_json()
-            try:
-                client_msg = parse_client_message(raw)
-            except (ValueError, Exception) as exc:
-                await _send(websocket, ErrorMessage(detail=str(exc)))
-                continue
-
-            if isinstance(client_msg, CancelRequest):
-                # A stop click can race the turn's own end; that is no error worth showing.
-                with contextlib.suppress(SessionConflictError):
-                    await server._engine.submit_cancel(session_id)
-                continue
-
-            if isinstance(client_msg, RetryLatestTurnRequest):
-                try:
-                    await server._engine.retry_latest_turn(session_id, origin=sub)
-                except SessionConflictError as exc:
-                    await _send(websocket, ErrorMessage(detail=str(exc)))
-                continue
-
-            if isinstance(client_msg, ResetToTurnRequest):
-                try:
-                    await server._engine.reset_to_turn(session_id, client_msg.event_index)
-                except (SessionConflictError, UnknownTargetError) as exc:
-                    await _send(websocket, ErrorMessage(detail=str(exc)))
-                    continue
-                await _send(
-                    websocket,
-                    CommandResult(command="reset_to_turn", data={"event_index": client_msg.event_index}),
-                )
-                continue
-
-            if isinstance(client_msg, ApprovalResponse | EscalationResponse):
-                if not ctx.allows(Scope.sessions, Access.approve):
-                    await _send(websocket, ErrorMessage(detail="API key missing sessions:approve scope"))
-                    continue
-                try:
-                    await server._engine.submit_approval(session_id, client_msg)
-                except UnknownTargetError as exc:
-                    # A second click, or a request the turn closed meanwhile: the client's view was stale.
-                    logger.info(f"Dropping answer in session {session_id}: {exc}")
-                continue
-
-            if not isinstance(client_msg, UserMessage):
-                await _send(websocket, ErrorMessage(detail="Expected a message"))
-                continue
-
-            user_input = client_msg.content.strip()
-            attachments = uploaded_attachments(client_msg.attachments)
-            if not user_input and not attachments:
-                continue
-
-            # Slash commands carry no attachments; an attachment-only message is a normal turn.
-            if user_input.startswith("/") and not attachments:
-                if user_input.lower() in ("/quit", "/exit"):
-                    await websocket.close(code=1000)
-                    break
-
-                cmd_result = await server._engine.handle_slash_command(session_id, user_input)
-                if cmd_result:
-                    result = CommandResult(
-                        command=cmd_result["command"],
-                        data=cmd_result["data"],
-                    )
-                    await _send(websocket, UserMessageNotification(content=user_input))
-                    await _send(websocket, result)
-                    server._engine.session_mgr.append_events(
-                        session_id,
-                        [
-                            {"role": "user", "content": user_input},
-                            {"role": "command", "command": result.command, "data": result.data},
-                        ],
-                    )
-                    continue
-
-            try:
-                await server._engine.submit_message(session_id, user_input, origin=sub, attachments=attachments)
-            except SessionConflictError as exc:
-                await _send(websocket, ErrorMessage(detail=str(exc)))
-
+        # The socket only sends: actions go over REST. Anything a client sends ends the connection.
+        message = await websocket.receive()
+        if message["type"] == "websocket.disconnect":
+            logger.info(f"Client disconnected from session {session_id} (code={message.get('code')})")
+        else:
+            await websocket.close(code=1003, reason="This socket only sends; use the REST API for actions")
     except WebSocketDisconnect as exc:
         logger.info(f"Client disconnected from session {session_id} (code={exc.code})")
     except Exception as exc:

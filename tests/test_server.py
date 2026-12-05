@@ -19,7 +19,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
-from fastapi import HTTPException
+from fastapi import HTTPException, WebSocketDisconnect
 from fastapi.testclient import TestClient
 from loguru import logger
 from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, UserPromptPart
@@ -653,24 +653,6 @@ def test_approve_access_exists_only_for_sessions():
     assert created.json()["key"]["scopes"] == ["sessions:approve"]
 
 
-def test_ws_approval_answer_needs_the_approve_grant(client, auth_headers):
-    sid = _create_session(auth_headers)
-    active = srv._engine.get_or_activate(sid)
-    active.pending_approval_requests.append(
-        {"type": "approval_request", "tool_call_id": "tc1", "tool": "bash", "args": {}}
-    )
-    _info, secret = srv._api_key_store.create_key(
-        user="thies", name="ws", grants=[ApiKeyGrant(scope=Scope.sessions, access=Access.write)]
-    )
-    with client.websocket_connect(f"/api/chat/{sid}?api_key={secret}") as ws:
-        _consume_status(ws)
-        ws.receive_json()  # the pending request, replayed
-        ws.send_json({"type": "approval_response", "tool_call_id": "tc1", "approved": True})
-        msg = ws.receive_json()
-    assert (msg["type"], msg["detail"]) == ("error", "API key missing sessions:approve scope")
-    assert active.tool_approval_queue.empty()
-
-
 def test_retry_without_a_completed_turn_is_a_conflict(auth_headers):
     sid = _create_session(auth_headers)
     resp = TestClient(app).post(f"/api/sessions/{sid}/retry", headers=auth_headers)
@@ -746,6 +728,22 @@ def test_compaction_while_a_turn_runs_is_a_conflict(auth_headers):
     assert client.post(f"/api/sessions/{sid}/compaction", headers=auth_headers).status_code == 409
     assert client.delete(f"/api/sessions/{sid}/compaction", headers=auth_headers).status_code == 409
     active.agent_task = None
+
+
+def test_nothing_starts_while_the_history_is_compacted(auth_headers):
+    sid = _two_turn_session(auth_headers)
+    active = srv._engine.get_or_activate(sid)
+    active.rewriting_history = True
+    client = TestClient(app)
+    busy = "The history is being compacted; try again when it is done"
+    for resp in (
+        client.post(f"/api/sessions/{sid}/messages", headers=auth_headers, json={"content": "hi"}),
+        client.post(f"/api/sessions/{sid}/retry", headers=auth_headers),
+        client.post(f"/api/sessions/{sid}/reset", headers=auth_headers, json={"event_index": 1}),
+        client.post(f"/api/sessions/{sid}/compaction", headers=auth_headers),
+    ):
+        assert (resp.status_code, resp.json()["detail"]) == (409, busy)
+    active.rewriting_history = False
 
 
 def test_compaction_of_an_archived_session_is_a_conflict(auth_headers):
@@ -2518,7 +2516,7 @@ def test_run_job_creates_fresh_session_and_submits_message(client, auth_headers,
 
     (session_id, message), kwargs = submit_message.await_args
     assert session_id == payload["session_id"]
-    assert kwargs == {}
+    assert kwargs == {"opened_by_user": False}
     assert "Summarize the day." in message
     assert "triggered via the API" in message
     assert '{"source":"calendar","items":3}' in message
@@ -2600,7 +2598,7 @@ def test_run_job_uses_existing_persistent_session(client, auth_headers, monkeypa
 
     (session_id, message), kwargs = submit_message.await_args
     assert session_id == state.session_id
-    assert kwargs == {}
+    assert kwargs == {"opened_by_user": False}
     assert "Continue planning." in message
 
 
@@ -2650,7 +2648,7 @@ async def test_run_due_jobs_once_dispatches_cron_jobs(monkeypatch) -> None:
 
     assert dispatched == 1
     (session_id, message), kwargs = submit_message.await_args
-    assert kwargs == {}
+    assert kwargs == {"opened_by_user": False}
     assert session_id
     assert "triggered automatically" in message
     assert "* * * * *" in message
@@ -2689,7 +2687,7 @@ async def test_run_due_jobs_once_uses_fired_trigger_timezone(monkeypatch) -> Non
 
     assert dispatched.job_id == "timezone-ambiguous"
     (_session_id, message), kwargs = submit_message.await_args
-    assert kwargs == {}
+    assert kwargs == {"opened_by_user": False}
     assert "2026-05-09T12:01:00+02:00" in message
 
 
@@ -4335,6 +4333,16 @@ def test_ws_ticket_allows_cookie_free_websocket(client, auth_headers):
         _consume_status(ws)
 
 
+def test_ws_closes_when_a_client_sends_anything(client, auth_headers):
+    sid = _create_session(auth_headers)
+    with client.websocket_connect(f"/api/chat/{sid}", headers=auth_headers) as ws:
+        _consume_status(ws)
+        ws.send_json({"type": "message", "content": "hi"})
+        with pytest.raises(WebSocketDisconnect) as closed:
+            ws.receive_json()
+    assert closed.value.code == 1003
+
+
 def test_ws_api_key_with_sessions_write_connects(client, auth_headers):
     create_resp = client.post("/api/sessions", headers=auth_headers)
     sid = create_resp.json()["session_id"]
@@ -4423,28 +4431,6 @@ def _receive_skipping_spans(ws):
     return msg
 
 
-def test_ws_help_command(client, auth_headers):
-    create_resp = client.post("/api/sessions", headers=auth_headers)
-    sid = create_resp.json()["session_id"]
-
-    with client.websocket_connect(f"/api/chat/{sid}", headers=auth_headers) as ws:
-        _consume_status(ws)
-        ws.send_json({"type": "message", "content": "/help"})
-        echo = ws.receive_json()
-        assert echo["type"] == "user_message"
-        assert echo["content"] == "/help"
-        msg = ws.receive_json()
-        assert msg["type"] == "command_result"
-        assert msg["command"] == "help"
-        assert "commands" in msg["data"]
-        commands = {entry["command"] for entry in msg["data"]["commands"]}
-        assert "/skills" in commands
-        assert "/session" in commands
-        assert "/security" not in commands
-        assert "/approve-context" not in commands
-        assert "/memory" not in commands
-
-
 def test_ws_connection_updates_presence_registry(client, auth_headers):
     create_resp = client.post("/api/sessions", headers=auth_headers)
     sid = create_resp.json()["session_id"]
@@ -4490,58 +4476,6 @@ def test_list_commands_excludes_removed_commands(client, auth_headers):
     assert "/security" not in commands
     assert "/approve-context" not in commands
     assert "/memory" not in commands
-
-
-def test_ws_session_command_for_web(client, auth_headers):
-    create_resp = client.post("/api/sessions", headers=auth_headers)
-    sid = create_resp.json()["session_id"]
-
-    with client.websocket_connect(f"/api/chat/{sid}", headers=auth_headers) as ws:
-        _consume_status(ws)
-        ws.send_json({"type": "message", "content": "/session"})
-        echo = ws.receive_json()
-        assert echo["type"] == "user_message"
-        msg = ws.receive_json()
-        assert msg["type"] == "command_result"
-        assert msg["command"] == "session"
-        assert msg["data"]["session_id"] == sid
-        assert msg["data"]["origin"] == "user"
-
-
-def test_ws_reset_to_turn_emits_ack(client, auth_headers):
-    create_resp = client.post("/api/sessions", headers=auth_headers)
-    sid = create_resp.json()["session_id"]
-    srv._engine.session_mgr.save_events(
-        sid,
-        [
-            {"role": "user", "content": "first"},
-            {"role": "assistant", "content": "first answer"},
-            {"role": "user", "content": "second"},
-            {"role": "assistant", "content": "second answer"},
-        ],
-    )
-    srv._engine.session_mgr.save_history(
-        sid,
-        [
-            ModelRequest(parts=[UserPromptPart(content="first")]),
-            ModelResponse(parts=[TextPart(content="first answer")]),
-            ModelRequest(parts=[UserPromptPart(content="second")]),
-            ModelResponse(parts=[TextPart(content="second answer")]),
-        ],
-    )
-
-    with client.websocket_connect(f"/api/chat/{sid}", headers=auth_headers) as ws:
-        _consume_status(ws)
-        ws.send_json({"type": "reset_to_turn", "event_index": 1})
-        msg = ws.receive_json()
-        assert msg["type"] == "command_result"
-        assert msg["command"] == "reset_to_turn"
-        assert msg["data"] == {"event_index": 1}
-
-    assert srv._engine.session_mgr.load_events(sid) == [
-        {"role": "user", "content": "first"},
-        {"role": "assistant", "content": "first answer"},
-    ]
 
 
 def test_ws_status_includes_budget_gauges_for_configured_defaults(client, auth_headers):
@@ -4663,24 +4597,6 @@ def test_history_includes_assistant_final_status(client, auth_headers):
     assert history[1]["final_status"] == "success"
 
 
-def test_ws_budget_command_emits_status_refresh(client, auth_headers):
-    create_resp = client.post("/api/sessions", headers=auth_headers)
-    sid = create_resp.json()["session_id"]
-
-    with client.websocket_connect(f"/api/chat/{sid}", headers=auth_headers) as ws:
-        _consume_status(ws)
-        ws.send_json({"type": "message", "content": "/budget input 1000"})
-        status = ws.receive_json()
-        assert status["type"] == "status"
-        assert status["usage"]["budget_gauges"][0]["key"] == "input"
-        assert status["budget"]["input_tokens"] == 1000
-        echo = ws.receive_json()
-        assert echo["type"] == "user_message"
-        msg = ws.receive_json()
-        assert msg["type"] == "command_result"
-        assert msg["command"] == "budget"
-
-
 def test_update_session_budget_persists_and_refreshes_connected_clients(client, auth_headers):
     create_resp = client.post("/api/sessions", headers=auth_headers)
     sid = create_resp.json()["session_id"]
@@ -4771,57 +4687,6 @@ def test_update_session_budget_is_not_applied_when_attribute_change_is_rejected(
     persisted = srv._engine.session_mgr.load_state(sid)
     assert persisted is not None
     assert persisted.budget == SessionBudget(autonomous_tool_calls=100)
-
-
-def test_ws_skills_command(client, auth_headers):
-    create_resp = client.post("/api/sessions", headers=auth_headers)
-    sid = create_resp.json()["session_id"]
-
-    with client.websocket_connect(f"/api/chat/{sid}", headers=auth_headers) as ws:
-        _consume_status(ws)
-        ws.send_json({"type": "message", "content": "/skills"})
-        echo = ws.receive_json()
-        assert echo["type"] == "user_message"
-        msg = ws.receive_json()
-        assert msg["type"] == "command_result"
-        assert msg["command"] == "skills"
-
-
-def test_ws_unknown_command_is_agent_message(client, auth_headers, monkeypatch):
-    create_resp = client.post("/api/sessions", headers=auth_headers)
-    sid = create_resp.json()["session_id"]
-
-    async def _fake_run_turn(
-        user_input: str,
-        _deps: object,
-        message_history: list[object],
-        **_kwargs: object,
-    ) -> tuple[list[object], str, str, str]:
-        assert user_input == "/tmp"
-        return (
-            [
-                *message_history,
-                ModelRequest(parts=[UserPromptPart(content=user_input)]),
-                ModelResponse(parts=[TextPart(content="treated as text")]),
-            ],
-            "treated as text",
-            "",
-            "success",
-        )
-
-    monkeypatch.setattr(srv._engine.sandbox_mgr, "refresh_sandbox_snapshot", AsyncMock())
-    monkeypatch.setattr(srv._engine, "_generate_title", AsyncMock(return_value="title"))
-    monkeypatch.setattr("carapace.session.engine.run_agent_turn", _fake_run_turn)
-
-    with client.websocket_connect(f"/api/chat/{sid}", headers=auth_headers) as ws:
-        _consume_status(ws)
-        ws.send_json({"type": "message", "content": "/tmp"})
-        msg = _receive_skipping_spans(ws)
-        assert msg["type"] == "user_message"
-        assert msg["content"] == "/tmp"
-        msg = _receive_skipping_spans(ws)
-        assert msg["type"] == "done"
-        assert msg["content"] == "treated as text"
 
 
 def _make_session(user: str = "thies") -> str:

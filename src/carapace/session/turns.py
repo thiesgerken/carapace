@@ -54,7 +54,7 @@ from .attachments import augment_prompt
 from .manager import SessionManager
 from .open_approvals import closing_events_for_open_approvals
 from .transcript import awaits_tool_result, completed_event_turns
-from .types import ActiveSession, RunningToolCall, SessionSubscriber, TurnExecutionResult
+from .types import ActiveSession, RunningToolCall, TurnExecutionResult
 
 _TURN_CANCELLED_TOOL_MESSAGE = "Tool call was canceled because the turn ended before it completed."
 
@@ -221,7 +221,7 @@ class SessionTurnMixin(SessionTurnHost):
         user_input: str,
         *,
         turn_id: str,
-        origin: SessionSubscriber | None = None,
+        opened_by_user: bool = True,
         attachments: list[Attachment] | None = None,
     ) -> None:
         """Execute a single agent turn, timed as the root span of its timeline."""
@@ -234,7 +234,7 @@ class SessionTurnMixin(SessionTurnHost):
         try:
             with attach(trace, root.span_id):
                 status = await self._run_turn_steps(
-                    active, user_input, turn_id=turn_id, origin=origin, attachments=attachments
+                    active, user_input, turn_id=turn_id, opened_by_user=opened_by_user, attachments=attachments
                 )
         except asyncio.CancelledError:
             status = "interrupted"
@@ -259,7 +259,7 @@ class SessionTurnMixin(SessionTurnHost):
         user_input: str,
         *,
         turn_id: str,
-        origin: SessionSubscriber | None,
+        opened_by_user: bool,
         attachments: list[Attachment] | None,
     ) -> SpanStatus:
         """Run the turn and finalize it; returns how it ended as the root span's status."""
@@ -392,7 +392,6 @@ class SessionTurnMixin(SessionTurnHost):
                         session_id,
                         user_input,
                         turn_id=turn_id,
-                        origin=origin,
                         attachments=attachments,
                         tool_call_callback=_tool_call_cb,
                         tool_result_callback=_tool_result_cb,
@@ -429,8 +428,7 @@ class SessionTurnMixin(SessionTurnHost):
                     turn_record_start=turn_record_start,
                     turn_id=turn_id,
                     turn_event_start=turn_event_start,
-                    # Only a job submits a turn without a channel subscriber behind it.
-                    opened_by_user=origin is not None,
+                    opened_by_user=opened_by_user,
                 )
             return "ok"
 
@@ -541,7 +539,6 @@ class SessionTurnMixin(SessionTurnHost):
         user_input: str,
         *,
         turn_id: str,
-        origin: SessionSubscriber | None,
         attachments: list[Attachment] | None = None,
         tool_call_callback: ToolCallCallback,
         tool_result_callback: Callable[[ToolResult], None],
@@ -570,7 +567,7 @@ class SessionTurnMixin(SessionTurnHost):
         self._session_mgr.append_events(session_id, [event])
         for sub in list(active.subscribers):
             try:
-                await sub.on_user_message(user_input, from_self=(sub is origin), attachments=attachments)
+                await sub.on_user_message(user_input, attachments=attachments)
             except Exception as exc:
                 logger.warning(f"Subscriber on_user_message failed: {exc}")
 

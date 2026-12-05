@@ -285,38 +285,26 @@ For presence tracking, the frontend also posts REST heartbeats and may attach a 
 
 ---
 
-## Slash commands
+## Chat shorthands
 
-Slash commands are the user's control interface for managing sessions. Most commands work in any session; a few depend on the WebSocket.
+The web UI's composer offers slash shorthands. The server parses no commands: the UI resolves a shorthand into REST calls and shows the result as a card in the chat, which is not kept in the history and is gone after a reload. A line starting with `/` that is no shorthand goes to the agent as a normal message.
 
-### Common interactive commands
-
-| Command                                         | Effect                                                         |
+| Shorthand                                       | REST                                                           |
 | ----------------------------------------------- | -------------------------------------------------------------- |
-| `/help`                                         | Show available commands                                        |
-| `/session`                                      | Show session metadata and the domains approved for the running exec |
-| `/skills`                                       | List available skills                                          |
-| `/retitle`                                      | Regenerate session title, or set it explicitly                 |
-| `/budget`                                       | Show or update session budgets: tokens, actual and equivalent cost, tool calls, autonomy |
-| `/usage`                                        | Show token usage breakdown with cost estimates                 |
-| `/compact [focus]`                              | Compact the history; the summaries keep what `focus` names (see [compaction.md](compaction.md#the-compact-command)) |
-| `/uncompact`                                    | Undo compaction: rebuild the full history from the transcript (debug aid) |
-| `/reload`                                       | Reset sandbox — destroy container + workspace, fresh git clone |
-| `/models`                                       | View all models (agent, sentinel, title, compaction) and available options |
-| `/model [all] [NAME\|reset]`                    | View or switch all models together                             |
-| `/model [agent\|sentinel\|title\|compaction] [NAME\|reset]` | View or switch one model role                   |
+| `/help`                                         | none: the UI lists its shorthands                              |
+| `/session`                                      | none: the session id and origin the UI knows                   |
+| `/skills`                                       | `GET /api/knowledge/skills`                                    |
+| `/retitle [title]`                              | `PATCH /api/sessions/{id}` with `title`, or `POST …/title/generate` without one |
+| `/budget [metric value]`                        | shows the budget gauges, or `PATCH /api/sessions/{id}` with `budget` (`0` clears a limit) |
+| `/usage`                                        | `GET /api/sessions/{id}/usage`                                 |
+| `/compact [focus]`                              | `POST /api/sessions/{id}/compaction` (see [compaction.md](compaction.md#the-compact-command)) |
+| `/uncompact`                                    | `DELETE /api/sessions/{id}/compaction` (debug aid)            |
+| `/reload`                                       | `POST /api/sessions/{id}/sandbox/wipe`                         |
+| `/models`                                       | `GET /api/models`                                              |
+| `/model [all] [NAME\|reset]`                    | `PATCH /api/sessions/{id}` with every `*_model_name` (`null` resets) |
+| `/model [agent\|sentinel\|title\|compaction] [NAME\|reset]` | `PATCH` with that role's model; for `title` then `POST …/title/generate`, so the new model retitles the session |
 
-Pulling from and pushing to an external Git remote are not slash commands; the web UI does them over REST (`POST /api/git/pull`, `POST /api/git/push`).
-
-### WebSocket-only commands
-
-| Command           | Effect                     |
-| ----------------- | -------------------------- |
-| `/quit` / `/exit` | Close WebSocket connection |
-
-The WebSocket protocol also supports non-slash turn controls for retry and reset. See [websocket-session.md](websocket-session.md).
-
-Every slash command that changes something has a REST route that runs the same code (see [Scripting with the HTTP API](auth.md#scripting-with-the-http-api)): `PATCH /api/sessions/{id}` sets the title, a model role (`agent_model_name`, `sentinel_model_name`, `title_model_name`, `compaction_model_name`; `null` resets it) and budgets; `POST …/title/generate` regenerates the title; `POST` and `DELETE …/compaction` compact and uncompact; `POST …/sandbox/wipe` is `/reload`. The read-only ones (`/help`, `/session`, `/skills`, `/models`, `/usage`) have `GET` routes. Slash commands themselves are going away ([#811](https://github.com/thiesgerken/carapace/issues/811)).
+Pulling from and pushing to an external Git remote are no shorthands; the web UI does them over REST (`POST /api/git/pull`, `POST /api/git/push`).
 
 ---
 

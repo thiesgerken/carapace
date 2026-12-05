@@ -122,7 +122,7 @@ rendering constraints, navigation risk, and authoring workflow.
 
 ### Session Engine
 
-The central coordinator. Receives inbound messages from all session subscribers (WebSocket), manages session lifecycle, routes approval requests, runs agent turns, and broadcasts results back to subscribers. `session/engine.py` is the lifecycle and dependency-wiring facade; model selection, slash commands, approvals, transcript helpers, turn execution, and usage/budget logic live in focused `session/` modules. See [sessions.md](sessions.md).
+The central coordinator. Takes the actions the REST routes and jobs hand it (messages, cancels, approval answers, rewinds), manages session lifecycle, runs agent turns, and broadcasts what happens to subscribers (the chat WebSockets). `session/engine.py` is the lifecycle and dependency-wiring facade; model selection, slash commands, approvals, transcript helpers, turn execution, and usage/budget logic live in focused `session/` modules. See [sessions.md](sessions.md).
 
 ### Memory Service
 

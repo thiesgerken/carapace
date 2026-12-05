@@ -140,7 +140,6 @@ function HookHarness({
   stateRef: {
     current: {
       status: string;
-      send: (message: unknown) => void;
     } | null;
   };
 }) {
@@ -149,14 +148,13 @@ function HookHarness({
   useEffect(() => {
     stateRef.current = state as {
       status: string;
-      send: (message: unknown) => void;
     };
   }, [state, stateRef]);
 
   return null;
 }
 
-test("useWebSocket connects, sends messages, parses server payloads, and reconnects after disconnect", async () => {
+test("useWebSocket connects, parses server payloads, and reconnects after disconnect", async () => {
   const restoreDom = installDom();
   const timers = installFakeTimers();
   const originalWebSocket = globalThis.WebSocket;
@@ -172,7 +170,7 @@ test("useWebSocket connects, sends messages, parses server payloads, and reconne
       value: FakeWebSocket as unknown as typeof WebSocket,
     });
 
-    const stateRef = { current: null as { status: string; send: (message: unknown) => void } | null };
+    const stateRef = { current: null as { status: string } | null };
     const view = await renderReact(
       <HookHarness
         url="wss://carapace.example.test/ws"
@@ -203,8 +201,6 @@ test("useWebSocket connects, sends messages, parses server payloads, and reconne
     assert.equal(stateRef.current?.status, "connected");
     assert.equal(reconnectCount, 0, "the first connection is no reconnect");
 
-    stateRef.current?.send({ kind: "user", content: "hello" });
-    assert.deepEqual(firstSocket?.sentMessages, [JSON.stringify({ kind: "user", content: "hello" })]);
 
     await runInAct(() => {
       firstSocket?.emitMessage('{"type":"assistant_message"}');
@@ -260,7 +256,7 @@ test("useWebSocket does not connect when url is null", async () => {
       value: FakeWebSocket as unknown as typeof WebSocket,
     });
 
-    const stateRef = { current: null as { status: string; send: (message: unknown) => void } | null };
+    const stateRef = { current: null as { status: string } | null };
     const view = await renderReact(
       <HookHarness
         url={null}

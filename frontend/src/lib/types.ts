@@ -158,6 +158,8 @@ export interface SessionInfo {
   title?: string;
   agent_model_name?: string | null;
   sentinel_model_name?: string | null;
+  title_model_name?: string | null;
+  compaction_model_name?: string | null;
   attributes: SessionAttributes;
   budget: SessionBudgetSettings;
   latest_job_run?: SessionLatestJobRun | null;
@@ -594,12 +596,6 @@ export interface Done {
   turn_id: string;
 }
 
-export interface CommandResult {
-  type: "command_result";
-  command: string;
-  data: unknown;
-}
-
 export interface ErrorMessage {
   type: "error";
   detail: string;
@@ -649,7 +645,6 @@ export type ServerMessage =
   | GitPushApprovalRequest
   | CredentialApprovalRequest
   | Done
-  | CommandResult
   | ErrorMessage
   | Cancelled
   | SessionTitleUpdate
@@ -659,50 +654,8 @@ export type ServerMessage =
   | StatusUpdate
   | UserMessageNotification;
 
-// WebSocket protocol — Client → Server
-
-export interface UserMessage {
-  type: "message";
-  content: string;
-  attachments?: Attachment[];
-}
-
-export interface ApprovalResponse {
-  type: "approval_response";
-  tool_call_id: string;
-  approved: boolean;
-  message?: string;
-}
-
+/** The user's answer to an approval or escalation request (sent over REST). */
 export type EscalationDecision = "allow" | "deny";
-
-export interface EscalationResponse {
-  type: "escalation_response";
-  request_id: string;
-  decision: EscalationDecision;
-  message?: string;
-}
-
-export interface CancelRequest {
-  type: "cancel";
-}
-
-export interface RetryLatestTurnRequest {
-  type: "retry_latest_turn";
-}
-
-export interface ResetToTurnRequest {
-  type: "reset_to_turn";
-  event_index: number;
-}
-
-export type ClientMessage =
-  | UserMessage
-  | ApprovalResponse
-  | EscalationResponse
-  | CancelRequest
-  | RetryLatestTurnRequest
-  | ResetToTurnRequest;
 
 // Chat UI messages
 

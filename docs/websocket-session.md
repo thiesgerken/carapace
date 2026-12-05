@@ -4,7 +4,7 @@ This document describes JSON messages on the session chat WebSocket. The canonic
 
 For the broader notification backend, including presence, suppression, and push delivery, see [notifications.md](notifications.md).
 
-Every client → server action here also exists as a REST route, which runs the same engine code (see [Scripting with the HTTP API](auth.md#scripting-with-the-http-api)). The client → server messages are on their way out: the web UI moves to REST, and the socket becomes server → client only ([#811](https://github.com/thiesgerken/carapace/issues/811)).
+The socket is one-way: the server reports what happens in the session, and every action goes over REST (see [Client → server](#client--server)).
 
 ## Endpoint and authentication
 
@@ -14,7 +14,7 @@ Every client → server action here also exists as a REST route, which runs the 
 - **Auth:** one of
   - `ticket=<ticket>` query parameter, from `POST /api/auth/ws-ticket` (needs the session cookie). The web UI uses this.
   - the `carapace_session` HttpOnly cookie issued by `POST /api/auth/login` (a script after a login).
-  - `api_key=<key>` query parameter; the key needs `sessions` write scope.
+  - `api_key=<key>` query parameter; the key needs `sessions` write scope. Although the socket only sends, connecting registers presence (unless `observe=true`), which keeps push notifications from the user: that acts on their behalf.
 
 If no credential is valid, or an API key lacks the scope, the server closes the socket with policy violation (`1008`) before accepting.
 
@@ -52,24 +52,11 @@ After `subscribe` succeeds:
    - `credential_approval_request` if `kind == "credential_access"`
    - otherwise `domain_access_approval_request` (domain / proxy escalation)
 
-Then the server waits for **client** JSON messages. If an agent turn was already in progress, new subscribers keep receiving **broadcast** events (`token`, `tool_call`, etc.) as they occur.
+If an agent turn was already in progress, new subscribers keep receiving **broadcast** events (`token`, `tool_call`, etc.) as they occur.
 
-## Client → server messages
+## Client → server
 
-All messages are JSON objects with a `type` field. Invalid types or bodies yield an `error` response and the read loop continues.
-
-| `type`                | Purpose                                                | Fields                                           |
-| --------------------- | ------------------------------------------------------ | ------------------------------------------------ |
-| `message`             | User text; starts an agent turn if not a slash command | `content` (string), optional `attachments`       |
-| `approval_response`   | Answer to `approval_request`                           | `tool_call_id`, `approved` (bool), optional `message` |
-| `escalation_response` | Answer to domain / git-push / credential escalation    | `request_id`, `decision` (`"allow"` \| `"deny"`), optional `message` |
-| `cancel`              | Cancel the in-flight agent turn                        | (none)                                           |
-| `retry_latest_turn`   | Rewind the latest completed turn and run it again      | (none)                                           |
-| `reset_to_turn`       | Rewind the session to a completed turn boundary        | `event_index`                                    |
-
-A message with empty `content` after trim and no attachments is ignored. The slash commands of the server's catalog (`SLASH_COMMANDS`, see [sessions.md](sessions.md#slash-commands)) are handled without starting an agent turn; `/quit` / `/exit` close the socket (code `1000`). Any other text starting with `/` goes to the agent as a normal message.
-
-`message`, `retry_latest_turn` and `reset_to_turn` get an `error` (to the sending socket only) while a turn runs or the session is archived, `retry_latest_turn` also without a completed turn, `reset_to_turn` for an unknown target. A `cancel` with no turn running, and an answer to a request that is no longer open, are dropped without an error: both happen when a click races the turn. An API key needs `sessions:approve` to answer requests (see [auth.md](auth.md#api-keys)); without it the answer gets an `error`.
+Nothing. The socket only sends: a client that sends anything gets the socket closed with `1003`. Sending a message, cancelling, answering approvals and escalations, retrying and resetting are REST calls (`POST /api/sessions/{id}/messages`, `…/cancel`, `…/approvals/{request_id}`, `…/retry`, `…/reset`; see [Scripting with the HTTP API](auth.md#scripting-with-the-http-api)), and so are what the web UI offers as slash shorthands ([sessions.md](sessions.md#chat-shorthands)). Their effects arrive here like any other: a sent message comes back as `user_message`, then the turn streams.
 
 ## Server → client messages
 
@@ -91,8 +78,7 @@ Each message is one JSON object with a `type` field.
 | `git_push_approval_request`      | Sentinel escalated **git push**                     | `request_id`, `ref`, `explanation`, `changed_files`                                              |
 | `credential_approval_request`    | Sentinel escalated **credential** access or an up-front request | `request_id`, `vault_paths`, `names`, `descriptions`, `domains`, `explanation`       |
 | `done`                           | Agent turn finished                                 | `content` (final assistant text, empty when an attended turn ends without an answer), `turn_id`, optional `thinking`, `usage`, `final_status` |
-| `command_result`                 | Slash command or turn-control acknowledgement       | `command`, `data` (arbitrary)                                                                    |
-| `error`                          | Parse error, busy agent, archived session, failed turn, etc. | `detail`, `turn_terminal`; on the error that ended a turn also its `turn_id`; optional `traceback` |
+| `error`                          | The failure that ended a turn, or another one the running turn reports | `detail`, `turn_terminal`; on the error that ended a turn also its `turn_id`; optional `traceback` |
 | `cancelled`                      | Turn cancelled after `cancel`                       | `detail` (default explains cancellation), `turn_id`                                              |
 | `session_title`                  | Title changed                                       | `title`, optional `usage`                                                                        |
 | `llm_context`                    | An LLM role's latest context changed status         | `role`, `request_id`, `status` (see [debug-view.md](debug-view.md#api))                          |
@@ -228,22 +214,13 @@ Present when something decided about the call. An agent tool call that just runs
 
 **`policy`** — the proxy refused a private or internal destination by its destination policy, without asking the sentinel (see [Internal destinations](sandbox.md#internal-destinations)).
 
-## Turn-control messages
-
-Two client message types are not slash commands but explicit UI controls:
-
-- `retry_latest_turn` rewinds to the latest completed user-turn boundary and reruns it.
-- `reset_to_turn` rewinds the session to a specific completed turn boundary identified by `event_index`.
-
-Both controls operate on the normalized event log used by `/api/sessions/{session_id}/history`.
-
 ## Typical turn flow (server → client)
 
-1. Optional: `user_message` (if echoed).
+1. `user_message`: the user's message, sent to every subscriber (the web UI shows the user's bubble from it).
 2. `llm_activity` and optional `thinking` chunks while the model is working.
 3. Many `token` chunks (streaming).
 4. `tool_call_start` / `tool_call_delta` / `tool_call_end` while the model writes a tool call, then interleaved `tool_call` / `tool_result` pairs while tools run.
-5. Possible: `approval_request` or escalation requests — client must respond; turn stays blocked until then. If the turn ends first (cancel, failure, restart), the server records a system denial for the request instead (see [sessions.md](sessions.md#unanswered-requests)).
+5. Possible: `approval_request` or escalation requests — the client answers over REST (`POST /api/sessions/{id}/approvals/{request_id}`); the turn stays blocked until then. If the turn ends first (cancel, failure, restart), the server records a system denial for the request instead (see [sessions.md](sessions.md#unanswered-requests)).
 6. `done` with final text and optional `usage`.
 
 ## Reconnect behaviour

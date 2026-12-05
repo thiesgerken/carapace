@@ -12,7 +12,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import secrets
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Generator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -544,6 +544,8 @@ class SessionEngine(
         """Refuse what changes the conversation while a turn runs or the session is archived."""
         if active.agent_task and not active.agent_task.done():
             raise SessionConflictError("Agent is busy — cancel first")
+        if active.rewriting_history:
+            raise SessionConflictError("The history is being compacted; try again when it is done")
         if active.state.attributes.archived:
             raise SessionConflictError("Archived sessions must be unarchived before use")
 
@@ -552,10 +554,10 @@ class SessionEngine(
         session_id: str,
         content: str,
         *,
-        origin: SessionSubscriber | None = None,
         attachments: list[Attachment] | None = None,
+        opened_by_user: bool = True,
     ) -> str:
-        """Start an agent turn and return its id.  Safe to call from any channel."""
+        """Start an agent turn and return its id. A job's turn is not *opened_by_user*: its prompt is boilerplate."""
         active = self._ensure_active(session_id)
         self._assert_idle_and_unarchived(active)
 
@@ -566,18 +568,15 @@ class SessionEngine(
         # Claimed before the first await: a concurrent send must find the session busy.
         turn_id = secrets.token_hex(4)
         active.agent_task = asyncio.create_task(
-            self._run_turn(active, content, turn_id=turn_id, origin=origin, attachments=attachments or []),
+            self._run_turn(
+                active, content, turn_id=turn_id, opened_by_user=opened_by_user, attachments=attachments or []
+            ),
             name=f"agent-turn-{session_id}",
         )
         await self.clear_pending_notifications(session_id)
         return turn_id
 
-    async def retry_latest_turn(
-        self,
-        session_id: str,
-        *,
-        origin: SessionSubscriber | None = None,
-    ) -> str:
+    async def retry_latest_turn(self, session_id: str) -> str:
         """Drop the latest completed turn and run its prompt again; returns the new turn's id."""
         active = self._ensure_active(session_id)
         self._assert_idle_and_unarchived(active)
@@ -591,7 +590,7 @@ class SessionEngine(
         user_event = events[target.start_event_index]
         attachments = [Attachment.model_validate(a) for a in user_event.get("attachments", [])]
         self._rewrite_session_transcript(active, events[: target.start_event_index])
-        return await self.submit_message(session_id, target.user_content, origin=origin, attachments=attachments)
+        return await self.submit_message(session_id, target.user_content, attachments=attachments)
 
     async def reset_to_turn(self, session_id: str, event_index: int) -> None:
         """Cut the conversation back to the event at *event_index*, which stays."""
@@ -744,13 +743,23 @@ class SessionEngine(
 
     async def compact(self, session_id: str, *, focus: str | None = None) -> CompactionReport:
         active = self._ensure_active(session_id)
-        self._assert_idle_and_unarchived(active)
-        return await self.run_compaction(active, focus=focus)
+        with self._rewriting_history(active):
+            return await self.run_compaction(active, focus=focus)
 
     async def uncompact(self, session_id: str) -> UncompactionReport:
         active = self._ensure_active(session_id)
+        with self._rewriting_history(active):
+            return await self.run_uncompaction(active)
+
+    @contextlib.contextmanager
+    def _rewriting_history(self, active: ActiveSession) -> Generator[None]:
+        """Claim the session while its history is rewritten, so no turn, retry or reset starts on the old one."""
         self._assert_idle_and_unarchived(active)
-        return await self.run_uncompaction(active)
+        active.rewriting_history = True
+        try:
+            yield
+        finally:
+            active.rewriting_history = False
 
     def _completed_event_turns(self, events: list[dict[str, Any]]) -> list[CompletedEventTurn]:
         return completed_event_turns(events)

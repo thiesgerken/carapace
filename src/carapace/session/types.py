@@ -30,7 +30,7 @@ from .escalation_waiters import EscalationWaiters
 class SessionSubscriber(Protocol):
     """Channel callback surface for session events."""
 
-    async def on_user_message(self, content: str, *, from_self: bool, attachments: list[Any] | None = None) -> None: ...
+    async def on_user_message(self, content: str, *, attachments: list[Any] | None = None) -> None: ...
     async def on_tool_call(
         self,
         tool: str,
@@ -139,6 +139,8 @@ class ActiveSession:
     security: SessionSecurity | None = None
     sentinel: Sentinel | None = None
     agent_task: asyncio.Task[None] | None = None
+    # A compaction or uncompaction rewriting the history: no turn may start on the history it replaces.
+    rewriting_history: bool = False
     subscribers: list[SessionSubscriber] = field(default_factory=list)
     tool_approval_queue: asyncio.Queue[ApprovalResponse | None] = field(default_factory=asyncio.Queue)
     escalation_waiters: EscalationWaiters = field(default_factory=EscalationWaiters)
