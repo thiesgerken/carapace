@@ -11,6 +11,9 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from ..usernames import normalize_username
 
 AutomationTriggerKind = Literal["api", "cron", "manual"]
+_EMOJI = regex.compile(
+    r"[0-9#*]\uFE0F?\u20E3|(?=\p{Emoji_Presentation}|\p{Extended_Pictographic}\uFE0F|\p{Regional_Indicator})\X"
+)
 # queued until a turn takes the run, running while it runs, then how that turn ended.
 AutomationRunOutcome = Literal["queued", "running", "ok", "failed", "cancelled"]
 
@@ -94,8 +97,9 @@ class AutomationDefinitionInput(BaseModel):
     @field_validator("icon")
     @classmethod
     def _validate_icon(cls, icon: str | None) -> str | None:
-        # One grapheme cluster (flags, skin tones and ZWJ sequences are one), and a pictographic one: no letters.
-        if icon is not None and not regex.fullmatch(r"(?=\p{Extended_Pictographic}|\p{Regional_Indicator})\X", icon):
+        # One grapheme cluster (flags, skin tones, ZWJ and keycap sequences are one) that shows as an emoji: a symbol
+        # like © only with its emoji variation selector, and no letters or bare digits.
+        if icon is not None and not regex.fullmatch(_EMOJI, icon):
             raise ValueError("automation icon must be a single emoji")
         return icon
 

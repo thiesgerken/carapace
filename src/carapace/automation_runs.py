@@ -20,7 +20,7 @@ from .database.models import AutomationRunRow
 from .models.automations import AutomationRun, AutomationRunOutcome, AutomationTriggerKind
 from .usage import CostSplit, LlmRequestLog
 
-_CENT_FRACTION = Decimal("0.000001")
+_COST_QUANTUM = Decimal("0.000001")
 
 
 class RunCost(BaseModel):
@@ -47,8 +47,8 @@ def run_cost(run: AutomationRun, costs: dict[str, CostSplit]) -> RunCost | None:
         return None
     turn = costs.get(run.turn_id, CostSplit())
     return RunCost(
-        cost_usd=(turn.actual / run.turn_messages).quantize(_CENT_FRACTION),
-        equivalent_cost_usd=(turn.equivalent / run.turn_messages).quantize(_CENT_FRACTION),
+        cost_usd=(turn.actual / run.turn_messages).quantize(_COST_QUANTUM),
+        equivalent_cost_usd=(turn.equivalent / run.turn_messages).quantize(_COST_QUANTUM),
     )
 
 
@@ -63,9 +63,9 @@ def _newest_first(stmt: Select[AutomationRunRow]) -> Select[AutomationRunRow]:
 class AutomationRunStore:
     """Every change of a run goes to *on_change*, so open pages follow it."""
 
-    def __init__(self, session_factory: SessionFactory, on_change: Callable[[AutomationRun], None] | None = None):
+    def __init__(self, session_factory: SessionFactory):
         self._session_factory = session_factory
-        self.on_change = on_change
+        self.on_change: Callable[[AutomationRun], None] | None = None
 
     def create(
         self, *, automation_id: str, session_id: str, trigger_kind: AutomationTriggerKind, triggered_at: datetime
@@ -135,7 +135,7 @@ class AutomationRunStore:
 
     def fail(self, run_id: str) -> None:
         """The run's session refused it before a turn could take it."""
-        self._end(AutomationRunRow.id == run_id, "failed")
+        self._end(and_(AutomationRunRow.id == run_id, AutomationRunRow.outcome == "queued"), "failed")
 
     def fail_running(self) -> None:
         """At startup: a run still running had its turn cut off by the restart."""
@@ -172,18 +172,19 @@ class AutomationRunStore:
             )
             return [_run(row) for row in db.scalars(_newest_first(stmt))]
 
-    def page(self, automation_id: str, *, limit: int, after: str | None) -> tuple[list[AutomationRun], bool]:
-        """Up to *limit* runs, newest first, older than the run *after*; and whether more follow."""
+    def page(
+        self, automation_id: str, *, limit: int, after: tuple[datetime, str] | None
+    ) -> tuple[list[AutomationRun], bool]:
+        """Up to *limit* runs, newest first, older than *after* (a run's triggered_at and id); and whether more
+        follow."""
         with self._session_factory() as db:
             stmt = select(AutomationRunRow).where(AutomationRunRow.automation_id == automation_id)
             if after is not None:
-                cursor = db.get(AutomationRunRow, after)
-                if cursor is None or cursor.automation_id != automation_id:
-                    raise KeyError(after)
+                triggered_at, run_id = after
                 stmt = stmt.where(
                     or_(
-                        AutomationRunRow.triggered_at < cursor.triggered_at,
-                        and_(AutomationRunRow.triggered_at == cursor.triggered_at, AutomationRunRow.id < cursor.id),
+                        AutomationRunRow.triggered_at < triggered_at,
+                        and_(AutomationRunRow.triggered_at == triggered_at, AutomationRunRow.id < run_id),
                     )
                 )
             rows = list(db.scalars(_newest_first(stmt).limit(limit + 1)))

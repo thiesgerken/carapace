@@ -92,9 +92,9 @@ def test_runs_come_from_the_triggers_of_turns_that_ended(tmp_path) -> None:
                 {"role": "user", "content": "run 2", "turn_id": "t1", "trigger": _trigger("mail", 1)},
                 {"role": "user", "content": "and me", "turn_id": "t1"},
                 {"role": "assistant", "content": "done", "turn_id": "t1"},
-                # A task_failed verdict.
+                # A task_failed verdict. The second run fired during t1, waited, and the user sent it into t2.
                 {"role": "user", "content": "run 3", "turn_id": "t2", "trigger": _trigger("mail", 4)},
-                {"role": "assistant", "content": "partial", "turn_id": "t2", "partial": True},
+                {"role": "user", "content": "run 3b", "turn_id": "t2", "trigger": _trigger("mail", 2)},
                 {"role": "assistant", "content": "cannot", "turn_id": "t2", "final_status": "warning"},
                 # Stopped.
                 {"role": "user", "content": "run 4", "turn_id": "t3", "trigger": _trigger("mail", 7)},
@@ -114,15 +114,16 @@ def test_runs_come_from_the_triggers_of_turns_that_ended(tmp_path) -> None:
         assert [(r["turn_id"], r["outcome"], r["turn_messages"]) for r in rows] == [
             ("t1", "ok", 3),
             ("t1", "ok", 3),
-            ("t2", "failed", 1),
+            ("t2", "failed", 2),
+            ("t2", "failed", 2),
             ("t3", "cancelled", 1),
         ]
-        first = rows[0]
-        assert (first["triggered_at"], first["started_at"], first["ended_at"]) == (
-            _T0,
-            _T0,
-            _T0.replace(minute=3),
-        )
+        # Each run starts where its turn took it: the first two with t1, the late one when it was sent in.
+        assert [(r["triggered_at"].minute, r["started_at"].minute, r["ended_at"].minute) for r in rows[:3]] == [
+            (0, 0, 3),
+            (1, 1, 3),
+            (2, 5, 6),
+        ]
         assert {r["session_id"] for r in rows} == {"s"}
 
         command.downgrade(cfg, "0031")

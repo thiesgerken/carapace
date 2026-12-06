@@ -153,7 +153,7 @@ The user event that starts a run's turn carries a `trigger`: `automation_id`, `a
 
 carapace records every run in the `automation_runs` table: the automation, the trigger kind and time, the session, the turn that took it, its outcome, and when that turn started and ended. The session's `latest_automation_run` stays as it is.
 
-- **Written** where a run is triggered (the scheduler, `POST …/run`) as `queued`, before the run reaches its session.
+- **Written** where a run is triggered (the scheduler, `POST …/run`) as `queued`, before the run reaches its session. A session that refuses it there (archived meanwhile) ends it `failed` at once.
 - **Started** (`running`) where a turn takes the run: at once at an idle session, or from the queue. The run's id travels inside the queued message (server-side only, like its run context), so the turn that takes it finds its row. A run the user marks "send now" starts in the turn it is handed to.
 - **Ended** with the turn: `ok`, or `failed` for a turn that raised or that the agent ended with `task_failed` (the session's [failure marker](sessions.md#session-status)). The user's Stop ends it `cancelled`, and so does recalling it from the queue. A turn cut off by a shutdown or a restart ends it `failed`; a run left `running` by a hard kill is ended `failed` at the next start.
 - **Retry** runs the turn again: its runs follow the new attempt (`running`, then its end) and take its cost. The cost of the abandoned attempt is not counted.

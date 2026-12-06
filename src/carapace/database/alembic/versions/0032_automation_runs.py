@@ -96,10 +96,10 @@ def downgrade() -> None:
 
 class _Turn:
     # No dataclass: Alembic loads revisions outside sys.modules, where dataclasses cannot resolve them.
-    def __init__(self, turn_id: str | None, started_at: datetime | None) -> None:
+    def __init__(self, turn_id: str | None) -> None:
         self.turn_id = turn_id
-        self.started_at = started_at
-        self.triggers: list[dict[str, Any]] = []
+        # Each run's trigger with its own user event's time: where the turn took it, at its start or by send now.
+        self.triggers: list[tuple[dict[str, Any], datetime | None]] = []
         self.messages = 0
 
 
@@ -116,12 +116,15 @@ def past_runs(events: Iterable[tuple[str, datetime | None, dict[str, Any]]]) -> 
         if role == "user" and isinstance(event.get("content"), str):
             turn_id = event.get("turn_id")
             if turn is None or turn_id is None or turn_id != turn.turn_id:
-                turn = _Turn(turn_id=turn_id, started_at=timestamp)
+                turn = _Turn(turn_id=turn_id)
             turn.messages += 1
             if "trigger" in event:
-                turn.triggers.append(event["trigger"])
+                turn.triggers.append((event["trigger"], timestamp))
         elif turn is not None and (role == "error" or (role == "assistant" and not event.get("partial"))):
-            runs += [_run(session_id, turn, trigger, _outcome(event), ended_at=timestamp) for trigger in turn.triggers]
+            runs += [
+                _run(session_id, turn, trigger, _outcome(event), started_at=started_at, ended_at=timestamp)
+                for trigger, started_at in turn.triggers
+            ]
             turn = None
     return runs
 
@@ -134,7 +137,13 @@ def _outcome(terminal: dict[str, Any]) -> str:
 
 
 def _run(
-    session_id: str, turn: _Turn, trigger: dict[str, Any], outcome: str, *, ended_at: datetime | None
+    session_id: str,
+    turn: _Turn,
+    trigger: dict[str, Any],
+    outcome: str,
+    *,
+    started_at: datetime | None,
+    ended_at: datetime | None,
 ) -> dict[str, Any]:
     return {
         "id": secrets.token_hex(8),
@@ -145,6 +154,6 @@ def _run(
         "outcome": outcome,
         "turn_id": turn.turn_id,
         "turn_messages": turn.messages,
-        "started_at": turn.started_at,
+        "started_at": started_at,
         "ended_at": ended_at,
     }

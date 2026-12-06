@@ -358,7 +358,7 @@ def _owner_page(
         owner=owner,
         visibility=visibility,
         include_archived=include_archived,
-        after=_parse_keyset_cursor(cursor),
+        after=parse_keyset_cursor(cursor),
         limit=limit,
     )
     statuses = server._engine.session_statuses([state.session_id for state in states])
@@ -369,24 +369,25 @@ def _owner_page(
             )
             for state in states
         ],
-        next_cursor=_keyset_cursor(after) if after is not None else None,
+        next_cursor=keyset_cursor(after) if after is not None else None,
         has_more=after is not None,
     )
 
 
-def _keyset_cursor(after: tuple[datetime, str]) -> str:
+def keyset_cursor(after: tuple[datetime, str]) -> str:
+    """A self-contained cursor for keyset paging over (time, id): it stays valid when its row is deleted."""
     last_active, session_id = after
     return base64.urlsafe_b64encode(json.dumps([last_active.isoformat(), session_id]).encode()).decode()
 
 
-def _parse_keyset_cursor(cursor: str | None) -> tuple[datetime, str] | None:
+def parse_keyset_cursor(cursor: str | None) -> tuple[datetime, str] | None:
     if cursor is None:
         return None
     try:
         last_active, session_id = json.loads(base64.urlsafe_b64decode(cursor))
         return datetime.fromisoformat(last_active), str(session_id)
     except (ValueError, TypeError) as exc:
-        raise HTTPException(status_code=400, detail="Invalid session cursor") from exc
+        raise HTTPException(status_code=400, detail="Invalid cursor") from exc
 
 
 def _parse_owner(raw: str) -> SessionOwner | None:

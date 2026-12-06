@@ -7252,7 +7252,11 @@ async def test_a_run_change_reaches_the_owners_open_lists() -> None:
 def test_an_automation_icon_is_one_emoji_and_shows_on_its_sessions(client, auth_headers) -> None:
     body = {"id": "mail", "name": "Mail router", "prompt": "Sort it.", "triggers": []}
 
-    assert client.post("/api/automations", json=body | {"icon": "Mx"}, headers=auth_headers).status_code == 422
+    for not_one_emoji in ("Mx", "©", "📬📬"):
+        assert (
+            client.post("/api/automations", json=body | {"icon": not_one_emoji}, headers=auth_headers).status_code
+            == 422
+        )
     assert client.post("/api/automations", json=body | {"icon": "📬"}, headers=auth_headers).status_code == 201
     state = srv._engine.session_mgr.create_session(
         "automation", SessionOwner(kind="automation", id="mail"), user="thies"
@@ -7274,3 +7278,25 @@ def test_run_now_from_the_web_ui_records_a_manual_run(client, auth_headers, monk
 
     assert [run.trigger_kind for run in srv._engine.session_mgr.runs.recent("mail", limit=5)] == ["api", "manual"]
     assert [call.args[1].trigger.kind for call in submit_run.await_args_list] == ["manual", "api"]
+
+
+def test_the_runs_page_breaks_ties_by_id_and_survives_its_cursor_runs_session_going(client, auth_headers) -> None:
+    automation = _mail_automation()
+    fired = datetime(2026, 12, 6, 7, 0, tzinfo=UTC)
+    sessions = [srv._engine.session_mgr.create_session("automation", user="thies").session_id for _ in range(3)]
+    ids = sorted(
+        srv._engine.session_mgr.runs.create(
+            automation_id=automation.id, session_id=session_id, trigger_kind="cron", triggered_at=fired
+        ).id
+        for session_id in sessions
+    )
+
+    first = client.get("/api/automations/mail/runs?limit=2", headers=auth_headers).json()
+    # The user deletes the session of the run the cursor stands on.
+    cursor_run = next(r for r in first["items"] if r["id"] == ids[1])
+    assert client.delete(f"/api/sessions/{cursor_run['session_id']}", headers=auth_headers).status_code < 300
+    rest = client.get(f"/api/automations/mail/runs?limit=2&cursor={first['next_cursor']}", headers=auth_headers)
+
+    assert [r["id"] for r in first["items"]] == [ids[2], ids[1]]
+    assert [r["id"] for r in rest.json()["items"]] == [ids[0]]
+    assert client.get("/api/automations/mail/runs?cursor=abc", headers=auth_headers).status_code == 400

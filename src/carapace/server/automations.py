@@ -24,7 +24,7 @@ from ..session.errors import SessionConflictError
 from ..user_defaults import apply_automation_model_defaults, effective_user_budget
 from ..ws_models import TurnMessage
 from .auth import require
-from .sessions import SessionInfo, archive_session, owner_info, session_info
+from .sessions import SessionInfo, archive_session, keyset_cursor, owner_info, parse_keyset_cursor, session_info
 from .state import server_module
 
 server = server_module()
@@ -96,8 +96,9 @@ _TOTALS_WINDOW = timedelta(days=30)
 def _with_costs(runs: list[AutomationRun]) -> list[AutomationRunInfo]:
     """*runs* with their costs, read from the request logs of their sessions in one query."""
     # ponytail: reads each session's whole request log, about 140 ms for an hourly persistent session after 90 days
-    # (21k records). If that grows too slow, write the turn's cost onto its runs at the turn's end and add the title
-    # request, which lands later.
+    # (21k records), for the list and, synchronously on the loop, for every run notice (several per run). If that
+    # grows too slow, write the turn's cost onto its runs at the turn's end and add the title request, which lands
+    # later.
     logs = server._engine.session_mgr.load_llm_request_logs({run.session_id for run in runs if run.turn_id})
     costs = {session_id: turn_costs(log) for session_id, log in logs.items()}
     return [AutomationRunInfo(**dict(run), cost=run_cost(run, costs.get(run.session_id, {}))) for run in runs]
@@ -127,8 +128,10 @@ def _list_item(automation: AutomationDefinition, *, now: datetime | None = None)
 
 
 def run_notice(run: AutomationRun, automation: AutomationDefinition) -> AutomationRunNotice:
-    [info] = _with_costs([run])
-    return AutomationRunNotice(run=info, summary=automation_summary(automation))
+    summary = automation_summary(automation)
+    # The changed run is almost always among the recent ones, priced already: its session's log is read once.
+    info = next((r for r in summary.recent_runs if r.id == run.id), None)
+    return AutomationRunNotice(run=info or _with_costs([run])[0], summary=summary)
 
 
 async def _automations_scheduler_loop() -> None:
@@ -400,14 +403,16 @@ async def list_automation_runs(
     limit: int = Query(default=20, ge=1, le=200),
     cursor: str | None = None,
 ) -> AutomationRunPage:
-    """The automation's runs, newest first; *cursor* is the last run of the previous page."""
+    """The automation's runs, newest first; *cursor* is the previous page's ``next_cursor``."""
     if server._automations_store.get_automation_for_user(automation_id, user.username) is None:
         raise HTTPException(status_code=404, detail="Automation not found")
-    try:
-        runs, has_more = server._engine.session_mgr.runs.page(automation_id, limit=limit, after=cursor)
-    except KeyError as exc:
-        raise HTTPException(status_code=400, detail="Unknown cursor") from exc
-    return AutomationRunPage(items=_with_costs(runs), next_cursor=runs[-1].id if has_more else None, has_more=has_more)
+    runs, has_more = server._engine.session_mgr.runs.page(automation_id, limit=limit, after=parse_keyset_cursor(cursor))
+    last = runs[-1] if has_more else None
+    return AutomationRunPage(
+        items=_with_costs(runs),
+        next_cursor=keyset_cursor((last.triggered_at, last.id)) if last is not None else None,
+        has_more=has_more,
+    )
 
 
 @router.post("/automations/{automation_id}/run", response_model=AutomationRunResult)
