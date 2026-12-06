@@ -1702,7 +1702,8 @@
             "delete": "Failed to delete automation.",
             "run": "Failed to run automation.",
             "saveBeforeRun": "Save the automation before running it.",
-            "saveChangesBeforeRun": "Save automation changes before running it."
+            "saveChangesBeforeRun": "Save automation changes before running it.",
+            "loadSessions": "Sessions could not be loaded."
         },
         "notices": {
             "refreshed": "Automations refreshed.",
@@ -1785,8 +1786,9 @@
             "previousInvocations": "Previous Invocations",
             "previousInvocationsDescription": "Select an invocation to open its session.",
             "saveToViewHistory": "Save this automation to view invocation history.",
-            "noInvocations": "No invocations yet. Refresh sessions to load newly completed runs.",
-            "ranAt": "Ran at {timestamp}"
+            "noInvocations": "No runs yet.",
+            "ranAt": "Ran at {timestamp}",
+            "loadMoreInvocations": "Load more"
         }
     },
     "sidebar": {

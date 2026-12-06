@@ -16,16 +16,21 @@ import {
   updateAutomation,
 } from "@/lib/api";
 import { useAppLocale } from "@/components/locale-provider";
+import { useOwnerSessions } from "@/hooks/use-owner-sessions";
 import { ModelPicker, withSelectedModelOption } from "@/components/model-picker";
 import { SESSION_OPTION_ORDER, SessionOptionTiles, type SessionOptionKey } from "@/components/session-option-tiles";
 import { SwitchRow } from "@/components/switch-row";
 import type { AutomationCronTrigger, AutomationDefinition, SessionInfo, SessionLatestAutomationRun } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
+/** Runs shown at once in an automation's history; "Load more" fetches the next ones. */
+const RUN_HISTORY_PAGE = 20;
+/** Chats offered for the persistent session; any other one can still be entered by its id. */
+const ASSIGNABLE_CHATS = 50;
+
 interface AutomationsViewProps {
   server: string;
   token: string;
-  sessions: SessionInfo[];
   onSessionActivated: (session: SessionInfo) => void;
   requestedAutomationId?: string | null;
 }
@@ -131,7 +136,6 @@ function toKebabCaseId(value: string): string {
 export function AutomationsView({
   server,
   token,
-  sessions,
   onSessionActivated,
   requestedAutomationId,
 }: AutomationsViewProps) {
@@ -149,6 +153,8 @@ export function AutomationsView({
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [running, setRunning] = useState(false);
+  // Counts finished runs, so the history reloads with the run's session in it.
+  const [runsLoaded, setRunsLoaded] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const selectedAutomationIdRef = useRef<string | "new">("new");
@@ -310,10 +316,6 @@ export function AutomationsView({
     }).format(parsed);
   }, [locale]);
 
-  const selectableSessions = useMemo(
-    () => sessions.filter((session) => !session.attributes.unattended && !session.attributes.archived),
-    [sessions],
-  );
   const timeZoneOptions = useMemo(
     () => availableTimeZones([detectedTimeZone, ...draft.triggers.map((trigger) => trigger.timezone)]),
     [detectedTimeZone, draft.triggers],
@@ -331,23 +333,27 @@ export function AutomationsView({
     [automations, selectedAutomationId],
   );
 
+  // The sessions the automation owns, from the server (the sidebar's list holds only loaded foreground pages):
+  // its runs in both visibilities, archived ones included, and its persistent session.
+  const ownedSessions = useOwnerSessions(
+    server,
+    token,
+    selectedAutomation ? { kind: "automation", id: selectedAutomation.id } : undefined,
+    { limit: RUN_HISTORY_PAGE, includeArchived: true },
+    runsLoaded,
+  );
+  // Chats without owner, in both visibilities: with the automation's own sessions, all it may be given.
+  const unownedChats = useOwnerSessions(server, token, null, { limit: ASSIGNABLE_CHATS, includeArchived: false });
+  const selectableSessions = useMemo(
+    () =>
+      [...unownedChats.sessions, ...ownedSessions.sessions].filter(
+        (session) => !session.attributes.unattended && !session.attributes.archived,
+      ),
+    [ownedSessions.sessions, unownedChats.sessions],
+  );
   const selectedAutomationInvocations = useMemo(
-    () => {
-      if (!selectedAutomation) {
-        return [];
-      }
-
-      return sessions
-        .filter((session) => session.latest_automation_run?.automation_id === selectedAutomation.id)
-        .sort((left, right) => {
-          const leftTime = Date.parse(left.latest_automation_run?.triggered_at ?? left.last_active);
-          const rightTime = Date.parse(right.latest_automation_run?.triggered_at ?? right.last_active);
-          const normalizedLeft = Number.isNaN(leftTime) ? 0 : leftTime;
-          const normalizedRight = Number.isNaN(rightTime) ? 0 : rightTime;
-          return normalizedRight - normalizedLeft;
-        });
-    },
-    [selectedAutomation, sessions],
+    () => ownedSessions.sessions.filter((session) => Boolean(session.latest_automation_run)),
+    [ownedSessions.sessions],
   );
   const cronExamples = useMemo(
     () => CRON_EXAMPLE_EXPRESSIONS.map((expression) => ({
@@ -608,6 +614,7 @@ export function AutomationsView({
       setNotice(result.created_new_session
         ? t("notices.runStartedNewSession", { sessionId: result.session_id })
         : t("notices.runStartedSession", { sessionId: result.session_id }));
+      setRunsLoaded((count) => count + 1);
     } catch (runError) {
       setError(runError instanceof Error ? runError.message : t("errors.run"));
     } finally {
@@ -1183,8 +1190,20 @@ export function AutomationsView({
                       </button>
                     );
                   })}
+                  {ownedSessions.hasMore ? (
+                    <button
+                      type="button"
+                      onClick={() => void ownedSessions.loadMore()}
+                      className="w-full rounded-2xl px-4 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                    >
+                      {t("sections.loadMoreInvocations")}
+                    </button>
+                  ) : null}
                 </div>
               )}
+              {ownedSessions.error ?? unownedChats.error ? (
+                <p className="mt-3 text-sm text-destructive">{t("errors.loadSessions")}</p>
+              ) : null}
             </div>
 
             {visibleError ? (
