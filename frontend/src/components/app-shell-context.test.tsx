@@ -10,6 +10,7 @@ function session(id: string, overrides: Partial<SessionInfo> = {}): SessionInfo 
     origin: "user",
     owner: null,
     visibility: "foreground",
+    foreground_reason: null,
     created_at: "2026-12-01T08:00:00Z",
     last_active: "2026-12-01T08:00:00Z",
     title: id,

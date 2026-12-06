@@ -16,6 +16,7 @@ const session: SessionInfo = {
   origin: "user",
   owner: null,
   visibility: "foreground",
+  foreground_reason: null,
   created_at: "2026-11-26T08:00:00Z",
   last_active: lastActive,
   knowledge_last_committed_at: lastActive,
@@ -26,7 +27,7 @@ const session: SessionInfo = {
   disabled_rules: [],
   message_count: 3,
   sandbox: { exists: true, status: "running", storage_present: true, last_measured_used_bytes: 77 * 1024 * 1024 },
-  status: { needs_you: false, running: false, unread: false },
+  status: { needs_you: false, running: false, unread: false, failed: false },
 };
 
 const noBackground: BackgroundSessions = {
@@ -418,6 +419,47 @@ test("a session whose latest turn failed shows the failure marker until it is re
     // Failed outranks unread: the row shows the one, not the other.
     assert.ok(row.querySelector(`[title="${english.sidebar.status.failed}"]`));
     assert.equal(row.querySelector(`[title="${english.sidebar.status.unread}"]`), null);
+    await view.unmount();
+  } finally {
+    globalThis.fetch = originalFetch;
+    restore();
+  }
+});
+
+test("a session the agent brought forward shows its reason under the title", async () => {
+  const restore = installDom();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(JSON.stringify({ configured: false }))) as typeof fetch;
+  try {
+    const failed: SessionInfo = { ...session, foreground_reason: "The plumber's invoice needs your approval" };
+    const view = await renderReact(
+      <PathnameContext.Provider value="/">
+        <LocaleProvider>
+          <NextIntlClientProvider locale="en" messages={english} timeZone="UTC">
+            <Sidebar
+              server=""
+              token="demo"
+              isAdmin={false}
+              sessions={[failed]}
+              activeSessionId={null}
+              onSelect={() => {}}
+              onNew={() => {}}
+              onNavigate={() => {}}
+              onUpdateAttributes={async () => failed}
+              background={noBackground}
+              onMoveSession={async () => failed}
+              onSetArchived={async () => {}}
+              archivingSessionIds={[]}
+              onDelete={async () => {}}
+              onDisconnect={() => {}}
+              githubUrl="https://github.com/thiesgerken/carapace"
+            />
+          </NextIntlClientProvider>
+        </LocaleProvider>
+      </PathnameContext.Provider>,
+    );
+    const row = view.container.querySelector('[role="button"][aria-pressed]')!;
+    assert.ok(row.textContent!.includes("The plumber's invoice needs your approval"));
     await view.unmount();
   } finally {
     globalThis.fetch = originalFetch;

@@ -767,9 +767,11 @@ class SessionTurnMixin(SessionTurnHost):
         self._session_mgr.append_events(session_id, [assistant_event])
         assistant_event_index = len(self._session_mgr.load_events(session_id)) - 1
 
-        # An attended turn that ends without an answer has nothing to tell the user.
+        # An attended turn that ends without an answer has nothing to tell the user. A background session tells
+        # nobody: its agent brings it forward when it needs the user, and that move notifies.
         no_answer = not output.strip() and not active.state.attributes.unattended
-        if self._notification_router is not None and not no_answer:
+        in_foreground = active.state.visibility == "foreground"
+        if self._notification_router is not None and not no_answer and in_foreground:
             notification_kind = (
                 "unattended_turn_completed" if active.state.attributes.unattended else "attended_turn_completed"
             )
@@ -850,7 +852,13 @@ class SessionTurnMixin(SessionTurnHost):
                     tool_id=event.get("tool_id"),
                 ),
             )
-        if self._notification_router is not None and terminal_message and active.state.attributes.unattended:
+        # A failed run in the background sends nothing: the failure marker on its hints shows it instead.
+        if (
+            self._notification_router is not None
+            and terminal_message
+            and active.state.attributes.unattended
+            and active.state.visibility == "foreground"
+        ):
             terminal_event_index = len(self._session_mgr.load_events(session_id)) - 1
             delivered = await self._notification_router.dispatch_turn_outcome(
                 session_id=session_id,

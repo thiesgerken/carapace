@@ -328,6 +328,12 @@ class SessionManager:
         with self._session_factory() as db:
             return [_owner_from_columns(kind, owner_id) for kind, owner_id in db.execute(stmt).all()]
 
+    def failed_background_owners(self, *, user: str) -> list[SessionOwner | None]:
+        """The owners of the user's unarchived background sessions whose latest turn failed unseen."""
+        with self._session_factory() as db:
+            background = list(db.scalars(select(SessionRow.session_id).where(_background_of(user))).all())
+        return self.background_owners(user=user, session_ids=self.failed_sessions(background))
+
     def search_sessions(self, *, user: str, query: str, fulltext: bool, limit: int) -> list[SessionSearchMatch]:
         """The user's sessions (active and archived) whose title, or with *fulltext* a chat message, contains *query*.
 

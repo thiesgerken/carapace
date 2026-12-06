@@ -47,7 +47,7 @@ from ..models.session import (
 )
 from ..models.skills import SkillInfo
 from ..models.tooling import ToolCallCallback, ToolResult
-from ..notifications.router import NotificationRouter
+from ..notifications.router import NotificationRouter, build_foreground_notification_id
 from ..sandbox.manager import SandboxManager
 from ..security.context import RewindEntry, SessionSecurity, copy_sentinel_state
 from ..security.sentinel import Sentinel
@@ -783,6 +783,25 @@ class SessionEngine(
             )
             await self._broadcast(active, "on_visibility_changed", change)
         self._session_changed(session_id)
+        if visibility == "foreground" and actor == "agent" and reason is not None:
+            await self._notify_came_forward(active, state, event_index, reason)
+
+    async def _notify_came_forward(
+        self, active: ActiveSession | None, state: SessionState, event_index: int, reason: str
+    ) -> None:
+        """Only the agent's moves push. The user moved the session themselves, and carapace moves a session forward
+        for an approval, which its escalation notification announces already."""
+        if self._notification_router is None:
+            return
+        delivered = await self._notification_router.dispatch_foreground(
+            session_id=state.session_id,
+            event_index=event_index,
+            title=state.title or "Session needs you",
+            reason=reason,
+        )
+        if active is not None and delivered.delivered_subscription_ids:
+            notif_id = build_foreground_notification_id(state.session_id, event_index)
+            active.pending_notifications[notif_id] = delivered.delivered_subscription_ids
 
     async def follow_open_requests(self, active: ActiveSession) -> None:
         """An attended background session that waits on the user comes forward; once nothing waits, carapace sends

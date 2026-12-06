@@ -18,12 +18,15 @@ The notification system has two separate concerns:
 The backend currently emits notifications for:
 
 - `escalation_pending`
+- `session_foreground`: the agent brought a session to the foreground because it needs the user; the body is the agent's reason, and a click opens the session at that move
 - `attended_turn_completed`
 - `unattended_turn_completed`
 - `unattended_turn_failed`
 - `notification_clear`
 
 An attended turn that ends without an answer (the model had nothing to say) sends no `attended_turn_completed`.
+
+A session in the background stays quiet: its turns send no `attended_turn_completed`, `unattended_turn_completed` or `unattended_turn_failed` (whether it ends in the background counts), and a failed one shows the failure marker on its hint instead. Its agent reaches the user by bringing it forward, which sends `session_foreground`. The user's own moves push nothing, and neither do carapace's moves for an approval: the `escalation_pending` of the same request announces it already.
 
 ## Subscription model
 
@@ -49,6 +52,7 @@ Default per-device preferences:
 | Kind                        | Default |
 | --------------------------- | ------- |
 | `escalation_pending`        | on      |
+| `session_foreground`        | on      |
 | `attended_turn_completed`   | on      |
 | `unattended_turn_completed` | off     |
 | `unattended_turn_failed`    | on      |
@@ -59,6 +63,7 @@ Notification ids are stable so clients can deduplicate, replace, and clear them 
 
 - Escalations: `esc:{session_id}:{request_id}`
 - Turn outcomes: `done:{session_id}:{assistant_event_index}:{kind}`
+- Coming to the foreground: `fg:{session_id}:{event_index}`, the index of the move's event
 
 The router sends `notification_clear` with the original notification id so clients can close matching notifications by tag.
 

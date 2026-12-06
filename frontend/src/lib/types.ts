@@ -5,6 +5,7 @@ export interface NotificationPreferences {
   attended_turn_completed: boolean;
   unattended_turn_completed: boolean;
   unattended_turn_failed: boolean;
+  session_foreground: boolean;
 }
 
 export interface NotificationPreferencesPatch {
@@ -12,6 +13,7 @@ export interface NotificationPreferencesPatch {
   attended_turn_completed?: boolean;
   unattended_turn_completed?: boolean;
   unattended_turn_failed?: boolean;
+  session_foreground?: boolean;
 }
 
 export interface NotificationSubscriptionCreateRequest {
@@ -172,6 +174,8 @@ export interface SessionInfo {
   /** What the session belongs to now, independent of its origin; null for the user's own chats. */
   owner: SessionOwner | null;
   visibility: SessionVisibility;
+  /** Why the agent brought the session forward; null for the user's own moves and once it went back. */
+  foreground_reason: string | null;
   created_at: string;
   last_active: string;
   title?: string;

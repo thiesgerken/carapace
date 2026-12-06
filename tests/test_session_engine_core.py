@@ -951,6 +951,68 @@ def test_finalize_successful_turn_dispatches_attended_notification(tmp_path: Pat
         asyncio.run(_run())
 
 
+def test_a_turn_in_a_background_session_sends_no_outcome_notification(tmp_path: Path, db_factory):
+    async def _run() -> None:
+        engine = _make_engine(tmp_path, session_factory=db_factory)
+        engine._notification_router = AsyncMock()
+        for unattended in (False, True):
+            sid = engine.session_mgr.create_session(
+                "user", user="thies", visibility="background", unattended=unattended
+            ).session_id
+            active = engine.get_or_activate(sid)
+            engine.session_mgr.append_events(sid, [{"role": "user", "content": "sort my mail"}])
+
+            await engine._finalize_successful_turn(
+                active, sid, [], "done", "", turn_id="t1", turn_event_start=0, opened_by_user=False
+            )
+            await engine._finalize_failed_turn(
+                active, sid, "sort my mail", turn_id="t2", turn_event_start=0, terminal_message="IMAP login failed"
+            )
+            await _drain_background_tasks(active)
+
+        engine._notification_router.dispatch_turn_outcome.assert_not_awaited()
+
+    with _patch_sentinel():
+        asyncio.run(_run())
+
+
+def test_only_the_agent_bringing_a_session_forward_pushes_its_reason(tmp_path: Path, db_factory):
+    async def _run() -> None:
+        engine = _make_engine(tmp_path, session_factory=db_factory)
+        engine._notification_router = AsyncMock()
+        engine._notification_router.dispatch_foreground = AsyncMock(
+            return_value=type("Delivery", (), {"delivered_subscription_ids": {"sub-1"}})()
+        )
+        state = engine.session_mgr.create_session("user", user="thies", visibility="background")
+        state.title = "Mail triage"
+        engine.session_mgr.save_state(state)
+        sid = state.session_id
+        active = engine.get_or_activate(sid)
+
+        await engine.set_visibility(sid, "foreground", actor="user")
+        await engine.set_visibility(sid, "background", actor="agent")
+        await engine.set_visibility(sid, "foreground", actor="system", reason="Needs approval")
+        engine._notification_router.dispatch_foreground.assert_not_awaited()
+
+        await engine.set_visibility(sid, "background", actor="system")
+        await engine.set_visibility(
+            sid, "foreground", actor="agent", reason="The plumber's invoice needs your approval"
+        )
+
+        event_index = len(engine.session_mgr.load_events(sid)) - 1
+        engine._notification_router.dispatch_foreground.assert_awaited_once_with(
+            session_id=sid,
+            event_index=event_index,
+            title="Mail triage",
+            reason="The plumber's invoice needs your approval",
+        )
+        assert active.pending_notifications == {f"fg:{sid}:{event_index}": {"sub-1"}}
+        await _drain_background_tasks(active)
+
+    with _patch_sentinel():
+        asyncio.run(_run())
+
+
 def test_finalize_successful_automation_turn_links_attended_notification_to_the_answer(tmp_path: Path, db_factory):
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)

@@ -445,8 +445,8 @@ class BackgroundGroupSummary(BaseModel):
     owner: SessionOwnerInfo | None
     count: int
     running: bool
-    # Comes with #827's failure marker; until then no background session counts as failed.
-    failed: bool = False
+    # One of them has a latest turn that failed and the user has not looked at since.
+    failed: bool
 
 
 @router.get("/sessions/background-summary", response_model=list[BackgroundGroupSummary])
@@ -456,9 +456,13 @@ async def background_summary(
     """Every owner with background sessions, newest background activity first."""
     session_mgr = server._engine.session_mgr
     running = session_mgr.background_owners(user=user.username, session_ids=server._engine.running_session_ids())
+    failed = session_mgr.failed_background_owners(user=user.username)
     return [
         BackgroundGroupSummary(
-            owner=owner_info(owner) if owner is not None else None, count=count, running=owner in running
+            owner=owner_info(owner) if owner is not None else None,
+            count=count,
+            running=owner in running,
+            failed=owner in failed,
         )
         for owner, count in session_mgr.background_groups(user=user.username)
     ]
