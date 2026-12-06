@@ -107,8 +107,8 @@ def _two_merged_evaluations() -> list[ModelMessage]:
 def test_split_requests_make_each_evaluation_one_turn() -> None:
     merged = _two_merged_evaluations()
 
-    # Merged, the first boundary falls on the verdict call and its return joins the next evaluation.
-    assert completed_model_turn_end_indexes(merged) == [1, 6]
+    # Merged, the next evaluation's prompt rides with the verdict's return and starts no turn.
+    assert completed_model_turn_end_indexes(merged) == [6]
     assert completed_model_turn_end_indexes(split_merged_requests(merged)) == [2, 7]
 
 

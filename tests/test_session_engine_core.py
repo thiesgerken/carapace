@@ -732,17 +732,17 @@ def test_a_triggered_turn_carries_its_trigger_and_the_model_still_gets_the_promp
         active = engine.get_or_activate(sid)
         sub = _FakeSubscriber()
         engine.subscribe(sid, sub)
-        prompts: list[str] = []
+        prompts: list[list[str]] = []
 
-        async def _noop_turn(prompt: str, *_a: Any, **_kw: Any) -> tuple[list[Any], str, str, None]:
-            prompts.append(prompt)
+        async def _noop_turn(turn_prompts: list[str], *_a: Any, **_kw: Any) -> tuple[list[Any], str, str, None]:
+            prompts.append(turn_prompts)
             return [], "ok", "", None
 
         with patch("carapace.session.engine.run_agent_turn", new=_noop_turn):
             await engine.submit_message(sid, "This is an invocation of automation `digest`.", trigger=_DIGEST_TRIGGER)
             await _until(lambda: prompts)
 
-        assert prompts == ["This is an invocation of automation `digest`."]
+        assert prompts == [["This is an invocation of automation `digest`."]]
         assert sub.user_message_triggers == [_DIGEST_TRIGGER]
         user_event = engine.session_mgr.load_events(sid)[0]
         assert user_event["content"] == "This is an invocation of automation `digest`."
@@ -759,10 +759,10 @@ def test_a_triggered_turn_in_the_background_tells_the_agent_so(tmp_path: Path, d
         engine = _make_engine(tmp_path, session_factory=db_factory)
         sid = engine.session_mgr.create_session("automation", user="thies", visibility=visibility).session_id
         active = engine.get_or_activate(sid)
-        prompts: list[str] = []
+        prompts: list[list[str]] = []
 
-        async def _noop_turn(prompt: str, *_a: Any, **_kw: Any) -> tuple[list[Any], str, str, None]:
-            prompts.append(prompt)
+        async def _noop_turn(turn_prompts: list[str], *_a: Any, **_kw: Any) -> tuple[list[Any], str, str, None]:
+            prompts.append(turn_prompts)
             return [], "ok", "", None
 
         with patch("carapace.session.engine.run_agent_turn", new=_noop_turn):
@@ -773,7 +773,7 @@ def test_a_triggered_turn_in_the_background_tells_the_agent_so(tmp_path: Path, d
 
         note = BACKGROUND_NOTE if visibility == "background" else ""
         # Only triggered turns get it, and the user's bubble never does.
-        assert prompts == [f"Sort my mail.{note}", "And now?"]
+        assert prompts == [[f"Sort my mail.{note}"], ["And now?"]]
         assert engine.session_mgr.load_events(sid)[0]["content"] == "Sort my mail."
         await _drain_background_tasks(active)
 
@@ -889,12 +889,12 @@ def test_retry_latest_turn_keeps_the_trigger(tmp_path: Path, db_factory):
                 {"role": "assistant", "content": "ok"},
             ],
         )
-        engine.submit_message = AsyncMock()
+        engine._start_turn = AsyncMock()
         engine._rewrite_session_transcript = lambda *_a, **_k: None
 
         await engine.retry_latest_turn(sid)
 
-        assert engine.submit_message.await_args.kwargs["trigger"] == _DIGEST_TRIGGER
+        assert [m.trigger for m in engine._start_turn.await_args.args[1]] == [_DIGEST_TRIGGER]
 
     with _patch_sentinel():
         asyncio.run(_run())
@@ -1012,7 +1012,7 @@ def test_a_turn_in_a_background_session_sends_no_outcome_notification(tmp_path: 
                 active, sid, [], "done", "", turn_id="t1", turn_event_start=0, opened_by_user=False
             )
             await engine._finalize_failed_turn(
-                active, sid, "sort my mail", turn_id="t2", turn_event_start=0, terminal_message="IMAP login failed"
+                active, sid, ["sort my mail"], turn_id="t2", turn_event_start=0, terminal_message="IMAP login failed"
             )
             await _drain_background_tasks(active)
 
@@ -1208,14 +1208,14 @@ def test_retry_latest_turn_preserves_attachments(tmp_path: Path, db_factory):
                 {"role": "assistant", "content": "ok"},
             ],
         )
-        engine.submit_message = AsyncMock()
+        engine._start_turn = AsyncMock()
         engine._rewrite_session_transcript = lambda *_a, **_k: None
 
         await engine.retry_latest_turn(sid)
 
-        engine.submit_message.assert_awaited_once()
-        kwargs = engine.submit_message.await_args.kwargs
-        assert [a.path for a in kwargs["attachments"]] == ["/tmp/abc-1a2b.png"]
+        engine._start_turn.assert_awaited_once()
+        [message] = engine._start_turn.await_args.args[1]
+        assert [a.path for a in message.attachments] == ["/tmp/abc-1a2b.png"]
 
     with _patch_sentinel():
         asyncio.run(_run())
@@ -1235,7 +1235,7 @@ def test_finalize_failed_turn_dispatches_unattended_failure_notification(tmp_pat
         await engine._finalize_failed_turn(
             active,
             sid,
-            "run",
+            ["run"],
             turn_id="t1",
             turn_event_start=0,
             terminal_message="The previous turn failed before completion.",

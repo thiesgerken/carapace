@@ -305,6 +305,8 @@ class UserMessageNotification(BaseModel):
 
     type: Literal["user_message"] = "user_message"
     content: str
+    # The turn the message belongs to: all user messages of a turn share its id.
+    turn_id: str
     attachments: list[Attachment] = []
     trigger: TurnTrigger | None = None
 

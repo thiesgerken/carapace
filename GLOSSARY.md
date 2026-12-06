@@ -18,8 +18,8 @@ The conversation as the agent receives it, which may be compacted.
 _Avoid_: Agent history, context
 
 **Turn**:
-One user message and everything the agent does to answer it, up to its final reply, failure or stop.
-Identified by a `turn_id`.
+One or more user messages and everything the agent does to answer them, up to its final reply, failure or stop.
+Identified by a `turn_id`, which every user message of the turn carries.
 _Avoid_: Round, exchange, run
 
 **Rewind**:

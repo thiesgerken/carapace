@@ -781,7 +781,7 @@ def test_completed_event_turns_ignores_partial_assistant_events(tmp_path: Path, 
         assert turns[0].end_event_index == 4  # final assistant, not the partial at index 1
 
 
-def test_save_user_message_on_failure_appends_cancelled_parallel_tool_returns(tmp_path: Path, db_factory) -> None:
+def test_save_user_messages_on_failure_appends_cancelled_parallel_tool_returns(tmp_path: Path, db_factory) -> None:
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
 
@@ -799,9 +799,9 @@ def test_save_user_message_on_failure_appends_cancelled_parallel_tool_returns(tm
         ModelRequest(parts=[ToolReturnPart(tool_name="shell", content="", tool_call_id="call-0")]),
     ]
 
-    engine._save_user_message_on_failure(
+    engine._save_user_messages_on_failure(
         sid,
-        "hello",
+        ["hello"],
         turn_id="t1",
         turn_event_start=0,
         latest_messages=latest_messages,
@@ -834,7 +834,7 @@ def test_save_user_message_on_failure_appends_cancelled_parallel_tool_returns(tm
     )
 
 
-def test_save_user_message_on_failure_appends_cancelled_parallel_tool_results(tmp_path: Path, db_factory) -> None:
+def test_save_user_messages_on_failure_appends_cancelled_parallel_tool_results(tmp_path: Path, db_factory) -> None:
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
 
@@ -860,9 +860,9 @@ def test_save_user_message_on_failure_appends_cancelled_parallel_tool_results(tm
         ],
     )
 
-    engine._save_user_message_on_failure(
+    engine._save_user_messages_on_failure(
         sid,
-        "hello",
+        ["hello"],
         turn_id="t1",
         turn_event_start=0,
         latest_messages=[ModelRequest(parts=[UserPromptPart(content="hello")])],
