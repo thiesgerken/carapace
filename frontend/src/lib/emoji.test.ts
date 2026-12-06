@@ -18,8 +18,16 @@ test("only the first of several leading emoji splits off", () => {
   assert.deepEqual(splitLeadingEmoji("🧾🧾 Twice"), { emoji: "🧾", text: "🧾 Twice" });
 });
 
-test("a title that is only an emoji keeps no text", () => {
-  assert.deepEqual(splitLeadingEmoji("🧾"), { emoji: "🧾", text: "" });
+test("a title that is only an emoji stays whole, so its row keeps a title", () => {
+  assert.deepEqual(splitLeadingEmoji("🧾"), { emoji: null, text: "🧾" });
+  assert.deepEqual(splitLeadingEmoji("🧾  "), { emoji: null, text: "🧾  " });
+});
+
+test("a leading text symbol is no emoji to split off, unless it asks for emoji presentation", () => {
+  for (const title of ["© 2026 report", "™ notes", "↗ Trends", "☺ Smile"]) {
+    assert.deepEqual(splitLeadingEmoji(title), { emoji: null, text: title }, title);
+  }
+  assert.deepEqual(splitLeadingEmoji("©️ 2026 report"), { emoji: "©️", text: "2026 report" });
 });
 
 test("a title without a leading emoji stays whole", () => {

@@ -29,17 +29,22 @@ export function resolveBundledEmojiAsset(value: string): string | null {
   return null;
 }
 
+/** Shown as an emoji, not as a text symbol: an emoji-presentation character, a variation selector 16 or a keycap. */
+const EMOJI_PRESENTATION = /\p{Emoji_Presentation}|\uFE0F|\u20E3/u;
+
 /**
  * A title's leading emoji and the text after it, for rows that show the emoji in a column of its own. One emoji is
  * one grapheme as emoji-regex matches it (ZWJ sequences, flags, keycaps, skin tones, variation selectors), and the
- * whitespace after it goes with it. A title that does not start with one keeps its text whole.
+ * whitespace after it goes with it. A title that does not start with one keeps its text whole, and so does one that
+ * starts with a text symbol (© or ™ without a variation selector) or is nothing but the emoji.
  */
 export function splitLeadingEmoji(title: string): { emoji: string | null; text: string } {
   const match = emojiRegex().exec(title);
-  if (match === null || match.index !== 0) {
+  if (match === null || match.index !== 0 || !EMOJI_PRESENTATION.test(match[0])) {
     return { emoji: null, text: title };
   }
-  return { emoji: match[0], text: title.slice(match[0].length).trimStart() };
+  const text = title.slice(match[0].length).trimStart();
+  return text ? { emoji: match[0], text } : { emoji: null, text: title };
 }
 
 export function splitEmojiText(value: string): EmojiTextSegment[] {

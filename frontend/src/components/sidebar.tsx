@@ -507,8 +507,9 @@ export function Sidebar({
         )}
       >
         <div className="flex min-w-0 items-center gap-2.5">
-          {/* The title's leading emoji stands in a column of its own; rows without one keep the slot, so text edges align. */}
-          <span className={cn("flex w-7 shrink-0 justify-center text-[23px] leading-none", revealed && "opacity-60")} aria-hidden="true">
+          {/* The title's leading emoji stands in a column of its own; rows without one keep the slot, so text edges align.
+              It is centred on the title and meta lines (20 + 2 + 16 px), not on a snippet or reason line below them. */}
+          <span className={cn("flex h-[38px] w-7 shrink-0 items-center justify-center self-start text-[23px] leading-none", revealed && "opacity-60")} aria-hidden="true">
             {title.emoji ? <EmojiText text={title.emoji} /> : null}
           </span>
           <div className="min-w-0 flex-1">
