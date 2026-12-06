@@ -231,6 +231,9 @@ async def _drain_background_tasks(active: ActiveSession) -> None:
         await asyncio.gather(active.agent_task, return_exceptions=True)
     while active._pending_sends:
         await asyncio.gather(*tuple(active._pending_sends), return_exceptions=True)
+        # A finished task leaves the set in its done callback, and awaiting tasks that are done already never
+        # yields to the loop, so without this the loop spins and never runs that callback.
+        await asyncio.sleep(0)
 
 
 async def _until(condition: Callable[[], object], timeout: float = 5.0) -> None:
