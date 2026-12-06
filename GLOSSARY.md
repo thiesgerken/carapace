@@ -22,6 +22,12 @@ One or more user messages and everything the agent does to answer them, up to it
 Identified by a `turn_id`, which every user message of the turn carries.
 _Avoid_: Round, exchange, run
 
+**Queued Message**:
+A user message or run that waits for the agent in its session's queue, because a turn was running (or the
+history was being compacted) when it arrived. It becomes a user message of the next turn, or goes back to
+the composer when recalled.
+_Avoid_: Pending message, draft
+
 **Rewind**:
 Cutting a session back to an earlier turn, discarding the turns after it from transcript and model
 history. Side effects in the sandbox are not undone.

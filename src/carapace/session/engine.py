@@ -628,7 +628,7 @@ class SessionEngine(
 
     def _turn_ended(self, active: ActiveSession, task: asyncio.Task[SpanStatus]) -> None:
         # A failed turn leaves the queue alone, so a session that keeps failing does not run into the same
-        # failure again by itself; the next send, send now or Retry takes the queue along.
+        # failure again by itself; the next send or Retry takes the queue along.
         if not task.cancelled() and (exc := task.exception()) is not None:
             logger.opt(exception=exc).error(f"Turn task of session {active.state.session_id} failed")
             return

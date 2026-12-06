@@ -84,8 +84,7 @@ async def recall_queued_message(session_id: str, queued_message_id: str, user: _
     """Take a message back out of the queue and answer it; ``409`` when a turn (or another client) took it first."""
     owned_session_state(session_id, user)
     with _refusals_as_http():
-        queued = server._engine.recall_queued_message(session_id, queued_message_id)
-    return TurnMessage(content=queued.content, attachments=queued.attachments, trigger=queued.trigger)
+        return server._engine.recall_queued_message(session_id, queued_message_id)
 
 
 @router.post("/sessions/{session_id}/cancel", status_code=204)
