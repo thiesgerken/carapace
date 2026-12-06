@@ -9,6 +9,7 @@ from pydantic_ai.messages import (
     ModelMessage,
     ModelRequest,
     ModelResponse,
+    RetryFeedbackPart,
     TextPart,
     ThinkingPart,
     ToolCallPart,
@@ -24,6 +25,10 @@ from .attachments import augment_prompt
 # tool calls (nested under the agent tool that triggered them, when there is one), but nothing ever
 # answers them with a ``tool_result``.
 _ACCESS_DECISION_TOOLS = frozenset({"proxy_domain", "git_push", "credential_access"})
+
+
+# Parts that answer the model's previous response within a turn.
+_ANSWERS_TO_THE_MODEL = (ToolReturnPart, RetryFeedbackPart)
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,14 +103,16 @@ def completed_event_turns(events: list[dict[str, Any]]) -> list[CompletedEventTu
 
 
 def starts_model_turn(message: ModelMessage) -> bool:
-    """A turn starts at a request with user prompts and no tool returns.
+    """A turn starts at a request with user prompts and no tool returns or retry feedback.
 
-    Messages handed to a running turn ride in the request with the tool returns they follow.
+    Messages handed to a running turn ride in the request that answers the model's last response: the one
+    with the tool returns they follow, or the feedback pydantic-ai sends back on a response without usable
+    output.
     """
     return (
         isinstance(message, ModelRequest)
         and any(isinstance(part, UserPromptPart) and isinstance(part.content, str) for part in message.parts)
-        and not any(isinstance(part, ToolReturnPart) for part in message.parts)
+        and not any(isinstance(part, _ANSWERS_TO_THE_MODEL) for part in message.parts)
     )
 
 

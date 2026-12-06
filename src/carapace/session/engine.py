@@ -508,6 +508,7 @@ class SessionEngine(
         tool_call_callback: ToolCallCallback | None = None,
         tool_result_callback: Callable[[ToolResult], None] | None = None,
         compact_history: HistoryCompactor | None = None,
+        hand_over_messages: Callable[[], list[str]] | None = None,
     ) -> Deps:
         assert active.security is not None and active.sentinel is not None
         self.assert_models_enabled(active)
@@ -555,6 +556,7 @@ class SessionEngine(
             reject_provider_compaction=lambda reason: self.reject_provider_compaction(active, agent_model_id, reason),
             sandbox=self._sandbox_mgr,
             credential_registry=self._session_credential_registry(session_id),
+            hand_over_messages=hand_over_messages,
         )
 
     def _ensure_memory_snapshot(self, active: ActiveSession) -> None:
@@ -620,6 +622,20 @@ class SessionEngine(
         self._queue_changed(active)
         return message
 
+    async def send_queued_message_now(self, session_id: str, message_id: str) -> None:
+        """Hand a queued message to the running turn at its next model call. In an idle session (a queue a
+        failed turn left) it starts a turn with the whole queue, in order."""
+        active = self._ensure_active(session_id)
+        self._assert_unarchived(active)
+        if self.is_busy(session_id):
+            if not self._session_mgr.mark_send_now(session_id, message_id):
+                raise SessionConflictError("The message is no longer queued")
+            self._queue_changed(active)
+            return
+        if all(message.id != message_id for message in self._session_mgr.load_queue(session_id)):
+            raise SessionConflictError("The message is no longer queued")
+        await self._start_turn(active, self._take_queue(active))
+
     def _take_queue(self, active: ActiveSession) -> list[TurnMessage]:
         messages: list[TurnMessage] = [*self._session_mgr.take_queue(active.state.session_id)]
         if messages:
@@ -628,10 +644,7 @@ class SessionEngine(
 
     def _queue_changed(self, active: ActiveSession) -> None:
         # Scheduled, not awaited: the queue changes where nothing may wait (between a decision and a claim).
-        queue = self._session_mgr.load_queue(active.state.session_id)
-        task = asyncio.ensure_future(self._broadcast(active, "on_queue", queue))
-        active._pending_sends.add(task)
-        task.add_done_callback(active._pending_sends.discard)
+        self._broadcast_later(active, "on_queue", self._session_mgr.load_queue(active.state.session_id))
 
     def _flush_queue(self, active: ActiveSession) -> None:
         """Start the next turn from the whole queue, if anything waits and nothing else runs."""
@@ -645,12 +658,17 @@ class SessionEngine(
         # the queue alone: a failed turn, so a session that keeps failing does not run into the same failure
         # again by itself, and a cancel at shutdown or on delete, so the queue waits across the restart.
         if task.cancelled():
-            return
-        if (exc := task.exception()) is not None:
+            outcome = None
+        elif (exc := task.exception()) is not None:
             logger.opt(exception=exc).error(f"Turn task of session {active.state.session_id} failed")
-            return
-        if task.result() == "ok":
+            outcome = None
+        else:
+            outcome = task.result()
+        if outcome == "ok":
             self._flush_queue(active)
+        elif self._session_mgr.clear_send_now(active.state.session_id):
+            # "Send now" only means something to a running turn: what stays queued waits unmarked.
+            self._queue_changed(active)
 
     async def _start_turn(self, active: ActiveSession, messages: list[TurnMessage]) -> str:
         """Start an agent turn on *messages* and return its id."""

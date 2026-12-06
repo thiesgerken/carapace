@@ -1099,6 +1099,8 @@
             "label": "Queued messages",
             "title": "{count, plural, one {# message waits} other {# messages wait}} for the agent",
             "recall": "Recall into the composer",
+            "sendNow": "Send now: the agent reads it at its next step",
+            "sendNowPending": "on its way",
             "recallDialog": {
                 "title": "The composer is not empty",
                 "description": "Put the recalled message in place of what you are writing, or after it?",

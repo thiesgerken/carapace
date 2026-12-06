@@ -1,20 +1,25 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { Bot, Clock, Paperclip, Undo2 } from "lucide-react";
+import { Bot, Clock, Paperclip, Undo2, Zap } from "lucide-react";
 import { useTranslations } from "next-intl";
 
 import type { QueuedMessage } from "@/lib/types";
 
-/** The session's queue above the composer: what waits for the agent, each message recallable. */
+/**
+ * The session's queue above the composer: what waits for the agent, each message recallable, and each one
+ * can be sent now, for the agent to read at its next step.
+ */
 export function QueueList({
   messages,
   onRecall,
   recallDisabled = false,
+  onSendNow,
 }: {
   messages: QueuedMessage[];
   onRecall: (id: string) => void;
   recallDisabled?: boolean;
+  onSendNow?: (id: string) => void;
 }) {
   const t = useTranslations("chatInput.queue");
   if (messages.length === 0) return null;
@@ -49,6 +54,22 @@ export function QueueList({
                 </span>
               ))}
             </span>
+            {message.send_now ? (
+              <span className="flex shrink-0 items-center gap-1 text-primary">
+                <Zap className="h-3 w-3" />
+                {t("sendNowPending")}
+              </span>
+            ) : onSendNow ? (
+              <button
+                type="button"
+                onClick={() => onSendNow(message.id)}
+                title={t("sendNow")}
+                aria-label={t("sendNow")}
+                className="shrink-0 rounded-md p-1 text-muted-foreground hover:bg-background hover:text-foreground"
+              >
+                <Zap className="h-3.5 w-3.5" />
+              </button>
+            ) : null}
             <button
               type="button"
               onClick={() => onRecall(message.id)}

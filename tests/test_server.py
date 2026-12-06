@@ -594,6 +594,26 @@ def test_a_message_sent_while_a_turn_runs_is_queued_until_recalled(auth_headers)
     active.agent_task = None
 
 
+def test_send_now_marks_a_queued_message_until_a_turn_takes_it(auth_headers):
+    sid = _create_session(auth_headers)
+    active = srv._engine.get_or_activate(sid)
+    active.agent_task = MagicMock()
+    active.agent_task.done.return_value = False
+    client = TestClient(app)
+    queued_id = client.post(f"/api/sessions/{sid}/messages", headers=auth_headers, json={"content": "hi"}).json()[
+        "queued_message_id"
+    ]
+
+    marked = client.post(f"/api/sessions/{sid}/queue/{queued_id}/send-now", headers=auth_headers)
+
+    assert marked.status_code == 204
+    assert [m.send_now for m in srv._engine.session_mgr.load_queue(sid)] == [True]
+    srv._engine.session_mgr.take_queue(sid)
+    gone = client.post(f"/api/sessions/{sid}/queue/{queued_id}/send-now", headers=auth_headers)
+    assert (gone.status_code, gone.json()["detail"]) == (409, "The message is no longer queued")
+    active.agent_task = None
+
+
 def test_send_message_to_an_archived_session_is_a_conflict(auth_headers):
     sid = _create_session(auth_headers)
     client = TestClient(app)

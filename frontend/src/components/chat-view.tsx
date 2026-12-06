@@ -33,6 +33,7 @@ import {
   resetToTurn,
   retryLatestTurn,
   recallQueuedMessage,
+  sendQueuedMessageNow,
   sendSessionMessage,
   startSandbox,
   stopSandbox,
@@ -2090,6 +2091,10 @@ export function ChatView({
     });
   }
 
+  function handleSendNow(id: string) {
+    sendQueuedMessageNow(server, sessionId, id).catch(showActionError);
+  }
+
   async function handleRecall(id: string): Promise<RecalledMessage | null> {
     setRecallTooLate(false);
     try {
@@ -3129,6 +3134,7 @@ export function ChatView({
             waiting={waiting}
             queue={queue}
             onRecall={sessionArchived ? undefined : handleRecall}
+            onSendNow={sessionArchived ? undefined : handleSendNow}
             notice={
               sessionArchived
                 ? { icon: Archive, message: t("archivedNotice") }

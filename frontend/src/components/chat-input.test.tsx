@@ -242,6 +242,37 @@ test("without a recall action (an archived session) the queue's recall buttons a
   }
 });
 
+test("send now on a queued row hands its id over; a marked row shows it on its way instead", async () => {
+  const sent: string[] = [];
+  const composer = await renderComposer("", {
+    queue: [queued[0], { ...queued[1], send_now: true }],
+    onRecall: async () => null,
+    onSendNow: (id) => sent.push(id),
+  });
+  try {
+    const sendNow = [
+      ...composer.view.container.querySelectorAll(`button[aria-label="${messages.chatInput.queue.sendNow}"]`),
+    ] as HTMLButtonElement[];
+    assert.equal(sendNow.length, 1);
+    await click(sendNow[0]);
+    assert.deepEqual(sent, ["q1"]);
+    const rows = [...composer.view.container.querySelectorAll("section li")].map((row) => row.textContent);
+    assert.deepEqual(rows, ["also check spam", `invoice.pdf${messages.chatInput.queue.sendNowPending}`]);
+  } finally {
+    await composer.cleanup();
+  }
+});
+
+test("without send now the queue rows offer only recall", async () => {
+  const composer = await renderQueue("", null);
+  try {
+    const sendNow = composer.view.container.querySelectorAll(`button[aria-label="${messages.chatInput.queue.sendNow}"]`);
+    assert.equal(sendNow.length, 0);
+  } finally {
+    await composer.cleanup();
+  }
+});
+
 test("an interrupt that did not go out leaves the message in the composer", async () => {
   const composer = await renderComposer("stop, do this", { waiting: true, onInterrupt: async () => false });
   try {
@@ -290,6 +321,24 @@ test("a queued run shows whose it is", async () => {
     const rows = [...composer.view.container.querySelectorAll("section li")];
     assert.equal(rows[0].querySelector(`[title^="Queued run"]`), null);
     assert.equal(rows[1].querySelector(`[title="Queued run of Mail router"]`)?.textContent, "Mail router");
+  } finally {
+    await composer.cleanup();
+  }
+});
+
+test("a queued run offers send now like the user's own messages", async () => {
+  const run: QueuedMessage = {
+    ...queued[0],
+    id: "r1",
+    content: "New mail from the plumber.",
+    trigger: { automation_id: "mail", automation_name: "Mail router", kind: "api", triggered_at: "2026-12-06T10:00:00Z" },
+  };
+  const sent: string[] = [];
+  const composer = await renderComposer("", { queue: [run], onRecall: async () => null, onSendNow: (id) => sent.push(id) });
+  try {
+    const [sendNow] = composer.view.container.querySelectorAll(`button[aria-label="${messages.chatInput.queue.sendNow}"]`);
+    await click(sendNow as HTMLButtonElement);
+    assert.deepEqual(sent, ["r1"]);
   } finally {
     await composer.cleanup();
   }

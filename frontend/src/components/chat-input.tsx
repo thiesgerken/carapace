@@ -142,6 +142,8 @@ interface ChatInputProps {
   queue?: QueuedMessage[];
   /** Takes a queued message out of the queue: null when there is nothing to put into the composer. */
   onRecall?: (id: string) => Promise<RecalledMessage | null>;
+  /** Hands a queued message to the running turn at its next model call. */
+  onSendNow?: (id: string) => void;
   /** A hint above the input. */
   notice?: { icon: LucideIcon; message: string } | null;
   commands?: SlashCommand[];
@@ -175,6 +177,7 @@ export function ChatInput({
   waiting,
   queue = [],
   onRecall,
+  onSendNow,
   notice,
   commands = [],
   availableModelEntries = [],
@@ -628,7 +631,12 @@ export function ChatInput({
           <span>{notice.message}</span>
         </div>
       )}
-      <QueueList messages={queue} onRecall={recall} recallDisabled={!onRecall || disabled || sending} />
+      <QueueList
+        messages={queue}
+        onRecall={recall}
+        recallDisabled={!onRecall || disabled || sending}
+        onSendNow={disabled ? undefined : onSendNow}
+      />
       {recallPending && <RecallDialog onChoose={chooseRecall} />}
       <div className="relative mx-auto max-w-3xl">
         {/* Slash command autocomplete menu */}

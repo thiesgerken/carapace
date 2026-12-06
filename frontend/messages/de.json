@@ -1099,6 +1099,8 @@
             "label": "Wartende Nachrichten",
             "title": "{count, plural, one {# Nachricht wartet} other {# Nachrichten warten}} auf den Agenten",
             "recall": "In die Eingabe zurückholen",
+            "sendNow": "Jetzt senden: Der Agent liest sie beim nächsten Schritt",
+            "sendNowPending": "unterwegs",
             "recallDialog": {
                 "title": "Die Eingabe ist nicht leer",
                 "description": "Die zurückgeholte Nachricht anstelle des Geschriebenen einsetzen oder dahinter anhängen?",

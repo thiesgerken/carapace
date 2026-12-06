@@ -70,3 +70,5 @@ class Deps(BaseModel):
     # Called with the provider's error when it rejects server-side compaction itself.
     reject_provider_compaction: Callable[[str], None] | None = None
     credential_registry: CredentialRegistryProtocol
+    # Takes the queued messages the user marked "send now", as the running turn gets them; their prompts.
+    hand_over_messages: Callable[[], list[str]] | None = None
