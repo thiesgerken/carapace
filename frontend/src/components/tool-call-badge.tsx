@@ -5,6 +5,7 @@ import { useCallback, useState } from "react";
 import {
   Archive,
   Ban,
+  BringToFront,
   ChevronRight,
   ExternalLink,
   FileText,
@@ -17,7 +18,6 @@ import {
   KeyRound,
   MessageSquareText,
   Puzzle,
-  BringToFront,
   Replace,
   Send,
   SendToBack,
@@ -246,9 +246,10 @@ function formatProxyDomainSummary(args: Record<string, unknown>): string {
   return stringArg(args, "domain");
 }
 
-/** A `move_session` call: which way it moves the session. */
-function movesToForeground(args: Record<string, unknown>): boolean {
-  return stringArg(args, "visibility") === "foreground";
+/** A `move_session` call: which way it moves the session; null while its arguments are still being written. */
+function moveDirection(args: Record<string, unknown>): "foreground" | "background" | null {
+  const visibility = stringArg(args, "visibility");
+  return visibility === "foreground" || visibility === "background" ? visibility : null;
 }
 
 function formatArgsSummary(
@@ -257,7 +258,8 @@ function formatArgsSummary(
   t: TranslateFn,
 ): string {
   if (tool === "read_skill") return stringArg(args, "skill_name");
-  if (tool === "move_session") return stringArg(args, "reason");
+  // The server keeps a reason only for a move forward.
+  if (tool === "move_session") return moveDirection(args) === "foreground" ? stringArg(args, "reason") : "";
   if (tool === "write") return formatWriteSummary(args, t);
   if (tool === "str_replace") return formatStrReplaceSummary(args, t);
   if (tool === "credential_access") return formatCredentialAccessSummary(args);
@@ -780,7 +782,9 @@ export function ToolCallBadge({
       ].join(" · ")
     : tool === "move_session"
       // A failed move did not happen: it keeps the action's wording.
-      ? t(`labels.${movesToForeground(args) ? "movedForeground" : "movedBackground"}${isCompleted && !isError ? "" : "Action"}`)
+      ? moveDirection(args) === null
+        ? t("labels.moveSessionAction")
+        : t(`labels.${moveDirection(args) === "foreground" ? "movedForeground" : "movedBackground"}${isCompleted && !isError ? "" : "Action"}`)
       : resolveToolLabel(
     {
       tool,
@@ -924,7 +928,7 @@ export function ToolCallBadge({
             const ToolIcon = artifactSlug !== null
               ? ArtifactIcon
               : tool === "move_session"
-                ? (movesToForeground(args) ? BringToFront : SendToBack)
+                ? { foreground: BringToFront, background: SendToBack, none: undefined }[moveDirection(args) ?? "none"]
                 : TOOL_ICONS[tool];
             return ToolIcon ? <ToolIcon className={iconClass} /> : null;
           })()}

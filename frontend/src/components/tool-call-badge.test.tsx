@@ -445,10 +445,18 @@ test("move_session reads as the move it made, with the agent's reason, and a fai
     assert.match(forward.icon, /bring-to-front/);
     await forward.view.unmount();
 
-    const back = await row({ args: { visibility: "background", reason: null }, result: "The session is in the background now.", exitCode: 0 });
+    // The server drops a reason given with a move back, so the row shows none.
+    const back = await row({ args: { visibility: "background", reason: "Done here" }, result: "The session is in the background now.", exitCode: 0 });
     assert.ok(back.text.includes(labels.movedBackground));
+    assert.ok(!back.text.includes("Done here"));
     assert.match(back.icon, /send-to-back/);
     await back.view.unmount();
+
+    // While the arguments stream, the direction is unknown: the row claims neither.
+    const writing = await row({ args: { visibility: "fore" }, argsStreaming: true, loading: true });
+    assert.ok(writing.text.includes(labels.moveSessionAction));
+    assert.equal(writing.icon, "");
+    await writing.view.unmount();
 
     const failed = await row({
       args: { visibility: "foreground" },

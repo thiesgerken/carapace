@@ -490,11 +490,13 @@ function VisibilityLine({ message }: { message: Extract<ChatMessage, { kind: "vi
           <BringToFront className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
         )}
         <span className="min-w-0 truncate">{label}</span>
+        {/* Its separator inside, so a reason squeezed to nothing leaves no lone dot; shrinking is weighted by
+            width, so the large factor makes the reason give way (nearly) all before the label loses a pixel. */}
         {why ? (
-          <>
-            <span className="shrink-0" aria-hidden="true">·</span>
-            <span className="min-w-0 shrink-[1000] truncate">{why}</span>
-          </>
+          <span className="min-w-0 shrink-[100000] truncate">
+            <span aria-hidden="true">· </span>
+            {why}
+          </span>
         ) : null}
         {message.timestamp && time ? (
           <>

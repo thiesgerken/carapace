@@ -95,7 +95,7 @@ test("a move with a long reason stays one divider line: the reason truncates in 
   assert.match(rule.className, /min-w-6/, "the rules keep a minimum width");
   assert.match(line.className, /whitespace-nowrap/, "one line, never wrapping");
   assert.ok(line.getAttribute("title")?.includes(reason), "the full reason in the tooltip");
-  const why = Array.from(line.querySelectorAll("span")).find((span) => span.textContent === reason)!;
+  const why = Array.from(line.querySelectorAll("span")).find((span) => span.textContent === `· ${reason}`)!;
   assert.match(why.className, /truncate/);
   assert.doesNotMatch(why.className, /text-foreground/, "muted like the rest");
   assert.match(line.querySelector("time")!.className, /shrink-0/, "the time never gets cut");

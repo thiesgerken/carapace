@@ -1243,7 +1243,8 @@
             "movedForeground": "In den Vordergrund geholt",
             "movedForegroundAction": "In den Vordergrund holen",
             "movedBackground": "In den Hintergrund verschoben",
-            "movedBackgroundAction": "In den Hintergrund verschieben"
+            "movedBackgroundAction": "In den Hintergrund verschieben",
+            "moveSessionAction": "Session verschieben"
         },
         "summaries": {
             "readFirstLines": "erste {count} Zeilen von {path}",
