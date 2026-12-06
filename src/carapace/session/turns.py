@@ -110,15 +110,6 @@ BACKGROUND_NOTE = (
 )
 
 
-def _user_event(message: TurnMessage, turn_id: str) -> dict[str, Any]:
-    event: dict[str, Any] = {"role": "user", "content": message.content, "turn_id": turn_id}
-    if message.attachments:
-        event["attachments"] = [att.model_dump() for att in message.attachments]
-    if message.trigger is not None:
-        event["trigger"] = message.trigger.model_dump(mode="json")
-    return event
-
-
 class SessionTurnHost(Protocol):
     """Minimal engine surface required by SessionTurnMixin.
 
@@ -554,7 +545,7 @@ class SessionTurnMixin(SessionTurnHost):
         )
         # Persist/broadcast the original text + attachment metadata (not the hidden preamble),
         # so the UI bubble stays clean and reload rebuilds chips from events.
-        self._session_mgr.append_events(session_id, [_user_event(message, turn_id) for message in messages])
+        self._session_mgr.append_events(session_id, [message.to_event(turn_id) for message in messages])
         for message in messages:
             for sub in list(active.subscribers):
                 try:

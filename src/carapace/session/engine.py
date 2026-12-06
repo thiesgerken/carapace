@@ -122,14 +122,6 @@ def _awaits_user(active: ActiveSession) -> bool:
     return bool(active.pending_approval_requests or active.pending_escalations)
 
 
-def _turn_message(user_event: dict[str, Any]) -> TurnMessage:
-    return TurnMessage(
-        content=user_event["content"],
-        attachments=[Attachment.model_validate(a) for a in user_event.get("attachments", [])],
-        trigger=TurnTrigger.model_validate(user_event["trigger"]) if "trigger" in user_event else None,
-    )
-
-
 def _rewind_entry(kept_events: list[dict[str, Any]], removed_events: list[dict[str, Any]]) -> RewindEntry:
     kept_messages = [event["content"] for event in kept_events if is_user_message_event(event)]
     turn_starts = turn_start_indexes(kept_events + removed_events)
@@ -690,7 +682,7 @@ class SessionEngine(
 
         target = turns[-1]
         messages = [
-            _turn_message(event)
+            TurnMessage.from_event(event)
             for event in events[target.start_event_index : target.end_event_index + 1]
             if is_user_message_event(event)
         ]

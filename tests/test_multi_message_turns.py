@@ -295,3 +295,71 @@ def test_compaction_maps_folded_turns_with_several_messages_to_their_events(tmp_
         assert folded == [True] * 6 + [False] * 3
 
     asyncio.run(_run())
+
+
+@pytest.mark.parametrize(("cut", "last_request"), [(1, ["a", "b"]), (5, ["c"])])
+@pytest.mark.anyio
+async def test_rewind_inside_a_turn_with_several_messages(
+    tmp_path: Path, db_factory, cut: int, last_request: list[str]
+) -> None:
+    engine, sid, active = _engine_with(tmp_path, db_factory, _EVENTS, _history())
+
+    await engine.reset_to_turn(sid, cut)
+
+    assert _without_timestamps(engine.session_mgr.load_events(sid)) == _EVENTS[: cut + 1]
+    history = engine.session_mgr.load_history(sid)
+    assert _prompts(history[-1]) == last_request
+    assert completed_model_turn_end_indexes(history) == []
+    assert active.security is not None
+    assert active.security.action_log[-1] == RewindEntry(user_message=last_request[-1], removed_turns=1)
+
+
+@pytest.mark.anyio
+async def test_the_first_hook_of_a_stacked_start_sees_every_message(tmp_path: Path) -> None:
+    """In-run compaction runs before the first request: it sees, and a failure of it keeps, all the messages."""
+    deps = _make_deps(tmp_path, unattended=False)
+    seen: list[list[str]] = []
+
+    async def _failing_compaction(messages: list[ModelMessage]) -> list[ModelMessage] | None:
+        seen.append(_prompts(messages[-1]))
+        raise RuntimeError("compaction failed")
+
+    deps.compact_history = _failing_compaction
+    snapshots: list[list[Any]] = []
+
+    with pytest.raises(RuntimeError, match="compaction failed"):
+        await run_agent_turn(["one", "two"], deps, [], AsyncMock(), AsyncMock(), on_messages_snapshot=snapshots.append)
+
+    assert seen == [["one", "two"]]
+    assert _prompts(snapshots[-1][-1]) == ["one", "two"]
+
+
+def _turn_with_a_handed_over_message(i: int) -> tuple[list[dict[str, Any]], list[ModelMessage]]:
+    call = f"c{i}"
+    events = [_user(f"a{i}", f"t{i}"), _user(f"b{i}", f"t{i}"), _call(call), _result(call), _user(f"c{i}", f"t{i}")]
+    events.append({"role": "assistant", "content": f"answer {i}", "turn_id": f"t{i}"})
+    history = [
+        ModelRequest(parts=[UserPromptPart(content=f"a{i}"), UserPromptPart(content=f"b{i}")]),
+        ModelResponse(parts=[ToolCallPart(tool_name="exec", args={"command": "ls"}, tool_call_id=call)]),
+        ModelRequest(
+            parts=[ToolReturnPart(tool_name="exec", content="ok", tool_call_id=call), UserPromptPart(content=f"c{i}")]
+        ),
+        ModelResponse(parts=[TextPart(content=f"answer {i}")]),
+    ]
+    return events, history
+
+
+def test_compaction_folds_a_message_handed_over_with_its_turn(tmp_path: Path, db_factory) -> None:
+    async def _run() -> None:
+        turns = [_turn_with_a_handed_over_message(i) for i in range(3)]
+        events = [e for turn_events, _ in turns for e in turn_events]
+        history = [m for _, turn_history in turns for m in turn_history]
+        engine, sid, active = _engine_with(tmp_path, db_factory, events, history)
+
+        report = await _compact(engine, active, keep_turns=1)
+
+        assert report.turns_folded == 2
+        folded = [bool(e.get("compaction", {}).get("folded_into")) for e in engine.session_mgr.load_events(sid)]
+        assert folded == [True] * 12 + [False] * 6
+
+    asyncio.run(_run())
