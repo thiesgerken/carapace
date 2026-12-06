@@ -12,6 +12,8 @@ const SUMMARY_REFRESH_MS = 1_000;
 interface LoadedPages {
   sessions: SessionInfo[];
   cursor: string | null;
+  /** Which reveal this is: a page answered for an earlier one (hidden and revealed again meanwhile) is dropped. */
+  generation: number;
 }
 
 export interface BackgroundSessions {
@@ -36,6 +38,13 @@ export interface BackgroundSessions {
 export function useBackgroundSessions(server: string, token: string, enabled: boolean): BackgroundSessions {
   const [summaries, setSummaries] = useState<BackgroundGroupSummary[]>([]);
   const [pages, setPages] = useState<ReadonlyMap<string, LoadedPages>>(new Map());
+  // Another server or user: nothing revealed belongs to them (reset while rendering, React's pattern for it).
+  const connection = `${server}\n${token}`;
+  const [pagesConnection, setPagesConnection] = useState(connection);
+  if (pagesConnection !== connection) {
+    setPagesConnection(connection);
+    setPages(new Map());
+  }
   // Read by the callbacks, which stay stable across renders.
   const pagesRef = useRef(pages);
   const summariesRef = useRef(summaries);
@@ -53,7 +62,14 @@ export function useBackgroundSessions(server: string, token: string, enabled: bo
     let cancelled = false;
     void fetchBackgroundSummary(server, token)
       .then((loaded) => {
-        if (!cancelled) setSummaries(loaded);
+        if (cancelled) return;
+        setSummaries(loaded);
+        // An owner whose background emptied has no hint left to hide its rows again.
+        const keys = new Set(loaded.map((summary) => backgroundKey(summary.owner)));
+        setPages((current) => {
+          const kept = [...current].filter(([key]) => keys.has(key));
+          return kept.length === current.size ? current : new Map(kept);
+        });
       })
       .catch(() => {
         // The hints keep their last state; the next push or reload fetches again.
@@ -63,35 +79,49 @@ export function useBackgroundSessions(server: string, token: string, enabled: bo
     };
   }, [debouncedRequest, enabled, server, token]);
 
-  const loadPage = useCallback((key: string) => {
+  const generationRef = useRef(0);
+  // The reveal each key has a page request out for: one at a time, or two clicks on "more" would load the same page.
+  const inFlightRef = useRef(new Map<string, number>());
+
+  const loadPage = useCallback((key: string, generation: number, cursor: string | null) => {
     const summary = summariesRef.current.find((entry) => backgroundKey(entry.owner) === key);
-    if (!summary) return;
-    const cursor = pagesRef.current.get(key)?.cursor ?? null;
+    if (!summary || inFlightRef.current.get(key) === generation) return;
+    inFlightRef.current.set(key, generation);
     void listBackgroundSessions(server, token, summary.owner, { limit: REVEAL_STEP, cursor })
       .then((page) => {
         setPages((current) => {
           const loaded = current.get(key);
-          // Hidden again while loading.
-          if (!loaded) return current;
+          if (!loaded || loaded.generation !== generation) return current;
           const known = new Set(loaded.sessions.map((session) => session.session_id));
           const next = new Map(current);
           next.set(key, {
             sessions: [...loaded.sessions, ...page.items.filter((session) => !known.has(session.session_id))],
             cursor: page.next_cursor ?? null,
+            generation,
           });
           return next;
         });
       })
       .catch(() => {
         // The hint stays revealed with what it has; "more" tries again.
+      })
+      .finally(() => {
+        if (inFlightRef.current.get(key) === generation) inFlightRef.current.delete(key);
       });
   }, [server, token]);
 
   const showMore = useCallback((key: string) => {
-    if (!pagesRef.current.has(key)) {
-      setPages((current) => new Map(current).set(key, { sessions: [], cursor: null }));
+    const loaded = pagesRef.current.get(key);
+    if (loaded) {
+      loadPage(key, loaded.generation, loaded.cursor);
+      return;
     }
-    loadPage(key);
+    const generation = ++generationRef.current;
+    const fresh = { sessions: [], cursor: null, generation };
+    // Ahead of the next render, so a second call before it continues this reveal instead of starting another.
+    pagesRef.current = new Map(pagesRef.current).set(key, fresh);
+    setPages((current) => new Map(current).set(key, fresh));
+    loadPage(key, generation, null);
   }, [loadPage]);
 
   const hide = useCallback((key: string) => {
@@ -101,6 +131,7 @@ export function useBackgroundSessions(server: string, token: string, enabled: bo
       return next;
     });
   }, []);
+
 
   const showAll = useCallback((keys: readonly string[]) => {
     for (const key of keys) {

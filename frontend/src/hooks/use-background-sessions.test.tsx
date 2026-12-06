@@ -78,3 +78,84 @@ test("a revealed hint loads its background sessions page by page and follows pus
     restoreDom();
   }
 });
+
+test("a page answered for an earlier reveal is dropped, and one request per hint is out at a time", async () => {
+  const restoreDom = installDom();
+  const pending: Array<(items: string[]) => void> = [];
+  let pageRequests = 0;
+  Object.defineProperty(globalThis, "fetch", {
+    configurable: true,
+    writable: true,
+    value: async (input: string | URL | Request) => {
+      const url = new URL(String(input));
+      if (url.pathname.endsWith("/background-summary")) return Response.json([{ owner: mail, count: 7, running: false, failed: false }]);
+      pageRequests++;
+      const items = await new Promise<string[]>((resolve) => pending.push(resolve));
+      return Response.json({ items: items.map((id) => run(id)), has_more: true, next_cursor: `after-${items.at(-1)}` });
+    },
+  });
+  let latest: BackgroundSessions | null = null;
+  const loaded = (): string[] | undefined => latest!.reveal.get("automation:mail")?.map((session) => session.session_id);
+
+  try {
+    const view = await renderReact(<HookHarness onResult={(result) => (latest = result)} />);
+    await runInAct(() => sleep(10));
+
+    await runInAct(() => {
+      latest!.showMore("automation:mail");
+      latest!.showMore("automation:mail");
+    });
+    assert.equal(pageRequests, 1);
+
+    // Hidden and revealed again before the first page arrived: only the second reveal's page counts.
+    await runInAct(() => latest!.hide("automation:mail"));
+    await runInAct(() => latest!.showMore("automation:mail"));
+    assert.equal(pageRequests, 2);
+    await runInAct(async () => {
+      pending[1](["new-1", "new-2"]);
+      await sleep(10);
+    });
+    await runInAct(async () => {
+      pending[0](["stale-1"]);
+      await sleep(10);
+    });
+    assert.deepEqual(loaded(), ["new-1", "new-2"]);
+    await view.unmount();
+  } finally {
+    restoreDom();
+  }
+});
+
+test("a revealed hint whose owner left the summaries is dropped", async () => {
+  const restoreDom = installDom();
+  let summary = [{ owner: mail, count: 1, running: false, failed: false }];
+  Object.defineProperty(globalThis, "fetch", {
+    configurable: true,
+    writable: true,
+    value: async (input: string | URL | Request) => {
+      const url = new URL(String(input));
+      if (url.pathname.endsWith("/background-summary")) return Response.json(summary);
+      return Response.json({ items: [run("r1")], has_more: false, next_cursor: null });
+    },
+  });
+  let latest: BackgroundSessions | null = null;
+
+  try {
+    const view = await renderReact(<HookHarness onResult={(result) => (latest = result)} />);
+    await runInAct(() => sleep(10));
+    await runInAct(async () => {
+      latest!.showMore("automation:mail");
+      await sleep(10);
+    });
+    assert.equal(latest!.reveal.has("automation:mail"), true);
+
+    summary = [];
+    await runInAct(() => latest!.refresh());
+    // The debounced refetch fires, then its answer arrives.
+    await runInAct(() => sleep(1_100));
+    assert.equal(latest!.reveal.has("automation:mail"), false);
+    await view.unmount();
+  } finally {
+    restoreDom();
+  }
+});

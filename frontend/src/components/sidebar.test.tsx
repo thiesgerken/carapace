@@ -342,6 +342,39 @@ test("automation groups sit above the chats, background sessions hide behind hin
     assert.ok(button("8 more"));
     await click(revealedRow.querySelector('button[aria-label="Bring to foreground"]')!);
     assert.equal(calls.at(-1), "move older foreground");
+
+    // Archived rows offer no move: their section ignores foreground and background.
+    const archived: SessionInfo = { ...chat, session_id: "archived", title: "Old plan", attributes: { ...chat.attributes, archived: true } };
+    await view.rerender(
+      <PathnameContext.Provider value="/">
+        <LocaleProvider>
+          <NextIntlClientProvider locale="en" messages={english} timeZone="UTC">
+            <Sidebar
+              server=""
+              token="demo"
+              isAdmin={false}
+              sessions={[archived]}
+              showArchivedSessions
+              activeSessionId={null}
+              onSelect={() => {}}
+              onNew={() => {}}
+              onNavigate={() => {}}
+              onUpdateAttributes={async () => archived}
+              background={noBackground}
+              onMoveSession={async () => archived}
+              onSetArchived={async () => {}}
+              archivingSessionIds={[]}
+              onDelete={async () => {}}
+              onDisconnect={() => {}}
+              githubUrl="https://github.com/thiesgerken/carapace"
+            />
+          </NextIntlClientProvider>
+        </LocaleProvider>
+      </PathnameContext.Provider>,
+    );
+    const archivedRow = view.container.querySelector('[role="button"][aria-pressed]')!;
+    assert.ok(archivedRow.textContent!.includes("Old plan"));
+    assert.equal(archivedRow.querySelector('button[aria-label="Move to background"]'), null);
     await view.unmount();
   } finally {
     globalThis.fetch = originalFetch;

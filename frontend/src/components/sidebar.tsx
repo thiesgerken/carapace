@@ -516,18 +516,21 @@ export function Sidebar({
           ) : null}
         </div>
         <div className="absolute right-1.5 top-1/2 flex -translate-y-1/2 items-center opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 has-focus-visible:opacity-100 has-data-open:opacity-100 pointer-coarse:opacity-100">
-        <button
-          type="button"
-          onClick={(event) => {
-            event.stopPropagation();
-            runSidebarAttributeUpdate(onMoveSession(session.session_id, inBackground ? "foreground" : "background").then(refreshSearch));
-          }}
-          title={moveLabel}
-          aria-label={moveLabel}
-          className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&>svg]:h-4 [&>svg]:w-4"
-        >
-          {inBackground ? <ArrowUpFromLine /> : <ArrowDownToLine />}
-        </button>
+        {/* Archived rows sit in their own section, where moving them would change nothing the user sees. */}
+        {session.attributes.archived ? null : (
+          <button
+            type="button"
+            onClick={(event) => {
+              event.stopPropagation();
+              runSidebarAttributeUpdate(onMoveSession(session.session_id, inBackground ? "foreground" : "background").then(refreshSearch));
+            }}
+            title={moveLabel}
+            aria-label={moveLabel}
+            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&>svg]:h-4 [&>svg]:w-4"
+          >
+            {inBackground ? <ArrowUpFromLine /> : <ArrowDownToLine />}
+          </button>
+        )}
         <SessionRowMenu
           className=""
           pinned={session.attributes.pinned}

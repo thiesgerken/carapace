@@ -440,7 +440,7 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
   // the socket reloads the list: whatever was pushed before it opened, or while it was down, is lost.
   const sessionEventsTicket = useWebSocketTicket(server, token, connected);
   const background = useBackgroundSessions(server, token, connected);
-  const { noteSession: noteBackgroundSession, refresh: refreshBackground } = background;
+  const { noteSession: noteBackgroundSession, refresh: refreshBackground, hideAll: hideAllBackground } = background;
   const onSessionUpserted = useCallback((event: SessionUpserted) => {
     const previous = sessionsRef.current.find((entry) => entry.session_id === event.session.session_id);
     noteBackgroundSession(event.session, previous);
@@ -448,10 +448,12 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
       upsertSession(current, event.session, pendingSandboxUpdatesRef.current, showArchivedSessions),
     );
   }, [noteBackgroundSession, showArchivedSessions]);
+  // Pushes missed while the socket was down may have changed revealed rows too: they start over hidden.
   const reloadSessions = useCallback(() => {
     void loadInitialSessions(server, token, showArchivedSessions);
+    hideAllBackground();
     refreshBackground();
-  }, [loadInitialSessions, refreshBackground, server, showArchivedSessions, token]);
+  }, [hideAllBackground, loadInitialSessions, refreshBackground, server, showArchivedSessions, token]);
   useWebSocket<SessionUpserted>(
     connected && sessionEventsTicket ? sessionEventsUrl(server, sessionEventsTicket) : null,
     onSessionUpserted,
