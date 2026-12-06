@@ -124,7 +124,9 @@ class SessionTurnHost(Protocol):
 
     def _session_changed(self, session_id: str) -> None: ...
 
-    async def follow_open_requests(self, active: ActiveSession) -> None: ...
+    async def request_opened(self, active: ActiveSession) -> None: ...
+
+    async def requests_closed(self, active: ActiveSession) -> None: ...
 
     def _record_reply(self, session_id: str) -> None: ...
 
@@ -227,6 +229,7 @@ class SessionTurnMixin(SessionTurnHost):
         trace = TurnTrace(turn_id, on_change=partial(self._broadcast_span, active))
         root = trace.start("turn", "turn", parent_id=None, attrs={"prompt": _truncate_for_log(user_input, 60)})
         active.turn_trace = trace
+        active.asked_for_attention = False
         self._session_changed(session_id)
         status: SpanStatus = "error"
         try:
@@ -605,7 +608,7 @@ class SessionTurnMixin(SessionTurnHost):
         active.pending_approval_requests.append(req.model_dump())
         self._session_changed(session_id)
         await self._broadcast(active, "on_approval_request", req)
-        await self.follow_open_requests(active)
+        await self.request_opened(active)
 
     def _append_approval_response_events(
         self,
@@ -653,7 +656,7 @@ class SessionTurnMixin(SessionTurnHost):
         self._append_approval_response_events(session_id, results, responses)
         active.pending_approval_requests.clear()
         self._session_changed(session_id)
-        await self.follow_open_requests(active)
+        await self.requests_closed(active)
         return results
 
     async def _refresh_sandbox_snapshot_after_turn(self, session_id: str) -> None:
@@ -743,7 +746,7 @@ class SessionTurnMixin(SessionTurnHost):
         opened_by_user: bool,
     ) -> None:
         self._close_turn_approvals(active, session_id)
-        await self.follow_open_requests(active)
+        await self.requests_closed(active)
         self._session_mgr.save_history(session_id, messages)
         self._session_mgr.save_state(active.state)
         self._save_turn_progress(session_id, active)
@@ -768,10 +771,11 @@ class SessionTurnMixin(SessionTurnHost):
         assistant_event_index = len(self._session_mgr.load_events(session_id)) - 1
 
         # An attended turn that ends without an answer has nothing to tell the user. A background session tells
-        # nobody: its agent brings it forward when it needs the user, and that move notifies.
+        # nobody: its agent brings it forward when it needs the user, and that move notifies. One push per call
+        # for attention: a turn whose agent already asked for it ends quietly.
         no_answer = not output.strip() and not active.state.attributes.unattended
-        in_foreground = active.state.visibility == "foreground"
-        if self._notification_router is not None and not no_answer and in_foreground:
+        quiet = active.state.visibility == "background" or active.asked_for_attention
+        if self._notification_router is not None and not no_answer and not quiet:
             notification_kind = (
                 "unattended_turn_completed" if active.state.attributes.unattended else "attended_turn_completed"
             )
@@ -825,7 +829,7 @@ class SessionTurnMixin(SessionTurnHost):
         error_traceback: str | None = None,
     ) -> None:
         self._close_turn_approvals(active, session_id)
-        await self.follow_open_requests(active)
+        await self.requests_closed(active)
         active.llm_request_thinking.clear()
         if save_progress:
             self._save_turn_progress(session_id, active)

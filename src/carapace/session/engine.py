@@ -43,6 +43,7 @@ from ..models.session import (
     SessionVisibility,
     TurnTrigger,
     VisibilityActor,
+    VisibilityCause,
     VisibilityMove,
 )
 from ..models.skills import SkillInfo
@@ -110,9 +111,10 @@ def _user_prompts(events: list[dict[str, Any]]) -> list[str]:
     return [event["content"] for event in events if is_turn_prompt_event(event)]
 
 
-# Why carapace brings a background session forward: a request in it waits on the user.
-NEEDS_APPROVAL = "Needs approval"
-_SYSTEM_FORWARD = VisibilityMove(actor="system", reason=NEEDS_APPROVAL)
+# The move carapace makes when a request waits on the user, and only then.
+# Pushes are English, like the other notification texts; the web UI translates the cause itself.
+_CAUSE_TEXT: dict[VisibilityCause, str] = {"needs_approval": "Needs approval"}
+_SYSTEM_FORWARD = VisibilityMove(actor="system", reason=None, cause="needs_approval")
 
 
 def _awaits_user(active: ActiveSession) -> bool:
@@ -274,6 +276,10 @@ class SessionEngine(
             raise RuntimeError("Orphaned approvals can only be closed before any session is active")
         for session_id in self._session_mgr.session_ids_with_open_approval_requests():
             self._close_open_approval_requests(session_id)
+            # The requests that brought it forward are gone with them; nothing waits on the user any more.
+            state = self._session_mgr.load_state(session_id)
+            if state is not None and state.latest_move == _SYSTEM_FORWARD:
+                self._record_move(state, "background", actor="system")
 
     def _ensure_active(self, session_id: str) -> ActiveSession:
         """Return or create the in-memory ``ActiveSession`` for *session_id*."""
@@ -755,18 +761,72 @@ class SessionEngine(
         self._session_changed(session_id)
 
     async def set_visibility(
-        self, session_id: str, visibility: SessionVisibility, *, actor: VisibilityActor, reason: str | None = None
+        self,
+        session_id: str,
+        visibility: SessionVisibility,
+        *,
+        actor: VisibilityActor,
+        reason: str | None = None,
+        cause: VisibilityCause | None = None,
     ) -> None:
-        """Move the session and leave an event line saying who did and, coming forward, why; nothing happens when it
-        already is there. Every move of the user, the agent and carapace goes through here."""
+        """Move the session; every move of the user, the agent and carapace goes through here. See _record_move."""
         active = self._active.get(session_id)
         state = active.state if active is not None else self._session_mgr.load_state(session_id)
         if state is None:
             raise KeyError(session_id)
-        if state.visibility == visibility:
+        change = self._record_move(state, visibility, actor=actor, reason=reason, cause=cause)
+        if change is None:
             return
+        if active is not None:
+            await self._broadcast(active, "on_visibility_changed", change)
+        self._session_changed(session_id)
+        if change.visibility == "foreground" and (change.reason or change.cause):
+            await self._notify_came_forward(active, state, change)
+
+    async def _notify_came_forward(
+        self, active: ActiveSession | None, state: SessionState, change: VisibilityChanged
+    ) -> None:
+        """One push per call for attention. carapace's move for a request the user has to answer pushes only when
+        nothing else announces it: an escalation (domain, credential, git push) has its own push, a plain tool
+        approval has none."""
+        if self._notification_router is None:
+            return
+        if change.actor == "system" and active is not None and active.pending_escalations:
+            return
+        # The agent gives a reason, carapace a cause; set_visibility pushes only moves with one of them.
+        body = change.reason or (_CAUSE_TEXT[change.cause] if change.cause else "")
+        delivered = await self._notification_router.dispatch_foreground(
+            session_id=state.session_id,
+            event_index=change.event_index,
+            title=state.title or "Session needs you",
+            reason=body,
+        )
+        if active is not None:
+            # The turn's own completion push would ask a second time.
+            active.asked_for_attention = True
+            if delivered.delivered_subscription_ids:
+                notif_id = build_foreground_notification_id(state.session_id, change.event_index)
+                active.pending_notifications[notif_id] = delivered.delivered_subscription_ids
+
+    def _record_move(
+        self,
+        state: SessionState,
+        visibility: SessionVisibility,
+        *,
+        actor: VisibilityActor,
+        reason: str | None = None,
+        cause: VisibilityCause | None = None,
+    ) -> VisibilityChanged | None:
+        """Save the move and its event line, saying who moved the session and, coming forward, why.
+
+        A move to where the session already is changes nothing, unless it comes forward with a reason or a cause:
+        that is a call for the user's attention even in the foreground, and it takes the move over from whoever
+        made the last one. Returns what an open chat is told, None when nothing moved.
+        """
+        if state.visibility == visibility and not (visibility == "foreground" and (reason or cause)):
+            return None
         state.visibility = visibility
-        state.latest_move = VisibilityMove(actor=actor, reason=reason)
+        state.latest_move = VisibilityMove(actor=actor, reason=reason, cause=cause)
         self._session_mgr.save_state(state)
         now = datetime.now(tz=UTC)
         event = {
@@ -774,44 +834,26 @@ class SessionEngine(
             "visibility": visibility,
             "actor": actor,
             "reason": reason,
+            "cause": cause,
             "timestamp": now.isoformat(),
         }
-        event_index = self._session_mgr.append_events(session_id, [event])
-        if active is not None:
-            change = VisibilityChanged(
-                visibility=visibility, actor=actor, reason=reason, timestamp=now, event_index=event_index
-            )
-            await self._broadcast(active, "on_visibility_changed", change)
-        self._session_changed(session_id)
-        if visibility == "foreground" and actor == "agent" and reason is not None:
-            await self._notify_came_forward(active, state, event_index, reason)
-
-    async def _notify_came_forward(
-        self, active: ActiveSession | None, state: SessionState, event_index: int, reason: str
-    ) -> None:
-        """Only the agent's moves push. The user moved the session themselves, and carapace moves a session forward
-        for an approval, which its escalation notification announces already."""
-        if self._notification_router is None:
-            return
-        delivered = await self._notification_router.dispatch_foreground(
-            session_id=state.session_id,
-            event_index=event_index,
-            title=state.title or "Session needs you",
-            reason=reason,
+        event_index = self._session_mgr.append_events(state.session_id, [event])
+        return VisibilityChanged(
+            visibility=visibility, actor=actor, reason=reason, cause=cause, timestamp=now, event_index=event_index
         )
-        if active is not None and delivered.delivered_subscription_ids:
-            notif_id = build_foreground_notification_id(state.session_id, event_index)
-            active.pending_notifications[notif_id] = delivered.delivered_subscription_ids
 
-    async def follow_open_requests(self, active: ActiveSession) -> None:
-        """An attended background session that waits on the user comes forward; once nothing waits, carapace sends
-        it back, unless the user or the agent moved it since. Unattended sessions never wait: they deny instead."""
-        session_id = active.state.session_id
-        if _awaits_user(active):
-            if active.state.visibility == "background":
-                await self.set_visibility(session_id, "foreground", actor="system", reason=NEEDS_APPROVAL)
-        elif active.state.visibility == "foreground" and active.state.latest_move == _SYSTEM_FORWARD:
-            await self.set_visibility(session_id, "background", actor="system")
+    async def request_opened(self, active: ActiveSession) -> None:
+        """A request now waits on the user: an attended background session comes forward. Unattended sessions never
+        get here, they deny instead."""
+        if active.state.visibility == "background":
+            await self.set_visibility(active.state.session_id, "foreground", actor="system", cause="needs_approval")
+
+    async def requests_closed(self, active: ActiveSession) -> None:
+        """Once nothing waits on the user, carapace sends back what it brought forward, unless the user or the agent
+        moved the session since. Only here, not on every request: a session the user sent back while requests wait
+        stays back when one of them is answered."""
+        if not _awaits_user(active) and active.state.latest_move == _SYSTEM_FORWARD:
+            await self.set_visibility(active.state.session_id, "background", actor="system")
 
     async def set_title(self, session_id: str, title: str) -> None:
         active = self._active.get(session_id)

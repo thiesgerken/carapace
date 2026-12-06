@@ -23,10 +23,11 @@ import carapace.usage as usage_mod
 from carapace.models.session import SessionFork, SessionOwner, TurnTrigger, VisibilityMove
 from carapace.sandbox.exec_scope import RunningExec
 from carapace.sandbox.state import SessionSandboxSnapshot
-from carapace.session.engine import NEEDS_APPROVAL
+from carapace.session import SessionEngine
 from carapace.session.turns import BACKGROUND_NOTE
-from carapace.session.types import RunningToolCall
+from carapace.session.types import ActiveSession, RunningToolCall
 from carapace.usage import InputShapeRatios, LlmRequestLog, LlmRequestRecord, LlmRequestState, ModelUsage
+from carapace.ws_models import ApprovalRequest
 from tests.session_helpers import (
     _drain_background_tasks,
     _FakeSubscriber,
@@ -531,7 +532,7 @@ def test_a_move_leaves_an_event_line_and_tells_the_open_chat(tmp_path: Path, db_
 
         events = engine.session_mgr.load_events(sid)
         assert [_without_timestamp(event) for event in events[1:]] == [
-            {"role": "visibility", "visibility": "background", "actor": "user", "reason": None}
+            {"role": "visibility", "visibility": "background", "actor": "user", "reason": None, "cause": None}
         ]
         assert [(c.visibility, c.actor, c.event_index) for c in subscriber.visibility_changes] == [
             ("background", "user", 1)
@@ -779,52 +780,96 @@ def test_a_triggered_turn_in_the_background_tells_the_agent_so(tmp_path: Path, d
         asyncio.run(_run())
 
 
+_SYSTEM_FORWARD = VisibilityMove(actor="system", reason=None, cause="needs_approval")
+
+
+def _engine_with_background_session(tmp_path: Path, db_factory) -> tuple[SessionEngine, ActiveSession]:
+    with _patch_sentinel():
+        engine = _make_engine(tmp_path, session_factory=db_factory)
+    sid = engine.session_mgr.create_session("user", user="thies", visibility="background").session_id
+    return engine, engine.get_or_activate(sid)
+
+
 def test_a_waiting_request_brings_a_background_session_forward_and_back(tmp_path: Path, db_factory) -> None:
     async def _run() -> None:
-        with _patch_sentinel():
-            engine = _make_engine(tmp_path, session_factory=db_factory)
-        sid = engine.session_mgr.create_session("user", user="thies", visibility="background").session_id
-        active = engine.get_or_activate(sid)
+        engine, active = _engine_with_background_session(tmp_path, db_factory)
 
         active.pending_escalations.append({"request_id": "r1", "kind": "domain_access", "domain": "example.com"})
-        await engine.follow_open_requests(active)
-        assert (active.state.visibility, active.state.latest_move) == (
-            "foreground",
-            VisibilityMove(actor="system", reason=NEEDS_APPROVAL),
-        )
+        await engine.request_opened(active)
+        assert (active.state.visibility, active.state.latest_move) == ("foreground", _SYSTEM_FORWARD)
 
         active.pending_escalations.clear()
-        await engine.follow_open_requests(active)
+        await engine.requests_closed(active)
         assert (active.state.visibility, active.state.latest_move) == (
             "background",
-            VisibilityMove(actor="system", reason=None),
+            VisibilityMove(actor="system", reason=None, cause=None),
         )
-        visibility_events = [e for e in engine.session_mgr.load_events(sid) if e["role"] == "visibility"]
-        assert [(e["visibility"], e["actor"], e["reason"]) for e in visibility_events] == [
-            ("foreground", "system", NEEDS_APPROVAL),
+        events = engine.session_mgr.load_events(active.state.session_id)
+        visibility_events = [e for e in events if e["role"] == "visibility"]
+        assert [(e["visibility"], e["actor"], e["cause"]) for e in visibility_events] == [
+            ("foreground", "system", "needs_approval"),
             ("background", "system", None),
         ]
 
     asyncio.run(_run())
 
 
-@pytest.mark.parametrize("actor", ["user", "agent"])
-def test_a_session_someone_else_moved_meanwhile_stays_where_they_put_it(tmp_path: Path, db_factory, actor: str) -> None:
+def test_the_agent_calling_for_the_user_takes_over_a_system_forward(tmp_path: Path, db_factory) -> None:
     async def _run() -> None:
-        with _patch_sentinel():
-            engine = _make_engine(tmp_path, session_factory=db_factory)
-        sid = engine.session_mgr.create_session("user", user="thies", visibility="background").session_id
-        active = engine.get_or_activate(sid)
+        engine, active = _engine_with_background_session(tmp_path, db_factory)
+        sid = active.state.session_id
         active.pending_approval_requests.append({"tool_call_id": "c1"})
-        await engine.follow_open_requests(active)
+        await engine.request_opened(active)
 
-        # The user (or the agent) moved it while the request was open: the system no longer owns the move.
-        await engine.set_visibility(sid, "background", actor=actor)
-        await engine.set_visibility(sid, "foreground", actor=actor, reason="Look" if actor == "agent" else None)
+        # Already in the foreground, but the agent's reason is a call for the user of its own.
+        await engine.set_visibility(sid, "foreground", actor="agent", reason="Your invoice needs a look")
         active.pending_approval_requests.clear()
-        await engine.follow_open_requests(active)
+        await engine.requests_closed(active)
 
-        assert active.state.visibility == "foreground"
+        assert (active.state.visibility, active.state.latest_move) == (
+            "foreground",
+            VisibilityMove(actor="agent", reason="Your invoice needs a look", cause=None),
+        )
+        assert engine.session_mgr.load_events(sid)[-1]["reason"] == "Your invoice needs a look"
+
+    asyncio.run(_run())
+
+
+def test_a_session_the_user_sent_back_stays_back_while_its_requests_are_answered(tmp_path: Path, db_factory) -> None:
+    async def _run() -> None:
+        engine, active = _engine_with_background_session(tmp_path, db_factory)
+        sid = active.state.session_id
+        active.pending_approval_requests.extend([{"tool_call_id": "c1"}, {"tool_call_id": "c2"}])
+        await engine.request_opened(active)
+
+        await engine.set_visibility(sid, "background", actor="user")
+        active.pending_approval_requests.pop()
+        await engine.requests_closed(active)
+        active.pending_approval_requests.clear()
+        await engine.requests_closed(active)
+
+        assert (active.state.visibility, active.state.latest_move) == (
+            "background",
+            VisibilityMove(actor="user", reason=None, cause=None),
+        )
+
+    asyncio.run(_run())
+
+
+def test_a_restart_sends_back_what_its_lost_requests_brought_forward(tmp_path: Path, db_factory) -> None:
+    async def _run() -> None:
+        engine, active = _engine_with_background_session(tmp_path, db_factory)
+        sid = active.state.session_id
+        await engine._send_approval_request(
+            active, sid, ApprovalRequest(tool_call_id="c1", tool="exec", args={}, explanation="pause")
+        )
+        assert engine.session_mgr.load_state(sid).visibility == "foreground"
+
+        with _patch_sentinel():
+            restarted = _make_engine(tmp_path, session_factory=db_factory)
+        restarted.close_orphaned_approval_requests()
+
+        assert restarted.session_mgr.load_state(sid).visibility == "background"
 
     asyncio.run(_run())
 
@@ -976,37 +1021,80 @@ def test_a_turn_in_a_background_session_sends_no_outcome_notification(tmp_path: 
         asyncio.run(_run())
 
 
-def test_only_the_agent_bringing_a_session_forward_pushes_its_reason(tmp_path: Path, db_factory):
+def _foreground_router() -> AsyncMock:
+    router = AsyncMock()
+    router.dispatch_foreground = AsyncMock(
+        return_value=type("Delivery", (), {"delivered_subscription_ids": {"sub-1"}})()
+    )
+    return router
+
+
+def test_a_call_for_attention_pushes_once_unless_another_push_announces_it(tmp_path: Path, db_factory):
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        engine._notification_router = AsyncMock()
-        engine._notification_router.dispatch_foreground = AsyncMock(
-            return_value=type("Delivery", (), {"delivered_subscription_ids": {"sub-1"}})()
-        )
+        engine._notification_router = router = _foreground_router()
         state = engine.session_mgr.create_session("user", user="thies", visibility="background")
         state.title = "Mail triage"
         engine.session_mgr.save_state(state)
         sid = state.session_id
         active = engine.get_or_activate(sid)
+        last_event = lambda: len(engine.session_mgr.load_events(sid)) - 1  # noqa: E731
 
+        # The user's own moves push nothing.
         await engine.set_visibility(sid, "foreground", actor="user")
-        await engine.set_visibility(sid, "background", actor="agent")
-        await engine.set_visibility(sid, "foreground", actor="system", reason="Needs approval")
-        engine._notification_router.dispatch_foreground.assert_not_awaited()
+        await engine.set_visibility(sid, "background", actor="user")
+        router.dispatch_foreground.assert_not_awaited()
 
+        # An escalation announces itself with its own push: carapace's move for it adds none.
+        active.pending_escalations.append({"request_id": "r1", "kind": "domain_access"})
+        await engine.set_visibility(sid, "foreground", actor="system", cause="needs_approval")
+        router.dispatch_foreground.assert_not_awaited()
+        active.pending_escalations.clear()
         await engine.set_visibility(sid, "background", actor="system")
+
+        # A plain tool approval has no push of its own, so carapace's move announces it.
+        await engine.set_visibility(sid, "foreground", actor="system", cause="needs_approval")
+        approval_move = last_event()
+        router.dispatch_foreground.assert_awaited_once_with(
+            session_id=sid, event_index=last_event(), title="Mail triage", reason="Needs approval"
+        )
+
+        # The agent asking in a session that is already in the foreground pushes too.
+        router.dispatch_foreground.reset_mock()
         await engine.set_visibility(
             sid, "foreground", actor="agent", reason="The plumber's invoice needs your approval"
         )
-
-        event_index = len(engine.session_mgr.load_events(sid)) - 1
-        engine._notification_router.dispatch_foreground.assert_awaited_once_with(
+        router.dispatch_foreground.assert_awaited_once_with(
             session_id=sid,
-            event_index=event_index,
+            event_index=last_event(),
             title="Mail triage",
             reason="The plumber's invoice needs your approval",
         )
-        assert active.pending_notifications == {f"fg:{sid}:{event_index}": {"sub-1"}}
+        assert active.pending_notifications == {
+            f"fg:{sid}:{approval_move}": {"sub-1"},
+            f"fg:{sid}:{last_event()}": {"sub-1"},
+        }
+        assert active.asked_for_attention
+        await _drain_background_tasks(active)
+
+    with _patch_sentinel():
+        asyncio.run(_run())
+
+
+def test_a_turn_that_asked_for_attention_ends_without_a_second_push(tmp_path: Path, db_factory):
+    async def _run() -> None:
+        engine = _make_engine(tmp_path, session_factory=db_factory)
+        engine._notification_router = AsyncMock()
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
+        active = engine.get_or_activate(sid)
+        engine.session_mgr.append_events(sid, [{"role": "user", "content": "sort my mail"}])
+        active.asked_for_attention = True
+
+        await engine._finalize_successful_turn(
+            active, sid, [], "done", "", turn_id="t1", turn_event_start=0, opened_by_user=True
+        )
+
+        engine._notification_router.dispatch_turn_outcome.assert_not_awaited()
         await _drain_background_tasks(active)
 
     with _patch_sentinel():

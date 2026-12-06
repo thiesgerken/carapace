@@ -23,7 +23,6 @@ from carapace.agent.autonomy import (
 )
 from carapace.models.session import SessionBudget, VisibilityMove
 from carapace.session import SessionEngine
-from carapace.session.engine import NEEDS_APPROVAL
 from carapace.session.types import ActiveSession
 from carapace.ws_models import ApprovalResponse, EscalationResponse
 from tests.session_helpers import _FakeSubscriber, _make_engine, _patch_sentinel
@@ -241,12 +240,31 @@ def test_a_pause_in_the_background_comes_forward_until_it_is_answered(tmp_path: 
         await _wait_until(lambda: bool(active.pending_approval_requests))
         assert (active.state.visibility, active.state.latest_move) == (
             "foreground",
-            VisibilityMove(actor="system", reason=NEEDS_APPROVAL),
+            VisibilityMove(actor="system", reason=None, cause="needs_approval"),
         )
         await engine.submit_approval(sid, ApprovalResponse(tool_call_id="c3", approved=True))
         await _finish_turn(active)
 
         assert engine.session_mgr.load_state(sid).visibility == "background"
+
+    asyncio.run(_run())
+
+
+def test_an_unattended_background_session_denies_and_never_comes_forward(tmp_path: Path, db_factory) -> None:
+    def respond(messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
+        done = len(_tool_returns(messages))
+        return _read_calls(f"c{done + 1}") if done < 3 else ModelResponse(parts=[TextPart(content="done")])
+
+    async def _run() -> None:
+        engine, active, _sub = _engine_with_model(tmp_path, db_factory, respond, limit=2, unattended=True)
+        sid = active.state.session_id
+        await engine.set_visibility(sid, "background", actor="user")
+
+        await engine.submit_message(sid, "go")
+        await _finish_turn(active)
+
+        assert engine.session_mgr.load_state(sid).visibility == "background"
+        assert [e["actor"] for e in engine.session_mgr.load_events(sid) if e["role"] == "visibility"] == ["user"]
 
     asyncio.run(_run())
 

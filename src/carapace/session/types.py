@@ -169,6 +169,8 @@ class ActiveSession:
     pending_approval_requests: list[dict[str, Any]] = field(default_factory=list)
     pending_escalations: list[dict[str, Any]] = field(default_factory=list)
     pending_notifications: dict[str, set[str]] = field(default_factory=dict)
+    # The running turn brought the session forward with a push; its completion then pushes nothing more.
+    asked_for_attention: bool = False
     # Each agent tool call of the running turn that has not returned yet, by the model's tool_call_id.
     # Parallel calls run at once, so a result or an exec's boundary decision finds its own call's card
     # only through this.

@@ -25,6 +25,7 @@ from ..models.session import (
     SessionState,
     SessionStatus,
     SessionVisibility,
+    VisibilityCause,
 )
 from ..sandbox.state import SessionSandboxSnapshot
 from ..session.model_selection import ModelType
@@ -142,8 +143,10 @@ class SessionInfo(BaseModel):
     origin: SessionOrigin
     owner: SessionOwnerInfo | None = None
     visibility: SessionVisibility
-    # Why the agent or carapace brought the session forward; null once it went back, and for the user's own moves.
+    # Why the agent (its own words) or carapace (a code to translate) brought the session forward; both null once it
+    # went back, and for the user's own moves.
     foreground_reason: str | None = None
+    foreground_cause: VisibilityCause | None = None
     created_at: str
     last_active: str
     title: str | None = None
@@ -181,6 +184,7 @@ class SessionInfo(BaseModel):
             owner=owner,
             visibility=state.visibility,
             foreground_reason=state.latest_move.reason if state.latest_move is not None else None,
+            foreground_cause=state.latest_move.cause if state.latest_move is not None else None,
             created_at=state.created_at.isoformat(),
             last_active=state.last_active.isoformat(),
             title=state.title,
