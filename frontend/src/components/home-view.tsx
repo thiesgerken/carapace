@@ -9,7 +9,6 @@ import { HomeTortoise } from "@/components/home-tortoise";
 import { SessionOptionsDropdown, type NewSessionOptions } from "@/components/new-session-button";
 import { getHome } from "@/lib/api";
 import { formatUsd } from "@/lib/memory";
-import { saveChatDraft } from "@/lib/storage";
 import type { HomeData, HomeNotices } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -51,19 +50,6 @@ export function HomeView({ server, agentName, onStart }: {
 }) {
   const { data, error } = useHomeData(server);
   const [options, setOptions] = useState<NewSessionOptions>({});
-  const [starting, setStarting] = useState(false);
-  // Remounting the composer is how a draft restored after a failed start shows up again.
-  const [composerKey, setComposerKey] = useState(0);
-
-  async function start(content: string): Promise<void> {
-    setStarting(true);
-    const started = await onStart(content, options);
-    setStarting(false);
-    if (!started) {
-      saveChatDraft(HOME_DRAFT_KEY, content);
-      setComposerKey((key) => key + 1);
-    }
-  }
 
   // Phones keep the composer at the foot, where a session's composer sits and thumbs reach it, with the
   // tortoise in the space above. From md up the composer sits in the middle of the page: the outer rows
@@ -80,17 +66,15 @@ export function HomeView({ server, agentName, onStart }: {
       </div>
       <div className="md:row-start-2">
         <ChatInput
-          key={composerKey}
           sessionId={HOME_DRAFT_KEY}
-          onSend={(content) => void start(content)}
+          // The composer keeps the message until the start resolves, and for another try when it failed.
+          onSend={(content) => onStart(content, options)}
           connected
-          disabled={starting}
           agentName={agentName}
           accessory={(
             <SessionOptionsDropdown
               options={options}
               onChange={setOptions}
-              disabled={starting}
               openUpward
               className="rounded-lg border-0 bg-transparent p-2 text-muted-foreground"
             />
