@@ -31,6 +31,9 @@ const session: SessionInfo = {
   status: { needs_you: false, running: false, unread: false, failed: false },
 };
 
+const menuItem = (row: Element, label: string) =>
+  Array.from(row.querySelectorAll('[role="menuitem"]')).find((item) => item.textContent === label)!;
+
 const noBackground: BackgroundSessions = {
   summaries: [],
   reveal: new Map(),
@@ -333,7 +336,8 @@ test("automation groups sit above the chats, background sessions hide behind hin
     await click(button("+9 background sessions"));
     await click(button("Show all"));
     const inboxRow = view.container.querySelectorAll('[role="button"][aria-pressed]')[0];
-    await click(inboxRow.querySelector('button[aria-label="Move to background"]')!);
+    await click(inboxRow.querySelector('button[aria-haspopup="menu"]')!);
+    await click(menuItem(inboxRow, "Move to background"));
     assert.deepEqual(calls, ["more automation:mail", "all automation:mail,chats", "move inbox background"]);
 
     await view.rerender(render(true));
@@ -342,7 +346,8 @@ test("automation groups sit above the chats, background sessions hide behind hin
     assert.ok(revealedRow.querySelector('[title="Background session"]'));
     assert.ok(button("Hide background sessions"));
     assert.ok(button("8 more"));
-    await click(revealedRow.querySelector('button[aria-label="Bring to foreground"]')!);
+    await click(revealedRow.querySelector('button[aria-haspopup="menu"]')!);
+    await click(menuItem(revealedRow, "Bring to foreground"));
     assert.equal(calls.at(-1), "move older foreground");
 
     // Archived rows offer no move: their section ignores foreground and background.
@@ -376,7 +381,8 @@ test("automation groups sit above the chats, background sessions hide behind hin
     );
     const archivedRow = view.container.querySelector('[role="button"][aria-pressed]')!;
     assert.ok(archivedRow.textContent!.includes("Old plan"));
-    assert.equal(archivedRow.querySelector('button[aria-label="Move to background"]'), null);
+    await click(archivedRow.querySelector('button[aria-haspopup="menu"]')!);
+    assert.deepEqual(Array.from(archivedRow.querySelectorAll('[role="menuitem"]'), (item) => item.textContent), ["Pin", "Favorite", "Unarchive", "Delete"]);
     await view.unmount();
   } finally {
     globalThis.fetch = originalFetch;

@@ -4,7 +4,7 @@ import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Archive, ArrowDownToLine, ArrowUpFromLine, Bot, Clock, ExternalLink, Link2, Link2Off, Loader2, Lock, MessageSquare, PanelRightClose, PanelRightOpen, Pin, Play, RotateCcw, Save, Settings2, Square, Star } from "lucide-react";
+import { Archive, Bot, Clock, ExternalLink, Link2, Link2Off, Loader2, Lock, MessageSquare, PanelRightClose, PanelRightOpen, Pin, Play, RotateCcw, Save, Settings2, Square, Star } from "lucide-react";
 import { EmojiText } from "@/components/emoji-text";
 import { ChatMemorySection } from "@/components/chat-memory-section";
 import { ChatUsageSection, useSessionUsage } from "@/components/chat-usage-section";
@@ -266,40 +266,6 @@ function formatUsd(value: number, locale: string): string {
     minimumFractionDigits: value < 0.01 ? 4 : 2,
     maximumFractionDigits: value < 0.01 ? 4 : 2,
   }).format(value);
-}
-
-/** Moves the open session out of the foreground or brings it back; reading or writing never moves it by itself. */
-function MoveSessionButton({
-  session,
-  onMove,
-}: {
-  session: SessionInfo;
-  onMove: (sessionId: string, visibility: SessionVisibility) => Promise<SessionInfo>;
-}) {
-  const t = useTranslations("sidebar.background");
-  const [moving, setMoving] = useState(false);
-  const inBackground = session.visibility === "background";
-  const label = inBackground ? t("bringToForeground") : t("moveToBackground");
-  return (
-    <button
-      type="button"
-      disabled={moving}
-      onClick={() => {
-        setMoving(true);
-        void onMove(session.session_id, inBackground ? "foreground" : "background")
-          .catch(() => {
-            // The button stays as it was; the session did not move.
-          })
-          .finally(() => setMoving(false));
-      }}
-      title={label}
-      aria-label={label}
-      className="inline-flex h-9 items-center gap-2 rounded-lg px-2.5 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
-    >
-      {inBackground ? <ArrowUpFromLine className="h-4 w-4" /> : <ArrowDownToLine className="h-4 w-4" />}
-      <span className="hidden sm:inline">{label}</span>
-    </button>
-  );
 }
 
 function formatAutomationTriggerKind(
@@ -1256,7 +1222,7 @@ export function ChatView({
   const [inspectorTab, setInspectorTab] = useState(getInspectorTab);
   // Fixed at mount: the meta line only needs "how long ago" roughly, not a ticking clock.
   const now = useNow(false);
-  const [updatingSessionAttribute, setUpdatingSessionAttribute] = useState<"archived" | "private" | "pinned" | "favorite" | "mode" | null>(null);
+  const [updatingSessionAttribute, setUpdatingSessionAttribute] = useState<"archived" | "private" | "pinned" | "favorite" | "mode" | "visibility" | null>(null);
   const [showDelayedSessionAttributeStatus, setShowDelayedSessionAttributeStatus] = useState(false);
   const [updatingSessionModel, setUpdatingSessionModel] = useState<"agent" | "sentinel" | null>(null);
   const [modelsUnlocked, setModelsUnlocked] = useState(false);
@@ -2357,6 +2323,20 @@ export function ChatView({
     }
   }
 
+  /** Reading or writing never moves a session by itself; this is the user's own move. */
+  async function handleToggleVisibility() {
+    if (!session || updatingSessionAttribute || deletingSession || !onMoveSession) return;
+
+    setUpdatingSessionAttribute("visibility");
+    try {
+      await onMoveSession(sessionId, session.visibility === "background" ? "foreground" : "background");
+    } catch {
+      // The session did not move, and the menu entry still offers the same move.
+    } finally {
+      setUpdatingSessionAttribute(null);
+    }
+  }
+
   async function handleToggleSessionMode(mode: "ask" | "yolo" | "unattended") {
     if (!session || updatingSessionAttribute || deletingSession || !onUpdateSessionAttributes) return;
 
@@ -2998,7 +2978,6 @@ export function ChatView({
             badge={session?.owner ? <OwnerBadge owner={session.owner} onOpen={onOpenAutomationSettings} /> : null}
             idAccessory={<SandboxHeaderStatus sandbox={sandbox} t={t} />}
           >
-            {session && onMoveSession ? <MoveSessionButton session={session} onMove={onMoveSession} /> : null}
             <SessionMenu
               sessionId={sessionId}
               pinned={sessionPinned}
@@ -3011,6 +2990,7 @@ export function ChatView({
               onTogglePinned={() => void handleTogglePinned()}
               onToggleFavorite={() => void handleToggleFavorite()}
               onToggleArchived={() => void handleToggleArchived()}
+              move={session && onMoveSession ? { inBackground: session.visibility === "background", onMove: () => void handleToggleVisibility() } : null}
               onDelete={() => void handleDeleteSession()}
             />
             <button

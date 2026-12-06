@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useRef, useState, type MouseEvent, type ReactNode } from "react";
-import { Archive, ArchiveRestore, Bug, Copy, Ellipsis, Loader2, Pin, PinOff, Star, StarOff, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, BringToFront, Bug, Copy, Ellipsis, Loader2, Pin, PinOff, SendToBack, Star, StarOff, Trash2 } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useDismiss } from "@/hooks/use-dismiss";
 import { cn } from "@/lib/utils";
@@ -19,6 +19,8 @@ type SessionAttributeActions = {
   onTogglePinned: () => void;
   onToggleFavorite: () => void;
   onToggleArchived: () => void;
+  /** Moves the session between foreground and background; null where it cannot move, like an archived row. */
+  move: { inBackground: boolean; onMove: () => void } | null;
 };
 
 /** The session's actions behind a `⋯` button in the chat header. */
@@ -152,8 +154,10 @@ function SessionAttributeItems({
   onTogglePinned,
   onToggleFavorite,
   onToggleArchived,
+  move,
 }: SessionAttributeActions) {
   const t = useTranslations("chatView.actions");
+  const tBackground = useTranslations("sidebar.background");
   return (
     <>
       <MenuButton icon={pinned ? <PinOff /> : <Pin />} disabled={attributesDisabled} onClick={onTogglePinned}>
@@ -165,6 +169,11 @@ function SessionAttributeItems({
       {archived || canArchive ? (
         <MenuButton icon={archived ? <ArchiveRestore /> : <Archive />} disabled={attributesDisabled} onClick={onToggleArchived}>
           {t(archived ? "unarchive" : "archive")}
+        </MenuButton>
+      ) : null}
+      {move ? (
+        <MenuButton icon={move.inBackground ? <BringToFront /> : <SendToBack />} disabled={attributesDisabled} onClick={move.onMove}>
+          {tBackground(move.inBackground ? "bringToForeground" : "moveToBackground")}
         </MenuButton>
       ) : null}
     </>
