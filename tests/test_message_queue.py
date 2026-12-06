@@ -5,12 +5,15 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from carapace.models.session import SessionAutomationRunContext, TurnTrigger
 from carapace.session import SessionEngine
 from carapace.session.errors import SessionConflictError
 from carapace.session.manager import SessionManager
@@ -247,3 +250,105 @@ async def test_a_turn_cancelled_by_anything_but_stop_leaves_the_queue(tmp_path: 
 
         assert turns.prompts == [["first"]]
         assert _queued(engine, active) == ["waits"]
+
+
+# --- Automation runs ---
+
+
+def _run(content: str, *, data: str | None = None) -> TurnMessage:
+    fired = datetime(2026, 12, 6, 10, 0, tzinfo=UTC)
+    return TurnMessage(
+        content=content,
+        trigger=TurnTrigger(automation_id="mail", automation_name="Mail router", kind="api", triggered_at=fired),
+        run_context=SessionAutomationRunContext(
+            automation_id="mail", trigger_kind="api", triggered_at=fired, data=data
+        ),
+    )
+
+
+@pytest.mark.anyio
+async def test_runs_at_a_busy_session_wait_and_are_answered_together(tmp_path: Path, db_factory) -> None:
+    async with _session(tmp_path, db_factory) as (engine, active, turns):
+        sid = active.state.session_id
+        await engine.send_message(sid, _text("first"))
+        await _until(lambda: turns.prompts)
+
+        answers = [await engine.submit_run(sid, _run(f"mail {n}", data=f"mail-{n}")) for n in (1, 2)]
+
+        assert all(isinstance(a, MessageQueued) for a in answers)
+        assert active.state.latest_automation_run is None
+        # Clients see the trigger; the run context stays with the row.
+        assert all("run_context" not in m.model_dump() for m in engine.session_mgr.load_queue(sid))
+        turns.release.set()
+        await _until(lambda: len(turns.prompts) == 2)
+        assert turns.prompts[1] == ["mail 1", "mail 2"]
+        user_events = [e for e in engine.session_mgr.load_events(sid) if e["role"] == "user"]
+        assert [e.get("trigger", {}).get("automation_name") for e in user_events] == [
+            None,
+            "Mail router",
+            "Mail router",
+        ]
+        # The last run of the turn is the session's latest run.
+        assert active.state.latest_automation_run is not None and active.state.latest_automation_run.data == "mail-2"
+        saved = engine.session_mgr.load_state(sid)
+        assert saved is not None and saved.latest_automation_run == active.state.latest_automation_run
+
+
+@pytest.mark.anyio
+async def test_a_run_at_an_idle_session_with_an_empty_queue_starts_its_turn(tmp_path: Path, db_factory) -> None:
+    async with _session(tmp_path, db_factory) as (engine, active, turns):
+        sid = active.state.session_id
+
+        answer = await engine.submit_run(sid, _run("mail 1", data="mail-1"))
+
+        assert isinstance(answer, MessageStarted)
+        await _until(lambda: turns.prompts == [["mail 1"]])
+        assert active.state.latest_automation_run is not None and active.state.latest_automation_run.data == "mail-1"
+        saved = engine.session_mgr.load_state(sid)
+        assert saved is not None and saved.latest_automation_run == active.state.latest_automation_run
+
+
+@pytest.mark.anyio
+async def test_a_run_never_restarts_a_queue_a_failed_turn_stalled(tmp_path: Path, db_factory) -> None:
+    async with _session(tmp_path, db_factory) as (engine, active, turns):
+        sid = active.state.session_id
+        turns.fail = True
+        await engine.send_message(sid, _text("first"))
+        await _until(lambda: turns.prompts)
+        await engine.send_message(sid, _text("second"))
+        turns.release.set()
+        await _until(lambda: not engine.is_agent_running(sid))
+        turns.fail = False
+
+        answer = await engine.submit_run(sid, _run("mail 1"))
+
+        assert isinstance(answer, MessageQueued)
+        assert not engine.is_agent_running(sid)
+        assert _queued(engine, active) == ["second", "mail 1"]
+        assert len(turns.prompts) == 1
+
+
+@pytest.mark.anyio
+async def test_a_turn_with_a_message_of_the_user_among_runs_is_theirs(tmp_path: Path, db_factory) -> None:
+    async with _session(tmp_path, db_factory) as (engine, active, turns):
+        sid = active.state.session_id
+        router = AsyncMock()
+        router.dispatch_turn_outcome = AsyncMock(return_value=SimpleNamespace(delivered_subscription_ids=set()))
+        engine._notification_router = router
+        await engine.submit_run(sid, _run("mail 1", data="mail-1"))
+        await _until(lambda: turns.prompts)
+        await engine.submit_run(sid, _run("mail 2", data="mail-2"))
+        await engine.send_message(sid, _text("and file it"))
+
+        turns.release.set()
+        await _until(lambda: len(turns.prompts) == 2)
+        turns.release.set()
+        await _until(lambda: router.dispatch_turn_outcome.await_count == 2)
+
+        # A run's push opens at the answer; the user's own turn opens at its first message, like a chat.
+        events = engine.session_mgr.load_events(sid)
+        outcomes = [call.kwargs for call in router.dispatch_turn_outcome.await_args_list]
+        assert [events[o["event_index"]]["role"] for o in outcomes] == ["assistant", "user"]
+        assert events[outcomes[1]["event_index"]]["content"] == "mail 2"
+        # The session's latest run is the turn's last run, though the user's message came after it.
+        assert active.state.latest_automation_run is not None and active.state.latest_automation_run.data == "mail-2"

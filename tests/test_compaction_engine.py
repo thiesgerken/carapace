@@ -38,6 +38,7 @@ from carapace.session.compaction_engine import CompactionError
 from carapace.session.compaction_summarizer import summarize_tool_output
 from carapace.session.transcript import completed_model_turn_end_indexes
 from carapace.usage import count_message_tokens
+from carapace.ws_models import TurnMessage
 from tests.session_helpers import _make_engine, _patch_sentinel
 from tests.streaming_model import ReplayStreamModel
 from tests.test_autonomy_limit import _read_calls, _streaming_model
@@ -747,7 +748,7 @@ async def _fold_then_real_turn(tmp_path: Path, db_factory, models: _AgentAndSumm
     active = engine.get_or_activate(sid)
     _seed(engine, sid, 10)
     await _compact(engine, active, keep_turns=3)
-    await engine.submit_message(sid, "question 10")
+    await engine.send_message(sid, TurnMessage(content="question 10"))
     async with asyncio.timeout(5):
         while active.agent_task is not None:
             await asyncio.sleep(0.01)
@@ -1092,7 +1093,7 @@ def test_a_turn_continues_from_and_saves_the_history_compacted_during_it(tmp_pat
         sid = engine.session_mgr.create_session("user", user="thies").session_id
         active = engine.get_or_activate(sid)
 
-        await engine.submit_message(sid, "go")
+        await engine.send_message(sid, TurnMessage(content="go"))
         async with asyncio.timeout(5):
             while active.agent_task is not None:
                 await asyncio.sleep(0.01)

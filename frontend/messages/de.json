@@ -1105,7 +1105,8 @@
                 "replace": "Ersetzen",
                 "append": "Anhängen",
                 "cancel": "Abbrechen"
-            }
+            },
+            "run": "Wartender Lauf von {name}"
         }
     },
     "approval": {

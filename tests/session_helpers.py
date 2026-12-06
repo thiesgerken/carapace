@@ -219,7 +219,7 @@ class _FakeSubscriber(SessionSubscriber):
 
 
 async def _turn_finished(engine: SessionEngine, session_id: str) -> None:
-    """Wait for the turn ``submit_message`` started to end, instead of guessing how long it takes."""
+    """Wait for the turn ``send_message`` started to end, instead of guessing how long it takes."""
     active = engine.get_active(session_id)
     assert active is not None and active.agent_task is not None
     await active.agent_task

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from loguru import logger
@@ -19,6 +19,7 @@ from ..models.automations import (
 )
 from ..models.session import SessionAutomationRunContext, SessionOwner, TurnTrigger
 from ..user_defaults import apply_automation_model_defaults, effective_user_budget
+from ..ws_models import TurnMessage
 from .auth import require
 from .sessions import SessionInfo, archive_session, owner_info, session_info
 from .state import server_module
@@ -38,6 +39,8 @@ class AutomationRunResult(BaseModel):
     automation_id: str
     session_id: str
     created_new_session: bool
+    # "queued" when the session was busy, or idle with a queue a failed turn stalled.
+    outcome: Literal["started", "queued"]
     session: SessionInfo
 
 
@@ -117,6 +120,7 @@ async def _run_automation_definition(
             sentinel_model_name=automation.sentinel_model_name,
             title_model_name=automation.title_model_name,
         )
+        server._engine.session_mgr.save_state(state)
         created_new_session = True
     else:
         state = server._engine.session_mgr.load_state(automation.persistent_session_id)
@@ -127,22 +131,6 @@ async def _run_automation_definition(
         if state.attributes.archived:
             raise_automation_conflict("Configured persistent session must not be archived")
 
-    if server._engine.is_busy(state.session_id):
-        raise_automation_conflict("Target session is busy")
-
-    automation_run_context = SessionAutomationRunContext(
-        automation_id=automation.id,
-        trigger_kind=trigger_kind,
-        triggered_at=effective_triggered_at,
-        data=payload,
-        cron_expression=cron_expression,
-    )
-    state.latest_automation_run = automation_run_context
-    server._engine.session_mgr.save_state(state)
-    server._engine.update_active_state(state.session_id, latest_automation_run=automation_run_context)
-
-    # Only after the save: the state above is a copy, and saving it after an await could write back an owner that a
-    # deletion of the automation released in between.
     for previous_id in previous_session_ids:
         try:
             await archive_session(previous_id)
@@ -165,13 +153,24 @@ async def _run_automation_definition(
         cron_expression=cron_expression,
         timezone=resolved_trigger_timezone,
     )
-    trigger = TurnTrigger(
-        automation_id=automation.id,
-        automation_name=automation.name,
-        kind=trigger_kind,
-        triggered_at=effective_triggered_at,
+    run = TurnMessage(
+        content=message,
+        trigger=TurnTrigger(
+            automation_id=automation.id,
+            automation_name=automation.name,
+            kind=trigger_kind,
+            triggered_at=effective_triggered_at,
+        ),
+        run_context=SessionAutomationRunContext(
+            automation_id=automation.id,
+            trigger_kind=trigger_kind,
+            triggered_at=effective_triggered_at,
+            data=payload,
+            cron_expression=cron_expression,
+        ),
     )
-    await server._engine.submit_message(state.session_id, message, trigger=trigger)
+    # A busy session, or one whose queue a failed turn stalled, queues the run instead of refusing it.
+    answer = await server._engine.submit_run(state.session_id, run)
 
     refreshed = server._engine.session_mgr.load_state(state.session_id)
     if refreshed is None:
@@ -181,6 +180,7 @@ async def _run_automation_definition(
         automation_id=automation.id,
         session_id=refreshed.session_id,
         created_new_session=created_new_session,
+        outcome=answer.outcome,
         session=session,
     )
 

@@ -237,7 +237,7 @@ class SessionQueueRow(Base):
     id: Mapped[str] = mapped_column(String(32), primary_key=True)
     session_id: Mapped[str] = mapped_column(String(256), ForeignKey("sessions.session_id", ondelete="CASCADE"))
     position: Mapped[int] = mapped_column(Integer)
-    # A TurnMessage: content, attachments, trigger.
+    # A TurnMessage: content, attachments, trigger and, for a run, its run_context.
     message: Mapped[dict[str, Any]] = mapped_column(JsonType)
     send_now: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(UtcDateTime)
