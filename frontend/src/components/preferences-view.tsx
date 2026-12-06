@@ -7,7 +7,8 @@ import { useSyncExternalStore } from "react";
 import { useAppLocale } from "@/components/locale-provider";
 import { NotificationSubscription } from "@/components/notification-subscription";
 import { SwitchRow } from "@/components/switch-row";
-import type { LocaleOverride } from "@/lib/storage";
+import { useSessionEmojiStyle } from "@/hooks/use-session-emoji-style";
+import { saveSessionEmojiStyle, type LocaleOverride, type SessionEmojiStyle } from "@/lib/storage";
 import { cn } from "@/lib/utils";
 
 type ThemePreference = "system" | "light" | "dark";
@@ -28,6 +29,7 @@ export function PreferencesView({
   const t = useTranslations("preferences");
   const { localeOverride, setLocaleOverride, systemLocale } = useAppLocale();
   const { theme, setTheme, systemTheme } = useTheme();
+  const sessionEmojiStyle = useSessionEmojiStyle();
   const mounted = useSyncExternalStore(
     () => () => {},
     () => true,
@@ -121,6 +123,19 @@ export function PreferencesView({
                 <option value="system">{systemThemeOptionLabel}</option>
                 <option value="light">{themeLabels.light}</option>
                 <option value="dark">{themeLabels.dark}</option>
+              </select>
+            </label>
+            <label className="mt-3 block space-y-1.5">
+              <span className="block text-xs font-medium text-muted-foreground">
+                {t("sessionEmoji.label")}
+              </span>
+              <select
+                value={sessionEmojiStyle}
+                onChange={(event) => saveSessionEmojiStyle(event.target.value as SessionEmojiStyle)}
+                className="w-full rounded-xl border border-border bg-background px-3 py-2.5 text-sm outline-none transition-colors focus:border-ring focus:ring-2 focus:ring-ring/30"
+              >
+                <option value="color">{t("sessionEmoji.options.color")}</option>
+                <option value="mono">{t("sessionEmoji.options.mono")}</option>
               </select>
             </label>
           </div>

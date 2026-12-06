@@ -5,6 +5,9 @@ const SERVER_KEY = "carapace_server";
 const USERNAME_KEY = "carapace_username";
 const LOCALE_OVERRIDE_KEY = "carapace_locale_override";
 const SHOW_ARCHIVED_SESSIONS_KEY = "carapace_show_archived_sessions";
+const SESSION_EMOJI_STYLE_KEY = "carapace_session_emoji_style";
+// Same-tab changes: the `storage` event only reaches other tabs.
+const SESSION_EMOJI_STYLE_EVENT = "carapace:session-emoji-style";
 const PRESENCE_CLIENT_ID_KEY = "carapace_presence_client_id";
 const CHAT_DRAFT_KEY_PREFIX = "carapace_chat_draft_";
 const NOTIFICATION_SUBSCRIPTION_ID_KEY =
@@ -14,6 +17,8 @@ const INSPECTOR_OPEN_KEY = "carapace_inspector_open";
 const INSPECTOR_TAB_KEY = "carapace_inspector_tab";
 
 export type LocaleOverride = "system" | "en" | "de";
+/** How the sidebar draws a session title's leading emoji: in colour, or monochrome in the text colour. */
+export type SessionEmojiStyle = "color" | "mono";
 
 export function getServer(): string {
   if (typeof window === "undefined") return "";
@@ -65,6 +70,26 @@ export function saveShowArchivedSessionsPreference(
     SHOW_ARCHIVED_SESSIONS_KEY,
     showArchivedSessions ? "true" : "false",
   );
+}
+
+export function getSessionEmojiStyle(): SessionEmojiStyle {
+  if (typeof window === "undefined") return "color";
+  return localStorage.getItem(SESSION_EMOJI_STYLE_KEY) === "mono" ? "mono" : "color";
+}
+
+export function saveSessionEmojiStyle(style: SessionEmojiStyle): void {
+  localStorage.setItem(SESSION_EMOJI_STYLE_KEY, style);
+  window.dispatchEvent(new Event(SESSION_EMOJI_STYLE_EVENT));
+}
+
+/** Calls *onChange* when the style changes, in this tab or another; returns the unsubscribe. */
+export function subscribeSessionEmojiStyle(onChange: () => void): () => void {
+  window.addEventListener("storage", onChange);
+  window.addEventListener(SESSION_EMOJI_STYLE_EVENT, onChange);
+  return () => {
+    window.removeEventListener("storage", onChange);
+    window.removeEventListener(SESSION_EMOJI_STYLE_EVENT, onChange);
+  };
 }
 
 export function getPresenceClientId(): string {

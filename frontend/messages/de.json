@@ -968,6 +968,13 @@
                 "dark": "Dunkel"
             }
         },
+        "sessionEmoji": {
+            "label": "Session-Emoji in der Seitenleiste",
+            "options": {
+                "color": "Farbig",
+                "mono": "Einfarbig"
+            }
+        },
         "chatList": {
             "label": "Chats",
             "showArchived": {

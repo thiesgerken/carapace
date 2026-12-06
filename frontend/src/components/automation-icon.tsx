@@ -7,7 +7,8 @@ const VARIATION_SELECTOR_16 = /\uFE0F/g;
 
 /**
  * An automation's icon, drawn monochrome in the text colour with Noto Emoji (see `globals.css`), or the generic
- * automation icon without one. Decorative: the automation's name always stands next to it.
+ * automation icon without one. The sidebar draws a session title's emoji with it too when the browser asks for
+ * monochrome session emoji. Decorative: the name or title always stands next to it.
  */
 export function AutomationIcon({ icon, size, className }: { icon: string | null | undefined; size: number; className?: string }) {
   if (!icon) return <Workflow size={size} className={cn("shrink-0", className)} aria-hidden="true" />;
