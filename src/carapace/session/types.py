@@ -16,7 +16,7 @@ from pydantic_ai.messages import ModelMessage
 from pydantic_ai.models import Model
 
 from ..agent.autonomy import AutonomyStreak
-from ..models.session import SessionBudget, SessionState
+from ..models.session import SessionBudget, SessionState, TurnTrigger
 from ..models.tooling import ToolResult
 from ..security.context import ApprovalSource, ApprovalVerdict, SessionSecurity
 from ..security.sentinel import Sentinel
@@ -30,7 +30,9 @@ from .escalation_waiters import EscalationWaiters
 class SessionSubscriber(Protocol):
     """Channel callback surface for session events."""
 
-    async def on_user_message(self, content: str, *, attachments: list[Any] | None = None) -> None: ...
+    async def on_user_message(
+        self, content: str, *, attachments: list[Any] | None = None, trigger: TurnTrigger | None = None
+    ) -> None: ...
     async def on_tool_call(
         self,
         tool: str,

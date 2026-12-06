@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Literal
 from zoneinfo import ZoneInfo
 
 from croniter import croniter
@@ -10,9 +9,7 @@ from sqlalchemy import delete, select, update
 
 from .database.engine import SessionFactory, affected_rows
 from .database.models import AutomationRow
-from .models.automations import AutomationCronTrigger, AutomationDefinition, AutomationsFile
-
-AutomationTriggerKind = Literal["api", "cron", "manual"]
+from .models.automations import AutomationCronTrigger, AutomationDefinition, AutomationsFile, AutomationTriggerKind
 
 
 @dataclass(frozen=True, slots=True)

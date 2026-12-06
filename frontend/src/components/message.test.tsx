@@ -23,3 +23,38 @@ test("an assistant message without content says the agent gave no answer", () =>
     assert.ok(!render("Done.").includes(messages.message.noAnswer));
   }
 });
+
+test("a triggered turn shows the trigger header instead of the prompt in a user bubble", () => {
+  const prompt = "This is an invocation of automation `digest` (Daily digest).";
+  const html = renderToStaticMarkup(
+    <LocaleProvider>
+      <NextIntlClientProvider locale="en" messages={english} timeZone="UTC">
+        <Message
+          message={{
+            kind: "user",
+            content: prompt,
+            trigger: { automation_id: "digest", automation_name: "Daily digest", kind: "cron", triggered_at: "2026-12-06T07:00:00Z" },
+          }}
+        />
+      </NextIntlClientProvider>
+    </LocaleProvider>,
+  );
+  assert.ok(html.includes(english.message.trigger.label));
+  assert.ok(html.includes('href="/automations?automation=digest"'));
+  assert.ok(html.includes(">Daily digest<"));
+  assert.ok(html.includes(english.chatView.automationRun.trigger.cron));
+  assert.ok(html.includes('dateTime="2026-12-06T07:00:00Z"'));
+  assert.ok(!html.includes("invocation of automation"));
+});
+
+test("a user message without trigger stays a bubble", () => {
+  const html = renderToStaticMarkup(
+    <LocaleProvider>
+      <NextIntlClientProvider locale="en" messages={english} timeZone="UTC">
+        <Message message={{ kind: "user", content: "Hello there" }} />
+      </NextIntlClientProvider>
+    </LocaleProvider>,
+  );
+  assert.ok(html.includes("Hello there"));
+  assert.ok(!html.includes(english.message.trigger.label));
+});

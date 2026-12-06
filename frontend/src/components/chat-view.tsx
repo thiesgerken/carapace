@@ -44,6 +44,7 @@ import type {
   ApprovalSource,
   ApprovalVerdict,
   Attachment,
+  AutomationTriggerKind,
   ChatMessage,
   CompactionAnnotation,
   EscalationDecision,
@@ -261,7 +262,7 @@ function formatUsd(value: number, locale: string): string {
 }
 
 function formatAutomationTriggerKind(
-  triggerKind: "api" | "cron" | "manual",
+  triggerKind: AutomationTriggerKind,
   t: (key: string, values?: Record<string, string | number | Date>) => string,
 ): string {
   if (triggerKind === "api") return t("automationRun.trigger.api");
@@ -734,6 +735,7 @@ export function projectHistoryToMessages(history: HistoryMessage[]): ChatMessage
         kind: "user",
         content: entry.content,
         attachments: entry.attachments,
+        trigger: entry.trigger,
         compaction: entry.compaction,
         timestamp: entry.timestamp,
         turnIndex: turn,
@@ -1758,7 +1760,7 @@ export function ChatView({
           setWaiting(true);
           setMessages((prev) => [
             ...prev,
-            { kind: "user", content: msg.content, attachments: msg.attachments },
+            { kind: "user", content: msg.content, attachments: msg.attachments, trigger: msg.trigger ?? undefined },
           ]);
           break;
         case "token":

@@ -39,6 +39,7 @@ from ..agent.history_compaction import HistoryCompactor
 from ..codex_auth import CODEX_RECONNECT_MESSAGE, CodexNotConnectedError
 from ..llm import DisabledModelError, ProviderCompaction
 from ..models.config import Config
+from ..models.session import TurnTrigger
 from ..models.tooling import ToolCallCallback, ToolResult
 from ..notifications.router import NotificationRouter, build_turn_outcome_notification_id
 from ..sandbox.manager import SandboxManager
@@ -208,10 +209,11 @@ class SessionTurnMixin(SessionTurnHost):
         user_input: str,
         *,
         turn_id: str,
-        opened_by_user: bool = True,
+        trigger: TurnTrigger | None = None,
         attachments: list[Attachment] | None = None,
     ) -> None:
-        """Execute a single agent turn, timed as the root span of its timeline."""
+        """Execute a single agent turn, timed as the root span of its timeline. A *trigger* marks a turn an
+        automation started."""
         session_id = active.state.session_id
         trace = TurnTrace(turn_id, on_change=partial(self._broadcast_span, active))
         root = trace.start("turn", "turn", parent_id=None, attrs={"prompt": _truncate_for_log(user_input, 60)})
@@ -221,7 +223,7 @@ class SessionTurnMixin(SessionTurnHost):
         try:
             with attach(trace, root.span_id):
                 status = await self._run_turn_steps(
-                    active, user_input, turn_id=turn_id, opened_by_user=opened_by_user, attachments=attachments
+                    active, user_input, turn_id=turn_id, trigger=trigger, attachments=attachments
                 )
         except asyncio.CancelledError:
             status = "interrupted"
@@ -246,7 +248,7 @@ class SessionTurnMixin(SessionTurnHost):
         user_input: str,
         *,
         turn_id: str,
-        opened_by_user: bool,
+        trigger: TurnTrigger | None,
         attachments: list[Attachment] | None,
     ) -> SpanStatus:
         """Run the turn and finalize it; returns how it ended as the root span's status."""
@@ -379,6 +381,7 @@ class SessionTurnMixin(SessionTurnHost):
                         session_id,
                         user_input,
                         turn_id=turn_id,
+                        trigger=trigger,
                         attachments=attachments,
                         tool_call_callback=_tool_call_cb,
                         tool_result_callback=_tool_result_cb,
@@ -415,7 +418,7 @@ class SessionTurnMixin(SessionTurnHost):
                     turn_record_start=turn_record_start,
                     turn_id=turn_id,
                     turn_event_start=turn_event_start,
-                    opened_by_user=opened_by_user,
+                    opened_by_user=trigger is None,
                 )
             return "ok"
 
@@ -526,6 +529,7 @@ class SessionTurnMixin(SessionTurnHost):
         user_input: str,
         *,
         turn_id: str,
+        trigger: TurnTrigger | None,
         attachments: list[Attachment] | None = None,
         tool_call_callback: ToolCallCallback,
         tool_result_callback: Callable[[ToolResult], None],
@@ -551,10 +555,12 @@ class SessionTurnMixin(SessionTurnHost):
         event: dict[str, Any] = {"role": "user", "content": user_input, "turn_id": turn_id}
         if attachments:
             event["attachments"] = [att.model_dump() for att in attachments]
+        if trigger is not None:
+            event["trigger"] = trigger.model_dump(mode="json")
         self._session_mgr.append_events(session_id, [event])
         for sub in list(active.subscribers):
             try:
-                await sub.on_user_message(user_input, attachments=attachments)
+                await sub.on_user_message(user_input, attachments=attachments, trigger=trigger)
             except Exception as exc:
                 logger.warning(f"Subscriber on_user_message failed: {exc}")
 
