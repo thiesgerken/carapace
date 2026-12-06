@@ -250,7 +250,6 @@ export function Sidebar({
     background.reveal,
     new Date(referenceTime),
   );
-  const allRevealed = layout.backgroundGroups.every((key) => background.reveal.has(key));
   const archivedSessions = showArchivedSessions
     ? sessions.filter((session) => session.attributes.archived)
     : [];
@@ -381,6 +380,13 @@ export function Sidebar({
     );
   }
 
+  /** What the footer claims: hidden, shown, or how many of them are still hidden. */
+  function backgroundCountText(count: number, hidden: number): string {
+    if (hidden === count) return tSidebar("background.hidden", { count });
+    if (hidden === 0) return tSidebar("background.shown", { count });
+    return tSidebar("background.partlyHidden", { hidden, count });
+  }
+
   /** Automation groups above the chats' date groups, background sessions behind hints, and the hint for all of them. */
   function renderSessionList() {
     const summary = layout.background;
@@ -392,16 +398,24 @@ export function Sidebar({
         {summary ? (
           <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 px-3 text-xs text-muted-foreground">
             <EyeOff className="h-3 w-3 shrink-0" aria-hidden="true" />
-            <span>{tSidebar("background.hidden", { count: summary.count })}</span>
+            <span>{backgroundCountText(summary.count, layout.hiddenBackground)}</span>
             <BackgroundMarkers summary={summary} />
-            <span aria-hidden="true">·</span>
-            <button
-              type="button"
-              onClick={() => (allRevealed ? background.hideAll() : background.showAll(layout.backgroundGroups))}
-              className={hintLinkClass}
-            >
-              {allRevealed ? tSidebar("background.hideAll") : tSidebar("background.showAll")}
-            </button>
+            {layout.backgroundGroups.some((key) => !background.reveal.has(key)) ? (
+              <>
+                <span aria-hidden="true">·</span>
+                <button type="button" onClick={() => background.showAll(layout.backgroundGroups)} className={hintLinkClass}>
+                  {tSidebar("background.showAll")}
+                </button>
+              </>
+            ) : null}
+            {layout.backgroundGroups.some((key) => background.reveal.has(key)) ? (
+              <>
+                <span aria-hidden="true">·</span>
+                <button type="button" onClick={background.hideAll} className={hintLinkClass}>
+                  {tSidebar("background.hideAll")}
+                </button>
+              </>
+            ) : null}
           </div>
         ) : null}
       </>

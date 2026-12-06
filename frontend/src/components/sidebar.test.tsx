@@ -3,6 +3,7 @@ import test from "node:test";
 import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime";
 import { NextIntlClientProvider } from "next-intl";
 
+import german from "../../messages/de.json";
 import english from "../../messages/en.json";
 import { click, installDom, renderReact, runInAct, setInputValue } from "../../test/react-test-utils";
 import type { BackgroundSessions } from "@/hooks/use-background-sessions";
@@ -497,6 +498,81 @@ test("a session brought forward shows why under the title: the agent's reason or
       </PathnameContext.Provider>,
     );
     assert.ok(view.container.querySelector('[role="button"][aria-pressed]')!.textContent!.includes(english.visibilityCause.needs_approval));
+    await view.unmount();
+  } finally {
+    globalThis.fetch = originalFetch;
+    restore();
+  }
+});
+
+test("the background footer says how many sessions are hidden or shown and offers only actions that change something", async () => {
+  const restore = installDom();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(JSON.stringify({ configured: false }))) as typeof fetch;
+  try {
+    const mail = { kind: "automation" as const, id: "mail", name: "Mail triage" };
+    const chat: SessionInfo = { ...session, session_id: "chat", attributes: { ...session.attributes, pinned: false } };
+    const inbox: SessionInfo = { ...chat, session_id: "inbox", title: "Inbox watch", owner: mail };
+    const page = (owner: SessionInfo["owner"], ...ids: string[]) =>
+      ids.map((id): SessionInfo => ({ ...chat, session_id: id, title: id, owner, visibility: "background" }));
+    const render = (summaries: BackgroundSessions["summaries"], reveal: BackgroundSessions["reveal"], messages = english) => (
+      <PathnameContext.Provider value="/">
+        <LocaleProvider>
+          <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
+            <Sidebar
+              server=""
+              token="demo"
+              isAdmin={false}
+              sessions={[inbox, chat]}
+              activeSessionId={null}
+              onSelect={() => {}}
+              onNew={() => {}}
+              onNavigate={() => {}}
+              onUpdateAttributes={async () => chat}
+              background={{ ...noBackground, summaries, reveal }}
+              onMoveSession={async () => chat}
+              onSetArchived={async () => {}}
+              archivingSessionIds={[]}
+              onDelete={async () => {}}
+              onDisconnect={() => {}}
+              githubUrl="https://github.com/thiesgerken/carapace"
+            />
+          </NextIntlClientProvider>
+        </LocaleProvider>
+      </PathnameContext.Provider>
+    );
+    const summaries = [
+      { owner: mail, count: 3, running: false, failed: false },
+      { owner: null, count: 1, running: false, failed: false },
+    ];
+    const view = await renderReact(render(summaries, new Map()));
+    const footer = () => {
+      const buttons = Array.from(view.container.querySelectorAll("button"), (button) => button.textContent);
+      const text = view.container.textContent!;
+      return {
+        claim: /\d+( of \d+)? background sessions? (hidden|shown)|\d+ Hintergrund-Sessions? (aus|ein)geblendet/.exec(text)?.[0],
+        actions: buttons.filter((label) => ["Show all", "Hide all", "Alle zeigen", "Alle ausblenden"].includes(label!)),
+      };
+    };
+
+    assert.deepEqual(footer(), { claim: "4 background sessions hidden", actions: ["Show all"] });
+
+    // One group partly revealed, the chats not at all.
+    await view.rerender(render(summaries, new Map([["automation:mail", page(mail, "a")]])));
+    assert.deepEqual(footer(), { claim: "3 of 4 background sessions hidden", actions: ["Show all", "Hide all"] });
+
+    // Every group revealed, but the mail group has a page left to load: its "more" link loads it, not "Show all".
+    await view.rerender(render(summaries, new Map([["automation:mail", page(mail, "a")], ["chats", page(null, "c")]])));
+    assert.deepEqual(footer(), { claim: "2 of 4 background sessions hidden", actions: ["Hide all"] });
+
+    await view.rerender(render(summaries, new Map([["automation:mail", page(mail, "a", "b", "d")], ["chats", page(null, "c")]])));
+    assert.deepEqual(footer(), { claim: "4 background sessions shown", actions: ["Hide all"] });
+
+    const one = [{ owner: mail, count: 1, running: false, failed: false }];
+    await view.rerender(render(one, new Map([["automation:mail", page(mail, "a")]]), german));
+    assert.deepEqual(footer(), { claim: "1 Hintergrund-Session eingeblendet", actions: ["Alle ausblenden"] });
+    await view.rerender(render(one, new Map(), german));
+    assert.deepEqual(footer(), { claim: "1 Hintergrund-Session ausgeblendet", actions: ["Alle zeigen"] });
     await view.unmount();
   } finally {
     globalThis.fetch = originalFetch;

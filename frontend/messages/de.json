@@ -1860,6 +1860,8 @@
             "hide": "Hintergrund-Sessions ausblenden",
             "more": "{count} weitere",
             "hidden": "{count, plural, one {# Hintergrund-Session ausgeblendet} other {# Hintergrund-Sessions ausgeblendet}}",
+            "partlyHidden": "{hidden} von {count} Hintergrund-Sessions ausgeblendet",
+            "shown": "{count, plural, one {# Hintergrund-Session eingeblendet} other {# Hintergrund-Sessions eingeblendet}}",
             "showAll": "Alle zeigen",
             "hideAll": "Alle ausblenden",
             "moveToBackground": "In den Hintergrund",

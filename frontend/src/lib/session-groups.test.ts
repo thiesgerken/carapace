@@ -180,3 +180,19 @@ test("archived sessions in the loaded list appear in no group", () => {
   assert.deepEqual(outline(layout), { today: ["chat"] });
   assert.deepEqual(layout.pinned, []);
 });
+
+test("hidden background sessions count those behind closed hints and the pages a revealed one has not loaded", () => {
+  const foreground = [session("digest-1", daysAgo(0), { owner: digest }), session("mail-1", daysAgo(0), { owner: mail })];
+  const summaries = [summary(digest, 3), summary(mail, 1), summary(null, 2)];
+  const digestPage = [session("digest-bg-1", daysAgo(1), { owner: digest })];
+  const mailPage = [session("mail-bg", daysAgo(1), { owner: mail })];
+  const chatsPage = [session("chat-bg-1", daysAgo(1)), session("chat-bg-2", daysAgo(2))];
+  const hiddenWith = (reveal: Reveal<GroupableSession>) => layoutSidebar(foreground, summaries, reveal, NOW).hiddenBackground;
+
+  assert.equal(hiddenWith(hidden), 6);
+  assert.equal(hiddenWith(new Map([["automation:mail", mailPage]])), 5);
+  assert.equal(hiddenWith(new Map([["automation:digest", digestPage], ["automation:mail", mailPage], [CHATS_KEY, chatsPage]])), 2);
+  // A reveal whose first page is still loading shows nothing yet.
+  assert.equal(hiddenWith(new Map([["automation:mail", []]])), 6);
+  assert.equal(hiddenWith(new Map([["automation:digest", [...digestPage, ...digestPage, ...digestPage]], ["automation:mail", mailPage], [CHATS_KEY, chatsPage]])), 0);
+});

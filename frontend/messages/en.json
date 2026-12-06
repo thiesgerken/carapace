@@ -1860,6 +1860,8 @@
             "hide": "Hide background sessions",
             "more": "{count} more",
             "hidden": "{count, plural, one {# background session hidden} other {# background sessions hidden}}",
+            "partlyHidden": "{hidden} of {count} background sessions hidden",
+            "shown": "{count, plural, one {# background session shown} other {# background sessions shown}}",
             "showAll": "Show all",
             "hideAll": "Hide all",
             "moveToBackground": "Move to background",

@@ -45,6 +45,8 @@ export interface SidebarLayout<T> {
   chats: BackgroundHint | null;
   /** Every background session, also those of automations that are not listed. */
   background: BackgroundSummary | null;
+  /** Background sessions without a row: those behind a hint that is not revealed, and pages a revealed one has not loaded. */
+  hiddenBackground: number;
   /** Keys of every owner with background sessions, listed or not: what "Show all" reveals. */
   backgroundGroups: string[];
 }
@@ -106,6 +108,7 @@ export function layoutSidebar<T extends GroupableSession>(
     groups: [...automations.toSorted((a, b) => b.latest - a.latest).map(({ group }) => group), ...dates],
     chats: hints.get(CHATS_KEY) ?? null,
     background: total(counted),
+    hiddenBackground: [...hints.values()].reduce((sum, hint) => sum + (hint.revealed ? hint.more : hint.background.count), 0),
     backgroundGroups: [...hints.keys()],
   };
 }
