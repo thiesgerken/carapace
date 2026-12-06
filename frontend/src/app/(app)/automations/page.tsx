@@ -26,7 +26,6 @@ export default function AutomationsPage() {
         <AutomationsView
           server={shell.server}
           token={shell.token}
-          sessions={shell.sessions}
           requestedAutomationId={searchParams.get("automation")}
           onSessionActivated={shell.onForkSession}
         />

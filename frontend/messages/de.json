@@ -1702,7 +1702,8 @@
             "delete": "Automation konnte nicht gelöscht werden.",
             "run": "Automation konnte nicht gestartet werden.",
             "saveBeforeRun": "Speichere die Automation, bevor du sie startest.",
-            "saveChangesBeforeRun": "Speichere die Änderungen an der Automation, bevor du sie startest."
+            "saveChangesBeforeRun": "Speichere die Änderungen an der Automation, bevor du sie startest.",
+            "loadSessions": "Sessions konnten nicht geladen werden."
         },
         "notices": {
             "refreshed": "Automationen aktualisiert.",
@@ -1785,8 +1786,9 @@
             "previousInvocations": "Vorherige Ausführungen",
             "previousInvocationsDescription": "Wähle eine Ausführung, um ihre Session zu öffnen.",
             "saveToViewHistory": "Speichere diese Automation, um den Ausführungsverlauf zu sehen.",
-            "noInvocations": "Noch keine Ausführungen. Aktualisiere die Sessions, um neu abgeschlossene Läufe zu laden.",
-            "ranAt": "Ausgeführt am {timestamp}"
+            "noInvocations": "Noch keine Läufe.",
+            "ranAt": "Ausgeführt am {timestamp}",
+            "loadMoreInvocations": "Mehr laden"
         }
     },
     "sidebar": {

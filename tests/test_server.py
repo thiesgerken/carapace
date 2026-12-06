@@ -2820,8 +2820,40 @@ def test_background_pages_go_by_owner_newest_first_and_continue_after_their_last
     assert ([item["session_id"] for item in rest["items"]], rest["has_more"]) == ([chats[0]], False)
 
     assert _listed(client, auth_headers, visibility="background", owner="automation:mail") == [run.session_id]
-    for params in ({"visibility": "background"}, {"owner": "none"}, {"visibility": "background", "owner": "mail"}):
+    for params in (
+        {"visibility": "background"},
+        {"visibility": "foreground", "owner": "none"},
+        {"visibility": "background", "owner": "mail"},
+        {"visibility": "background", "owner": "none", "include_archived": True},
+    ):
         assert client.get("/api/sessions", headers=auth_headers, params=params).status_code == 400
+
+
+def test_an_owners_page_holds_its_sessions_in_both_visibilities(client, auth_headers):
+    mgr = srv._engine.session_mgr
+    _save_automation(client, auth_headers, "mail", None)
+    mail = SessionOwner(kind="automation", id="mail")
+    runs = []
+    for hour, visibility in enumerate(["background", "foreground", "background"]):
+        state = mgr.create_session("automation", mail, user="thies", visibility=visibility)
+        state.last_active = datetime(2026, 12, 6, hour, tzinfo=UTC)
+        mgr.save_state(state)
+        runs.append(state.session_id)
+    archived = mgr.load_state(runs[0])
+    archived.attributes.archived = True
+    mgr.save_state(archived)
+    chat = mgr.create_session("user", user="thies", visibility="background").session_id
+
+    assert _listed(client, auth_headers, owner="automation:mail") == runs[:0:-1]
+    assert _listed(client, auth_headers, owner="automation:mail", include_archived=True) == runs[::-1]
+    page = client.get("/api/sessions", headers=auth_headers, params={"owner": "automation:mail", "limit": 1}).json()
+    rest = client.get(
+        "/api/sessions",
+        headers=auth_headers,
+        params={"owner": "automation:mail", "limit": 1, "cursor": page["next_cursor"]},
+    ).json()
+    assert [item["session_id"] for item in page["items"] + rest["items"]] == runs[:0:-1]
+    assert chat in _listed(client, auth_headers, owner="none")
 
 
 def test_the_background_summary_counts_each_owners_hidden_sessions(client, auth_headers):

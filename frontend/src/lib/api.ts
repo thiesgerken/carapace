@@ -465,6 +465,24 @@ export async function listBackgroundSessions(
   return res.json();
 }
 
+/** One page of an owner's sessions in both visibilities (null: chats without owner), most recently active first. */
+export async function listOwnerSessions(
+  server: string,
+  token: string,
+  owner: Pick<SessionOwner, "kind" | "id"> | null,
+  options: { limit: number; includeArchived: boolean; cursor?: string | null },
+): Promise<SessionListPage> {
+  const params = new URLSearchParams({
+    owner: owner ? `${owner.kind}:${owner.id}` : "none",
+    limit: String(options.limit),
+  });
+  if (options.includeArchived) params.set("include_archived", "true");
+  if (options.cursor) params.set("cursor", options.cursor);
+  const res = await fetch(`${server}/api/sessions?${params.toString()}`, { headers: headers(token) });
+  if (!res.ok) throw new Error(`Failed to list sessions: ${res.status}`);
+  return res.json();
+}
+
 export async function listSessions(
   server: string,
   token: string,

@@ -10,6 +10,7 @@ from carapace.database.base import UtcDateTime
 from carapace.database.engine import _alembic_config, create_engine_and_factory, migration_connection
 from carapace.models.config import DatabaseConfig
 from carapace.models.session import SessionState
+from tests.migration_helpers import state_before_0027
 
 _NOW = datetime(2026, 12, 6, tzinfo=UTC)
 _RUN = {"trigger_kind": "cron", "triggered_at": _NOW.isoformat(), "data": None, "cron_expression": "0 7 * * *"}
@@ -68,9 +69,8 @@ def _definitions(name: str) -> Any:
 
 
 def _state_before(session_id: str, origin: str, job_id: str | None, run: dict[str, Any] | None) -> dict[str, Any]:
-    state = SessionState.now(origin="user", session_id=session_id).model_dump(mode="json")
-    kept = {key: value for key, value in state.items() if key not in ("automation_id", "latest_automation_run")}
-    return kept | {"origin": origin, "job_id": job_id, "latest_job_run": run}
+    state = state_before_0027(SessionState.now(origin="user", session_id=session_id).model_dump(mode="json"))
+    return state | {"origin": origin, "job_id": job_id, "latest_job_run": run}
 
 
 def _insert_session(

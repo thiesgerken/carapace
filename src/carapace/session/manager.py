@@ -311,15 +311,27 @@ class SessionManager:
             rows = list(db.scalars(stmt).all())
         return [state for state in rows[:limit] if state is not None], len(rows) > limit
 
-    def list_background_page(
-        self, *, user: str, owner: SessionOwner | None, after: tuple[datetime, str] | None, limit: int
+    def list_owner_page(
+        self,
+        *,
+        user: str,
+        owner: SessionOwner | None,
+        visibility: SessionVisibility | None,
+        include_archived: bool,
+        after: tuple[datetime, str] | None,
+        limit: int,
     ) -> tuple[list[SessionState], tuple[datetime, str] | None]:
-        """One page of *owner*'s unarchived background sessions (None: the chats without owner), newest first.
+        """One page of *owner*'s sessions (None: the chats without owner), newest first: of one *visibility* or of
+        both, archived ones only with *include_archived*.
 
         Keyset-paged on (last_active, session_id), since sessions arriving at the top between two pages would shift
         an offset. Returns the page's states and the key to continue *after*, None on the last page.
         """
-        stmt = select(SessionRow.state).where(_background_of(user), _owned_by(owner))
+        stmt = select(SessionRow.state).where(SessionRow.user == user, _owned_by(owner))
+        if visibility is not None:
+            stmt = stmt.where(SessionRow.visibility == visibility)
+        if not include_archived:
+            stmt = stmt.where(SessionRow.archived.is_(False))
         if after is not None:
             stmt = stmt.where(tuple_(SessionRow.last_active, SessionRow.session_id) < tuple_(*after))
         stmt = stmt.order_by(SessionRow.last_active.desc(), SessionRow.session_id.desc()).limit(limit + 1)

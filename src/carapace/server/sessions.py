@@ -342,11 +342,23 @@ async def create_session(
     return SessionInfo.from_state(state, status=SessionStatus())
 
 
-def _background_page(
-    *, owner: SessionOwner | None, include_message_count: bool, limit: int, cursor: str | None, user: UserIdentity
+def _owner_page(
+    *,
+    owner: SessionOwner | None,
+    visibility: SessionVisibility | None,
+    include_archived: bool,
+    include_message_count: bool,
+    limit: int,
+    cursor: str | None,
+    user: UserIdentity,
 ) -> SessionListPage:
-    states, after = server._engine.session_mgr.list_background_page(
-        user=user.username, owner=owner, after=_parse_keyset_cursor(cursor), limit=limit
+    states, after = server._engine.session_mgr.list_owner_page(
+        user=user.username,
+        owner=owner,
+        visibility=visibility,
+        include_archived=include_archived,
+        after=_parse_keyset_cursor(cursor),
+        limit=limit,
     )
     statuses = server._engine.session_statuses([state.session_id for state in states])
     return SessionListPage(
@@ -393,25 +405,28 @@ async def list_sessions(
     include_archived: bool = False,
     limit: int = Query(default=50, ge=1, le=200),
     cursor: str | None = None,
-    visibility: SessionVisibility = "foreground",
+    visibility: SessionVisibility | None = None,
     owner: str | None = None,
 ) -> SessionListPage:
-    """The foreground sessions (and with *include_archived* the archived ones after them), or with
-    `visibility=background` one owner's background sessions, a page at a time."""
-    if visibility == "background":
-        if owner is None or include_archived:
+    """A page at a time: the foreground sessions (and with *include_archived* the archived ones after them); with
+    `owner`, that owner's sessions in both visibilities (an automation's runs, the chats it may be given); with
+    `owner` and `visibility=background`, the background sessions a sidebar group hides."""
+    if owner is not None:
+        if visibility == "foreground" or (visibility == "background" and include_archived):
             raise HTTPException(
-                status_code=400, detail="A background page needs an owner and lists no archived sessions"
+                status_code=400, detail="An owner's page is of both visibilities or of the unarchived background"
             )
-        return _background_page(
+        return _owner_page(
             owner=_parse_owner(owner),
+            visibility=visibility,
+            include_archived=include_archived,
             include_message_count=include_message_count,
             limit=limit,
             cursor=cursor,
             user=user,
         )
-    if owner is not None:
-        raise HTTPException(status_code=400, detail="owner selects a background page")
+    if visibility == "background":
+        raise HTTPException(status_code=400, detail="A background page needs an owner")
     return await _list_session_page(
         include_message_count=include_message_count,
         include_archived=include_archived,
