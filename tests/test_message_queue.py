@@ -224,3 +224,26 @@ def test_the_queue_survives_a_restart(tmp_path: Path, db_factory) -> None:
     sessions.enqueue(sid, _text("two"))
 
     assert [m.content for m in SessionManager(db_factory, tmp_path).load_queue(sid)] == ["one", "two"]
+
+
+@pytest.mark.parametrize("end", ["cancel", "deactivate"])
+@pytest.mark.anyio
+async def test_a_turn_cancelled_by_anything_but_stop_leaves_the_queue(tmp_path: Path, db_factory, end: str) -> None:
+    """A shutdown cancels every task, and deleting a session deactivates it: neither may take the queue."""
+    async with _session(tmp_path, db_factory) as (engine, active, turns):
+        sid = active.state.session_id
+        await engine.send_message(sid, _text("first"))
+        await _until(lambda: turns.prompts)
+        await engine.send_message(sid, _text("waits"))
+        task = active.agent_task
+        assert task is not None
+
+        if end == "cancel":
+            task.cancel()
+        else:
+            engine.deactivate(sid)
+        await asyncio.wait([task])
+        await asyncio.sleep(0.05)
+
+        assert turns.prompts == [["first"]]
+        assert _queued(engine, active) == ["waits"]

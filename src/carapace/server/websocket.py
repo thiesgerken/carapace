@@ -355,8 +355,9 @@ async def chat_ws(
             ),
         )
 
+    queue = server._engine.session_mgr.load_queue(session_id)
     with contextlib.suppress(Exception):
-        await _send(websocket, QueueUpdate(messages=server._engine.session_mgr.load_queue(session_id)))
+        await _send(websocket, QueueUpdate(messages=queue))
 
     # The steps the running turn is in, so a client that joins mid-turn names them on their tool cards.
     if agent_running and (trace := active.turn_trace) is not None:
