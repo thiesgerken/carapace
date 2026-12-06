@@ -75,7 +75,8 @@ export function normalizeAutomationDraft(draft: AutomationDefinition): Automatio
     id: draft.id.trim(),
     name: draft.name.trim(),
     prompt: draft.prompt.trim(),
-    persistent_session_id: draft.persistent_session_id?.trim() || null,
+    // Empty but not null: persistent mode is chosen, the session not yet, which validation reports.
+    persistent_session_id: draft.persistent_session_id == null ? null : draft.persistent_session_id.trim(),
     agent_model_name: draft.agent_model_name?.trim() || null,
     sentinel_model_name: draft.sentinel_model_name?.trim() || null,
     title_model_name: draft.title_model_name?.trim() || null,

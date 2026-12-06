@@ -1,15 +1,13 @@
 "use client";
 
-// One @font-face per unicode-range chunk: a browser fetches only the chunks of the emoji it draws.
-import "@fontsource/noto-emoji/400.css";
 import { Workflow } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-const VARIATION_SELECTOR_16 = /️/g;
+const VARIATION_SELECTOR_16 = /\uFE0F/g;
 
 /**
- * An automation's icon, drawn monochrome in the text colour, or the generic automation icon without one.
- * Decorative: the automation's name always stands next to it.
+ * An automation's icon, drawn monochrome in the text colour with Noto Emoji (see `globals.css`), or the generic
+ * automation icon without one. Decorative: the automation's name always stands next to it.
  */
 export function AutomationIcon({ icon, size, className }: { icon: string | null | undefined; size: number; className?: string }) {
   if (!icon) return <Workflow size={size} className={cn("shrink-0", className)} aria-hidden="true" />;
