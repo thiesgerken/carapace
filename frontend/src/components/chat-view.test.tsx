@@ -13,6 +13,7 @@ import {
   isUnattendedInputLocked,
   latestCompletedTurnStartMessageIndex,
   nextUnattendedInputLockBaseline,
+  postAndReport,
   projectHistoryToMessages,
   sendAfterUnarchive,
 } from "./chat-view";
@@ -351,7 +352,10 @@ test("a send into an archived session unarchives it before the message goes out"
       await Promise.resolve();
       calls.push("unarchive");
     },
-    () => calls.push("send"),
+    async () => {
+      calls.push("send");
+      return true;
+    },
     () => calls.push("error"),
   );
   assert.equal(wentOut, true);
@@ -365,9 +369,40 @@ test("a failed unarchive shows why and sends nothing", async () => {
     async () => {
       throw failure;
     },
-    () => calls.push("send"),
+    async () => {
+      calls.push("send");
+      return true;
+    },
     (error) => calls.push(error),
   );
   assert.equal(wentOut, false);
   assert.deepEqual(calls, [failure]);
+});
+
+test("a send that fails during a turn only shows why: the turn goes on", async () => {
+  const calls: string[] = [];
+  const wentOut = await postAndReport(async () => { throw new Error("502"); }, true, {
+    showError: () => calls.push("show error"),
+    undoStart: () => calls.push("undo start"),
+  });
+  assert.equal(wentOut, false);
+  assert.deepEqual(calls, ["show error"]);
+});
+
+test("a send that fails at an idle session takes back the turn it started", async () => {
+  const calls: string[] = [];
+  const wentOut = await postAndReport(async () => { throw new Error("502"); }, false, {
+    showError: () => calls.push("show error"),
+    undoStart: () => calls.push("undo start"),
+  });
+  assert.equal(wentOut, false);
+  assert.deepEqual(calls, ["undo start"]);
+});
+
+test("a send that goes out reports it", async () => {
+  const wentOut = await postAndReport(async () => {}, true, {
+    showError: () => assert.fail("no error"),
+    undoStart: () => assert.fail("no error"),
+  });
+  assert.equal(wentOut, true);
 });
