@@ -5,6 +5,7 @@ import { useCallback, useState } from "react";
 import {
   Archive,
   Ban,
+  BringToFront,
   ChevronRight,
   ExternalLink,
   FileText,
@@ -19,6 +20,7 @@ import {
   Puzzle,
   Replace,
   Send,
+  SendToBack,
   Shield,
   ShieldAlert,
   ShieldCheck,
@@ -117,6 +119,7 @@ const OMIT_ARG_LABEL: Record<string, ReadonlySet<string>> = {
   read: new Set(["path"]),
   read_skill: new Set(["skill_name"]),
   read_tool_output: new Set(["tool_call_id"]),
+  send_file: new Set(["path"]),
   show_artifact: new Set(["slug"]),
 };
 
@@ -243,12 +246,20 @@ function formatProxyDomainSummary(args: Record<string, unknown>): string {
   return stringArg(args, "domain");
 }
 
+/** A `move_session` call: which way it moves the session; null while its arguments are still being written. */
+function moveDirection(args: Record<string, unknown>): "foreground" | "background" | null {
+  const visibility = stringArg(args, "visibility");
+  return visibility === "foreground" || visibility === "background" ? visibility : null;
+}
+
 function formatArgsSummary(
   tool: string,
   args: Record<string, unknown>,
   t: TranslateFn,
 ): string {
   if (tool === "read_skill") return stringArg(args, "skill_name");
+  // The server keeps a reason only for a move forward.
+  if (tool === "move_session") return moveDirection(args) === "foreground" ? stringArg(args, "reason") : "";
   if (tool === "write") return formatWriteSummary(args, t);
   if (tool === "str_replace") return formatStrReplaceSummary(args, t);
   if (tool === "credential_access") return formatCredentialAccessSummary(args);
@@ -769,7 +780,12 @@ export function ToolCallBadge({
         t(artifactReference.update ? "labels.artifactUpdated" : "labels.artifact", { title: liveArtifactValue?.title ?? artifactReference.slug }),
         ...(artifactMissing ? [t("labels.noLongerExists")] : []),
       ].join(" · ")
-    : resolveToolLabel(
+    : tool === "move_session"
+      // A failed move did not happen: it keeps the action's wording.
+      ? moveDirection(args) === null
+        ? t("labels.moveSessionAction")
+        : t(`labels.${moveDirection(args) === "foreground" ? "movedForeground" : "movedBackground"}${isCompleted && !isError ? "" : "Action"}`)
+      : resolveToolLabel(
     {
       tool,
       isCompleted,
@@ -798,7 +814,8 @@ export function ToolCallBadge({
             t,
           )
         : formatArgsSummary(tool, args, t);
-  const shouldClampSummary = argsSummary.length > MULTILINE_SUMMARY_THRESHOLD;
+  // A move's reason is prose next to a worded label: one line, cut, whole in the tooltip.
+  const shouldClampSummary = tool !== "move_session" && argsSummary.length > MULTILINE_SUMMARY_THRESHOLD;
   const writeLang = isWriteTool ? languageFromFilePath(writePath) : "text";
   const writeContentMarkdown = isWriteTool
     ? fencedCodeBlock(writeLang, writeContent)
@@ -909,7 +926,11 @@ export function ToolCallBadge({
           {(() => {
             const iconClass = "h-3 w-3 shrink-0 text-foreground/65 dark:text-foreground/70";
             if (skillIcon) return <SkillIcon icon={skillIcon} className={cn(iconClass, "text-[11px]")} />;
-            const ToolIcon = artifactSlug !== null ? ArtifactIcon : TOOL_ICONS[tool];
+            const ToolIcon = artifactSlug !== null
+              ? ArtifactIcon
+              : tool === "move_session"
+                ? { foreground: BringToFront, background: SendToBack, none: undefined }[moveDirection(args) ?? "none"]
+                : TOOL_ICONS[tool];
             return ToolIcon ? <ToolIcon className={iconClass} /> : null;
           })()}
           <span

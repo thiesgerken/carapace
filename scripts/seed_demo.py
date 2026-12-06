@@ -701,16 +701,20 @@ def _mail_triage_runs(now: datetime) -> list[DemoSession]:
             ),
         )
         turn_id = f"demo-mail-triage-{index + 1}-turn-1"
+        # The newest run started in the background like the others; its agent brought it forward with move_session.
+        forward = VisibilityMove(actor="agent", reason=_MAIL_FORWARD_REASON, cause=None) if index == 0 else None
+        if forward is not None:
+            sent = t.call("send_file", {"path": "/workspace/invoices/plumber-2026-12.pdf"})
+            t.result(sent, "send_file", "Sent plumber-2026-12.pdf to the user.")
+            move_id = t.call("move_session", {"visibility": "foreground", "reason": _MAIL_FORWARD_REASON})
+            t.move("foreground", forward)
+            t.result(move_id, "move_session", "The session is in the foreground now.")
         if summary is None:
             t.error(
                 "The turn stopped on an unexpected error: IMAP login failed: the mailbox is locked", turn_id=turn_id
             )
         else:
             t.assistant(summary, turn_id=turn_id)
-        # The newest run started in the background like the others; its agent brought it forward.
-        forward = VisibilityMove(actor="agent", reason=_MAIL_FORWARD_REASON, cause=None) if index == 0 else None
-        if forward is not None:
-            t.move("foreground", forward)
         runs.append(
             DemoSession(
                 f"demo-mail-triage-{index + 1}",
