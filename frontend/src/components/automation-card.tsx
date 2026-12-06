@@ -61,7 +61,7 @@ export function RunOutcome({ outcome, children }: { outcome: AutomationRunOutcom
   const t = useTranslations("automations.outcome");
   const Icon = OUTCOME_ICON[outcome];
   return (
-    <span className={cn("inline-flex min-w-0 items-center gap-1.5 whitespace-nowrap", OUTCOME_TEXT[outcome])}>
+    <span className={cn("inline-flex min-w-0 max-w-full items-center gap-1.5 whitespace-nowrap", OUTCOME_TEXT[outcome])}>
       <Icon className={cn("h-3.5 w-3.5 shrink-0", outcome === "running" && "animate-spin")} aria-hidden="true" />
       <span className="truncate">
         {t(outcome)}
