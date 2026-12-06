@@ -1641,12 +1641,7 @@
             "notice": "The agent has ended its task with a {status} message. The session is now read-only, but you can fork it to continue chatting."
         },
         "trigger": {
-            "label": "Triggered by automation",
-            "kinds": {
-                "cron": "Schedule",
-                "manual": "Manual run",
-                "api": "API"
-            }
+            "label": "Triggered by automation"
         }
     },
     "turnMeta": {

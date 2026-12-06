@@ -447,6 +447,7 @@ function MessageActions({
 /** Stands in for the user bubble of a turn an automation started: the prompt is the automation's, not the user's. */
 export function TriggerHeader({ trigger }: { trigger: TurnTrigger }) {
   const t = useTranslations("message.trigger");
+  const tKind = useTranslations("chatView.automationRun.trigger");
   const { locale } = useAppLocale();
   return (
     <div className="flex w-full items-center gap-3 text-xs text-muted-foreground">
@@ -458,7 +459,7 @@ export function TriggerHeader({ trigger }: { trigger: TurnTrigger }) {
           {trigger.automation_name}
         </Link>
         <span aria-hidden="true">·</span>
-        <span>{t(`kinds.${trigger.kind}`)}</span>
+        <span>{tKind(trigger.kind)}</span>
         <span aria-hidden="true">·</span>
         <time dateTime={trigger.triggered_at}>{formatAbsoluteTime(trigger.triggered_at, locale)}</time>
       </span>

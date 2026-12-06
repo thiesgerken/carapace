@@ -114,7 +114,7 @@ UI PRs show the pages they change: before and after, light and dark, plus phone 
 | `demo-internal-host` | Checking The Document Server | a domain the proxy refused as an internal destination, with the reason |
 | `demo-change-request` | Fixing The Pancake Ingredients | a push the sentinel denied for bundling an extra change (its `exec` with stdout, stderr and exit 1), then the narrowed push, allowed with a comment for the agent |
 | `demo-pending-approval` | Cleaning Up NAS Backups | a pending escalation of an up-front request (a credential and a domain) |
-| `demo-daily-digest` | Morning Digest | a chat assigned to an automation as its persistent session: the user's own turn, then a run with its trigger header |
+| `demo-daily-digest` | Morning Digest | the persistent session of the seeded `daily-digest` automation: the user's own turn, then a run with its trigger header |
 | `demo-budget-stop` | Triage Open Issues | a budget stop with the error box |
 | `demo-unexpected-error` | LED Controller Pinout | a turn that stopped on an unexpected error: the failed call and the error box with its traceback |
 | `demo-autonomy-limit` | Checking Outdated Dependencies | an autonomy-limit approval card |

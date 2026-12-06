@@ -9,6 +9,8 @@ from pydantic import BaseModel, Field, model_validator
 
 from ..usernames import normalize_username
 
+AutomationTriggerKind = Literal["api", "cron", "manual"]
+
 
 class AutomationCronTrigger(BaseModel):
     type: Literal["cron"] = "cron"

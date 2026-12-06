@@ -42,8 +42,9 @@ session.
 _Avoid_: Job run, execution
 
 **Trigger**:
-What started a run: the automation, the kind (`cron`, `manual`, `api`) and the time. A run's turn
-carries it, and the conversation shows it as a trigger header in place of a user message.
+What makes an automation start a run: a cron schedule, a manual start or an API call. A run's turn
+records which automation and which kind of trigger started it, and when; the conversation shows that
+as the trigger header in place of a user message.
 _Avoid_: Invocation
 
 **Compaction**:

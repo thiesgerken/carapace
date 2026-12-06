@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from .automations import AutomationTriggerKind
 from .skills import SkillInfo
 
 
@@ -81,19 +82,19 @@ class MemorySnapshot(BaseModel):
 
 
 class TurnTrigger(BaseModel):
-    """What started a turn the user did not write: stored on the turn's user event, which the UI shows as a
-    trigger header instead of a user bubble. The name is the automation's at the time, so a later rename or
+    """Which automation and which kind of trigger started a turn: stored on the turn's user event, which the UI
+    shows as a trigger header instead of a user bubble. The name is the automation's at the time, so a later rename or
     deletion leaves the conversation as it was."""
 
     automation_id: str
     automation_name: str
-    kind: Literal["api", "cron", "manual"]
+    kind: AutomationTriggerKind
     triggered_at: datetime
 
 
 class SessionAutomationRunContext(BaseModel):
     automation_id: str
-    trigger_kind: Literal["api", "cron", "manual"]
+    trigger_kind: AutomationTriggerKind
     triggered_at: datetime
     data: str | None = None
     cron_expression: str | None = None

@@ -44,6 +44,7 @@ import type {
   ApprovalSource,
   ApprovalVerdict,
   Attachment,
+  AutomationTriggerKind,
   ChatMessage,
   CompactionAnnotation,
   EscalationDecision,
@@ -261,7 +262,7 @@ function formatUsd(value: number, locale: string): string {
 }
 
 function formatAutomationTriggerKind(
-  triggerKind: "api" | "cron" | "manual",
+  triggerKind: AutomationTriggerKind,
   t: (key: string, values?: Record<string, string | number | Date>) => string,
 ): string {
   if (triggerKind === "api") return t("automationRun.trigger.api");

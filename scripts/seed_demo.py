@@ -41,6 +41,7 @@ from pydantic_ai.usage import RequestUsage, RunUsage
 from sqlalchemy.engine import make_url
 
 from carapace.auth import AuthStore
+from carapace.automations import AutomationsStore
 from carapace.bootstrap import ensure_knowledge_dir
 from carapace.config import build_config, resolve_user_knowledge_dir
 from carapace.database.engine import SessionFactory, create_engine_and_factory, resolve_database_url, run_migrations
@@ -61,6 +62,7 @@ from carapace.memory.models import (
 from carapace.memory.periods import month_key_for_week, week_key
 from carapace.memory.prompts import SESSION_EXTRACT
 from carapace.memory.store import MemoryStore
+from carapace.models.automations import AutomationCronTrigger, AutomationDefinition
 from carapace.models.session import SessionAttributes, SessionBudget, SessionState, TurnTrigger
 from carapace.models.tooling import CapturedStream, ExecStreams
 from carapace.models.user import MemoryBudget, UserConfig, UserDefaultModelsConfig, UserMemoryConfig
@@ -571,18 +573,35 @@ def _pending_approval(start: datetime) -> Transcript:
     return t
 
 
+DIGEST_SESSION = "demo-daily-digest"
+DIGEST_AUTOMATION = AutomationDefinition(
+    id="daily-digest",
+    name="Daily digest",
+    user=DEMO_USER,
+    prompt="Write my morning digest: weather, today's calendar and parcels.",
+    triggers=[AutomationCronTrigger(expression="0 7 * * *")],
+    unattended=False,
+    persistent_session_id=DIGEST_SESSION,
+)
+
+
 def _daily_digest(start: datetime) -> Transcript:
     t = Transcript(start)
     t.user("Give me a short morning digest every day: weather, today's calendar and parcels.")
     t.assistant("Will do. The Daily digest automation now runs in this session every morning at 07:00.")
+    # The run comes an hour later; the user event's own stamp adds the last 20 seconds.
     triggered_at = t.at + timedelta(hours=1)
+    t.at = triggered_at - timedelta(seconds=20)
     t.user(
         "This is an invocation of automation `daily-digest` (Daily digest).\n\n"
-        "Automation instructions: Write my morning digest: weather, today's calendar and parcels.\n\n"
+        f"Automation instructions: {DIGEST_AUTOMATION.prompt}\n\n"
         f"The automation was triggered automatically at {triggered_at.isoformat()} due to cron rule `0 7 * * *`"
         " on the automation.",
         trigger=TurnTrigger(
-            automation_id="daily-digest", automation_name="Daily digest", kind="cron", triggered_at=triggered_at
+            automation_id=DIGEST_AUTOMATION.id,
+            automation_name=DIGEST_AUTOMATION.name,
+            kind="cron",
+            triggered_at=triggered_at,
         ),
     )
     t.run("calendar list --today", "11:30  Brunch with Sam, Café Lumen\n", duration_ms=640)
@@ -1208,7 +1227,7 @@ def demo_sessions(now: datetime) -> list[DemoSession]:
             _pending_approval(now - timedelta(minutes=50)),
         ),
         DemoSession(
-            "demo-daily-digest",
+            DIGEST_SESSION,
             "☀️ Morning Digest",
             _daily_digest(now - timedelta(hours=3)),
             usage=_usage(5_400, 380),
@@ -1406,6 +1425,7 @@ def seed(data_dir: Path, now: datetime, *, dev_stack: bool = False) -> None:
         for turn_id, spans in demo.turn_spans.items():
             session_mgr.save_turn_spans(session_id, turn_id, spans)
         print(f"{session_id}  {demo.title}")
+    AutomationsStore(session_factory).create_automation(DIGEST_AUTOMATION)
     artifact_session = next(demo for demo in sessions if demo.session_id == ARTIFACT_SESSION)
     _seed_artifacts(data_dir, datetime.fromisoformat(artifact_session.transcript.events[0]["timestamp"]))
     _seed_memory(session_factory, sessions, now)

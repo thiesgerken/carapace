@@ -1641,12 +1641,7 @@
             "notice": "Der Agent hat die Aufgabe mit einer Meldung vom Typ {status} beendet. Die Session ist jetzt schreibgeschützt, du kannst sie aber forken um weiter zu chatten."
         },
         "trigger": {
-            "label": "Ausgelöst von Automation",
-            "kinds": {
-                "cron": "Zeitplan",
-                "manual": "Manuell gestartet",
-                "api": "API"
-            }
+            "label": "Ausgelöst von Automation"
         }
     },
     "turnMeta": {

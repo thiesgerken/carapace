@@ -198,7 +198,7 @@ export interface SessionUpserted {
 
 export interface SessionLatestAutomationRun {
   automation_id: string;
-  trigger_kind: "api" | "cron" | "manual";
+  trigger_kind: AutomationTriggerKind;
   triggered_at: string;
   data?: string | null;
   cron_expression?: string | null;
@@ -302,12 +302,15 @@ export type ApprovalVerdict = "allow" | "deny" | "escalate";
  */
 export type ApprovalSource = "safe-list" | "sentinel" | "user" | "skill" | "bypass" | "autonomy" | "policy" | "unknown";
 
-/** What started a turn the user did not write; the conversation shows it as a header instead of a user bubble. */
+export type AutomationTriggerKind = "api" | "cron" | "manual";
+
+/** Which automation and which kind of trigger started a turn; the conversation shows it as a header instead of a
+ * user bubble. */
 export interface TurnTrigger {
   automation_id: string;
   /** The automation's name when it fired. */
   automation_name: string;
-  kind: "api" | "cron" | "manual";
+  kind: AutomationTriggerKind;
   triggered_at: string;
 }
 

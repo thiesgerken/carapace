@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, datetime
-from typing import Annotated, Literal
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from loguru import logger
@@ -11,7 +11,12 @@ from pydantic import BaseModel
 from ..api_keys import Access, Scope
 from ..auth import UserIdentity
 from ..automations import build_automation_run_message
-from ..models.automations import AutomationDefinition, AutomationDefinitionInput, AutomationsFile
+from ..models.automations import (
+    AutomationDefinition,
+    AutomationDefinitionInput,
+    AutomationsFile,
+    AutomationTriggerKind,
+)
 from ..models.session import SessionAutomationRunContext, TurnTrigger
 from ..user_defaults import apply_automation_model_defaults, effective_user_budget
 from .auth import require
@@ -67,7 +72,7 @@ async def _run_due_automations_once(*, now: datetime | None = None) -> int:
 async def _run_automation_definition(
     automation: AutomationDefinition,
     *,
-    trigger_kind: Literal["api", "cron", "manual"],
+    trigger_kind: AutomationTriggerKind,
     triggered_at: datetime | None = None,
     payload: str | None = None,
     cron_expression: str | None = None,
@@ -157,7 +162,7 @@ async def _run_automation_definition(
     )
     trigger = TurnTrigger(
         automation_id=automation.id,
-        automation_name=automation.name or automation.id,
+        automation_name=automation.name,
         kind=trigger_kind,
         triggered_at=effective_triggered_at,
     )

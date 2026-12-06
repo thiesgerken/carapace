@@ -42,7 +42,7 @@ test("a triggered turn shows the trigger header instead of the prompt in a user 
   assert.ok(html.includes(english.message.trigger.label));
   assert.ok(html.includes('href="/automations?automation=digest"'));
   assert.ok(html.includes(">Daily digest<"));
-  assert.ok(html.includes(english.message.trigger.kinds.cron));
+  assert.ok(html.includes(english.chatView.automationRun.trigger.cron));
   assert.ok(html.includes('dateTime="2026-12-06T07:00:00Z"'));
   assert.ok(!html.includes("invocation of automation"));
 });
