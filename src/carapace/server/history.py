@@ -96,7 +96,8 @@ class HistoryMessage(BaseModel):
     attachments: list[Attachment] | None = None
     # On the user event of a turn an automation started; older triggered turns have none.
     trigger: TurnTrigger | None = None
-    # On a visibility event: where the session went and who moved it (the reason comes with agent and system moves).
+    # On a visibility event: where the session went, who moved it and, coming forward, why: the agent's reason or
+    # carapace's cause.
     visibility: SessionVisibility | None = None
     actor: VisibilityActor | None = None
     reason: str | None = None

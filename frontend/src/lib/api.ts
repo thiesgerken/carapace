@@ -1,5 +1,6 @@
 import type {
   Attachment,
+  BackgroundGroupSummary,
   DebugRole,
   HistoryMessage,
   HomeData,
@@ -49,7 +50,6 @@ import type {
   TurnSummary,
   TurnTimeline,
 } from "./types";
-import type { BackgroundGroupSummary } from "./session-groups";
 import { isRecord, readNumber, readString, readStringArray } from "./decoding";
 
 export const AUTH_REQUIRED_EVENT = "carapace:auth-required";
