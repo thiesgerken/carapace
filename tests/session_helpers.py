@@ -30,7 +30,7 @@ from carapace.session.types import ActiveSession, SessionSubscriber
 from carapace.skill_usage import SkillUsageStore
 from carapace.spans import SpanNotice
 from carapace.usage import LlmContextStatus, LlmRequestState, LlmSource
-from carapace.ws_models import ApprovalRequest, FinalStatus, ToolCallStream, TurnUsage
+from carapace.ws_models import ApprovalRequest, FinalStatus, ToolCallStream, TurnUsage, VisibilityChanged
 
 
 def _patch_sentinel():
@@ -62,6 +62,7 @@ class _FakeSubscriber(SessionSubscriber):
         self.cancelled: int = 0
         self.done_messages: list[tuple[str, TurnUsage]] = []
         self.title_updates: list[tuple[str, TurnUsage | None]] = []
+        self.visibility_changes: list[VisibilityChanged] = []
         self.llm_activity_updates: list[LlmRequestState | None] = []
         self.llm_context_updates: list[tuple[LlmSource, str, LlmContextStatus]] = []
         self.span_updates: list[SpanNotice] = []
@@ -139,6 +140,9 @@ class _FakeSubscriber(SessionSubscriber):
 
     async def on_title_update(self, title: str, usage: TurnUsage | None = None) -> None:
         self.title_updates.append((title, usage))
+
+    async def on_visibility_changed(self, change: VisibilityChanged) -> None:
+        self.visibility_changes.append(change)
 
     async def on_llm_activity(self, activity: LlmRequestState | None) -> None:
         self.llm_activity_updates.append(activity)

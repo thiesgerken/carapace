@@ -11,6 +11,7 @@ class SessionState(BaseModel):
     session_id: str
     origin: SessionOrigin       # "user" (web UI or API) | "automation"
     owner: SessionOwner | None  # what the session belongs to now ({kind: "automation", id}); see automations.md
+    visibility: SessionVisibility  # "foreground" | "background"; see Foreground and background
     title: str | None           # auto-generated after first messages
     agent_model_name: str | None
     sentinel_model_name: str | None
@@ -139,6 +140,20 @@ The web UI also exposes turn-level controls on completed assistant turns:
 
 Retry and reset are WebSocket actions; fork is a REST action.
 
+### Foreground and background
+
+A session is in the **foreground**, the user's normal field of view, or in the **background**: alive and reachable, but out of the way. New sessions start in the foreground, except those of an automation with `start_in_background`. It is independent of archived: archiving and restoring leave it alone, and archived sessions are listed in the archived section whatever their visibility. Reading, answering or writing to a session never moves it, and neither does pinning.
+
+The user moves a session with `POST /api/sessions/{id}/visibility` and `{"visibility": "foreground" | "background"}`; the answer is the updated `SessionInfo`. It works while a turn runs and on archived sessions. A move to where the session already is changes nothing. Every move appends an event to the conversation, never to the model history, saying who moved the session:
+
+```json
+{"role": "visibility", "visibility": "background", "actor": "user", "reason": null, "timestamp": "…"}
+```
+
+`actor` is `user`, `agent` or `system`; for now only the user moves sessions, and `reason` is null (`GET …/history` leaves null fields out). An open chat gets the move over its WebSocket as `{"type": "visibility_changed", "visibility", "actor", "reason", "timestamp", "event_index"}`, and the session list's socket pushes the row (`session_upserted`) as for any other change.
+
+The visibility is a column of `sessions` next to `archived` and `pinned`, since the list filters on it. `GET /api/sessions` lists foreground sessions only (see [Clients](#web-frontend-websocket)); the background is read per owner, a page at a time, and summed up by `GET /api/sessions/background-summary`.
+
 ### Session status
 
 Every `SessionInfo` the API returns carries a `status` with four independent flags. The web UI's sidebar shows one icon per row for the first one set:
@@ -236,11 +251,13 @@ The interactive client. A Next.js web app connects to the carapace server via We
 | Endpoint                              | Method   | Description                                                                    |
 | ------------------------------------- | -------- | ------------------------------------------------------------------------------ |
 | `/api/sessions`                       | `POST`   | Create a new session                                                           |
-| `/api/sessions`                       | `GET`    | List sessions (`include_archived`, `include_message_count`, `limit`, `cursor`) |
+| `/api/sessions`                       | `GET`    | List sessions (`include_archived`, `include_message_count`, `limit`, `cursor`, `visibility`, `owner`) |
+| `/api/sessions/background-summary`    | `GET`    | Background sessions per owner: count and whether one is running               |
 | `/api/sessions/search`                | `GET`    | Search titles, or with `fulltext=true` also chat messages (`q`, `fulltext`)    |
 | `/api/sessions/{id}`                  | `GET`    | Get session details                                                            |
 | `/api/sessions/{id}`                  | `PATCH`  | Update session attributes, model overrides, and budget limits                  |
 | `/api/sessions/{id}/fork`             | `POST`   | Fork a session from a chosen event boundary                                    |
+| `/api/sessions/{id}/visibility`       | `POST`   | Move the session to the foreground or the background                           |
 | `/api/sessions/{id}`                  | `DELETE` | Delete session + cleanup sandbox                                               |
 | `/api/sessions/{id}/knowledge/commit` | `POST`   | Commit the session snapshot into the knowledge repo                            |
 | `/api/sessions/{id}/history`          | `GET`    | Get chat history (optional `limit` param)                                      |
@@ -250,7 +267,11 @@ The interactive client. A Next.js web app connects to the carapace server via We
 | `/api/sessions/{id}/sandbox/down`     | `POST`   | Stop or scale down the sandbox                                                 |
 | `/api/sessions/{id}/sandbox/wipe`     | `POST`   | Destroy sandbox workspace state and start fresh later                          |
 
-`GET /api/sessions` pages in a fixed order: active sessions before archived ones, pinned first within each, then most recently active.
+`GET /api/sessions` pages in a fixed order: active sessions before archived ones, pinned first within each, then most recently active. Active means unarchived and in the foreground; archived sessions come whatever their visibility.
+
+With `visibility=background&owner=…` the same endpoint returns one owner's unarchived background sessions instead: `owner=automation:<id>` for an automation's, `owner=none` for the chats without owner. They come newest first, without pinned-first, so revealed rows sit where they belong. The cursor is opaque and continues after the last row of the previous page (by `last_active` and session id), so sessions arriving at the top in between don't repeat rows. `owner` is required there and rejected on the foreground list (`400`).
+
+`GET /api/sessions/background-summary` returns one entry per owner with unarchived background sessions, newest background activity first: `{"owner": {"kind", "id", "name"} | null, "count", "running", "failed"}`, `null` standing for all chats without owner. `running` is live, like a row's status. `failed` is always `false` until the failure marker exists.
 
 `GET /api/sessions/search` returns at most 50 of the user's sessions, active and archived alike, most recently active first. It matches `q` as a case-insensitive substring of the title; `fulltext=true` also matches the text of user and assistant messages (no tool calls or tool output) and returns a snippet around the first matching message. It scans the event rows without a full-text index. A blank `q` is a 422.
 

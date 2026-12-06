@@ -77,6 +77,7 @@ async def test_archive_service_commits_snapshot(tmp_path, db_factory) -> None:
     assert payload["schema_version"] == 4
     assert payload["session"]["session_id"] == state.session_id
     assert payload["session"]["origin"] == "user"
+    assert payload["session"]["visibility"] == "foreground"
     assert payload["session"]["owner"] is None
     assert payload["history"][0]["role"] == "user"
     assert "timestamp" in payload["history"][0]

@@ -253,6 +253,8 @@ export interface AutomationDefinition {
   ask_mode: boolean;
   yolo_mode: boolean;
   archive_previous_sessions: boolean;
+  /** The sessions its runs create start in the background. */
+  start_in_background: boolean;
   persistent_session_id?: string | null;
   agent_model_name?: string | null;
   sentinel_model_name?: string | null;

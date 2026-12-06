@@ -40,7 +40,9 @@ from ..models.session import (
     SessionOwner,
     SessionState,
     SessionStatus,
+    SessionVisibility,
     TurnTrigger,
+    VisibilityActor,
 )
 from ..models.skills import SkillInfo
 from ..models.tooling import ToolCallCallback, ToolResult
@@ -62,6 +64,7 @@ from ..ws_models import (
     ApprovalResponse,
     Attachment,
     EscalationResponse,
+    VisibilityChanged,
 )
 from .approvals import SessionApprovalMixin
 from .compaction import make_fold_message, slice_compacted_history, split_lead_folds
@@ -417,6 +420,9 @@ class SessionEngine(
             if "attributes" in changes:
                 self._sync_active_session_policy(active)
 
+    def running_session_ids(self) -> list[str]:
+        return [session_id for session_id in self._active if self.is_agent_running(session_id)]
+
     def is_agent_running(self, session_id: str) -> bool:
         active = self._active.get(session_id)
         return active is not None and active.agent_task is not None and not active.agent_task.done()
@@ -646,6 +652,7 @@ class SessionEngine(
                 # The user forks, so even an automation run's fork is the user's session.
                 "origin": "user",
                 "owner": None,
+                "visibility": "foreground",
                 "title": f"{source_state.title} (Copy)" if source_state.title else None,
                 "created_at": now,
                 "last_active": now,
@@ -735,6 +742,30 @@ class SessionEngine(
             raise KeyError(session_id)
         state.owner = owner
         self._session_mgr.save_state(state)
+        self._session_changed(session_id)
+
+    async def set_visibility(self, session_id: str, visibility: SessionVisibility, *, actor: VisibilityActor) -> None:
+        """Move the session and leave an event line saying who did; nothing happens when it already is there."""
+        active = self._active.get(session_id)
+        state = active.state if active is not None else self._session_mgr.load_state(session_id)
+        if state is None:
+            raise KeyError(session_id)
+        if state.visibility == visibility:
+            return
+        state.visibility = visibility
+        self._session_mgr.save_state(state)
+        now = datetime.now(tz=UTC)
+        event = {
+            "role": "visibility",
+            "visibility": visibility,
+            "actor": actor,
+            "reason": None,
+            "timestamp": now.isoformat(),
+        }
+        event_index = self._session_mgr.append_events(session_id, [event])
+        if active is not None:
+            change = VisibilityChanged(visibility=visibility, actor=actor, timestamp=now, event_index=event_index)
+            await self._broadcast(active, "on_visibility_changed", change)
         self._session_changed(session_id)
 
     async def set_title(self, session_id: str, title: str) -> None:
