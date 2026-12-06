@@ -1781,7 +1781,8 @@
         "status": {
             "needsYou": "Wartet auf dich",
             "running": "Läuft",
-            "unread": "Neue Antwort"
+            "unread": "Neue Antwort",
+            "failed": "Letzter Turn fehlgeschlagen"
         },
         "unattendedSession": "Unbeaufsichtigte Session",
         "privateSession": "Private Session",

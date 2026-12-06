@@ -118,6 +118,8 @@ class SessionStatus(BaseModel):
     running: bool = False
     # The agent replied after the user last looked at the session.
     unread: bool = False
+    # The latest turn failed and the user has not looked at the session since.
+    failed: bool = False
 
 
 # Who started the session: the user (web UI or API), or an automation run. It never changes, unlike the owner.

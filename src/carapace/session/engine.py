@@ -364,6 +364,7 @@ class SessionEngine(
 
     def session_statuses(self, session_ids: list[str]) -> dict[str, SessionStatus]:
         unread = self._session_mgr.unread_sessions(session_ids)
+        failed = self._session_mgr.failed_sessions(session_ids)
         statuses: dict[str, SessionStatus] = {}
         for session_id in session_ids:
             active = self._active.get(session_id)
@@ -371,6 +372,7 @@ class SessionEngine(
                 needs_you=active is not None and _awaits_user(active),
                 running=self.is_agent_running(session_id),
                 unread=session_id in unread,
+                failed=session_id in failed,
             )
         return statuses
 

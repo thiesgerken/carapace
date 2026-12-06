@@ -141,13 +141,14 @@ Retry and reset are WebSocket actions; fork is a REST action.
 
 ### Session status
 
-Every `SessionInfo` the API returns carries a `status` with three independent flags. The web UI's sidebar shows one icon per row for the first one set:
+Every `SessionInfo` the API returns carries a `status` with four independent flags. The web UI's sidebar shows one icon per row for the first one set:
 
 - `needs_you`: the running turn waits on the user's answer to an approval or escalation (warning triangle)
 - `running`: a turn is running (spinner)
+- `failed`: the latest turn failed and the user has not looked at the session since (red circle). It clears once the session is read or its next turn succeeds. A turn the user cancelled is interrupted, not failed
 - `unread`: the agent replied after the user last looked at the session (dot)
 
-Every turn ends in a reply: its answer, or the error or interruption that stopped it. A reply is unread unless the session is actively handled (see [presence](notifications.md#presence-model)) when it lands, whoever started the turn. A presence heartbeat that marks the session active marks it read. Both timestamps (`last_reply_at`, `last_read_at`) are columns of the `sessions` table, written apart from the session state, so marking a session read never races a turn saving its state. Running and needs-you come from the engine's in-memory state, so `GET /api/sessions` lays the live status over its cached page.
+Every turn ends in a reply: its answer, or the error or interruption that stopped it. A reply is unread unless the session is actively handled (see [presence](notifications.md#presence-model)) when it lands, whoever started the turn. A presence heartbeat that marks the session active marks it read. Both timestamps (`last_reply_at`, `last_read_at`) are columns of the `sessions` table, written apart from the session state, so marking a session read never races a turn saving its state. Failed needs no column of its own: the root span of a turn's timeline keeps how the turn ended, so a session is failed when its latest root span ended in an error and it is unread. Running and needs-you come from the engine's in-memory state, so `GET /api/sessions` lays the live status over its cached page.
 
 Status changes reach the web UI over `/api/sessions/events`, a WebSocket per user (same authentication as `/api/chat/{session_id}`). On a turn's start and end, an approval or escalation being raised or answered, and a session being marked read, it pushes the session's row: `{"type": "session_upserted", "session": SessionInfo}`. That is metadata only, never messages. The socket only pushes; a client reloads the list on every reconnect, so events it missed while disconnected don't matter. The push hub is in-process, like the engine state behind it.
 

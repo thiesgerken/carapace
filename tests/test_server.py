@@ -4503,13 +4503,13 @@ def test_the_session_list_shows_live_status_and_presence_reads_a_reply(client, a
         items = client.get("/api/sessions", headers=auth_headers).json()["items"]
         return next(item["status"] for item in items if item["session_id"] == sid)
 
-    assert status() == {"needs_you": False, "running": False, "unread": True}
+    assert status() == {"needs_you": False, "running": False, "unread": True, "failed": False}
     client.post(
         "/api/notifications/presence",
         headers=auth_headers,
         json={"session_id": sid, "source_id": "web-tab-1", "focus_state": "visible"},
     )
-    assert status() == {"needs_you": False, "running": False, "unread": False}
+    assert status() == {"needs_you": False, "running": False, "unread": False, "failed": False}
 
 
 def test_a_status_change_reaches_the_owners_session_list(client, auth_headers):
