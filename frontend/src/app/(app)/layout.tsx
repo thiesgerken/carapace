@@ -89,6 +89,8 @@ function AppChrome({ children }: { children: ReactNode }) {
           onNew={shell.onNewSession}
           onNavigate={() => setSidebarOpen(false)}
           onUpdateAttributes={shell.onUpdateSessionAttributes}
+          background={shell.background}
+          onMoveSession={shell.onMoveSession}
           onSetArchived={shell.onSetSessionArchived}
           archivingSessionIds={shell.archivingSessionIds}
           onDelete={shell.onDeleteSession}

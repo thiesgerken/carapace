@@ -111,10 +111,7 @@ export function layoutSidebar<T extends GroupableSession>(
     return listed ? [{ group: { key, heading: { kind: "automation" as const, owner }, rows, hint }, latest: latestActivity(members) }] : [];
   });
 
-  const chatRows = byActivity([...foregroundRows(byOwner.get(CHATS_KEY) ?? []), ...revealedRows(CHATS_KEY)]);
-  const dates = [...Map.groupBy(chatRows, (row) => groupKey(dateHeading(row.session.last_active, now)))]
-    .map(([key, rows]) => ({ key, heading: dateHeading(rows[0].session.last_active, now), rows, hint: null }))
-    .toSorted((a, b) => dateRank(b.heading) - dateRank(a.heading));
+  const dates = dateGroups(byActivity([...foregroundRows(byOwner.get(CHATS_KEY) ?? []), ...revealedRows(CHATS_KEY)]), now);
 
   return {
     pinned: live.filter((session) => session.attributes.pinned),
@@ -123,6 +120,13 @@ export function layoutSidebar<T extends GroupableSession>(
     background: total(counted),
     backgroundGroups: [...hints.keys()],
   };
+}
+
+/** *rows* in the date groups of their last activity, newest group first; rows keep their order within a group. */
+export function dateGroups<T extends GroupableSession>(rows: SessionRow<T>[], now: Date): SessionGroup<T>[] {
+  return [...Map.groupBy(rows, (row) => groupKey(dateHeading(row.session.last_active, now)))]
+    .map(([key, grouped]) => ({ key, heading: dateHeading(grouped[0].session.last_active, now), rows: grouped, hint: null }))
+    .toSorted((a, b) => dateRank(b.heading) - dateRank(a.heading));
 }
 
 function hintOf<T>(summary: BackgroundGroupSummary, reveal: Reveal<T>): BackgroundHint {

@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle, Archive, Brain, Check, ChevronRight, Clock, Copy, GitBranch, Info, Paperclip, Play, RotateCcw, Undo2 } from "lucide-react";
+import { AlertTriangle, Archive, ArrowDownToLine, ArrowUpFromLine, Brain, Check, ChevronRight, Clock, Copy, GitBranch, Info, Paperclip, Play, RotateCcw, Undo2 } from "lucide-react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useState } from "react";
@@ -462,6 +462,38 @@ export function TriggerHeader({ trigger }: { trigger: TurnTrigger }) {
         <span>{tKind(trigger.kind)}</span>
         <span aria-hidden="true">·</span>
         <time dateTime={trigger.triggered_at}>{formatAbsoluteTime(trigger.triggered_at, locale)}</time>
+      </span>
+      <span className="h-px flex-1 bg-border" aria-hidden="true" />
+    </div>
+  );
+}
+
+/** A move between foreground and background: who moved the session and, towards the foreground, why. */
+function VisibilityLine({ message }: { message: Extract<ChatMessage, { kind: "visibility" }> }) {
+  const t = useTranslations("message.visibility");
+  const { locale } = useAppLocale();
+  return (
+    <div className="flex w-full items-center gap-3 text-xs text-muted-foreground">
+      <span className="h-px flex-1 bg-border" aria-hidden="true" />
+      <span className="flex min-w-0 flex-wrap items-center justify-center gap-x-1.5">
+        {message.visibility === "background" ? (
+          <ArrowDownToLine className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        ) : (
+          <ArrowUpFromLine className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        )}
+        <span>{t(`${message.visibility}.${message.actor}`)}</span>
+        {message.reason ? (
+          <>
+            <span aria-hidden="true">·</span>
+            <span className="text-foreground">{message.reason}</span>
+          </>
+        ) : null}
+        {message.timestamp ? (
+          <>
+            <span aria-hidden="true">·</span>
+            <time dateTime={message.timestamp}>{formatAbsoluteTime(message.timestamp, locale)}</time>
+          </>
+        ) : null}
       </span>
       <span className="h-px flex-1 bg-border" aria-hidden="true" />
     </div>
@@ -932,6 +964,9 @@ export function Message({
           }
         />
       );
+
+    case "visibility":
+      return <VisibilityLine message={message} />;
 
     case "provider_compaction":
       return <ProviderCompactionMarker message={message} />;

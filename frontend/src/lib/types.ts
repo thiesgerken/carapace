@@ -160,11 +160,18 @@ export interface SessionOwner {
   name: string;
 }
 
+/** Foreground is the user's normal field of view; background sessions are alive but out of the way. */
+export type SessionVisibility = "foreground" | "background";
+
+/** Who moved a session between foreground and background. */
+export type VisibilityActor = "user" | "agent" | "system";
+
 export interface SessionInfo {
   session_id: string;
   origin: SessionOrigin;
   /** What the session belongs to now, independent of its origin; null for the user's own chats. */
   owner: SessionOwner | null;
+  visibility: SessionVisibility;
   created_at: string;
   last_active: string;
   title?: string;
@@ -336,6 +343,10 @@ export interface HistoryMessage {
   turn_id?: string;
   /** On the user event of a turn an automation started; older triggered turns have none. */
   trigger?: TurnTrigger;
+  /** On a `visibility` event: where the session moved, who moved it and, towards the foreground, why. */
+  visibility?: SessionVisibility;
+  actor?: VisibilityActor;
+  reason?: string | null;
   usage?: {
     model?: string | null;
     input_tokens?: number;
@@ -661,6 +672,16 @@ export interface UserMessageNotification {
   trigger?: TurnTrigger | null;
 }
 
+/** A move between foreground and background, for the event line in the open conversation. */
+export interface VisibilityChanged {
+  type: "visibility_changed";
+  visibility: SessionVisibility;
+  actor: VisibilityActor;
+  reason?: string | null;
+  timestamp: string;
+  event_index: number;
+}
+
 export type ServerMessage =
   | TokenChunk
   | ThinkingChunk
@@ -681,7 +702,8 @@ export type ServerMessage =
   | LlmContextUpdate
   | SpanUpdate
   | StatusUpdate
-  | UserMessageNotification;
+  | UserMessageNotification
+  | VisibilityChanged;
 
 /** The user's answer to an approval or escalation request (sent over REST). */
 export type EscalationDecision = "allow" | "deny";
@@ -733,6 +755,13 @@ export type ChatMessage =
       origTokens?: number;
       summaryTokens?: number;
       children: ChatMessage[];
+    }
+  | {
+      kind: "visibility";
+      visibility: SessionVisibility;
+      actor: VisibilityActor;
+      reason?: string | null;
+      timestamp?: string;
     }
   | {
       kind: "provider_compaction";
