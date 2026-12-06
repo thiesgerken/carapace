@@ -590,10 +590,26 @@ class SessionEngine(
         if not self.is_busy(session_id):
             # Decided and claimed with no await in between: a concurrent send finds the session busy.
             return MessageStarted(turn_id=await self._start_turn(active, [*self._take_queue(active), message]))
-        queued = self._session_mgr.enqueue(session_id, message)
-        self._queue_changed(active)
+        queued = self._enqueue(active, message)
         if interrupt and self.is_agent_running(session_id):
             await self.submit_cancel(session_id)
+        return queued
+
+    async def submit_run(self, session_id: str, run: TurnMessage) -> MessageStarted | MessageQueued:
+        """Start a turn with an automation's *run* when the session is idle and its queue empty, or queue it.
+
+        Unlike a send, a run never takes the queue along: a queue that waits at an idle session stalled after a
+        failed turn, and runs restarting it could drive a failing session into a loop.
+        """
+        active = self._ensure_active(session_id)
+        self._assert_unarchived(active)
+        if not self.is_busy(session_id) and not self._session_mgr.load_queue(session_id):
+            return MessageStarted(turn_id=await self._start_turn(active, [run]))
+        return self._enqueue(active, run)
+
+    def _enqueue(self, active: ActiveSession, message: TurnMessage) -> MessageQueued:
+        queued = self._session_mgr.enqueue(active.state.session_id, message)
+        self._queue_changed(active)
         return MessageQueued(queued_message_id=queued.id)
 
     def recall_queued_message(self, session_id: str, message_id: str) -> QueuedMessage:
@@ -664,6 +680,10 @@ class SessionEngine(
         # Drain leftover approval responses
         while not active.tool_approval_queue.empty():
             active.tool_approval_queue.get_nowait()
+
+        if (run := next((m.run_context for m in reversed(messages) if m.run_context is not None), None)) is not None:
+            active.state.latest_automation_run = run
+            self._session_mgr.save_state(active.state)
 
         turn_id = secrets.token_hex(4)
         task = asyncio.create_task(

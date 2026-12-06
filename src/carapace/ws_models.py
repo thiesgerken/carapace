@@ -5,7 +5,14 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
-from .models.session import SessionBudget, SessionVisibility, TurnTrigger, VisibilityActor, VisibilityCause
+from .models.session import (
+    SessionAutomationRunContext,
+    SessionBudget,
+    SessionVisibility,
+    TurnTrigger,
+    VisibilityActor,
+    VisibilityCause,
+)
 from .models.tooling import ExecStreams, SentFileInfo
 from .security.context import ApprovalSource, ApprovalVerdict
 from .spans import SpanNotice
@@ -36,6 +43,9 @@ class TurnMessage(BaseModel):
     content: str
     attachments: list[Attachment] = []
     trigger: TurnTrigger | None = None
+    # A run's context as it fired (payload, cron expression): the turn that answers it makes the last run among its
+    # starting messages the session's latest run. Not part of the user event.
+    run_context: SessionAutomationRunContext | None = None
 
     @classmethod
     def from_event(cls, event: dict[str, Any]) -> TurnMessage:
