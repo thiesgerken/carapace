@@ -41,10 +41,11 @@ from pydantic_ai.usage import RequestUsage, RunUsage
 from sqlalchemy.engine import make_url
 
 from carapace.auth import AuthStore
-from carapace.automations import AutomationsStore
+from carapace.automations import AutomationsStore, build_automation_run_message
 from carapace.bootstrap import ensure_knowledge_dir
 from carapace.config import build_config, resolve_user_knowledge_dir
 from carapace.database.engine import SessionFactory, create_engine_and_factory, resolve_database_url, run_migrations
+from carapace.database.models import AutomationRunRow
 from carapace.git.store import GitStore
 from carapace.memory.input import INPUT_FORMAT_VERSION
 from carapace.memory.models import (
@@ -89,6 +90,7 @@ from carapace.usage import (
     request_cost,
     usage_budget_exceeded_error,
 )
+from carapace.ws_models import TurnMessage
 
 DEMO_USER = "demo"
 DEMO_PASSWORD = "carapace-demo"
@@ -149,8 +151,10 @@ class Transcript:
             event["turn_id"] = turn_id
         self.events.append(event)
 
-    def error(self, content: str, *, traceback: str | None = None) -> None:
+    def error(self, content: str, *, traceback: str | None = None, turn_id: str | None = None) -> None:
         event: dict[str, Any] = {"role": "error", "content": content, "timestamp": self._stamp(1)}
+        if turn_id is not None:
+            event["turn_id"] = turn_id
         if traceback is not None:
             event["traceback"] = traceback
         self.events.append(event)
@@ -607,6 +611,8 @@ def _pending_approval(start: datetime) -> Transcript:
 
 
 DIGEST_SESSION = "demo-daily-digest"
+DIGEST_RUN_TURN = "demo-daily-digest-turn-1"
+DIGEST_QUEUED_RUN = "demo-daily-digest-queued-run"
 DIGEST_AUTOMATION = AutomationDefinition(
     id="daily-digest",
     name="Daily digest",
@@ -615,6 +621,7 @@ DIGEST_AUTOMATION = AutomationDefinition(
     triggers=[AutomationCronTrigger(expression="0 7 * * *")],
     unattended=False,
     persistent_session_id=DIGEST_SESSION,
+    icon="☀️",
 )
 
 
@@ -630,9 +637,11 @@ def _daily_digest(start: datetime) -> Transcript:
         f"Automation instructions: {DIGEST_AUTOMATION.prompt}\n\n"
         f"The automation was triggered automatically at {triggered_at.isoformat()} due to cron rule `0 7 * * *`"
         " on the automation.",
+        turn_id=DIGEST_RUN_TURN,
         trigger=TurnTrigger(
             automation_id=DIGEST_AUTOMATION.id,
             automation_name=DIGEST_AUTOMATION.name,
+            automation_icon=DIGEST_AUTOMATION.icon,
             kind="cron",
             triggered_at=triggered_at,
         ),
@@ -640,7 +649,8 @@ def _daily_digest(start: datetime) -> Transcript:
     t.run("calendar list --today", "11:30  Brunch with Sam, Café Lumen\n", duration_ms=640)
     t.assistant(
         "Good morning.\n\n- **Weather:** 4 °C, light rain until 11:00, dry in the afternoon.\n"
-        "- **Today:** Brunch with Sam at 11:30, Café Lumen.\n- **Parcels:** The bike lights arrive Tuesday."
+        "- **Today:** Brunch with Sam at 11:30, Café Lumen.\n- **Parcels:** The bike lights arrive Tuesday.",
+        turn_id=DIGEST_RUN_TURN,
     )
     return t
 
@@ -652,6 +662,7 @@ MAIL_TRIAGE_AUTOMATION = AutomationDefinition(
     prompt="Sort my new mail into folders and tell me about anything that needs me.",
     triggers=[AutomationCronTrigger(expression="*/30 * * * *")],
     start_in_background=True,
+    icon="📬",
 )
 # Hours ago and what each run found; the newest needs the user, so it is in the foreground. A run without a
 # summary failed.
@@ -680,17 +691,22 @@ def _mail_triage_runs(now: datetime) -> list[DemoSession]:
             f"Automation instructions: {MAIL_TRIAGE_AUTOMATION.prompt}\n\n"
             f"The automation was triggered automatically at {triggered_at.isoformat()} due to cron rule"
             " `*/30 * * * *` on the automation.",
+            turn_id=f"demo-mail-triage-{index + 1}-turn-1",
             trigger=TurnTrigger(
                 automation_id=MAIL_TRIAGE_AUTOMATION.id,
                 automation_name=MAIL_TRIAGE_AUTOMATION.name,
+                automation_icon=MAIL_TRIAGE_AUTOMATION.icon,
                 kind="cron",
                 triggered_at=triggered_at,
             ),
         )
+        turn_id = f"demo-mail-triage-{index + 1}-turn-1"
         if summary is None:
-            t.error("The turn stopped on an unexpected error: IMAP login failed: the mailbox is locked")
+            t.error(
+                "The turn stopped on an unexpected error: IMAP login failed: the mailbox is locked", turn_id=turn_id
+            )
         else:
-            t.assistant(summary)
+            t.assistant(summary, turn_id=turn_id)
         # The newest run started in the background like the others; its agent brought it forward.
         forward = VisibilityMove(actor="agent", reason=_MAIL_FORWARD_REASON, cause=None) if index == 0 else None
         if forward is not None:
@@ -710,6 +726,205 @@ def _mail_triage_runs(now: datetime) -> list[DemoSession]:
             )
         )
     return runs
+
+
+WEEKLY_REVIEW_SESSION = "demo-weekly-review"
+WEEKLY_REVIEW_AUTOMATION = AutomationDefinition(
+    id="weekly-review",
+    name="Weekly review",
+    user=DEMO_USER,
+    prompt="Review my week: what got done, what slipped, and what to plan for next week.",
+    triggers=[AutomationCronTrigger(expression="0 17 * * 5")],
+    unattended=False,
+    persistent_session_id=WEEKLY_REVIEW_SESSION,
+    icon="🗓️",
+)
+PRICE_WATCH_AUTOMATION = AutomationDefinition(
+    id="price-watch",
+    name="Price watch",
+    user=DEMO_USER,
+    prompt="Check the price of the road bike on my wish list and tell me when it drops below 1,200 €.",
+    triggers=[AutomationCronTrigger(expression="0 9 * * *")],
+    start_in_background=True,
+    icon="🏷️",
+)
+BACKUP_CHECK_AUTOMATION = AutomationDefinition(
+    id="backup-check",
+    name="Backup check",
+    user=DEMO_USER,
+    prompt="Check that last night's NAS backup finished and report its size.",
+    triggers=[AutomationCronTrigger(expression="0 * * * *")],
+    enabled=False,
+    start_in_background=True,
+    icon="💾",
+)
+PAPER_INBOX_AUTOMATION = AutomationDefinition(
+    id="paper-inbox",
+    name="Paper inbox",
+    user=DEMO_USER,
+    prompt="File the scanned letters in my paper inbox folder and list anything with a deadline.",
+    icon="🧾",
+)
+DEMO_AUTOMATIONS = (
+    DIGEST_AUTOMATION,
+    MAIL_TRIAGE_AUTOMATION,
+    WEEKLY_REVIEW_AUTOMATION,
+    PRICE_WATCH_AUTOMATION,
+    BACKUP_CHECK_AUTOMATION,
+    PAPER_INBOX_AUTOMATION,
+)
+
+
+def _automation_turn(
+    t: Transcript, automation: AutomationDefinition, answer: str | None, *, cron: str, turn_id: str
+) -> None:
+    """One cron run in *t*: the trigger, then *answer*, or an error when it is None. A turn left without either is
+    still running."""
+    triggered_at = t.at + timedelta(seconds=20)
+    t.user(
+        f"This is an invocation of automation `{automation.id}` ({automation.name}).\n\n"
+        f"Automation instructions: {automation.prompt}\n\n"
+        f"The automation was triggered automatically at {triggered_at.isoformat()} due to cron rule `{cron}`"
+        " on the automation.",
+        turn_id=turn_id,
+        trigger=TurnTrigger(
+            automation_id=automation.id,
+            automation_name=automation.name,
+            automation_icon=automation.icon,
+            kind="cron",
+            triggered_at=triggered_at,
+        ),
+    )
+    if answer is None:
+        t.error("The turn stopped on an unexpected error: the shop answered 503 Service Unavailable", turn_id=turn_id)
+    elif answer:
+        t.assistant(answer, turn_id=turn_id)
+
+
+def _weekly_review(now: datetime) -> Transcript:
+    """Three answered Friday reviews, and this week's still running."""
+    t = Transcript(now - timedelta(days=22))
+    t.user("Every Friday at 17:00, review my week with me: what got done, what slipped, what's next.")
+    t.assistant("Will do. The Weekly review automation now runs in this chat every Friday at 17:00.")
+    for turn, (weeks_ago, answer) in enumerate(
+        (
+            (3, "**Done:** tax return filed, bike serviced. **Slipped:** the shed quote. **Next:** book the dentist."),
+            (2, "**Done:** dentist booked, shed quote in. **Slipped:** nothing. **Next:** compare phone plans."),
+            (
+                1,
+                "**Done:** phone plans compared. **Slipped:** repotting the monstera. **Next:** plan the weekend trip.",
+            ),
+        ),
+        start=1,
+    ):
+        t.at = now - timedelta(weeks=weeks_ago, minutes=3)
+        _automation_turn(
+            t, WEEKLY_REVIEW_AUTOMATION, answer, cron="0 17 * * 5", turn_id=f"{WEEKLY_REVIEW_SESSION}-turn-{turn}"
+        )
+    t.at = now - timedelta(minutes=3)
+    _automation_turn(t, WEEKLY_REVIEW_AUTOMATION, "", cron="0 17 * * 5", turn_id=f"{WEEKLY_REVIEW_SESSION}-turn-4")
+    return t
+
+
+def _scheduled_runs(
+    now: datetime, automation: AutomationDefinition, prefix: str, runs: tuple[tuple[float, str, str | None], ...]
+) -> list[DemoSession]:
+    """A fresh background session per run, *runs* given as (hours ago, title, answer or None for a failure)."""
+    sessions = []
+    for index, (hours_ago, title, answer) in enumerate(runs):
+        t = Transcript(now - timedelta(hours=hours_ago))
+        _automation_turn(
+            t, automation, answer, cron=automation.triggers[0].expression, turn_id=f"{prefix}-{index + 1}-turn-1"
+        )
+        sessions.append(
+            DemoSession(
+                f"{prefix}-{index + 1}",
+                title,
+                t,
+                origin="automation",
+                owner=SessionOwner(kind="automation", id=automation.id),
+                visibility="background",
+                attributes=SessionAttributes(unattended=True),
+                turn_spans=_failed_turn(t.at) if answer is None else {},
+            )
+        )
+    return sessions
+
+
+def _automation_demo_sessions(now: datetime) -> list[DemoSession]:
+    return [
+        DemoSession(
+            WEEKLY_REVIEW_SESSION,
+            "🗓️ Weekly Review",
+            _weekly_review(now),
+            owner=SessionOwner(kind="automation", id=WEEKLY_REVIEW_AUTOMATION.id),
+        ),
+        *_scheduled_runs(
+            now,
+            PRICE_WATCH_AUTOMATION,
+            "demo-price-watch",
+            (
+                (3, "🏷️ Price Watch", None),
+                (27, "🏷️ Road Bike At 1,349 €", "Still 1,349 €, no drop below 1,200 € yet."),
+                (51, "🏷️ Road Bike At 1,349 €", "1,349 €, unchanged since last week."),
+            ),
+        ),
+        *_scheduled_runs(
+            now,
+            BACKUP_CHECK_AUTOMATION,
+            "demo-backup-check",
+            ((98, "💾 Backup Finished", "Last night's backup finished at 02:14, 412 GB."),),
+        ),
+    ]
+
+
+def _run_rows(demo: DemoSession) -> list[AutomationRunRow]:
+    """A run per triggered turn in *demo*: ok, failed when the turn ended on an error, running when it has no end
+    yet. Its turn id ties it to the request that costs it (see `_run_requests`)."""
+    events = demo.transcript.events
+    rows = []
+    for index, event in enumerate(events):
+        trigger = event.get("trigger")
+        if event.get("role") != "user" or not trigger:
+            continue
+        turn = []
+        for later in events[index + 1 :]:
+            if later.get("role") == "user":
+                break
+            turn.append(later)
+        turn_id = event["turn_id"]
+        ended = [entry for entry in turn if entry.get("role") in ("assistant", "error")]
+        outcome = "running" if not ended else "failed" if ended[-1]["role"] == "error" else "ok"
+        rows.append(
+            AutomationRunRow(
+                id=f"{turn_id}-run",
+                automation_id=trigger["automation_id"],
+                session_id=demo.session_id,
+                trigger_kind=trigger["kind"],
+                triggered_at=datetime.fromisoformat(trigger["triggered_at"]),
+                outcome=outcome,
+                turn_id=turn_id,
+                turn_messages=1,
+                started_at=datetime.fromisoformat(event["timestamp"]),
+                ended_at=datetime.fromisoformat(ended[-1]["timestamp"]) if ended else None,
+            )
+        )
+    return rows
+
+
+def _run_requests(rows: list[AutomationRunRow]) -> list[LlmRequestRecord]:
+    """One agent request per finished or running run, so runs carry a cost in the history."""
+    return [
+        _request(
+            "agent",
+            f"{row.id}-request",
+            row.started_at,
+            row.ended_at or row.started_at + timedelta(seconds=20),
+            RequestUsage(input_tokens=6_200 + 300 * index, output_tokens=420),
+        ).model_copy(update={"turn_id": row.turn_id})
+        for index, row in enumerate(rows)
+        if row.started_at is not None
+    ]
 
 
 def _quiet_chat(start: datetime, question: str, answer: str) -> Transcript:
@@ -1376,6 +1591,7 @@ def demo_sessions(now: datetime) -> list[DemoSession]:
             usage=_subscription_usage(),
         ),
         *_mail_triage_runs(now),
+        *_automation_demo_sessions(now),
         DemoSession(
             "demo-phone-plans",
             "📱 Comparing Phone Plans",
@@ -1531,7 +1747,9 @@ def seed(data_dir: Path, now: datetime, *, dev_stack: bool = False) -> None:
         username=DEMO_USER, password=DEMO_PASSWORD, display_name="Demo User", config=DEMO_USER_CONFIG
     )
     sessions = demo_sessions(now)
+    runs = {demo.session_id: _run_rows(demo) for demo in sessions}
     for demo in sessions:
+        demo.llm_requests.extend(_run_requests(runs[demo.session_id]))
         events = demo.transcript.events
         created_at = datetime.fromisoformat(events[0]["timestamp"])
         session_id = demo.session_id
@@ -1561,8 +1779,37 @@ def seed(data_dir: Path, now: datetime, *, dev_stack: bool = False) -> None:
         if demo.unread:
             session_mgr.record_reply(session_id, read=False)
         print(f"{session_id}  {demo.title}")
-    for automation in (DIGEST_AUTOMATION, MAIL_TRIAGE_AUTOMATION):
+    for automation in DEMO_AUTOMATIONS:
         AutomationsStore(session_factory).create_automation(automation)
+    with session_factory.begin() as db:
+        db.add_all(row for rows in runs.values() for row in rows)
+        db.add(
+            AutomationRunRow(
+                id=DIGEST_QUEUED_RUN,
+                automation_id=DIGEST_AUTOMATION.id,
+                session_id=DIGEST_SESSION,
+                trigger_kind="manual",
+                triggered_at=now - timedelta(minutes=1),
+                outcome="queued",
+            )
+        )
+    # The queued run waits in the digest's queue as a real run would after a turn that failed without an answer: the
+    # session is idle, and the run starts with the next turn, by send now, or goes when recalled.
+    queued_at = now - timedelta(minutes=1)
+    session_mgr.enqueue(
+        DIGEST_SESSION,
+        TurnMessage(
+            content=build_automation_run_message(DIGEST_AUTOMATION, trigger_kind="manual", triggered_at=queued_at),
+            trigger=TurnTrigger(
+                automation_id=DIGEST_AUTOMATION.id,
+                automation_name=DIGEST_AUTOMATION.name,
+                automation_icon=DIGEST_AUTOMATION.icon,
+                kind="manual",
+                triggered_at=queued_at,
+            ),
+            run_id=DIGEST_QUEUED_RUN,
+        ),
+    )
     artifact_session = next(demo for demo in sessions if demo.session_id == ARTIFACT_SESSION)
     _seed_artifacts(data_dir, datetime.fromisoformat(artifact_session.transcript.events[0]["timestamp"]))
     _seed_memory(session_factory, sessions, now)

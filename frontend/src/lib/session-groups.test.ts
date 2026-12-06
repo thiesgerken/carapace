@@ -14,9 +14,9 @@ import type { BackgroundGroupSummary, SessionOwner } from "./types";
 const NOW = new Date(2026, 11, 6, 12);
 const daysAgo = (days: number, hour = 10): string => new Date(2026, 11, 6 - days, hour).toISOString();
 
-const digest: SessionOwner = { kind: "automation", id: "digest", name: "Daily digest" };
-const mail: SessionOwner = { kind: "automation", id: "mail", name: "Mail triage" };
-const diary: SessionOwner = { kind: "automation", id: "diary", name: "Diary reminder" };
+const digest: SessionOwner = { kind: "automation", id: "digest", name: "Daily digest", icon: null };
+const mail: SessionOwner = { kind: "automation", id: "mail", name: "Mail triage", icon: null };
+const diary: SessionOwner = { kind: "automation", id: "diary", name: "Diary reminder", icon: null };
 
 type Overrides = Partial<Omit<GroupableSession, "attributes">> & { attributes?: Partial<GroupableSession["attributes"]> };
 

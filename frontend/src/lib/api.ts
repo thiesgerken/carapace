@@ -4,7 +4,9 @@ import type {
   DebugRole,
   HistoryMessage,
   HomeData,
+  Automation,
   AutomationDefinition,
+  AutomationRunPage,
   AutomationRunResult,
   AutomationsFile,
   LlmContext,
@@ -1843,7 +1845,7 @@ export async function createAutomation(
   server: string,
   token: string,
   body: AutomationDefinition,
-): Promise<AutomationDefinition> {
+): Promise<Automation> {
   const res = await fetch(`${server}/api/automations`, {
     method: "POST",
     headers: headers(token),
@@ -1858,13 +1860,29 @@ export async function updateAutomation(
   token: string,
   automationId: string,
   body: AutomationDefinition,
-): Promise<AutomationDefinition> {
+): Promise<Automation> {
   const res = await fetch(`${server}/api/automations/${encodeURIComponent(automationId)}`, {
     method: "PUT",
     headers: headers(token),
     body: JSON.stringify(body),
   });
   if (!res.ok) throw new Error(`Failed to update automation: ${res.status}`);
+  return res.json();
+}
+
+/** One page of an automation's runs, newest first. */
+export async function listAutomationRuns(
+  server: string,
+  token: string,
+  automationId: string,
+  options: { limit: number; cursor?: string | null },
+): Promise<AutomationRunPage> {
+  const params = new URLSearchParams({ limit: String(options.limit) });
+  if (options.cursor) params.set("cursor", options.cursor);
+  const res = await fetch(`${server}/api/automations/${encodeURIComponent(automationId)}/runs?${params.toString()}`, {
+    headers: headers(token),
+  });
+  if (!res.ok) throw new Error(`Failed to list automation runs: ${res.status}`);
   return res.json();
 }
 
@@ -1891,7 +1909,8 @@ export async function runAutomation(
     {
       method: "POST",
       headers: headers(token),
-      body: JSON.stringify({ data: data ?? null }),
+      // The web UI only runs automations by hand; a run without trigger_kind counts as an API call.
+      body: JSON.stringify({ trigger_kind: "manual", data: data ?? null }),
     },
   );
   if (!res.ok) throw new Error(`Failed to run automation: ${res.status}`);

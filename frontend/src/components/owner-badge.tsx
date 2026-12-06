@@ -1,7 +1,7 @@
 "use client";
 
-import { Workflow } from "lucide-react";
 import { useTranslations } from "next-intl";
+import { AutomationIcon } from "@/components/automation-icon";
 import type { SessionOwner } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -16,7 +16,7 @@ export function OwnerBadge({ owner, onOpen }: { owner: SessionOwner; onOpen?: (a
   const t = useTranslations("automations");
   const content = (
     <>
-      <Workflow className="h-3 w-3 shrink-0" />
+      <AutomationIcon icon={owner.icon} size={12} />
       <span className="truncate">{owner.name}</span>
     </>
   );

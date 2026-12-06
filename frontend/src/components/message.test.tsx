@@ -79,3 +79,22 @@ test("a move between foreground and background says who moved the session and wh
   assert.ok(approval.includes(english.message.visibility.foreground.system));
   assert.ok(approval.includes(english.visibilityCause.needs_approval));
 });
+
+test("a trigger with the automation's icon draws it monochrome before the name; an older one has none", () => {
+  const render = (automation_icon?: string) => renderToStaticMarkup(
+    <LocaleProvider>
+      <NextIntlClientProvider locale="en" messages={english} timeZone="UTC">
+        <Message
+          message={{
+            kind: "user",
+            content: "",
+            trigger: { automation_id: "digest", automation_name: "Daily digest", automation_icon, kind: "cron", triggered_at: "2026-12-06T07:00:00Z" },
+          }}
+        />
+      </NextIntlClientProvider>
+    </LocaleProvider>,
+  );
+  // VS16 would make Chrome pick the colour emoji font, so the icon is drawn without it.
+  assert.match(render("☀️"), /Noto Emoji[^>]*>☀<\/span>Daily digest</);
+  assert.ok(!render().includes("Noto Emoji"));
+});

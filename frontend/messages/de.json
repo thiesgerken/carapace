@@ -1683,10 +1683,8 @@
     "automations": {
         "openOwner": "Automation {name} öffnen",
         "settingsSections": "Einstellungsbereiche",
-        "savedAutomations": "Gespeicherte Automationen",
         "loading": "Automationen werden geladen...",
         "paused": "Pausiert",
-        "unattendedTooltip": "Läuft ohne jemanden, der Anfragen freigibt",
         "confirmDelete": "Automation {name} löschen?",
         "summary": {
             "onDemandOnly": "Nur manuell",
@@ -1707,73 +1705,52 @@
         "cron": {
             "invalidExpression": "Ungültiger Cron-Ausdruck."
         },
-        "triggerKind": {
-            "scheduled": "Geplant",
-            "manual": "Manuell"
-        },
         "errors": {
             "load": "Automationen konnten nicht geladen werden.",
-            "refresh": "Automationen konnten nicht aktualisiert werden.",
             "save": "Automation konnte nicht gespeichert werden.",
             "delete": "Automation konnte nicht gelöscht werden.",
-            "run": "Automation konnte nicht gestartet werden.",
-            "saveBeforeRun": "Speichere die Automation, bevor du sie startest.",
-            "saveChangesBeforeRun": "Speichere die Änderungen an der Automation, bevor du sie startest.",
-            "loadSessions": "Sessions konnten nicht geladen werden."
+            "run": "Automation konnte nicht gestartet werden."
         },
         "notices": {
-            "refreshed": "Automationen aktualisiert.",
             "created": "Automation erstellt.",
             "saved": "Automation gespeichert.",
             "deleted": "Automation gelöscht.",
-            "runStartedNewSession": "Ausführung in neuer Session {sessionId} gestartet.",
-            "runStartedSession": "Ausführung in Session {sessionId} gestartet."
+            "runStarted": "Lauf gestartet.",
+            "runQueued": "Lauf eingereiht: Die Session ist beschäftigt und nimmt ihn als Nächstes."
         },
         "actions": {
             "refresh": "Automationen aktualisieren",
             "new": "Neue Automation",
-            "clear": "Leeren",
-            "clearPersistentSession": "Persistente Session entfernen",
             "delete": "Löschen",
             "save": "Speichern",
             "addTrigger": "Trigger hinzufügen",
             "remove": "Entfernen",
-            "runNow": "Jetzt ausführen"
+            "runNow": "Jetzt ausführen",
+            "create": "Anlegen",
+            "runWithInput": "Mit dieser Eingabe ausführen"
         },
         "empty": {
-            "noAutomations": "Noch keine Automationen. Erstelle eine, um einen Prompt manuell oder per Cron-Zeitplan auszuführen."
+            "noAutomations": "Noch keine Automationen. Erstelle eine, um einen Prompt manuell oder per Cron-Zeitplan auszuführen.",
+            "createFirst": "Erste Automation anlegen"
         },
         "editor": {
-            "newAutomation": "Neue Automation",
-            "editing": "Bearbeite {name}",
-            "automationFallback": "Automation"
+            "newAutomation": "Neue Automation"
         },
         "fields": {
             "name": "Name",
             "automationId": "Automations-ID",
             "enabled": "Aktiviert",
-            "enabledHelp": "Pausierte Automationen bleiben erhalten, werden aber nie per Cron ausgeführt.",
-            "newSession": "Optionen",
-            "newSessionHelp": "Diese Optionen gelten nur für neue Sessions, die die Automation selbst erstellt.",
-            "unattended": "Unbeaufsichtigt ausführen",
-            "unattendedHelp": "Tool-Aufrufe werden nicht an dich eskaliert.",
             "persistentSession": "Persistente Session",
-            "persistentSessionToggleHelp": "Verwende eine bestehende Session statt bei jedem Lauf eine neue zu starten.",
             "persistentSessionDisabled": "Kann im unbeaufsichtigten Modus nicht verwendet werden",
-            "persistentSessionUncheckedHelp": "Aktiviere die Option, um unten eine bestehende Session-ID auszuwählen.",
             "persistentSessionMissingIdHelp": "Aktiv, aber noch ohne Session-ID. Wähle unten eine bestehende Session aus.",
-            "persistentSessionHelp": "Verwende eine bestehende Session, statt bei jedem Lauf eine neue zu erstellen.",
             "persistentSessionActiveHelp": "Aktiv: Diese Session-ID überschreibt die Optionen für neue Sessions oben.",
             "models": "Modelle",
-            "modelsHelp": "Optionale Overrides für neue Sessions, die diese Automation erstellt.",
-            "modelsDisabled": "Persistente Sessions behalten ihre eigene Modellauswahl.",
             "modelsLinked": "Modelle verknüpft",
             "modelsLinkedHelp": "Verknüpft: Änderungen an einem Modell setzen beide Modelle.",
             "modelsUnlinked": "Modelle getrennt",
             "modelsUnlinkedHelp": "Getrennt: Agent- und Sentinel-Modell lassen sich unabhängig ändern.",
             "agentModel": "Agent",
             "sentinelModel": "Sentinel",
-            "titleModel": "Titel-Modell",
             "prompt": "Prompt",
             "expression": "Ausdruck",
             "timeZone": "Zeitzone",
@@ -1785,26 +1762,81 @@
             "memoryEnabled": "Ins Gedächtnis aufnehmen",
             "memoryEnabledHelp": "Sessions dieser Automation fließen wie normale Sessions ins Langzeitgedächtnis ein.",
             "memoryContext": "Gedächtnis als Kontext",
-            "memoryContextHelp": "Der Agent der Automation sieht das jüngste Gedächtnis in seinem Prompt. Kostet bei jedem Lauf Input-Tokens und gibt der Automation Einblick in persönlichen Kontext der letzten Zeit."
+            "memoryContextHelp": "Der Agent der Automation sieht das jüngste Gedächtnis in seinem Prompt. Kostet bei jedem Lauf Input-Tokens und gibt der Automation Einblick in persönlichen Kontext der letzten Zeit.",
+            "icon": "Icon"
         },
         "placeholders": {
             "name": "Nächtliche Inbox-Prüfung",
             "automationId": "naechtliche-inbox-pruefung",
             "persistentSession": "session-id auswählen",
-            "prompt": "Fasse neue Aufgaben zusammen, priorisiere Dringendes und schlage dann nächste Schritte vor.",
-            "model": "Leer lassen für Standardmodell"
+            "prompt": "Fasse neue Aufgaben zusammen, priorisiere Dringendes und schlage dann nächste Schritte vor."
         },
         "sections": {
-            "cronTriggers": "Cron-Trigger",
-            "cronTriggersDescription": "Leer lassen für Automationen, die nur manuell gestartet werden.",
-            "noTriggers": "Keine Cron-Trigger konfiguriert.",
-            "runAutomation": "Automation ausführen",
-            "previousInvocations": "Vorherige Ausführungen",
-            "previousInvocationsDescription": "Wähle eine Ausführung, um ihre Session zu öffnen.",
-            "saveToViewHistory": "Speichere diese Automation, um den Ausführungsverlauf zu sehen.",
             "noInvocations": "Noch keine Läufe.",
-            "ranAt": "Ausgeführt am {timestamp}",
             "loadMoreInvocations": "Mehr laden"
+        },
+        "outcome": {
+            "queued": "wartet",
+            "running": "läuft",
+            "ok": "ok",
+            "failed": "fehlgeschlagen",
+            "cancelled": "abgebrochen"
+        },
+        "costWithEquivalent": "{cost} (≈ {equivalent})",
+        "overview": {
+            "count": "{count, plural, one {# Automation} other {# Automationen}}",
+            "active": "{count} aktiv",
+            "running": "{count} {count, plural, one {läuft} other {laufen}} gerade"
+        },
+        "card": {
+            "noRuns": "Noch keine Läufe",
+            "strip": "{count, plural, one {Letzter Lauf} other {Letzte # Läufe}}: {outcomes}",
+            "enabled": "{name} aktiviert",
+            "pause": "Pausieren",
+            "enable": "Aktivieren",
+            "nextRun": "Nächster Lauf",
+            "lastRun": "Letzter Lauf",
+            "onDemand": "nur auf Abruf",
+            "never": "noch nie gelaufen",
+            "justNow": "gerade eben",
+            "cost": "{cost} in 30 Tagen",
+            "stripOutcome": "{count} {outcome}"
+        },
+        "detail": {
+            "back": "Alle Automationen",
+            "unsaved": "Ungespeicherte Änderungen: Name, Auslöser, Prompt und Session warten auf Speichern.",
+            "more": "Weitere Aktionen",
+            "sessionMode": "Session pro Lauf",
+            "freshSession": "Neue Session pro Lauf",
+            "modelsDefault": "leer heißt Standard",
+            "onDemandHelp": "Kein Zeitplan: Die Automation läuft nur, wenn sie von Hand oder über die API gestartet wird.",
+            "iconHelp": "Ein Emoji, z. B. aus der Emoji-Auswahl des Systems. Wird sofort gespeichert.",
+            "sections": {
+                "general": "Name und Icon",
+                "trigger": "Auslöser",
+                "session": "Session",
+                "behaviour": "Verhalten",
+                "memory": "Gedächtnis",
+                "runWithInput": "Mit Eingabe ausführen",
+                "runs": "Läufe"
+            }
+        },
+        "history": {
+            "totals": "{runs, plural, one {# Lauf} other {# Läufe}}, {failed} fehlgeschlagen, {cost} in den letzten 30 Tagen",
+            "triggered": "Ausgelöst",
+            "trigger": "Auslöser",
+            "outcome": "Ergebnis",
+            "duration": "Dauer",
+            "cost": "Kosten",
+            "session": "Session",
+            "openSession": "Session öffnen",
+            "seconds": "{seconds} s",
+            "minutes": "{minutes} Min. {seconds} s",
+            "kind": {
+                "cron": "Zeitplan",
+                "manual": "Manuell",
+                "api": "API"
+            }
         }
     },
     "sidebar": {

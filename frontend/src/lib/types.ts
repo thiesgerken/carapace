@@ -160,6 +160,8 @@ export interface SessionOwner {
   kind: "automation";
   id: string;
   name: string;
+  /** The automation's icon, one emoji. */
+  icon: string | null;
 }
 
 /** Foreground is the user's normal field of view; background sessions are alive but out of the way. */
@@ -289,10 +291,58 @@ export interface AutomationDefinition {
   title_model_name?: string | null;
   memory_enabled: boolean;
   memory_context: boolean;
+  /** One emoji, drawn monochrome where the automation shows. */
+  icon: string | null;
+}
+
+export type AutomationRunOutcome = "queued" | "running" | "ok" | "failed" | "cancelled";
+
+/** One run of an automation: what triggered it, where it ran and how it ended. Times are ISO 8601 in UTC. */
+export interface AutomationRun {
+  id: string;
+  automation_id: string;
+  trigger_kind: AutomationTriggerKind;
+  triggered_at: string;
+  /** Null while queued, and for a run recalled from the queue. */
+  started_at: string | null;
+  /** Null while queued or running. */
+  ended_at: string | null;
+  outcome: AutomationRunOutcome;
+  session_id: string;
+  /** Null until a turn takes the run. */
+  turn_id: string | null;
+  /** Decimal strings; null until a turn takes the run, and growing while it runs. */
+  cost: { cost_usd: string; equivalent_cost_usd: string } | null;
+}
+
+export interface AutomationSummary {
+  /** Null when paused or without cron triggers. */
+  next_run_at: string | null;
+  /** Newest first, at most 20: `[0]` is the last run. */
+  recent_runs: AutomationRun[];
+  last_30_days: { runs: number; failed: number; cost_usd: string; equivalent_cost_usd: string };
+}
+
+/** An automation as the server lists it: its definition and how its runs went. */
+export interface Automation extends AutomationDefinition {
+  summary: AutomationSummary;
 }
 
 export interface AutomationsFile {
-  automations: AutomationDefinition[];
+  automations: Automation[];
+}
+
+export interface AutomationRunPage {
+  items: AutomationRun[];
+  next_cursor?: string | null;
+  has_more: boolean;
+}
+
+/** What `/api/sessions/events` pushes when a run starts, changes outcome or is created. */
+export interface AutomationRunNotice {
+  type: "automation_run";
+  run: AutomationRun;
+  summary: AutomationSummary;
 }
 
 export interface AutomationRunResult {
@@ -350,6 +400,8 @@ export interface TurnTrigger {
   automation_id: string;
   /** The automation's name when it fired. */
   automation_name: string;
+  /** Its icon when it fired; triggers recorded before automations had icons have none. */
+  automation_icon?: string | null;
   kind: AutomationTriggerKind;
   triggered_at: string;
 }

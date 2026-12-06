@@ -35,3 +35,23 @@ export function formatAbsoluteTime(iso: string, locale: string): string {
   if (Number.isNaN(parsed)) return "";
   return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(parsed);
 }
+
+/** Calendar days in the local time zone, which is what "today" and "tomorrow" mean to the user. */
+function dayNumber(time: number): number {
+  const date = new Date(time);
+  return Math.floor(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000);
+}
+
+/**
+ * A coming time as the user reads it: "today 07:00", "tomorrow 07:00", the weekday within a week, then the date.
+ * Returns "" for unparseable input.
+ */
+export function formatUpcomingTime(iso: string, locale: string, now: number): string {
+  const parsed = Date.parse(iso);
+  if (Number.isNaN(parsed)) return "";
+  const time = new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" }).format(parsed);
+  const days = dayNumber(parsed) - dayNumber(now);
+  if (days <= 1) return `${new Intl.RelativeTimeFormat(locale, { numeric: "auto" }).format(Math.max(days, 0), "day")} ${time}`;
+  if (days < 7) return `${new Intl.DateTimeFormat(locale, { weekday: "short" }).format(parsed)} ${time}`;
+  return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(parsed);
+}
