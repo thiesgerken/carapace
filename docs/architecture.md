@@ -212,7 +212,8 @@ This map describes the Python modules under `src/carapace/`. It is meant as a na
 | `cache.py`     | Redis cache for paginated session-list responses.                                             |
 | `codex_auth.py` | Per-user ChatGPT subscription credentials, login flow, and `openai-codex` providers.         |
 | `config.py`    | Config construction from env vars, knowledge path resolution, and workspace-file loading.     |
-| `automations.py`      | Automation persistence in the database, cron scheduling, and automation-run prompt construction.            |
+| `automations.py`      | Automation persistence in the database, cron scheduling and the next run, and automation-run prompt construction. |
+| `automation_runs.py`  | The run history: one row per automation run from its trigger to its turn's end, and each run's share of the turn's cost. |
 | `knowledge.py` | Per-user knowledge repo registry and `contained_target`, the guard for reads inside a repo.   |
 | `llm.py`       | Pydantic AI model factory and model settings helpers.                                         |
 | `platform_store.py` | Database store for platform settings and the model catalog.                              |
@@ -257,7 +258,7 @@ This map describes the Python modules under `src/carapace/`. It is meant as a na
 | `database/__init__.py` | Re-exports the declarative base, engine factory and migration runner.    |
 | `database/base.py`     | Declarative base and the JSON/UTC column types.                          |
 | `database/engine.py`   | Database URL resolution (SQLite or Postgres), engine and session factory, Alembic migrations. |
-| `database/models.py`   | ORM tables for users, sessions, automations, notifications, API keys, platform settings, and memory. |
+| `database/models.py`   | ORM tables for users, sessions, automations and their runs, notifications, API keys, platform settings, and memory. |
 | `database/cli.py`      | Command that upgrades the schema.                                        |
 | `database/alembic/`    | Alembic migrations.                                                      |
 
