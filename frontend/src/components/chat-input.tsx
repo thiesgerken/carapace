@@ -117,7 +117,7 @@ interface ChatInputProps {
   agentName: string;
   waiting?: boolean;
   queuedMessage?: string | null;
-  /** A hint above the input, in the queued message's place. */
+  /** A hint above the input, styled like the queued-message hint. */
   notice?: { icon: LucideIcon; message: string } | null;
   commands?: SlashCommand[];
   availableModelEntries?: AvailableModelInfo[];
