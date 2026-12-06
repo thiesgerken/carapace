@@ -8,6 +8,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { ChatMessage, EscalationDecision, LlmActivity, TurnTrigger } from "@/lib/types";
 import { formatAbsoluteTime } from "@/lib/format-time";
 import { ToolCallGroup, groupRenderItems } from "./tool-call-group";
+import { AutomationIcon } from "@/components/automation-icon";
 import { useAppLocale } from "@/components/locale-provider";
 import { MarkdownContent } from "./markdown-content";
 import { FilePreview } from "./file-preview";
@@ -455,7 +456,12 @@ export function TriggerHeader({ trigger }: { trigger: TurnTrigger }) {
       <span className="flex min-w-0 flex-wrap items-center justify-center gap-x-1.5">
         <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
         <span>{t("label")}</span>
-        <Link href={`/automations?automation=${encodeURIComponent(trigger.automation_id)}`} className="text-primary hover:underline">
+        <Link
+          href={`/automations?automation=${encodeURIComponent(trigger.automation_id)}`}
+          className="inline-flex items-center gap-1 text-primary hover:underline"
+        >
+          {/* Older triggers have no icon; the clock before the label already marks the line. */}
+          {trigger.automation_icon ? <AutomationIcon icon={trigger.automation_icon} size={13} /> : null}
           {trigger.automation_name}
         </Link>
         <span aria-hidden="true">·</span>
