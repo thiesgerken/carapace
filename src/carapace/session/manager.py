@@ -432,6 +432,35 @@ class SessionManager:
             )
         return affected_rows(result) > 0
 
+    def failed_sessions(self, session_ids: Iterable[str]) -> set[str]:
+        """Sessions whose latest turn failed and that the user has not looked at since.
+
+        Derived from what is stored anyway: the root span of every finished turn keeps how it ended, and
+        reading the session moves ``last_read_at`` past the reply that every turn ends in. A user who
+        cancels a turn interrupted it; only an error counts.
+        """
+        ids = list(session_ids)
+        latest = (
+            select(SessionSpanRow.session_id, func.max(SessionSpanRow.started_at).label("started_at"))
+            .where(SessionSpanRow.session_id.in_(ids), SessionSpanRow.parent_id.is_(None))
+            .group_by(SessionSpanRow.session_id)
+            .subquery()
+        )
+        stmt = (
+            select(SessionSpanRow.session_id)
+            .join(
+                latest,
+                and_(
+                    SessionSpanRow.session_id == latest.c.session_id,
+                    SessionSpanRow.started_at == latest.c.started_at,
+                ),
+            )
+            .join(SessionRow, SessionRow.session_id == SessionSpanRow.session_id)
+            .where(SessionSpanRow.parent_id.is_(None), SessionSpanRow.status == "error", _unread())
+        )
+        with self._session_factory() as db:
+            return set(db.scalars(stmt).all())
+
     def unread_sessions(self, session_ids: Iterable[str]) -> set[str]:
         stmt = select(SessionRow.session_id).where(SessionRow.session_id.in_(list(session_ids)), _unread())
         with self._session_factory() as db:

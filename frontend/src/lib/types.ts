@@ -195,13 +195,15 @@ export interface SessionInfo {
   status: SessionStatus;
 }
 
-/** Independent flags; the sidebar row shows one icon for the first set: needs you, running, unread. */
+/** Independent flags; the sidebar row shows one icon for the first set: needs you, running, failed, unread. */
 export interface SessionStatus {
   /** A running turn waits on the user's approval. */
   needs_you: boolean;
   running: boolean;
   /** The agent replied after the user last looked at the session. */
   unread: boolean;
+  /** The latest turn failed and the user has not looked at the session since. */
+  failed: boolean;
 }
 
 /** What `/api/sessions/events` pushes: a session's list row as it is now. */

@@ -301,6 +301,22 @@ class DemoSession:
     llm_contexts: list[LlmContext] = field(default_factory=list)
     llm_requests: list[LlmRequestRecord] = field(default_factory=list)
     turn_spans: dict[str, list[Span]] = field(default_factory=dict)
+    # A reply the user has not looked at yet; with a failed latest turn it shows the failure marker.
+    unread: bool = False
+
+
+def _failed_turn(ended: datetime) -> dict[str, list[Span]]:
+    """The root span of a turn that stopped on an error, which is what makes the session's status failed."""
+    span = Span(
+        span_id="failed-root",
+        parent_id=None,
+        kind="turn",
+        name="turn",
+        started_at=ended - timedelta(seconds=30),
+        ended_at=ended,
+        status="error",
+    )
+    return {"failed-turn": [span]}
 
 
 def _usage(input_tokens: int, output_tokens: int) -> UsageTracker:
@@ -631,11 +647,12 @@ MAIL_TRIAGE_AUTOMATION = AutomationDefinition(
     triggers=[AutomationCronTrigger(expression="*/30 * * * *")],
     start_in_background=True,
 )
-# Hours ago and what each run found; the newest needs the user, so it is in the foreground.
+# Hours ago and what each run found; the newest needs the user, so it is in the foreground. A run without a
+# summary failed.
 _MAIL_TRIAGE_RUNS = (
     (1, "📬 Invoice Needs Approval", "Filed 6 mails. **Needs you:** the plumber's invoice (€214) waits for approval."),
     (5, "📬 Mail Sorted", "Filed 4 newsletters and 2 shipping notices. Nothing needs you."),
-    (11, "📬 Mail Sorted", "Filed 3 newsletters. Nothing needs you."),
+    (11, "📬 Mail Triage", None),
     (19, "📬 Mail Sorted", "Filed 5 mails, among them the train tickets for Friday. Nothing needs you."),
     (28, "📬 Mail Sorted", "Filed 2 newsletters. Nothing needs you."),
     (40, "📬 Mail Sorted", "Filed the bank statement and 3 newsletters. Nothing needs you."),
@@ -661,7 +678,10 @@ def _mail_triage_runs(now: datetime) -> list[DemoSession]:
                 triggered_at=triggered_at,
             ),
         )
-        t.assistant(summary)
+        if summary is None:
+            t.error("The turn stopped on an unexpected error: IMAP login failed: the mailbox is locked")
+        else:
+            t.assistant(summary)
         runs.append(
             DemoSession(
                 f"demo-mail-triage-{index + 1}",
@@ -671,6 +691,8 @@ def _mail_triage_runs(now: datetime) -> list[DemoSession]:
                 owner=SessionOwner(kind="automation", id=MAIL_TRIAGE_AUTOMATION.id),
                 visibility="foreground" if index == 0 else "background",
                 attributes=SessionAttributes(unattended=True),
+                turn_spans=_failed_turn(t.at) if summary is None else {},
+                unread=summary is None,
             )
         )
     return runs
@@ -1314,8 +1336,10 @@ def demo_sessions(now: datetime) -> list[DemoSession]:
         DemoSession(
             "demo-unexpected-error",
             "🔌 LED Controller Pinout",
-            _unexpected_error(now - timedelta(minutes=20)),
+            led := _unexpected_error(now - timedelta(minutes=20)),
             usage=_usage(3_200, 410),
+            turn_spans=_failed_turn(led.at),
+            unread=True,
         ),
         DemoSession(
             "demo-autonomy-limit",
@@ -1519,6 +1543,8 @@ def seed(data_dir: Path, now: datetime, *, dev_stack: bool = False) -> None:
         session_mgr.save_llm_request_log(session_id, LlmRequestLog(records=demo.llm_requests))
         for turn_id, spans in demo.turn_spans.items():
             session_mgr.save_turn_spans(session_id, turn_id, spans)
+        if demo.unread:
+            session_mgr.record_reply(session_id, read=False)
         print(f"{session_id}  {demo.title}")
     for automation in (DIGEST_AUTOMATION, MAIL_TRIAGE_AUTOMATION):
         AutomationsStore(session_factory).create_automation(automation)

@@ -3,7 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowDownToLine, ArrowUpFromLine, Bot, EyeOff, Loader2, Lock, Pin, Search, Star, TriangleAlert, X } from "lucide-react";
+import { ArrowDownToLine, ArrowUpFromLine, Bot, CircleAlert, EyeOff, Loader2, Lock, Pin, Search, Star, TriangleAlert, X } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { EmojiText } from "@/components/emoji-text";
 import { OwnerBadge } from "@/components/owner-badge";
@@ -86,7 +86,7 @@ function RowIndicator({ label, className, children }: { label: string; className
   );
 }
 
-/** One icon for the most pressing of the session's states: needs you, then running, then unread. */
+/** One icon for the most pressing of the session's states: needs you, running, failed, then unread. */
 function SessionStatusIndicator({ status }: { status: SessionStatus }) {
   const t = useTranslations("sidebar.status");
   if (status.needs_you) {
@@ -98,6 +98,9 @@ function SessionStatusIndicator({ status }: { status: SessionStatus }) {
         <Loader2 className="animate-spin" />
       </RowIndicator>
     );
+  }
+  if (status.failed) {
+    return <RowIndicator label={t("failed")} className="text-destructive"><CircleAlert /></RowIndicator>;
   }
   if (status.unread) {
     return (
