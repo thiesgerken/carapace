@@ -1015,6 +1015,7 @@
             "preferences": {
                 "label": "Benachrichtigungen senden für",
                 "escalation_pending": "Eskalationen, die Freigabe brauchen",
+                "session_foreground": "Sessions, die dich mit einem Grund in den Vordergrund holen",
                 "attended_turn_completed": "Begleitete Sessions, wenn ein Turn endet",
                 "unattended_turn_completed": "Unbeaufsichtigte Automationen mit erfolgreichem Abschluss",
                 "unattended_turn_failed": "Unbeaufsichtigte Automationen mit Fehler"
@@ -2143,5 +2144,8 @@
         "undo": "Rückgängig",
         "archiveFailed": "Archivieren fehlgeschlagen",
         "close": "Schließen"
+    },
+    "visibilityCause": {
+        "needs_approval": "Wartet auf Freigabe"
     }
 }

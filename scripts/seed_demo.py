@@ -71,6 +71,7 @@ from carapace.models.session import (
     SessionState,
     SessionVisibility,
     TurnTrigger,
+    VisibilityMove,
 )
 from carapace.models.tooling import CapturedStream, ExecStreams
 from carapace.models.user import MemoryBudget, UserConfig, UserDefaultModelsConfig, UserMemoryConfig
@@ -127,6 +128,10 @@ class Transcript:
         if trigger is not None:
             event["trigger"] = trigger.model_dump(mode="json")
         self.events.append(event)
+
+    def move(self, visibility: SessionVisibility, move: VisibilityMove) -> None:
+        event = {"role": "visibility", "visibility": visibility, "actor": move.actor, "timestamp": self._stamp(2)}
+        self.events.append(event | {"reason": move.reason, "cause": move.cause})
 
     def thinking(self, content: str, duration_ms: int) -> None:
         self.events.append(
@@ -303,6 +308,7 @@ class DemoSession:
     turn_spans: dict[str, list[Span]] = field(default_factory=dict)
     # A reply the user has not looked at yet; with a failed latest turn it shows the failure marker.
     unread: bool = False
+    latest_move: VisibilityMove | None = None
 
 
 def _failed_turn(ended: datetime) -> dict[str, list[Span]]:
@@ -661,6 +667,9 @@ _MAIL_TRIAGE_RUNS = (
 )
 
 
+_MAIL_FORWARD_REASON = "The plumber's invoice (€214) needs your approval"
+
+
 def _mail_triage_runs(now: datetime) -> list[DemoSession]:
     runs = []
     for index, (hours_ago, title, summary) in enumerate(_MAIL_TRIAGE_RUNS):
@@ -682,6 +691,10 @@ def _mail_triage_runs(now: datetime) -> list[DemoSession]:
             t.error("The turn stopped on an unexpected error: IMAP login failed: the mailbox is locked")
         else:
             t.assistant(summary)
+        # The newest run started in the background like the others; its agent brought it forward.
+        forward = VisibilityMove(actor="agent", reason=_MAIL_FORWARD_REASON, cause=None) if index == 0 else None
+        if forward is not None:
+            t.move("foreground", forward)
         runs.append(
             DemoSession(
                 f"demo-mail-triage-{index + 1}",
@@ -690,6 +703,7 @@ def _mail_triage_runs(now: datetime) -> list[DemoSession]:
                 origin="automation",
                 owner=SessionOwner(kind="automation", id=MAIL_TRIAGE_AUTOMATION.id),
                 visibility="foreground" if index == 0 else "background",
+                latest_move=forward,
                 attributes=SessionAttributes(unattended=True),
                 turn_spans=_failed_turn(t.at) if summary is None else {},
                 unread=summary is None,
@@ -1527,6 +1541,7 @@ def seed(data_dir: Path, now: datetime, *, dev_stack: bool = False) -> None:
                 origin=demo.origin,
                 owner=demo.owner,
                 visibility=demo.visibility,
+                latest_move=demo.latest_move,
                 title=demo.title,
                 attributes=demo.attributes,
                 budget=demo.budget,

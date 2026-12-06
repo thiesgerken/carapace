@@ -96,7 +96,7 @@ from carapace.session import SessionEngine, SessionManager, sent_files
 from carapace.session.archive import SessionArchiveResult, SessionArchiveService
 from carapace.session.errors import SessionConflictError
 from carapace.skill_usage import SkillUsageStore
-from carapace.spans import TurnTrace
+from carapace.spans import Span, TurnTrace
 from carapace.usage import CostSplit, LlmRequestLog, LlmRequestRecord, LlmRequestState
 from carapace.ws_models import ApprovalResponse, EscalationResponse
 from tests.fake_bitwarden import FakeBitwardenClient, FakeResponse
@@ -2843,6 +2843,28 @@ def test_the_background_summary_counts_each_owners_hidden_sessions(client, auth_
         {"owner": {"kind": "automation", "id": "mail", "name": "Mail"}, "count": 2, "running": False, "failed": False},
     ]
     assert chat in _listed(client, auth_headers, visibility="background", owner="none")
+
+
+def test_the_background_summary_marks_an_owner_whose_hidden_run_failed_unseen(client, auth_headers):
+    mgr = srv._engine.session_mgr
+    _save_automation(client, auth_headers, "mail", None)
+    mail = SessionOwner(kind="automation", id="mail")
+    failed = mgr.create_session("automation", mail, user="thies", visibility="background").session_id
+    mgr.create_session("user", user="thies", visibility="background")
+    started = datetime(2026, 12, 6, 7, tzinfo=UTC)
+    root = Span(span_id="root", parent_id=None, kind="turn", name="turn", started_at=started, status="error")
+    mgr.save_turn_spans(failed, "t1", [root])
+    mgr.record_reply(failed, read=False)
+
+    summary = client.get("/api/sessions/background-summary", headers=auth_headers).json()
+    assert {entry["owner"]["id"] if entry["owner"] else None: entry["failed"] for entry in summary} == {
+        "mail": True,
+        None: False,
+    }
+
+    mgr.mark_read(failed)
+    summary = client.get("/api/sessions/background-summary", headers=auth_headers).json()
+    assert [entry["failed"] for entry in summary] == [False, False]
 
 
 def test_an_automation_can_start_its_sessions_in_the_background(client, auth_headers, monkeypatch):

@@ -224,6 +224,52 @@ async def test_notification_router_dispatch_turn_outcome_filters_by_preference_a
     sender.send_batch.assert_not_awaited()
 
 
+async def test_notification_router_dispatch_foreground_carries_the_reason_and_can_be_switched_off(db_factory) -> None:
+    store = NotificationStore(db_factory)
+    now = datetime.now(tz=UTC)
+    wanted = store.upsert_subscription(
+        user="thies",
+        endpoint="https://push.example.test/sub-1",
+        p256dh="key-1",
+        auth="auth-1",
+        device_name="Phone",
+        notification_prefs=NotificationPreferences(),
+        ttl=timedelta(days=30),
+        now=now,
+    )
+    store.upsert_subscription(
+        user="thies",
+        endpoint="https://push.example.test/sub-2",
+        p256dh="key-2",
+        auth="auth-2",
+        device_name="Laptop",
+        notification_prefs=NotificationPreferences(session_foreground=False),
+        ttl=timedelta(days=30),
+        now=now,
+    )
+    sender = AsyncMock()
+    sender.send_batch = AsyncMock(return_value={wanted.id: True})
+    router = NotificationRouter(
+        store=store,
+        presence=NotificationPresenceRegistry(ttl=timedelta(seconds=60)),
+        sender=sender,
+        owner_for_session=lambda _session_id: "thies",
+    )
+
+    delivery = await router.dispatch_foreground(
+        session_id="session-1", event_index=7, title="Mail triage", reason="The plumber's invoice needs your approval"
+    )
+
+    assert delivery.attempted_subscription_ids == {wanted.id}
+    payload = sender.send_batch.await_args.args[1]
+    assert (payload.kind, payload.notif_id, payload.body, payload.event_index) == (
+        "session_foreground",
+        "fg:session-1:7",
+        "The plumber's invoice needs your approval",
+        7,
+    )
+
+
 async def test_notification_router_filters_by_session_owner(db_factory) -> None:
     store = NotificationStore(db_factory)
     now = datetime.now(tz=UTC)

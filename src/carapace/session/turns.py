@@ -229,6 +229,7 @@ class SessionTurnMixin(SessionTurnHost):
         trace = TurnTrace(turn_id, on_change=partial(self._broadcast_span, active))
         root = trace.start("turn", "turn", parent_id=None, attrs={"prompt": _truncate_for_log(user_input, 60)})
         active.turn_trace = trace
+        active.asked_for_attention = False
         self._session_changed(session_id)
         status: SpanStatus = "error"
         try:
@@ -769,9 +770,12 @@ class SessionTurnMixin(SessionTurnHost):
         self._session_mgr.append_events(session_id, [assistant_event])
         assistant_event_index = len(self._session_mgr.load_events(session_id)) - 1
 
-        # An attended turn that ends without an answer has nothing to tell the user.
+        # An attended turn that ends without an answer has nothing to tell the user. A background session tells
+        # nobody: its agent brings it forward when it needs the user, and that move notifies. One push per call
+        # for attention: a turn whose agent already asked for it ends quietly.
         no_answer = not output.strip() and not active.state.attributes.unattended
-        if self._notification_router is not None and not no_answer:
+        quiet = active.state.visibility == "background" or active.asked_for_attention
+        if self._notification_router is not None and not no_answer and not quiet:
             notification_kind = (
                 "unattended_turn_completed" if active.state.attributes.unattended else "attended_turn_completed"
             )
@@ -852,7 +856,13 @@ class SessionTurnMixin(SessionTurnHost):
                     tool_id=event.get("tool_id"),
                 ),
             )
-        if self._notification_router is not None and terminal_message and active.state.attributes.unattended:
+        # A failed run in the background sends nothing: the failure marker on its hints shows it instead.
+        if (
+            self._notification_router is not None
+            and terminal_message
+            and active.state.attributes.unattended
+            and active.state.visibility == "foreground"
+        ):
             terminal_event_index = len(self._session_mgr.load_events(session_id)) - 1
             delivered = await self._notification_router.dispatch_turn_outcome(
                 session_id=session_id,

@@ -3,7 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowDownToLine, ArrowUpFromLine, Bot, CircleAlert, EyeOff, Loader2, Lock, Pin, Search, Star, TriangleAlert, X } from "lucide-react";
+import { ArrowDownToLine, ArrowUpFromLine, BellRing, Bot, CircleAlert, EyeOff, Loader2, Lock, Pin, Search, Star, TriangleAlert, X } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { EmojiText } from "@/components/emoji-text";
 import { OwnerBadge } from "@/components/owner-badge";
@@ -217,6 +217,7 @@ export function Sidebar({
 }: SidebarProps) {
   const t = useTranslations();
   const tSidebar = useTranslations("sidebar");
+  const tCause = useTranslations("visibilityCause");
   const { locale } = useAppLocale();
   const scrollRootRef = useRef<HTMLDivElement | null>(null);
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
@@ -447,6 +448,7 @@ export function Sidebar({
     const active = session.session_id === activeSessionId;
     const inBackground = session.visibility === "background";
     const moveLabel = inBackground ? tSidebar("background.bringToForeground") : tSidebar("background.moveToBackground");
+    const forwardWhy = session.foreground_reason ?? (session.foreground_cause ? tCause(session.foreground_cause) : null);
     const privateLabel = tSidebar("privateSession");
     const selectSession = (): void => {
       onNavigate();
@@ -518,6 +520,13 @@ export function Sidebar({
             </span>
           ) : null}
         </div>
+        {/* Why the agent or carapace brought the session forward; the server clears it once the session goes back. */}
+        {forwardWhy ? (
+          <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-foreground/80">
+            <BellRing className="h-3 w-3 shrink-0 text-primary" aria-hidden="true" />
+            <span className="truncate" title={forwardWhy}>{forwardWhy}</span>
+          </div>
+        ) : null}
         <div className="absolute right-1.5 top-1/2 flex -translate-y-1/2 items-center opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 has-focus-visible:opacity-100 has-data-open:opacity-100 pointer-coarse:opacity-100">
         {/* Archived rows sit in their own section, where moving them would change nothing the user sees. */}
         {session.attributes.archived ? null : (

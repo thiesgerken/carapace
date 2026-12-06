@@ -47,6 +47,7 @@ const messages = {
       preferences: {
         label: "Send notifications for",
         escalation_pending: "Escalations that need approval",
+        session_foreground: "Sessions that come forward to ask for you, with the reason",
         attended_turn_completed: "Attended sessions when a turn finishes",
         unattended_turn_completed: "Unattended automations that finish successfully",
         unattended_turn_failed: "Unattended automations that fail",
@@ -194,6 +195,7 @@ test("NotificationSubscription hydrates an active subscription and renders enabl
       attended_turn_completed: true,
       unattended_turn_completed: false,
       unattended_turn_failed: true,
+      session_foreground: true,
     },
   };
 
@@ -238,7 +240,7 @@ test("NotificationSubscription hydrates an active subscription and renders enabl
 
     assert.equal(localStorage.getItem("carapace_notification_subscription_id"), "sub-1");
     assert.equal(localStorage.getItem("carapace_notification_device_name"), "Android device (Chrome)");
-    assert.equal(view.container.querySelectorAll('button[role="switch"]').length, 5);
+    assert.equal(view.container.querySelectorAll('button[role="switch"]').length, 6);
     assert.match(view.container.textContent ?? "", /Browser permission: granted/);
     assert.match(view.container.textContent ?? "", /Send test notification/);
 
@@ -264,6 +266,7 @@ test("NotificationSubscription sends a test notification for the active browser 
       attended_turn_completed: true,
       unattended_turn_completed: false,
       unattended_turn_failed: true,
+      session_foreground: true,
     },
   };
 

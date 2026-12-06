@@ -471,7 +471,9 @@ export function TriggerHeader({ trigger }: { trigger: TurnTrigger }) {
 /** A move between foreground and background: who moved the session and, towards the foreground, why. */
 function VisibilityLine({ message }: { message: Extract<ChatMessage, { kind: "visibility" }> }) {
   const t = useTranslations("message.visibility");
+  const tCause = useTranslations("visibilityCause");
   const { locale } = useAppLocale();
+  const why = message.reason ?? (message.cause ? tCause(message.cause) : null);
   return (
     <div className="flex w-full items-center gap-3 text-xs text-muted-foreground">
       <span className="h-px flex-1 bg-border" aria-hidden="true" />
@@ -482,10 +484,10 @@ function VisibilityLine({ message }: { message: Extract<ChatMessage, { kind: "vi
           <ArrowUpFromLine className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
         )}
         <span>{t(`${message.visibility}.${message.actor}`)}</span>
-        {message.reason ? (
+        {why ? (
           <>
             <span aria-hidden="true">·</span>
-            <span className="text-foreground">{message.reason}</span>
+            <span className="text-foreground">{why}</span>
           </>
         ) : null}
         {message.timestamp ? (

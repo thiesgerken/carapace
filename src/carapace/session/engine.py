@@ -48,7 +48,7 @@ from ..models.session import (
 )
 from ..models.skills import SkillInfo
 from ..models.tooling import ToolCallCallback, ToolResult
-from ..notifications.router import NotificationRouter
+from ..notifications.router import NotificationRouter, build_foreground_notification_id
 from ..sandbox.manager import SandboxManager
 from ..security.context import RewindEntry, SessionSecurity, copy_sentinel_state
 from ..security.sentinel import Sentinel
@@ -112,6 +112,8 @@ def _user_prompts(events: list[dict[str, Any]]) -> list[str]:
 
 
 # The move carapace makes when a request waits on the user, and only then.
+# Pushes are English, like the other notification texts; the web UI translates the cause itself.
+_CAUSE_TEXT: dict[VisibilityCause, str] = {"needs_approval": "Needs approval"}
 _SYSTEM_FORWARD = VisibilityMove(actor="system", reason=None, cause="needs_approval")
 
 
@@ -778,6 +780,41 @@ class SessionEngine(
         if active is not None:
             await self._broadcast(active, "on_visibility_changed", change)
         self._session_changed(session_id)
+        if change.visibility == "foreground" and (change.reason or change.cause):
+            await self._notify_came_forward(active, state, change)
+        elif change.actor == "system" and active is not None and active.approval_notification is not None:
+            # The request is answered: its "Needs approval" push would outlive it.
+            await self._clear_pending_notification(active, session_id, active.approval_notification)
+            active.approval_notification = None
+
+    async def _notify_came_forward(
+        self, active: ActiveSession | None, state: SessionState, change: VisibilityChanged
+    ) -> None:
+        """One push per call for attention. carapace's move for a request the user has to answer pushes only when
+        nothing else announces it: an escalation (domain, credential, git push) has its own push, a plain tool
+        approval has none."""
+        if self._notification_router is None:
+            return
+        if change.actor == "system" and active is not None and active.pending_escalations:
+            return
+        # The agent gives a reason, carapace a cause; set_visibility pushes only moves with one of them.
+        body = change.reason or (_CAUSE_TEXT[change.cause] if change.cause else "")
+        delivered = await self._notification_router.dispatch_foreground(
+            session_id=state.session_id,
+            event_index=change.event_index,
+            title=state.title or "Session needs you",
+            reason=body,
+        )
+        if active is None:
+            return
+        notif_id = build_foreground_notification_id(state.session_id, change.event_index)
+        if delivered.delivered_subscription_ids:
+            active.pending_notifications[notif_id] = delivered.delivered_subscription_ids
+        # The turn's own completion push would ask a second time, unless this one reached no subscription at all.
+        if delivered.attempted_subscription_ids:
+            active.asked_for_attention = True
+        if change.actor == "system":
+            active.approval_notification = notif_id
 
     def _record_move(
         self,

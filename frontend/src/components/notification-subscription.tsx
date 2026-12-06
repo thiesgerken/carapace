@@ -38,6 +38,7 @@ type NotificationTranslator = (
 
 const PREFERENCE_KEYS: NotificationPreferenceKey[] = [
   "escalation_pending",
+  "session_foreground",
   "attended_turn_completed",
   "unattended_turn_completed",
   "unattended_turn_failed",
