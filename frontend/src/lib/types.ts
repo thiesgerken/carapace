@@ -694,6 +694,7 @@ export interface UserMessageNotification {
   content: string;
   attachments?: Attachment[];
   trigger?: TurnTrigger | null;
+  turn_id: string;
 }
 
 /** A message waiting for the agent in the session's queue: the user's own, or an automation run's (`trigger`). */
@@ -769,6 +770,7 @@ export type ChatMessage =
       compaction?: CompactionAnnotation;
       timestamp?: string;
       turnIndex?: number;
+      turnId?: string;
       eventIndex?: number;
     }
   | {

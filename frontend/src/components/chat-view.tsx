@@ -634,20 +634,28 @@ function completedTurnMessageIndices(messages: ChatMessage[]): number[] {
   return messages.flatMap((message, index) => (isTurnTerminalMessage(message) ? [index] : []));
 }
 
-function latestCompletedTurnStartMessageIndex(messages: ChatMessage[]): number {
-  const latestTerminalIndex = completedTurnMessageIndices(messages).at(-1);
-  if (latestTerminalIndex == null) {
-    return messages.length;
-  }
+/**
+ * A user message starts a turn unless it belongs to the open one: the messages of a stacked start
+ * share their turn's id. A turn that crashed has no final answer or error, so the next turn is
+ * told apart by its id, not by position. Messages from before turn ids always start a turn.
+ * Cuts like the server's `transcript.turn_start_indexes`.
+ */
+function startsTurn(turnId: string | undefined, openTurnId: string | undefined): boolean {
+  return !turnId || turnId !== openTurnId;
+}
 
-  for (let index = latestTerminalIndex; index >= 0; index--) {
-    const message = messages[index];
-    if (message.kind === "user") {
-      return index;
-    }
+/** Where the latest completed turn starts: its first user message, so Retry resends all of them. */
+export function latestCompletedTurnStartMessageIndex(messages: ChatMessage[]): number {
+  const latestTerminal = completedTurnMessageIndices(messages).at(-1);
+  if (latestTerminal == null) return messages.length;
+  let start = messages.length;
+  let openTurnId: string | undefined;
+  for (const [index, message] of messages.slice(0, latestTerminal).entries()) {
+    if (message.kind !== "user") continue;
+    if (startsTurn(message.turnId, openTurnId)) start = index;
+    openTurnId = message.turnId;
   }
-
-  return messages.length;
+  return start;
 }
 
 /** Messages that carry retry/reset/fork: user prompts, assistant answers, and turn-ending errors. */
@@ -746,7 +754,7 @@ function groupFoldedMessages(messages: ChatMessage[]): ChatMessage[] {
       kind: "compaction_summary",
       nodeId: node,
       foldedCount: children.length,
-      turnCount: children.filter((c) => c.kind === "user").length || 1,
+      turnCount: new Set(children.flatMap((c) => (c.kind === "user" ? [c.turnIndex] : []))).size || 1,
       summary: annotation?.summary,
       origTokens: annotation?.orig_tokens,
       summaryTokens: annotation?.summary_tokens,
@@ -759,8 +767,8 @@ function groupFoldedMessages(messages: ChatMessage[]): ChatMessage[] {
 export function projectHistoryToMessages(history: HistoryMessage[]): ChatMessage[] {
   const messages: ChatMessage[] = [];
   const pendingToolCallIndices = new Map<string, number[]>();
-  // Turn = one submitted user prompt plus the agent work that follows it.
   let turn = 0;
+  let openTurnId: string | undefined;
   let turnStartTs: string | undefined;
   let turnToolCount = 0;
 
@@ -768,9 +776,12 @@ export function projectHistoryToMessages(history: HistoryMessage[]): ChatMessage
     const entry = history[index];
 
     if (entry.role === "user") {
-      turn++;
-      turnStartTs = entry.timestamp;
-      turnToolCount = 0;
+      if (startsTurn(entry.turn_id, openTurnId)) {
+        turn++;
+        turnStartTs = entry.timestamp;
+        turnToolCount = 0;
+      }
+      openTurnId = entry.turn_id;
       messages.push({
         kind: "user",
         content: entry.content,
@@ -779,6 +790,7 @@ export function projectHistoryToMessages(history: HistoryMessage[]): ChatMessage
         compaction: entry.compaction,
         timestamp: entry.timestamp,
         turnIndex: turn,
+        turnId: entry.turn_id,
         eventIndex: typeof entry.event_index === "number" ? entry.event_index : undefined,
       });
       continue;
@@ -1804,7 +1816,7 @@ export function ChatView({
           setWaiting(true);
           setMessages((prev) => [
             ...prev,
-            { kind: "user", content: msg.content, attachments: msg.attachments, trigger: msg.trigger ?? undefined },
+            { kind: "user", content: msg.content, attachments: msg.attachments, trigger: msg.trigger ?? undefined, turnId: msg.turn_id },
           ]);
           break;
         case "token":
