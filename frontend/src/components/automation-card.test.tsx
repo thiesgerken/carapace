@@ -96,12 +96,12 @@ test("the card's switch and run button act on the automation without opening it"
   }
 });
 
-test("the card's switch stays quiet when on: a tinted track, the accent only on its knob", async () => {
+test("the card's switch stays quiet when on: a neutral track, the accent only on its knob", async () => {
   const restore = installDom();
   try {
     const view = await renderCard(automation());
     const track = view.container.querySelector('[role="switch"] > span')!;
-    assert.ok(track.className.includes("bg-primary/20"));
+    assert.ok(track.className.includes("bg-muted-foreground/25"));
     assert.ok(track.firstElementChild!.className.includes("bg-primary"));
     await view.unmount();
   } finally {

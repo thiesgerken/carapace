@@ -17,7 +17,7 @@ export function SwitchTrack({
   /** The checked state lowers a safeguard, so it warns instead of reading as a plain selection. */
   warning?: boolean;
   small?: boolean;
-  /** On shows as a tinted track and an accent knob, for switches repeated down a page that must not outshout it. */
+  /** On keeps the neutral track and only the knob takes the accent: for a switch repeated down a page, like a card's. */
   quiet?: boolean;
   className?: string;
 }) {
@@ -27,7 +27,7 @@ export function SwitchTrack({
       className={cn(
         "relative inline-flex shrink-0 items-center rounded-full transition-colors",
         small ? "h-5 w-9" : "h-7 w-12",
-        !checked ? "bg-muted-foreground/30" : warning ? "bg-warning" : quiet ? "bg-primary/20" : "bg-primary",
+        !checked ? "bg-muted-foreground/30" : warning ? "bg-warning" : quiet ? "bg-muted-foreground/25" : "bg-primary",
         className,
       )}
     >
