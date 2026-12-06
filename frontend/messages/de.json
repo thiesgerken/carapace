@@ -1790,7 +1790,7 @@
         },
         "card": {
             "noRuns": "Noch keine Läufe",
-            "strip": "{count, plural, one {Letzter Lauf} other {Letzte # Läufe}}: {failed, plural, =0 {keiner fehlgeschlagen} other {# fehlgeschlagen}}",
+            "strip": "{count, plural, one {Letzter Lauf} other {Letzte # Läufe}}: {outcomes}",
             "enabled": "{name} aktiviert",
             "pause": "Pausieren",
             "enable": "Aktivieren",
@@ -1799,7 +1799,8 @@
             "onDemand": "nur auf Abruf",
             "never": "noch nie gelaufen",
             "justNow": "gerade eben",
-            "cost": "{cost} in 30 Tagen"
+            "cost": "{cost} in 30 Tagen",
+            "stripOutcome": "{count} {outcome}"
         },
         "detail": {
             "back": "Alle Automationen",

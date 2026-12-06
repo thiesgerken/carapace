@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
 import test from "node:test";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { AppRouterContext, type AppRouterInstance } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import { NextIntlClientProvider } from "next-intl";
 
@@ -23,8 +23,15 @@ interface Request {
 }
 
 /** Answers the routes the page calls and records every request; PUT and POST echo the body with a summary. */
+interface FakeServer extends Array<Request> {
+  /** The next PUT answers 500. */
+  failNextPut: boolean;
+  /** Holds PUT answers until released, to look at the page while a save is in flight. */
+  holdPuts: (() => void)[] | null;
+}
+
 function fakeServer(runPages: Record<string, { items: ReturnType<typeof run>[]; next_cursor: string | null; has_more: boolean }> = {}) {
-  const requests: Request[] = [];
+  const requests = Object.assign([] as Request[], { failNextPut: false, holdPuts: null }) as FakeServer;
   Object.defineProperty(globalThis, "fetch", {
     configurable: true,
     writable: true,
@@ -37,6 +44,11 @@ function fakeServer(runPages: Record<string, { items: ReturnType<typeof run>[]; 
         return Response.json(runPages[url.searchParams.get("cursor") ?? ""] ?? { items: [], next_cursor: null, has_more: false });
       }
       if (url.pathname.startsWith("/api/automations") && (method === "PUT" || method === "POST")) {
+        if (method === "PUT" && requests.failNextPut) {
+          requests.failNextPut = false;
+          return new Response(null, { status: 500 });
+        }
+        if (method === "PUT" && requests.holdPuts) await new Promise<void>((release) => requests.holdPuts!.push(release));
         return Response.json({ ...body, summary: automation().summary });
       }
       if (url.pathname === "/api/sessions") {
@@ -69,22 +81,29 @@ function page(node: ReactNode) {
   );
 }
 
-async function renderDetail(entry: Automation | null, saved: Automation[] = [], listeners: AutomationRunListener[] = []) {
-  const view = await renderReact(
-    page(
-      <AutomationDetail
-        server={SERVER}
-        token="t"
-        automation={entry}
-        subscribeAutomationRuns={(listener) => {
-          listeners.push(listener);
-          return () => {};
-        }}
-        onSaved={(next) => void saved.push(next)}
-        onDeleted={() => {}}
-      />,
-    ),
+/** The page as the Automations page holds it: what the server answers becomes the automation it shows. */
+function Harness({ entry, saved, listeners }: { entry: Automation | null; saved: Automation[]; listeners: AutomationRunListener[] }) {
+  const [current, setCurrent] = useState(entry);
+  return (
+    <AutomationDetail
+      server={SERVER}
+      token="t"
+      automation={current}
+      subscribeAutomationRuns={(listener) => {
+        listeners.push(listener);
+        return () => {};
+      }}
+      onSaved={(next) => {
+        saved.push(next);
+        if (current) setCurrent(next);
+      }}
+      onDeleted={() => {}}
+    />
   );
+}
+
+async function renderDetail(entry: Automation | null, saved: Automation[] = [], listeners: AutomationRunListener[] = []) {
+  const view = await renderReact(page(<Harness entry={entry} saved={saved} listeners={listeners} />));
   await runInAct(() => sleep(20));
   return view;
 }
@@ -223,6 +242,82 @@ test("the history pages through the runs and takes run notices in place", async 
       view.container.querySelector("tbody tr a")!.getAttribute("href"),
       "/?session=session-r4",
     );
+    await view.unmount();
+  } finally {
+    restore();
+  }
+});
+
+const puts = (requests: Request[]) => requests.filter((request) => request.method === "PUT").map((request) => request.body as Automation);
+const switchState = (container: Element, label: string) => button(container, label).getAttribute("aria-checked");
+
+test("a failed instant save leaves the switch as the server has it, and Save after it sends the server's value", async () => {
+  const restore = installDom();
+  const requests = fakeServer();
+  try {
+    const view = await renderDetail(automation());
+    requests.failNextPut = true;
+    await click(button(view.container, "Include in memory"));
+    await runInAct(() => sleep(10));
+    assert.equal(switchState(view.container, "Include in memory"), "false");
+    assert.ok(view.container.querySelector('[role="alert"]'));
+    assert.ok(!view.container.textContent!.includes("Unsaved changes"));
+
+    await setInputValue(view.container.querySelector<HTMLInputElement>('input[placeholder="Nightly inbox review"]')!, "Evening digest");
+    await click(button(view.container, "Save"));
+    await runInAct(() => sleep(10));
+    assert.deepEqual([puts(requests).at(-1)!.name, puts(requests).at(-1)!.memory_enabled], ["Evening digest", false]);
+    await view.unmount();
+  } finally {
+    restore();
+  }
+});
+
+test("an unsaved session choice stays out of instant saves", async () => {
+  const restore = installDom();
+  const requests = fakeServer();
+  try {
+    const view = await renderDetail(automation({ unattended: false, private: true }));
+    await click(button(view.container, "Persistent Session"));
+    await click(button(view.container, "Include in memory"));
+    await runInAct(() => sleep(10));
+    // The switch goes out as the server has the automation: still a fresh session per run, still private.
+    assert.deepEqual([puts(requests)[0].persistent_session_id, puts(requests)[0].private, puts(requests)[0].memory_enabled], [null, true, true]);
+    // The fresh-session options still show what is saved, and the session choice is still unsaved.
+    assert.equal(switchState(view.container, "Private"), "true");
+    assert.ok(view.container.textContent!.includes("Unsaved changes"));
+
+    await setInputValue(view.container.querySelector<HTMLInputElement>('input[list="automation-session-options"]')!, "chat-1");
+    await click(button(view.container, "Save"));
+    await runInAct(() => sleep(10));
+    // Saving the persistent session clears the options it keeps for itself.
+    assert.deepEqual([puts(requests).at(-1)!.persistent_session_id, puts(requests).at(-1)!.private], ["chat-1", false]);
+    await view.unmount();
+  } finally {
+    restore();
+  }
+});
+
+test("the icon field takes one emoji the server accepts, and waits while another save is in flight", async () => {
+  const restore = installDom();
+  const requests = fakeServer();
+  try {
+    const view = await renderDetail(automation());
+    const icon = () => view.container.querySelector<HTMLInputElement>('input[placeholder="📬"]')!;
+    await setInputValue(icon(), "©");
+    await setInputValue(icon(), "ab");
+    assert.equal(puts(requests).length, 0, "a text symbol or letters are no icon");
+    await setInputValue(icon(), "1️⃣");
+    await runInAct(() => sleep(10));
+    assert.equal(puts(requests).at(-1)!.icon, "1️⃣");
+
+    requests.holdPuts = [];
+    await click(button(view.container, "Include in memory"));
+    assert.equal(icon().disabled, true);
+    for (const release of requests.holdPuts) release();
+    requests.holdPuts = null;
+    await runInAct(() => sleep(10));
+    assert.equal(icon().disabled, false);
     await view.unmount();
   } finally {
     restore();

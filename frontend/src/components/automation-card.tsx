@@ -17,6 +17,9 @@ export function automationHref(automationId: string): string {
   return `/automations?automation=${encodeURIComponent(automationId)}`;
 }
 
+/** The order the strip's name counts the outcomes in. */
+const OUTCOME_ORDER: AutomationRunOutcome[] = ["ok", "failed", "running", "queued", "cancelled"];
+
 const OUTCOME_ICON: Record<AutomationRunOutcome, LucideIcon> = {
   queued: Clock,
   running: Loader2,
@@ -76,11 +79,14 @@ export function RunStrip({ runs }: { runs: AutomationRun[] }) {
   const t = useTranslations("automations");
   const { locale } = useAppLocale();
   if (runs.length === 0) return <span className="text-xs text-muted-foreground">{t("card.noRuns")}</span>;
-  const failed = runs.filter((run) => run.outcome === "failed").length;
+  const outcomes = OUTCOME_ORDER.flatMap((outcome) => {
+    const count = runs.filter((run) => run.outcome === outcome).length;
+    return count > 0 ? [t("card.stripOutcome", { count, outcome: t(`outcome.${outcome}`) })] : [];
+  });
   return (
     <div
       role="img"
-      aria-label={t("card.strip", { count: runs.length, failed })}
+      aria-label={t("card.strip", { count: runs.length, outcomes: outcomes.join(", ") })}
       className="flex h-[1.125rem] items-end gap-1"
     >
       {runs.toReversed().map((run) => (

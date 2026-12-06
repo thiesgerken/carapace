@@ -49,10 +49,13 @@ import {
   CRON_EXAMPLE_EXPRESSIONS,
   cronText,
   definitionOf,
+  draftFields,
+  forSessionMode,
   hasUnsavedDraft,
   normalizeAutomationDraft,
   toKebabCaseId,
 } from "@/lib/automations";
+import { isSingleEmoji } from "@/lib/emoji";
 import { formatRelativeTime, formatUpcomingTime } from "@/lib/format-time";
 import type { Automation, AutomationCronTrigger, AutomationDefinition, SessionInfo } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -77,15 +80,15 @@ type InstantField =
   | "memory_enabled"
   | "memory_context";
 
-/** Whether *value* is nothing or one emoji: what the icon field accepts. */
+/** What the icon field accepts: nothing, or one emoji. */
 function isIconValue(value: string): boolean {
-  const graphemes = [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(value)];
-  return graphemes.length === 0 || (graphemes.length === 1 && /\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(value));
+  return value === "" || isSingleEmoji(value);
 }
 
 /**
  * An automation's own page. Name, trigger, prompt and the persistent session are a draft with a save button;
- * switches, selects and the icon save at once. A new automation is all draft until its first save creates it.
+ * switches, selects and the icon save at once and show what the server has, so a failed one leaves nothing behind.
+ * A new automation is all draft until its first save creates it.
  */
 export function AutomationDetail({
   server,
@@ -145,9 +148,16 @@ export function AutomationDetail({
     [ownedSessions.sessions, unownedChats.sessions],
   );
 
-  const dirty = isNew || hasUnsavedDraft(draft, definitionOf(automation));
-  const problem = automationProblem(normalizeAutomationDraft(draft));
+  const saved = automation ? definitionOf(automation) : null;
+  /** Where the instant controls read from: the server's definition, or the draft of a new automation. */
+  const base = saved ?? draft;
+  /** What Save sends. */
+  const toSave = normalizeAutomationDraft(forSessionMode(saved ? { ...saved, ...draftFields(draft) } : draft));
+  const dirty = saved === null || hasUnsavedDraft(draft, saved);
+  const problem = automationProblem(toSave);
   const persistent = draft.persistent_session_id != null;
+  // The fresh-session options follow the saved mode: against a persistent definition they could not be saved.
+  const freshSession = base.persistent_session_id == null;
   const busy = pending !== null;
 
   function problemText(found: NonNullable<ReturnType<typeof automationProblem>>): string {
@@ -167,15 +177,16 @@ export function AutomationDetail({
     }
   }
 
-  /** Saves *patch* at once on top of what the server has, and carries it into the draft. */
+  /** Saves *patch* at once on top of what the server has; the controls show the answer, nothing is kept locally. */
   function saveNow(field: InstantField, patch: Partial<AutomationDefinition>): void {
-    setDraft((current) => ({ ...current, ...patch }));
-    if (!automation) return;
+    if (!automation) {
+      setDraft((current) => ({ ...current, ...patch }));
+      return;
+    }
     const next = normalizeAutomationDraft({ ...definitionOf(automation), ...patch });
     const found = automationProblem(next);
     if (found) {
       setError(problemText(found));
-      setDraft((current) => ({ ...current, ...pickFields(definitionOf(automation), patch) }));
       return;
     }
     void attempt(field, async () => {
@@ -184,20 +195,18 @@ export function AutomationDetail({
   }
 
   function save(): void {
-    const normalized = normalizeAutomationDraft(draft);
-    const found = automationProblem(normalized);
-    if (found) {
-      setError(problemText(found));
+    if (problem) {
+      setError(problemText(problem));
       return;
     }
     void attempt("save", async () => {
-      const saved = automation
-        ? await updateAutomation(server, token, automation.id, normalized)
-        : await createAutomation(server, token, normalized);
-      onSaved(saved);
-      setDraft(definitionOf(saved));
+      const answer = automation
+        ? await updateAutomation(server, token, automation.id, toSave)
+        : await createAutomation(server, token, toSave);
+      onSaved(answer);
+      setDraft(definitionOf(answer));
       setNotice(isNew ? t("notices.created") : t("notices.saved"));
-      if (isNew) router.replace(automationHref(saved.id));
+      if (isNew) router.replace(automationHref(answer.id));
     }, t("errors.save"));
   }
 
@@ -219,34 +228,11 @@ export function AutomationDetail({
   }
 
   function toggleSessionOption(key: "private" | "ask_mode" | "yolo_mode" | "unattended"): void {
-    const on = !draft[key];
-    // Read-only and YOLO exclude each other; an unattended automation has no persistent session to talk to.
-    if (key === "ask_mode") saveNow(key, { ask_mode: on, yolo_mode: on ? false : draft.yolo_mode });
-    else if (key === "yolo_mode") saveNow(key, { yolo_mode: on, ask_mode: on ? false : draft.ask_mode });
-    else if (key === "unattended") saveNow(key, { unattended: on, persistent_session_id: on ? null : draft.persistent_session_id });
-    else saveNow(key, { private: on });
-  }
-
-  function setPersistentSessionId(persistentSessionId: string): void {
-    const chosen = persistentSessionId.trim() !== "";
-    // A persistent session keeps its own options and models; the fresh-session ones would only fail validation.
-    setDraft((current) => ({
-      ...current,
-      persistent_session_id: persistentSessionId,
-      ...(chosen
-        ? {
-            unattended: false,
-            archive_previous_sessions: false,
-            start_in_background: false,
-            private: false,
-            ask_mode: false,
-            yolo_mode: false,
-            agent_model_name: null,
-            sentinel_model_name: null,
-            title_model_name: null,
-          }
-        : {}),
-    }));
+    const on = !base[key];
+    // Read-only and YOLO exclude each other.
+    if (key === "ask_mode") saveNow(key, { ask_mode: on, yolo_mode: on ? false : base.yolo_mode });
+    else if (key === "yolo_mode") saveNow(key, { yolo_mode: on, ask_mode: on ? false : base.ask_mode });
+    else saveNow(key, { [key]: on });
   }
 
   function setIcon(value: string): void {
@@ -283,13 +269,13 @@ export function AutomationDetail({
                 <button
                   type="button"
                   role="switch"
-                  aria-checked={draft.enabled}
+                  aria-checked={base.enabled}
                   disabled={busy}
-                  onClick={() => saveNow("enabled", { enabled: !draft.enabled })}
+                  onClick={() => saveNow("enabled", { enabled: !base.enabled })}
                   className="inline-flex items-center gap-2 rounded-lg px-1 text-sm text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
                 >
                   {t("fields.enabled")}
-                  <SwitchTrack checked={draft.enabled} small />
+                  <SwitchTrack checked={base.enabled} small />
                 </button>
                 <button
                   type="button"
@@ -375,7 +361,7 @@ export function AutomationDetail({
               {t("fields.icon")}
               <input
                 value={iconInput}
-                disabled={pending === "icon"}
+                disabled={busy}
                 placeholder="📬"
                 aria-invalid={!isIconValue(iconInput.trim())}
                 onChange={(event) => setIcon(event.target.value)}
@@ -430,8 +416,8 @@ export function AutomationDetail({
                 key={String(mode)}
                 type="button"
                 aria-pressed={persistent === mode}
-                disabled={busy || (mode && draft.unattended)}
-                title={mode && draft.unattended ? t("fields.persistentSessionDisabled") : undefined}
+                disabled={busy || (mode && base.unattended)}
+                title={mode && base.unattended ? t("fields.persistentSessionDisabled") : undefined}
                 onClick={() => setDraft((current) => ({ ...current, persistent_session_id: mode ? (current.persistent_session_id ?? "") : null }))}
                 className={cn(
                   "h-8 rounded-lg px-3 text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-50",
@@ -447,35 +433,36 @@ export function AutomationDetail({
               value={draft.persistent_session_id ?? ""}
               sessions={assignableSessions}
               disabled={busy}
-              onChange={setPersistentSessionId}
+              onChange={(persistentSessionId) => setDraft((current) => ({ ...current, persistent_session_id: persistentSessionId }))}
             />
-          ) : (
+          ) : null}
+          {freshSession ? (
             <CompactRows>
-              <CompactSwitch icon={Archive} label={t("fields.archivePreviousSessions")} help={t("fields.archivePreviousSessionsHelp")} checked={draft.archive_previous_sessions} disabled={busy} onChange={(on) => saveNow("archive_previous_sessions", { archive_previous_sessions: on })} />
-              <CompactSwitch icon={EyeOff} label={t("fields.startInBackground")} help={t("fields.startInBackgroundHelp")} checked={draft.start_in_background} disabled={busy} onChange={(on) => saveNow("start_in_background", { start_in_background: on })} />
+              <CompactSwitch icon={Archive} label={t("fields.archivePreviousSessions")} help={t("fields.archivePreviousSessionsHelp")} checked={base.archive_previous_sessions} disabled={busy} onChange={(on) => saveNow("archive_previous_sessions", { archive_previous_sessions: on })} />
+              <CompactSwitch icon={EyeOff} label={t("fields.startInBackground")} help={t("fields.startInBackgroundHelp")} checked={base.start_in_background} disabled={busy} onChange={(on) => saveNow("start_in_background", { start_in_background: on })} />
             </CompactRows>
-          )}
+          ) : null}
         </Section>
 
-        {persistent ? null : (
+        {freshSession ? (
           <Section title={t("detail.sections.behaviour")}>
             <CompactRows>
-              <CompactSwitch icon={BookOpen} label={tRoot("newSessionButton.private.enabledTitle")} help={tRoot("newSessionButton.private.enabledDescription")} checked={draft.private} disabled={busy} onChange={() => toggleSessionOption("private")} />
-              <CompactSwitch icon={ShieldOff} label={tRoot("newSessionButton.ask.enabledTitle")} help={tRoot("newSessionButton.ask.enabledDescription")} checked={draft.ask_mode} disabled={busy} onChange={() => toggleSessionOption("ask_mode")} />
-              <CompactSwitch icon={Zap} label={tRoot("newSessionButton.yolo.enabledTitle")} help={tRoot("newSessionButton.yolo.enabledDescription")} checked={draft.yolo_mode} warning disabled={busy} onChange={() => toggleSessionOption("yolo_mode")} />
-              <CompactSwitch icon={Bot} label={tRoot("newSessionButton.unattended.enabledTitle")} help={tRoot("newSessionButton.unattended.enabledDescription")} checked={draft.unattended} warning disabled={busy} onChange={() => toggleSessionOption("unattended")} />
+              <CompactSwitch icon={BookOpen} label={tRoot("newSessionButton.private.enabledTitle")} help={tRoot("newSessionButton.private.enabledDescription")} checked={base.private} disabled={busy} onChange={() => toggleSessionOption("private")} />
+              <CompactSwitch icon={ShieldOff} label={tRoot("newSessionButton.ask.enabledTitle")} help={tRoot("newSessionButton.ask.enabledDescription")} checked={base.ask_mode} disabled={busy} onChange={() => toggleSessionOption("ask_mode")} />
+              <CompactSwitch icon={Zap} label={tRoot("newSessionButton.yolo.enabledTitle")} help={tRoot("newSessionButton.yolo.enabledDescription")} checked={base.yolo_mode} warning disabled={busy} onChange={() => toggleSessionOption("yolo_mode")} />
+              <CompactSwitch icon={Bot} label={tRoot("newSessionButton.unattended.enabledTitle")} help={tRoot("newSessionButton.unattended.enabledDescription")} checked={base.unattended} warning disabled={busy} onChange={() => toggleSessionOption("unattended")} />
             </CompactRows>
           </Section>
-        )}
+        ) : null}
 
-        {persistent ? null : (
+        {freshSession ? (
           <Section title={t("fields.models")} aside={t("detail.modelsDefault")}>
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="flex flex-col gap-1.5 text-xs text-muted-foreground">
                 {t("fields.agentModel")}
                 <ModelPicker
-                  value={draft.agent_model_name ?? null}
-                  entries={withSelectedModelOption(models, draft.agent_model_name)}
+                  value={base.agent_model_name ?? null}
+                  entries={withSelectedModelOption(models, base.agent_model_name)}
                   onChange={(value) => saveNow("agent_model_name", { agent_model_name: value })}
                   disabled={busy}
                   defaultLabel={tRoot("commandResult.models.default")}
@@ -484,8 +471,8 @@ export function AutomationDetail({
               <label className="flex flex-col gap-1.5 text-xs text-muted-foreground">
                 {t("fields.sentinelModel")}
                 <ModelPicker
-                  value={draft.sentinel_model_name ?? null}
-                  entries={withSelectedModelOption(models, draft.sentinel_model_name)}
+                  value={base.sentinel_model_name ?? null}
+                  entries={withSelectedModelOption(models, base.sentinel_model_name)}
                   onChange={(value) => saveNow("sentinel_model_name", { sentinel_model_name: value })}
                   disabled={busy}
                   defaultLabel={tRoot("commandResult.models.default")}
@@ -493,12 +480,12 @@ export function AutomationDetail({
               </label>
             </div>
           </Section>
-        )}
+        ) : null}
 
         <Section title={t("detail.sections.memory")}>
           <CompactRows>
-            <CompactSwitch icon={Brain} label={t("fields.memoryEnabled")} help={t("fields.memoryEnabledHelp")} checked={draft.memory_enabled} disabled={busy} onChange={(on) => saveNow("memory_enabled", { memory_enabled: on })} />
-            <CompactSwitch icon={BrainCircuit} label={t("fields.memoryContext")} help={t("fields.memoryContextHelp")} checked={draft.memory_context} warning disabled={busy} onChange={(on) => saveNow("memory_context", { memory_context: on })} />
+            <CompactSwitch icon={Brain} label={t("fields.memoryEnabled")} help={t("fields.memoryEnabledHelp")} checked={base.memory_enabled} disabled={busy} onChange={(on) => saveNow("memory_enabled", { memory_enabled: on })} />
+            <CompactSwitch icon={BrainCircuit} label={t("fields.memoryContext")} help={t("fields.memoryContextHelp")} checked={base.memory_context} warning disabled={busy} onChange={(on) => saveNow("memory_context", { memory_context: on })} />
           </CompactRows>
         </Section>
 
@@ -532,11 +519,6 @@ export function AutomationDetail({
       </div>
     </div>
   );
-}
-
-/** The values *patch* names, as *source* has them: to take back a change the server would refuse. */
-function pickFields(source: AutomationDefinition, patch: Partial<AutomationDefinition>): Partial<AutomationDefinition> {
-  return Object.fromEntries(Object.keys(patch).map((key) => [key, source[key as keyof AutomationDefinition]]));
 }
 
 function Section({ title, aside, children }: { title: string; aside?: string; children: ReactNode }) {

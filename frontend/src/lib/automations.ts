@@ -153,3 +153,28 @@ function isValidCron(expression: string): boolean {
     return false;
   }
 }
+
+/** *draft*'s fields that wait for Save. */
+export function draftFields(draft: AutomationDefinition): Partial<AutomationDefinition> {
+  return Object.fromEntries(DRAFT_FIELDS.map((field) => [field, draft[field]]));
+}
+
+/**
+ * *definition* as a chosen persistent session needs it: that session keeps its own options and models, so the
+ * fresh-session ones are cleared instead of failing validation.
+ */
+export function forSessionMode(definition: AutomationDefinition): AutomationDefinition {
+  if (!definition.persistent_session_id?.trim()) return definition;
+  return {
+    ...definition,
+    unattended: false,
+    archive_previous_sessions: false,
+    start_in_background: false,
+    private: false,
+    ask_mode: false,
+    yolo_mode: false,
+    agent_model_name: null,
+    sentinel_model_name: null,
+    title_model_name: null,
+  };
+}

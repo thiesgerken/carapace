@@ -66,10 +66,15 @@ test("a card says what triggers the automation, when it runs next and how its la
 test("the strip shows the latest runs oldest first and names their outcomes, not only their colour", async () => {
   const restore = installDom();
   try {
-    const view = await renderCard(withRuns(run("r3", "running", 1), run("r2", "failed", 60), run("r1", "ok", 120)));
+    const view = await renderCard(
+      withRuns(run("r5", "queued", 1), run("r4", "running", 2), run("r3", "failed", 60), run("r2", "ok", 120), run("r1", "ok", 180)),
+    );
     const strip = view.container.querySelector('[role="img"]')!;
-    assert.equal(strip.getAttribute("aria-label"), "Latest 3 runs: 1 failed");
-    assert.deepEqual(Array.from(strip.children, (bar) => bar.getAttribute("title")!.split(" · ")[0]), ["ok", "failed", "running"]);
+    assert.equal(strip.getAttribute("aria-label"), "Latest 5 runs: 2 ok, 1 failed, 1 running, 1 queued");
+    assert.deepEqual(
+      Array.from(strip.children, (bar) => bar.getAttribute("title")!.split(" · ")[0]),
+      ["ok", "ok", "failed", "running", "queued"],
+    );
     await view.unmount();
   } finally {
     restore();
