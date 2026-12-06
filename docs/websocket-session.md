@@ -56,7 +56,7 @@ If an agent turn was already in progress, new subscribers keep receiving **broad
 
 ## Client → server
 
-Nothing. The socket only sends: a client that sends anything gets the socket closed with `1003`. Sending a message, cancelling, answering approvals and escalations, retrying and resetting are REST calls (`POST /api/sessions/{id}/messages`, `…/cancel`, `…/approvals/{request_id}`, `…/retry`, `…/reset`; see [Scripting with the HTTP API](auth.md#scripting-with-the-http-api)), and so are what the web UI offers as slash shorthands ([sessions.md](sessions.md#chat-shorthands)). Their effects arrive here like any other: a sent message comes back as `user_message`, then the turn streams.
+Nothing. The socket only sends: a client that sends anything gets the socket closed with `1003`. Sending a message, cancelling, answering approvals and escalations, retrying and resetting are REST calls (`POST /api/sessions/{id}/messages`, `…/cancel`, `…/approvals/{request_id}`, `…/retry`, `…/reset`; see [Scripting with the HTTP API](auth.md#scripting-with-the-http-api)), and so are what the web UI offers as slash shorthands ([sessions.md](sessions.md#chat-shorthands)). Their effects arrive here like any other: a sent message that starts a turn comes back as `user_message`, then the turn streams; one sent while a turn runs shows up in the next `queue` notice, and as `user_message` once a turn takes it.
 
 ## Server → client messages
 
@@ -65,6 +65,7 @@ Each message is one JSON object with a `type` field.
 | `type`                           | When                                                | Main fields                                                                                      |
 | -------------------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
 | `status`                         | On connect and after a session budget change        | `agent_running`, `usage`, `llm_activity`, `budget`                                               |
+| `queue`                          | On connect, right after `status`, and on every change of the session's queue | `messages`: the whole queue in order, each `id`, `content`, `attachments`, `trigger`, `send_now`, `created_at` (see [sessions.md](sessions.md#message-queue)) |
 | `llm_activity`                   | LLM request phase changed, or its output grew       | `activity` or `null`                                                                             |
 | `token`                          | Streaming assistant text                            | `content`                                                                                        |
 | `thinking`                       | Streaming reasoning text                            | `content`                                                                                        |

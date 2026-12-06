@@ -49,12 +49,12 @@ from ..usage import (
     SessionBudgetExceededError,
     aggregate_turn_generation,
 )
-from ..ws_models import ApprovalRequest, ApprovalResponse, FinalStatus, TurnUsage
+from ..ws_models import ApprovalRequest, ApprovalResponse, FinalStatus, TurnMessage, TurnUsage
 from .attachments import augment_prompt
 from .manager import SessionManager
 from .open_approvals import closing_events_for_open_approvals
 from .transcript import awaits_tool_result, completed_event_turns, turn_start_indexes
-from .types import ActiveSession, RunningToolCall, TurnExecutionResult, TurnMessage
+from .types import ActiveSession, RunningToolCall, TurnExecutionResult
 
 _TURN_CANCELLED_TOOL_MESSAGE = "Tool call was canceled because the turn ended before it completed."
 
@@ -214,8 +214,8 @@ class SessionTurnMixin(SessionTurnHost):
     storage, sandbox, and broadcast concerns back to the engine host.
     """
 
-    async def _run_turn(self, active: ActiveSession, messages: list[TurnMessage], *, turn_id: str) -> None:
-        """Execute a single agent turn on *messages*, timed as the root span of its timeline."""
+    async def _run_turn(self, active: ActiveSession, messages: list[TurnMessage], *, turn_id: str) -> SpanStatus:
+        """Execute a single agent turn on *messages*, timed as the root span of its timeline; returns how it ended."""
         session_id = active.state.session_id
         trace = TurnTrace(turn_id, on_change=partial(self._broadcast_span, active))
         root = trace.start("turn", "turn", parent_id=None, attrs={"prompt": _truncate_for_log(messages[0].content, 60)})
@@ -236,6 +236,7 @@ class SessionTurnMixin(SessionTurnHost):
             # Every turn ends in a reply: the answer, or the error or interruption that stopped it.
             self._record_reply(session_id)
             self._session_changed(session_id)
+        return status
 
     def _broadcast_span(self, active: ActiveSession, notice: SpanNotice) -> None:
         # Scheduled, not awaited: a span boundary must not wait on slow subscribers.

@@ -225,6 +225,26 @@ class SessionSpanRow(Base):
     )
 
 
+class SessionQueueRow(Base):
+    """A user message or run waiting for the agent (see docs/sessions.md, "Message queue").
+
+    Its own table, not the session state: a running turn writes the state back whole, and would
+    undo a change to the queue made meanwhile.
+    """
+
+    __tablename__ = "session_queue"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    session_id: Mapped[str] = mapped_column(String(256), ForeignKey("sessions.session_id", ondelete="CASCADE"))
+    position: Mapped[int] = mapped_column(Integer)
+    # A TurnMessage: content, attachments, trigger.
+    message: Mapped[dict[str, Any]] = mapped_column(JsonType)
+    send_now: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime)
+
+    __table_args__ = (Index("ix_session_queue_session_position", "session_id", "position"),)
+
+
 class SessionCompactionRow(Base):
     __tablename__ = "session_compaction"
 

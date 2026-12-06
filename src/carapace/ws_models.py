@@ -30,6 +30,55 @@ class Attachment(BaseModel):
     mime: str | None = None
 
 
+class TurnMessage(BaseModel):
+    """A user message a turn answers: typed by the user, or a run with its automation's *trigger*."""
+
+    content: str
+    attachments: list[Attachment] = []
+    trigger: TurnTrigger | None = None
+
+    @classmethod
+    def from_event(cls, event: dict[str, Any]) -> TurnMessage:
+        """The message a user event records."""
+        return cls(
+            content=event["content"],
+            attachments=[Attachment.model_validate(a) for a in event.get("attachments", [])],
+            trigger=TurnTrigger.model_validate(event["trigger"]) if "trigger" in event else None,
+        )
+
+    def to_event(self, turn_id: str) -> dict[str, Any]:
+        """The user event that records this message in turn *turn_id*."""
+        event: dict[str, Any] = {"role": "user", "content": self.content, "turn_id": turn_id}
+        if self.attachments:
+            event["attachments"] = [att.model_dump() for att in self.attachments]
+        if self.trigger is not None:
+            event["trigger"] = self.trigger.model_dump(mode="json")
+        return event
+
+
+class MessageStarted(BaseModel):
+    """A sent message started a turn: the session was idle."""
+
+    outcome: Literal["started"] = "started"
+    turn_id: str
+
+
+class MessageQueued(BaseModel):
+    """A sent message waits in the queue: a turn runs, or the history is being compacted."""
+
+    outcome: Literal["queued"] = "queued"
+    queued_message_id: str
+
+
+class QueuedMessage(TurnMessage):
+    """A user message or run that waits in its session's queue for the agent."""
+
+    id: str
+    # Marked to be handed to the running turn at its next model call (#840).
+    send_now: bool = False
+    created_at: datetime
+
+
 class ApprovalResponse(BaseModel):
     """The user's decision on a tool approval request, for the turn that waits on it."""
 
@@ -311,6 +360,13 @@ class UserMessageNotification(BaseModel):
     trigger: TurnTrigger | None = None
 
 
+class QueueUpdate(BaseModel):
+    """Server → Client: the session's whole queue, in order, after every change and on connect."""
+
+    type: Literal["queue"] = "queue"
+    messages: list[QueuedMessage]
+
+
 ServerEnvelope = (
     TokenChunk
     | ThinkingChunk
@@ -333,4 +389,5 @@ ServerEnvelope = (
     | SpanUpdate
     | StatusUpdate
     | UserMessageNotification
+    | QueueUpdate
 )

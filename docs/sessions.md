@@ -152,6 +152,18 @@ The web UI also exposes turn-level controls on completed assistant turns:
 
 Retry and reset are WebSocket actions; fork is a REST action.
 
+### Message queue
+
+A message sent while a turn runs waits in the session's **queue** instead of being refused. The queue lives in its own table (`session_queue`), not in the session state that a running turn writes back whole, so it survives reloads, other devices and restarts. It holds any number of messages, each with its attachments and, for an automation run, its trigger.
+
+- **Send**: `POST /api/sessions/{id}/messages` with `content`, `attachments` and `interrupt` (default `false`). The server decides: an idle session starts a turn and answers `{"outcome": "started", "turn_id": …}`. A busy session (a turn runs, or the history is being compacted) queues the message and answers `{"outcome": "queued", "queued_message_id": …}`. The decision and the claim of the session happen with nothing in between, so a send at the moment a turn ends neither fails nor races.
+- **Starting takes the queue along.** A turn that starts in an idle session takes the whole queue in order, then the new message, as one turn with several user messages ([Turns with several user messages](#turns-with-several-user-messages)). Retry does the same after the retried turn's messages.
+- **Flush.** The end of a turn that answered or was stopped starts the next turn from the whole queue. The end of a history compaction does too. Any other end leaves the queue alone: a turn cut off by a shutdown or a deploy (the queue waits across the restart), and a failed turn (budget reached, model disabled, provider not connected, an unexpected error), so that a session that keeps failing does not run into the same failure again by itself. The queue then waits for the next send or Retry.
+- **Interrupt** is "queue, then stop": with `interrupt: true` the message joins the end of the queue and the running turn is stopped, and its end starts the next turn from the queue. During a compaction it only queues.
+- **Recall**: `DELETE /api/sessions/{id}/queue/{queued_message_id}` takes the message out and answers `{"content", "attachments", "trigger"}`. Once a turn has taken the message (or another client recalled it first), the answer is `409`. To change a queued message, recall it, edit it and send it again: it goes to the end of the queue.
+- Reset leaves the queue alone, a fork does not copy it, and archiving keeps it. An archived session refuses send and recall with `409`. A restored session's queue waits for the next send.
+- Every change of the queue, and every connect, sends the whole queue to the session's sockets as a `queue` notice ([websocket-session.md](websocket-session.md)). A queued message is no `user_message` yet: that comes when a turn takes it.
+
 ### Foreground and background
 
 A session is in the **foreground**, the user's normal field of view, or in the **background**: alive and reachable, but out of the way. New sessions start in the foreground, except those of an automation with `start_in_background`. It is independent of archived: archiving and restoring leave it alone, and archived sessions are listed in the archived section whatever their visibility. Reading, answering or writing to a session never moves it, and neither does pinning.
