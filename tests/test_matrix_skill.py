@@ -221,6 +221,8 @@ class FakeHomeserver:
         match path:
             case ["account", "whoami"]:
                 return httpx.Response(200, json={"user_id": ME})
+            case ["joined_rooms"]:
+                return httpx.Response(200, json={"joined_rooms": list(self.rooms)})
             case ["sync"]:
                 # The default, online, would show the user as online on every read.
                 assert params["set_presence"] == "offline"
@@ -395,6 +397,17 @@ def test_malformed_events_and_lookalike_reactions_change_nothing_else(server: Ho
 def test_an_encrypted_room_cannot_be_read(server: Homeserver) -> None:
     with pytest.raises(MatrixError, match=r"Secret \(!secret:hs\.test\) is encrypted"):
         rx(server, ["messages", "!secret:hs.test"])
+
+
+def test_a_mistyped_room_id_gets_the_joined_room_it_is_close_to(server: Homeserver, homeserver: FakeHomeserver) -> None:
+    suggestion = "!Alice:hs.test is not a joined room: did you mean '!alice:hs.test'?"
+    with pytest.raises(MatrixError, match=re.escape(suggestion)):
+        rx(server, ["messages", "!Alice:hs.test"])
+    pointer = "!nobody:other.test is not a joined room: `matrix-rx rooms` lists them"
+    with pytest.raises(MatrixError, match=re.escape(pointer)):
+        tx(server, ["send", "--room", "!nobody:other.test", "--name", "Nobody", "--text", "Hi"])
+
+    assert homeserver.sent == []
 
 
 def test_send_a_reply_to_a_direct_chat_by_the_other_members_name(
