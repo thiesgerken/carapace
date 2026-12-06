@@ -24,7 +24,7 @@ from carapace.agent.autonomy import (
 from carapace.models.session import SessionBudget, VisibilityMove
 from carapace.session import SessionEngine
 from carapace.session.types import ActiveSession
-from carapace.ws_models import ApprovalResponse, EscalationResponse
+from carapace.ws_models import ApprovalResponse, EscalationResponse, TurnMessage
 from tests.session_helpers import _FakeSubscriber, _make_engine, _patch_sentinel
 
 # --- streak and reset rules ---
@@ -194,7 +194,16 @@ async def _wait_until(condition: Callable[[], bool]) -> None:
 
 
 async def _finish_turn(active: ActiveSession) -> None:
-    await _wait_until(lambda: active.agent_task is None)
+    """Until the session's turn has ended and its end has done its part (the flush, unmarking), next turns included.
+
+    The turn clears ``agent_task`` before its task is done, so waiting for that field misses what the task's done
+    callback still does; this waits for the task.
+    """
+    while True:
+        await asyncio.sleep(0)  # a turn that just ended may still have its done callback queued
+        if (task := active.agent_task) is None:
+            return
+        await asyncio.wait([task])
 
 
 def _sole_pending_approval(active: ActiveSession) -> dict[str, Any]:
@@ -211,7 +220,7 @@ def test_attended_allow_resets_the_streak_and_runs_the_call(tmp_path: Path, db_f
         engine, active, sub = _engine_with_model(tmp_path, db_factory, respond, limit=2)
         sid = active.state.session_id
 
-        await engine.submit_message(sid, "go")
+        await engine.send_message(sid, TurnMessage(content="go"))
         await _wait_until(lambda: bool(active.pending_approval_requests))
         request = _sole_pending_approval(active)
         assert request["tool_call_id"] == "c3"
@@ -236,7 +245,7 @@ def test_a_pause_in_the_background_comes_forward_until_it_is_answered(tmp_path: 
         sid = active.state.session_id
         await engine.set_visibility(sid, "background", actor="user")
 
-        await engine.submit_message(sid, "go")
+        await engine.send_message(sid, TurnMessage(content="go"))
         await _wait_until(lambda: bool(active.pending_approval_requests))
         assert (active.state.visibility, active.state.latest_move) == (
             "foreground",
@@ -260,7 +269,7 @@ def test_an_unattended_background_session_denies_and_never_comes_forward(tmp_pat
         sid = active.state.session_id
         await engine.set_visibility(sid, "background", actor="user")
 
-        await engine.submit_message(sid, "go")
+        await engine.send_message(sid, TurnMessage(content="go"))
         await _finish_turn(active)
 
         assert engine.session_mgr.load_state(sid).visibility == "background"
@@ -281,7 +290,7 @@ def test_attended_deny_wraps_up_and_the_next_tool_call_ends_the_turn(tmp_path: P
         engine, active, sub = _engine_with_model(tmp_path, db_factory, respond, limit=2)
         sid = active.state.session_id
 
-        await engine.submit_message(sid, "go")
+        await engine.send_message(sid, TurnMessage(content="go"))
         await _wait_until(lambda: bool(active.pending_approval_requests))
         await engine.submit_approval(sid, ApprovalResponse(tool_call_id="c3", approved=False))
         await _finish_turn(active)
@@ -313,7 +322,7 @@ def test_unattended_denies_the_crossing_batch_and_lets_the_agent_report(tmp_path
         engine, active, sub = _engine_with_model(tmp_path, db_factory, respond, limit=2, unattended=True)
         sid = active.state.session_id
 
-        await engine.submit_message(sid, "go")
+        await engine.send_message(sid, TurnMessage(content="go"))
         await _finish_turn(active)
 
         assert seen_returns[2:] == [AUTONOMY_WRAP_UP, AUTONOMY_WRAP_UP]
@@ -336,7 +345,7 @@ def test_unattended_hard_stops_on_the_next_tool_call(tmp_path: Path, db_factory)
     async def _run() -> None:
         engine, active, sub = _engine_with_model(tmp_path, db_factory, respond, limit=2, unattended=True)
 
-        await engine.submit_message(active.state.session_id, "go")
+        await engine.send_message(active.state.session_id, TurnMessage(content="go"))
         await _finish_turn(active)
 
         [error] = sub.errors
@@ -352,7 +361,7 @@ def test_yolo_sessions_are_limited_too(tmp_path: Path, db_factory) -> None:
     async def _run() -> None:
         engine, active, _sub = _engine_with_model(tmp_path, db_factory, respond, limit=1, yolo_mode=True)
 
-        await engine.submit_message(active.state.session_id, "go")
+        await engine.send_message(active.state.session_id, TurnMessage(content="go"))
         await _wait_until(lambda: bool(active.pending_approval_requests))
 
         assert _sole_pending_approval(active)["tool_call_id"] == "c2"
@@ -370,7 +379,7 @@ def test_a_user_message_resets_the_streak(tmp_path: Path, db_factory) -> None:
         active.autonomy.count = 9
         active.autonomy.stop_after(frozenset({"old"}), 2)
 
-        await engine.submit_message(active.state.session_id, "hello")
+        await engine.send_message(active.state.session_id, TurnMessage(content="hello"))
         await _finish_turn(active)
 
         assert active.autonomy == AutonomyStreak()
@@ -396,7 +405,7 @@ def test_a_total_budget_stop_does_not_mention_the_autonomy_limit(tmp_path: Path,
         active = engine.subscribe(sid, sub)
 
         with patch("carapace.session.engine.run_agent_turn", new=_two_tool_calls):
-            await engine.submit_message(sid, "go")
+            await engine.send_message(sid, TurnMessage(content="go"))
             await _finish_turn(active)
 
         [error] = sub.errors
@@ -422,7 +431,7 @@ def test_the_agent_request_stopgap_ends_the_turn_with_a_readable_error(tmp_path:
         active = engine.subscribe(sid, sub)
 
         with patch("carapace.session.engine.run_agent_turn", new=_loop_without_tools):
-            await engine.submit_message(sid, "go")
+            await engine.send_message(sid, TurnMessage(content="go"))
             await _finish_turn(active)
 
         message = (

@@ -49,6 +49,7 @@ from .compaction import (
     has_foreign_compaction,
     last_request_input_tokens,
     make_fold_message,
+    model_turn_count,
     newest_measured_response,
     plan_fold,
     plan_ladder,
@@ -74,8 +75,8 @@ from .manager import SessionManager
 from .transcript import (
     completed_event_turns,
     is_terminal_history_message,
-    is_turn_prompt_event,
     is_turn_terminal_event,
+    is_user_message_event,
     rebuild_model_history_from_events,
 )
 from .types import ActiveSession
@@ -148,7 +149,7 @@ class SessionCompactionMixin:
             threshold_tokens=self.compaction_threshold_for_model_id(model_name),
             context_window_tokens=self.agent_context_cap_for_gauge(active),
             thinking_dropped=plan.thinking_dropped,
-            turns_folded=user_prompt_count(plan.fold.foldable) if plan.fold is not None else 0,
+            turns_folded=model_turn_count(plan.fold.foldable) if plan.fold is not None else 0,
             fold_tokens=plan.fold.orig_tokens if plan.fold is not None else 0,
             tool_outputs=[
                 CompactionPreviewToolOutput(tool_name=c.tool_name, tokens=c.tokens) for c in plan.tool_candidates
@@ -402,7 +403,7 @@ class SessionCompactionMixin:
         self, report: CompactionReport, fold: _Fold | None, applied: dict[str, AppliedToolReturn]
     ) -> None:
         if fold is not None:
-            report.turns_folded = user_prompt_count(fold.plan.foldable)
+            report.turns_folded = model_turn_count(fold.plan.foldable)
             report.steps_folded = sum(isinstance(m, ModelResponse) for m in fold.plan.foldable)
         report.tool_returns_compacted = len(applied)
         report.message = (
@@ -873,11 +874,14 @@ def _fold_end_event_index(events: list[dict[str, Any]], foldable: list[ModelMess
         ),
         default=-1,
     )
-    prompt_events = [i for i in unfolded if is_turn_prompt_event(events[i])]
+    # Each user prompt part is one user event: a turn's further messages ride in a request of the turn.
+    user_events = [i for i in unfolded if is_user_message_event(events[i])]
     if prompts := user_prompt_count(foldable):
-        if len(prompt_events) < prompts:
-            raise CompactionError(f"Compaction failed: {prompts} turns folded, but only {len(prompt_events)} in events")
-        end = max(end, prompt_events[prompts - 1])
+        if len(user_events) < prompts:
+            raise CompactionError(
+                f"Compaction failed: {prompts} user messages folded, but only {len(user_events)} in events"
+            )
+        end = max(end, user_events[prompts - 1])
     if is_terminal_history_message(foldable[-1]):
         start = max(end, unfolded[0] if unfolded else len(events))
         end = next((i for i in range(start, len(events)) if is_turn_terminal_event(events[i])), -1)

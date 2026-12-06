@@ -25,6 +25,7 @@ from ..database.models import (
     SessionHistoryRow,
     SessionLlmContextRow,
     SessionLlmRequestRow,
+    SessionQueueRow,
     SessionRow,
     SessionSpanRow,
     SessionUsageRow,
@@ -42,6 +43,7 @@ from ..sandbox.state import SessionSandboxSnapshot
 from ..spans import Span
 from ..usage import LlmContext, LlmRequestLog, LlmRequestState, LlmSource, UsageTracker
 from ..usernames import normalize_username
+from ..ws_models import QueuedMessage, TurnMessage
 from .compaction import split_merged_requests
 from .open_approvals import ESCALATION_RESPONSE_FIELDS, TOOL_APPROVAL_REQUEST_ROLE, TOOL_APPROVAL_RESPONSE_ROLE
 
@@ -183,6 +185,14 @@ def _failed_rows(sessions: ColumnElement[bool]) -> Select[str]:
         )
         .where(SessionSpanRow.parent_id.is_(None), SessionSpanRow.status == "error", _unread())
     )
+
+
+def _queue_rows(session_id: str) -> Select[SessionQueueRow]:
+    return select(SessionQueueRow).where(SessionQueueRow.session_id == session_id).order_by(SessionQueueRow.position)
+
+
+def _queued_message(row: SessionQueueRow) -> QueuedMessage:
+    return QueuedMessage(**row.message, id=row.id, send_now=row.send_now, created_at=row.created_at)
 
 
 def _span_from_row(row: SessionSpanRow) -> Span:
@@ -576,6 +586,75 @@ class SessionManager:
         )
         with self._session_factory() as db:
             return {row.turn_id: _span_from_row(row) for row in db.scalars(stmt)}
+
+    # --- Message queue ---
+    # Recall, flush and hand-over each take rows out in one transaction: whoever takes a row first has it.
+
+    def enqueue(self, session_id: str, message: TurnMessage) -> QueuedMessage:
+        """Put *message* at the end of the session's queue."""
+        with self._session_factory.begin() as db:
+            last = db.scalar(select(func.max(SessionQueueRow.position)).where(SessionQueueRow.session_id == session_id))
+            row = SessionQueueRow(
+                id=secrets.token_hex(8),
+                session_id=session_id,
+                position=(last or 0) + 1,
+                message=message.model_dump(mode="json"),
+                send_now=False,
+                created_at=datetime.now(tz=UTC),
+            )
+            db.add(row)
+            return _queued_message(row)
+
+    def load_queue(self, session_id: str) -> list[QueuedMessage]:
+        with self._session_factory() as db:
+            return [_queued_message(row) for row in db.scalars(_queue_rows(session_id))]
+
+    def take_queued(self, session_id: str, message_id: str) -> QueuedMessage | None:
+        """Take one message out of the queue; None when it is no longer there."""
+        with self._session_factory.begin() as db:
+            row = db.get(SessionQueueRow, message_id)
+            if row is None or row.session_id != session_id:
+                return None
+            db.delete(row)
+            return _queued_message(row)
+
+    def take_queue(self, session_id: str) -> list[QueuedMessage]:
+        """Take the whole queue out, in order."""
+        return self._take_rows(_queue_rows(session_id))
+
+    def mark_send_now(self, session_id: str, message_id: str) -> bool:
+        """Mark a queued message to be handed to the running turn; False when it is no longer queued."""
+        with self._session_factory.begin() as db:
+            result = db.execute(
+                update(SessionQueueRow)
+                .where(SessionQueueRow.id == message_id, SessionQueueRow.session_id == session_id)
+                .values(send_now=True)
+            )
+            return affected_rows(result) > 0
+
+    def clear_send_now(self, session_id: str) -> bool:
+        """Unmark the session's queued messages; whether any was marked."""
+        return self._unmark(SessionQueueRow.session_id == session_id)
+
+    def clear_all_send_now(self) -> None:
+        """Unmark every queued message, for a start-up: the turns they were meant for ended with the old process."""
+        self._unmark()
+
+    def _unmark(self, *where: ColumnElement[bool]) -> bool:
+        with self._session_factory.begin() as db:
+            result = db.execute(update(SessionQueueRow).where(SessionQueueRow.send_now, *where).values(send_now=False))
+            return affected_rows(result) > 0
+
+    def take_send_now(self, session_id: str) -> list[QueuedMessage]:
+        """Take the messages marked "send now" out, in order: they overtake the unmarked ones."""
+        return self._take_rows(_queue_rows(session_id).where(SessionQueueRow.send_now))
+
+    def _take_rows(self, stmt: Select[SessionQueueRow]) -> list[QueuedMessage]:
+        with self._session_factory.begin() as db:
+            rows = list(db.scalars(stmt))
+            for row in rows:
+                db.delete(row)
+            return [_queued_message(row) for row in rows]
 
     # --- Compaction summary tree ---
 

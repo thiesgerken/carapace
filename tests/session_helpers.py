@@ -30,7 +30,7 @@ from carapace.session.types import ActiveSession, SessionSubscriber
 from carapace.skill_usage import SkillUsageStore
 from carapace.spans import SpanNotice
 from carapace.usage import LlmContextStatus, LlmRequestState, LlmSource
-from carapace.ws_models import ApprovalRequest, FinalStatus, ToolCallStream, TurnUsage, VisibilityChanged
+from carapace.ws_models import ApprovalRequest, FinalStatus, QueuedMessage, ToolCallStream, TurnUsage, VisibilityChanged
 
 
 def _patch_sentinel():
@@ -70,9 +70,13 @@ class _FakeSubscriber(SessionSubscriber):
         self.tool_call_stream: list[ToolCallStream] = []
         self.tool_calls: list[tuple[str, str | None]] = []
         self.user_message_triggers: list[TurnTrigger | None] = []
+        self.queue_updates: list[list[str]] = []
+
+    async def on_queue(self, messages: list[QueuedMessage]) -> None:
+        self.queue_updates.append([m.content for m in messages])
 
     async def on_user_message(
-        self, content: str, *, attachments: list | None = None, trigger: TurnTrigger | None = None
+        self, content: str, *, turn_id: str, attachments: list | None = None, trigger: TurnTrigger | None = None
     ) -> None:
         self.user_messages.append(content)
         self.user_message_triggers.append(trigger)
@@ -215,7 +219,7 @@ class _FakeSubscriber(SessionSubscriber):
 
 
 async def _turn_finished(engine: SessionEngine, session_id: str) -> None:
-    """Wait for the turn ``submit_message`` started to end, instead of guessing how long it takes."""
+    """Wait for the turn ``send_message`` started to end, instead of guessing how long it takes."""
     active = engine.get_active(session_id)
     assert active is not None and active.agent_task is not None
     await active.agent_task
@@ -227,6 +231,9 @@ async def _drain_background_tasks(active: ActiveSession) -> None:
         await asyncio.gather(active.agent_task, return_exceptions=True)
     while active._pending_sends:
         await asyncio.gather(*tuple(active._pending_sends), return_exceptions=True)
+        # A finished task leaves the set in its done callback, and awaiting tasks that are done already never
+        # yields to the loop, so without this the loop spins and never runs that callback.
+        await asyncio.sleep(0)
 
 
 async def _until(condition: Callable[[], object], timeout: float = 5.0) -> None:

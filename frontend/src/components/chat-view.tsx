@@ -4,7 +4,7 @@ import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Archive, ArrowDownToLine, ArrowUpFromLine, Bot, ExternalLink, Link2, Link2Off, Loader2, Lock, MessageSquare, PanelRightClose, PanelRightOpen, Pin, Play, RotateCcw, Save, Settings2, Square, Star } from "lucide-react";
+import { Archive, ArrowDownToLine, ArrowUpFromLine, Bot, Clock, ExternalLink, Link2, Link2Off, Loader2, Lock, MessageSquare, PanelRightClose, PanelRightOpen, Pin, Play, RotateCcw, Save, Settings2, Square, Star } from "lucide-react";
 import { EmojiText } from "@/components/emoji-text";
 import { ChatMemorySection } from "@/components/chat-memory-section";
 import { ChatUsageSection, useSessionUsage } from "@/components/chat-usage-section";
@@ -32,6 +32,8 @@ import {
   forkSession,
   resetToTurn,
   retryLatestTurn,
+  recallQueuedMessage,
+  sendQueuedMessageNow,
   sendSessionMessage,
   startSandbox,
   stopSandbox,
@@ -50,6 +52,8 @@ import type {
   EscalationDecision,
   HistoryMessage,
   LlmActivity,
+  QueuedMessage,
+  RecalledMessage,
   SessionAttributesPatch,
   SandboxStatsWindow,
   ServerMessage,
@@ -631,20 +635,28 @@ function completedTurnMessageIndices(messages: ChatMessage[]): number[] {
   return messages.flatMap((message, index) => (isTurnTerminalMessage(message) ? [index] : []));
 }
 
-function latestCompletedTurnStartMessageIndex(messages: ChatMessage[]): number {
-  const latestTerminalIndex = completedTurnMessageIndices(messages).at(-1);
-  if (latestTerminalIndex == null) {
-    return messages.length;
-  }
+/**
+ * A user message starts a turn unless it belongs to the open one: the messages of a stacked start
+ * share their turn's id. A turn that crashed has no final answer or error, so the next turn is
+ * told apart by its id, not by position. Messages from before turn ids always start a turn.
+ * Cuts like the server's `transcript.turn_start_indexes`.
+ */
+function startsTurn(turnId: string | undefined, openTurnId: string | undefined): boolean {
+  return !turnId || turnId !== openTurnId;
+}
 
-  for (let index = latestTerminalIndex; index >= 0; index--) {
-    const message = messages[index];
-    if (message.kind === "user") {
-      return index;
-    }
+/** Where the latest completed turn starts: its first user message, so Retry resends all of them. */
+export function latestCompletedTurnStartMessageIndex(messages: ChatMessage[]): number {
+  const latestTerminal = completedTurnMessageIndices(messages).at(-1);
+  if (latestTerminal == null) return messages.length;
+  let start = messages.length;
+  let openTurnId: string | undefined;
+  for (const [index, message] of messages.slice(0, latestTerminal).entries()) {
+    if (message.kind !== "user") continue;
+    if (startsTurn(message.turnId, openTurnId)) start = index;
+    openTurnId = message.turnId;
   }
-
-  return messages.length;
+  return start;
 }
 
 /** Messages that carry retry/reset/fork: user prompts, assistant answers, and turn-ending errors. */
@@ -743,7 +755,7 @@ function groupFoldedMessages(messages: ChatMessage[]): ChatMessage[] {
       kind: "compaction_summary",
       nodeId: node,
       foldedCount: children.length,
-      turnCount: children.filter((c) => c.kind === "user").length || 1,
+      turnCount: new Set(children.flatMap((c) => (c.kind === "user" ? [c.turnIndex] : []))).size || 1,
       summary: annotation?.summary,
       origTokens: annotation?.orig_tokens,
       summaryTokens: annotation?.summary_tokens,
@@ -756,8 +768,8 @@ function groupFoldedMessages(messages: ChatMessage[]): ChatMessage[] {
 export function projectHistoryToMessages(history: HistoryMessage[]): ChatMessage[] {
   const messages: ChatMessage[] = [];
   const pendingToolCallIndices = new Map<string, number[]>();
-  // Turn = one submitted user prompt plus the agent work that follows it.
   let turn = 0;
+  let openTurnId: string | undefined;
   let turnStartTs: string | undefined;
   let turnToolCount = 0;
 
@@ -765,9 +777,12 @@ export function projectHistoryToMessages(history: HistoryMessage[]): ChatMessage
     const entry = history[index];
 
     if (entry.role === "user") {
-      turn++;
-      turnStartTs = entry.timestamp;
-      turnToolCount = 0;
+      if (startsTurn(entry.turn_id, openTurnId)) {
+        turn++;
+        turnStartTs = entry.timestamp;
+        turnToolCount = 0;
+      }
+      openTurnId = entry.turn_id;
       messages.push({
         kind: "user",
         content: entry.content,
@@ -776,6 +791,7 @@ export function projectHistoryToMessages(history: HistoryMessage[]): ChatMessage
         compaction: entry.compaction,
         timestamp: entry.timestamp,
         turnIndex: turn,
+        turnId: entry.turn_id,
         eventIndex: typeof entry.event_index === "number" ? entry.event_index : undefined,
       });
       continue;
@@ -1162,7 +1178,7 @@ export function isUnattendedInputLocked(
  */
 export async function sendAfterUnarchive(
   unarchive: () => Promise<void>,
-  send: () => void,
+  send: () => Promise<boolean>,
   showError: (error: unknown) => void,
 ): Promise<boolean> {
   try {
@@ -1171,8 +1187,26 @@ export async function sendAfterUnarchive(
     showError(error);
     return false;
   }
-  send();
-  return true;
+  return send();
+}
+
+/**
+ * Sends a message and resolves to whether it went out, so the composer keeps a message that did not. A failure
+ * undoes only what this send changed: during a running turn the turn goes on and only the error shows; otherwise
+ * the turn this send started optimistically goes back too.
+ */
+export async function postAndReport(
+  post: () => Promise<void>,
+  turnWasRunning: boolean,
+  { showError, undoStart }: { showError: (error: unknown) => void; undoStart: (error: unknown) => void },
+): Promise<boolean> {
+  try {
+    await post();
+    return true;
+  } catch (error) {
+    (turnWasRunning ? showError : undoStart)(error);
+    return false;
+  }
 }
 
 export function ChatView({
@@ -1201,7 +1235,8 @@ export function ChatView({
   const agentName = currentUser?.agentName?.trim() || tRoot("app.name");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [waiting, setWaiting] = useState(false);
-  const [queuedMessage, setQueuedMessage] = useState<string | null>(null);
+  const [queue, setQueue] = useState<QueuedMessage[]>([]);
+  const [recallTooLate, setRecallTooLate] = useState(false);
   const [usage, setUsage] = useState<TurnUsage | null>(null);
   const [llmActivity, setLlmActivity] = useState<LlmActivity | null>(null);
   const [loadingHistory, setLoadingHistory] = useState(true);
@@ -1264,14 +1299,10 @@ export function ChatView({
   // The turn's steps still running, by span id. The replay on connect can arrive before the history load
   // brings the cards it belongs to, so the load applies them again.
   const runningSpansRef = useRef(new Map<string, SpanUpdate>());
-  const queueRef = useRef<string | null>(null);
-  const queuedAttachmentsRef = useRef<Attachment[]>([]);
   const resetRollbackRef = useRef<ChatMessage[] | null>(null);
   // Monotonic id for the on-done history re-projection so only the newest turn's refetch applies
   // (older async responses are dropped, preventing duplicate/missing bubbles when turns overlap).
   const doneRefetchSeqRef = useRef(0);
-  // The latest submit, for the queue flush that runs from a callback created before it.
-  const submitRef = useRef<(content: string, attachments: Attachment[]) => void>(() => {});
   const onSandboxUpdateRef = useRef(onSandboxUpdate);
   const sandboxRef = useRef(sandbox);
   const previousSessionIdRef = useRef(sessionId);
@@ -1438,19 +1469,10 @@ export function ChatView({
     });
   }, []);
 
-  // Flush a queued message if present, otherwise mark as not-waiting
+  // The server starts the next turn from its queue by itself; that turn's user_message sets waiting again.
   const finishWaiting = useCallback(() => {
     clearToolLoading();
-    const queued = queueRef.current;
-    if (queued !== null || queuedAttachmentsRef.current.length > 0) {
-      const queuedAttachments = queuedAttachmentsRef.current;
-      queueRef.current = null;
-      queuedAttachmentsRef.current = [];
-      setQueuedMessage(null);
-      submitRef.current(queued ?? "", queuedAttachments);
-    } else {
-      setWaiting(false);
-    }
+    setWaiting(false);
   }, [clearToolLoading]);
 
   // The turn is over: a streamed call that has not become a real one by now never ran.
@@ -1798,6 +1820,9 @@ export function ChatView({
             lastThinkingStartedAtRef.current = null;
           }
           break;
+        case "queue":
+          setQueue(msg.messages);
+          break;
         case "visibility_changed":
           setMessages((prev) => [
             ...prev,
@@ -1809,7 +1834,7 @@ export function ChatView({
           setWaiting(true);
           setMessages((prev) => [
             ...prev,
-            { kind: "user", content: msg.content, attachments: msg.attachments, trigger: msg.trigger ?? undefined },
+            { kind: "user", content: msg.content, attachments: msg.attachments, trigger: msg.trigger ?? undefined, turnId: msg.turn_id },
           ]);
           break;
         case "token":
@@ -1858,12 +1883,9 @@ export function ChatView({
 
   const onWsDisconnect = useCallback(() => {
     resetRollbackRef.current = null;
-    queueRef.current = null;
-    queuedAttachmentsRef.current = [];
     lastThinkingStartedAtRef.current = null;
     // The server sends the spans still running again on the reconnect; one that ends meanwhile must not stay.
     runningSpansRef.current.clear();
-    setQueuedMessage(null);
     // The server keeps writing and running these calls; after the reconnect they arrive as tool_call.
     setMessages((prev) => dropRunningSpans(dropOpenCalls(prev)));
     clearToolLoading();
@@ -1964,30 +1986,15 @@ export function ChatView({
     [server, sessionId],
   );
 
-  function handleSend(content: string, attachments: Attachment[] = []): void | Promise<boolean> {
+  function handleSend(content: string, attachments: Attachment[] = []): Promise<boolean> {
     if (sessionArchived) {
       return sendAfterUnarchive(
         () => onSetSessionArchived(sessionId, false),
-        () => queueOrSubmit(content, attachments),
+        () => submit(content, attachments),
         showActionError,
       );
     }
-    queueOrSubmit(content, attachments);
-  }
-
-  function queueOrSubmit(content: string, attachments: Attachment[]) {
-    resetRollbackRef.current = null;
-    if (waiting) {
-      queueRef.current = content;
-      queuedAttachmentsRef.current = attachments;
-      // Surface the queued state even for attachment-only sends so the banner shows and
-      // the composer's submit guard blocks a second send from silently overwriting it.
-      setQueuedMessage(
-        content || attachments.map((a) => a.name).join(", "),
-      );
-    } else {
-      submit(content, attachments);
-    }
+    return submit(content, attachments);
   }
 
   /** An action that failed while the turn goes on (an answer, a stop): the chat says why. */
@@ -2005,28 +2012,32 @@ export function ChatView({
     setWaiting(false);
   }
 
-  function submit(content: string, attachments: Attachment[]) {
-    if (attachments.length === 0 && content.trim().startsWith("/")) {
-      void submitShorthand(content);
-      return;
-    }
-    postMessage(content, attachments);
+  // The server decides whether a message starts a turn or waits in the queue.
+  // A shorthand runs right away, also during a turn: the server's queue holds only messages for the agent.
+  function submit(content: string, attachments: Attachment[]): Promise<boolean> {
+    resetRollbackRef.current = null;
+    setRecallTooLate(false);
+    if (attachments.length === 0 && content.trim().startsWith("/")) return submitShorthand(content);
+    return postMessage(content, attachments);
   }
-  useEffect(() => {
-    submitRef.current = submit;
-  });
 
-  function postMessage(content: string, attachments: Attachment[]) {
+  function postMessage(content: string, attachments: Attachment[]): Promise<boolean> {
+    const turnWasRunning = waiting;
     lastThinkingStartedAtRef.current = null;
     markSessionKnowledgeChanged(true);
     setWaiting(true);
     // The message itself shows when the server echoes it over the WebSocket.
-    sendSessionMessage(server, sessionId, content, attachments).catch(failAction);
+    return postAndReport(() => sendSessionMessage(server, sessionId, content, attachments), turnWasRunning, {
+      showError: showActionError,
+      undoStart: failAction,
+    });
   }
 
-  /** Run a shorthand and show its result; a slash line that is none goes to the agent. Neither is kept in the history. */
-  async function submitShorthand(line: string) {
-    setWaiting(false);
+  /**
+   * Run a shorthand and show its result; a slash line that is none goes to the agent. Neither is kept in the history.
+   * Resolves to whether it ran: one that failed (a busy session refuses /compact) stays in the composer.
+   */
+  async function submitShorthand(line: string): Promise<boolean> {
     let result;
     try {
       result = await runShorthand(line, {
@@ -2039,19 +2050,16 @@ export function ChatView({
       });
     } catch (error) {
       setMessages((prev) => [...prev, { kind: "error", detail: `${line}: ${errorDetail(error, t)}` }]);
-      return;
+      return false;
     }
-    if (result === null) {
-      postMessage(line, []);
-      return;
-    }
+    if (result === null) return postMessage(line, []);
     const card: ChatMessage = { kind: "command", line, command: result.command, data: result.data };
     let baseline = 0;
     setMessages((prev) => {
       baseline = prev.length;
       return [...prev, card];
     });
-    if (!result.historyChanged) return;
+    if (!result.historyChanged) return true;
     try {
       // The server rewrote the history: re-project it so folds and badges render, and keep what came after.
       const history = await fetchHistory(server, token, sessionId);
@@ -2062,24 +2070,41 @@ export function ChatView({
     } catch {
       setMessages((prev) => [...prev, { kind: "error", detail: t("errors.compactRefresh") }]);
     }
+    return true;
   }
 
   const initialMessageSentRef = useRef(false);
   useEffect(() => {
     if (!initialMessage || initialMessageSentRef.current || status !== "connected" || loadingHistory) return;
     initialMessageSentRef.current = true;
-    handleSend(initialMessage);
+    void handleSend(initialMessage);
     onInitialMessageSent?.();
     // handleSend and the callback are fresh every render; the ref keeps this to one send.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialMessage, status, loadingHistory]);
 
-  function handleInterrupt(content: string) {
+  function handleInterrupt(content: string, attachments: Attachment[]): Promise<boolean> {
     resetRollbackRef.current = null;
-    queueRef.current = content;
-    queuedAttachmentsRef.current = [];
-    setQueuedMessage(content);
-    cancelTurn(server, sessionId).catch(showActionError);
+    return postAndReport(() => sendSessionMessage(server, sessionId, content, attachments, { interrupt: true }), waiting, {
+      showError: showActionError,
+      undoStart: failAction,
+    });
+  }
+
+  function handleSendNow(id: string) {
+    sendQueuedMessageNow(server, sessionId, id).catch(showActionError);
+  }
+
+  async function handleRecall(id: string): Promise<RecalledMessage | null> {
+    setRecallTooLate(false);
+    try {
+      const recalled = await recallQueuedMessage(server, sessionId, id);
+      setRecallTooLate(recalled === null);
+      return recalled;
+    } catch (error) {
+      showActionError(error);
+      return null;
+    }
   }
 
   function handleRetry() {
@@ -2089,9 +2114,6 @@ export function ChatView({
     if (startIndex >= messages.length) return;
 
     resetRollbackRef.current = currentMessages;
-    queueRef.current = null;
-    queuedAttachmentsRef.current = [];
-    setQueuedMessage(null);
     lastThinkingStartedAtRef.current = null;
     setLlmActivity(null);
     setMessages((prev) => prev.slice(0, startIndex));
@@ -2101,7 +2123,7 @@ export function ChatView({
 
   function handleContinue() {
     if (waiting || status !== "connected") return;
-    handleSend(CONTINUE_PROMPT);
+    void handleSend(CONTINUE_PROMPT);
   }
 
   async function resolveTurnTargetEventIndex(messageIndex: number): Promise<number | undefined> {
@@ -3110,8 +3132,16 @@ export function ChatView({
             disabledPlaceholder={t("inputDisabled.unattended")}
             agentName={agentName}
             waiting={waiting}
-            queuedMessage={queuedMessage}
-            notice={sessionArchived ? { icon: Archive, message: t("archivedNotice") } : null}
+            queue={queue}
+            onRecall={sessionArchived ? undefined : handleRecall}
+            onSendNow={sessionArchived ? undefined : handleSendNow}
+            notice={
+              sessionArchived
+                ? { icon: Archive, message: t("archivedNotice") }
+                : recallTooLate
+                  ? { icon: Clock, message: t("recallTooLate") }
+                  : null
+            }
             commands={SHORTHANDS}
             availableModelEntries={availableModelEntries}
             usage={usage}

@@ -3,9 +3,16 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-from .models.session import SessionBudget, SessionVisibility, TurnTrigger, VisibilityActor, VisibilityCause
+from .models.session import (
+    SessionAutomationRunContext,
+    SessionBudget,
+    SessionVisibility,
+    TurnTrigger,
+    VisibilityActor,
+    VisibilityCause,
+)
 from .models.tooling import ExecStreams, SentFileInfo
 from .security.context import ApprovalSource, ApprovalVerdict
 from .spans import SpanNotice
@@ -28,6 +35,60 @@ class Attachment(BaseModel):
     file_id: str | None = None
     size: int | None = None
     mime: str | None = None
+
+
+class TurnMessage(BaseModel):
+    """A user message a turn answers: typed by the user, or a run with its automation's *trigger*."""
+
+    content: str
+    attachments: list[Attachment] = []
+    trigger: TurnTrigger | None = None
+    # A run's context as it fired (payload, cron expression): the turn that answers it makes the last run among its
+    # starting messages the session's latest run. Not part of the user event.
+    run_context: SessionAutomationRunContext | None = None
+
+    @classmethod
+    def from_event(cls, event: dict[str, Any]) -> TurnMessage:
+        """The message a user event records."""
+        return cls(
+            content=event["content"],
+            attachments=[Attachment.model_validate(a) for a in event.get("attachments", [])],
+            trigger=TurnTrigger.model_validate(event["trigger"]) if "trigger" in event else None,
+        )
+
+    def to_event(self, turn_id: str) -> dict[str, Any]:
+        """The user event that records this message in turn *turn_id*."""
+        event: dict[str, Any] = {"role": "user", "content": self.content, "turn_id": turn_id}
+        if self.attachments:
+            event["attachments"] = [att.model_dump() for att in self.attachments]
+        if self.trigger is not None:
+            event["trigger"] = self.trigger.model_dump(mode="json")
+        return event
+
+
+class MessageStarted(BaseModel):
+    """A sent message started a turn: the session was idle."""
+
+    outcome: Literal["started"] = "started"
+    turn_id: str
+
+
+class MessageQueued(BaseModel):
+    """A sent message waits in the queue: a turn runs, or the history is being compacted."""
+
+    outcome: Literal["queued"] = "queued"
+    queued_message_id: str
+
+
+class QueuedMessage(TurnMessage):
+    """A user message or run that waits in its session's queue for the agent."""
+
+    id: str
+    # Kept with the row for the turn that takes it, not sent to clients: the trigger is what they show.
+    run_context: SessionAutomationRunContext | None = Field(default=None, exclude=True)
+    # Marked to be handed to the running turn at its next model call (#840).
+    send_now: bool = False
+    created_at: datetime
 
 
 class ApprovalResponse(BaseModel):
@@ -305,8 +366,17 @@ class UserMessageNotification(BaseModel):
 
     type: Literal["user_message"] = "user_message"
     content: str
+    # The turn the message belongs to: all user messages of a turn share its id.
+    turn_id: str
     attachments: list[Attachment] = []
     trigger: TurnTrigger | None = None
+
+
+class QueueUpdate(BaseModel):
+    """Server → Client: the session's whole queue, in order, after every change and on connect."""
+
+    type: Literal["queue"] = "queue"
+    messages: list[QueuedMessage]
 
 
 ServerEnvelope = (
@@ -331,4 +401,5 @@ ServerEnvelope = (
     | SpanUpdate
     | StatusUpdate
     | UserMessageNotification
+    | QueueUpdate
 )

@@ -33,6 +33,7 @@ import type {
   NotificationSubscriptionRecord,
   PromptPreview,
   PromptRole,
+  RecalledMessage,
   SandboxStats,
   SandboxStatsWindow,
   AdminSandbox,
@@ -711,10 +712,38 @@ async function sessionAction(server: string, sessionId: string, path: string, fa
   return res;
 }
 
-/** Start a turn with the user's message; the turn's events then arrive over the WebSocket. Returns its id. */
-export async function sendSessionMessage(server: string, sessionId: string, content: string, attachments: Attachment[]): Promise<string> {
-  const res = await sessionAction(server, sessionId, "messages", "Failed to send the message", { content, attachments });
-  return ((await res.json()) as { turn_id: string }).turn_id;
+/**
+ * Send the user's message: the server starts a turn when the session is idle and queues it otherwise; either
+ * way the result arrives over the WebSocket. With *interrupt* the server also stops the running turn.
+ */
+export async function sendSessionMessage(
+  server: string,
+  sessionId: string,
+  content: string,
+  attachments: Attachment[],
+  { interrupt = false }: { interrupt?: boolean } = {},
+): Promise<void> {
+  await sessionAction(server, sessionId, "messages", "Failed to send the message", { content, attachments, interrupt });
+}
+
+/** Take a queued message back out of the queue. Null when it is gone already: the agent has it, or another client took it. */
+export async function recallQueuedMessage(server: string, sessionId: string, queuedMessageId: string): Promise<RecalledMessage | null> {
+  const res = await fetch(`${server}/api/sessions/${sessionId}/queue/${queuedMessageId}`, { method: "DELETE", headers: headers("") });
+  if (res.status === 409) return null;
+  if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to recall the message"));
+  return (await res.json()) as RecalledMessage;
+}
+
+/**
+ * Hand a queued message to the running turn at its next model call (in an idle session: start a turn with the
+ * whole queue). A message a turn already took (the click raced it) is no error.
+ */
+export async function sendQueuedMessageNow(server: string, sessionId: string, queuedMessageId: string): Promise<void> {
+  const res = await fetch(`${server}/api/sessions/${sessionId}/queue/${queuedMessageId}/send-now`, {
+    method: "POST",
+    headers: headers(""),
+  });
+  if (!res.ok && res.status !== 409) throw new Error(await readErrorMessage(res, "Failed to send the message now"));
 }
 
 /** Stop the running turn. A turn that already ended on its own (the click raced it) is no error. */

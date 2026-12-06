@@ -103,9 +103,15 @@ curl "${auth[@]}" -X PATCH "$CARAPACE_URL/api/sessions/$SESSION_ID" -H "Content-
 curl "${auth[@]}" "$CARAPACE_URL/api/sessions/$SESSION_ID/history"
 curl "${auth[@]}" "$CARAPACE_URL/api/sessions/$SESSION_ID/pending-approvals"
 
-# Drive a turn (sessions:write): 202 with the turn's id; the turn runs on in the server
+# Drive a turn (sessions:write): 202 with {"outcome": "started", "turn_id"} (the turn runs on in the server),
+# or {"outcome": "queued", "queued_message_id"} while a turn runs; "interrupt": true also stops the running turn.
+# A queued message can be recalled (answers it) or marked send now (the running turn hands it to the agent next)
 curl "${auth[@]}" -X POST "$CARAPACE_URL/api/sessions/$SESSION_ID/messages" -H "Content-Type: application/json" \
   -d '{"content": "Summarize my unread mail"}'
+curl "${auth[@]}" -X POST "$CARAPACE_URL/api/sessions/$SESSION_ID/messages" -H "Content-Type: application/json" \
+  -d '{"content": "Stop, only the invoices", "interrupt": true}'
+curl "${auth[@]}" -X DELETE "$CARAPACE_URL/api/sessions/$SESSION_ID/queue/$QUEUED_MESSAGE_ID"
+curl "${auth[@]}" -X POST "$CARAPACE_URL/api/sessions/$SESSION_ID/queue/$QUEUED_MESSAGE_ID/send-now"
 curl "${auth[@]}" -X POST "$CARAPACE_URL/api/sessions/$SESSION_ID/cancel"
 curl "${auth[@]}" -X POST "$CARAPACE_URL/api/sessions/$SESSION_ID/retry"
 curl "${auth[@]}" -X POST "$CARAPACE_URL/api/sessions/$SESSION_ID/reset" -H "Content-Type: application/json" \
@@ -133,7 +139,7 @@ curl "${auth[@]}" -X DELETE "$CARAPACE_URL/api/automations/$AUTOMATION_ID"
 
 A script needs no WebSocket. To wait for a turn, poll `GET /api/sessions/$SESSION_ID` until `status.running` is `false`, then read the history; `status.needs_you` is `true` while the turn waits for an approval or escalation answer (list them with `pending-approvals`). The server parses no slash commands from REST messages: text starting with `/` goes to the agent like any other.
 
-Refusals are loud: a message or retry while a turn runs, a cancel with no turn running, and any action on an archived session get `409`; an approval request that is unknown or already answered, and a reset target that does not exist, get `404`.
+Refusals are loud: a retry while a turn runs, a cancel with no turn running, a recall or send now of a message no longer queued, and any action on an archived session get `409`; an approval request that is unknown or already answered, and a reset target that does not exist, get `404`.
 
 ## Owned Data
 

@@ -11,8 +11,9 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import secrets
-from collections.abc import Awaitable, Callable, Generator
+from collections.abc import Awaitable, Callable, Generator, Sequence
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -41,7 +42,6 @@ from ..models.session import (
     SessionState,
     SessionStatus,
     SessionVisibility,
-    TurnTrigger,
     VisibilityActor,
     VisibilityCause,
     VisibilityMove,
@@ -53,7 +53,7 @@ from ..sandbox.manager import SandboxManager
 from ..security.context import RewindEntry, SessionSecurity, copy_sentinel_state
 from ..security.sentinel import Sentinel
 from ..skill_usage import SkillUsageStore
-from ..spans import attach_sandbox_call
+from ..spans import SpanStatus, attach_sandbox_call
 from ..usage import (
     LlmRequestLog,
     LlmRequestState,
@@ -64,8 +64,11 @@ from ..usage import (
 )
 from ..ws_models import (
     ApprovalResponse,
-    Attachment,
     EscalationResponse,
+    MessageQueued,
+    MessageStarted,
+    QueuedMessage,
+    TurnMessage,
     VisibilityChanged,
 )
 from .approvals import SessionApprovalMixin
@@ -86,11 +89,12 @@ from .transcript import (
     completed_model_turn_end_indexes,
     history_for_completed_turn_count,
     is_terminal_history_message,
-    is_turn_prompt_event,
     is_turn_terminal_event,
+    is_user_message_event,
     normalize_unattended_output_history,
     rebuild_model_history_from_events,
     task_output_text,
+    turn_start_indexes,
 )
 from .turns import SessionTurnMixin
 from .types import ActiveSession, SessionSubscriber
@@ -106,15 +110,15 @@ def current_llm_request_state() -> LlmRequestState | None:
     return _current_llm_request_state()
 
 
-def _user_prompts(events: list[dict[str, Any]]) -> list[str]:
-    """The turn-starting user messages in *events*."""
-    return [event["content"] for event in events if is_turn_prompt_event(event)]
-
-
 # The move carapace makes when a request waits on the user, and only then.
 # Pushes are English, like the other notification texts; the web UI translates the cause itself.
 _CAUSE_TEXT: dict[VisibilityCause, str] = {"needs_approval": "Needs approval"}
 _SYSTEM_FORWARD = VisibilityMove(actor="system", reason=None, cause="needs_approval")
+
+
+def _from_the_user(messages: Sequence[TurnMessage]) -> bool:
+    """Whether *messages* hold one of the user's own, not only automation runs."""
+    return any(message.trigger is None for message in messages)
 
 
 def _awaits_user(active: ActiveSession) -> bool:
@@ -122,10 +126,11 @@ def _awaits_user(active: ActiveSession) -> bool:
 
 
 def _rewind_entry(kept_events: list[dict[str, Any]], removed_events: list[dict[str, Any]]) -> RewindEntry:
-    kept_prompts = _user_prompts(kept_events)
+    kept_messages = [event["content"] for event in kept_events if is_user_message_event(event)]
+    turn_starts = turn_start_indexes(kept_events + removed_events)
     return RewindEntry(
-        user_message=kept_prompts[-1] if kept_prompts else None,
-        removed_turns=len(_user_prompts(removed_events)),
+        user_message=kept_messages[-1] if kept_messages else None,
+        removed_turns=sum(index >= len(kept_events) for index in turn_starts),
     )
 
 
@@ -508,6 +513,7 @@ class SessionEngine(
         tool_call_callback: ToolCallCallback | None = None,
         tool_result_callback: Callable[[ToolResult], None] | None = None,
         compact_history: HistoryCompactor | None = None,
+        hand_over_messages: Callable[[], list[str]] | None = None,
     ) -> Deps:
         assert active.security is not None and active.sentinel is not None
         self.assert_models_enabled(active)
@@ -555,6 +561,7 @@ class SessionEngine(
             reject_provider_compaction=lambda reason: self.reject_provider_compaction(active, agent_model_id, reason),
             sandbox=self._sandbox_mgr,
             credential_registry=self._session_credential_registry(session_id),
+            hand_over_messages=hand_over_messages,
         )
 
     def _ensure_memory_snapshot(self, active: ActiveSession) -> None:
@@ -570,36 +577,149 @@ class SessionEngine(
             raise SessionConflictError("Agent is busy — cancel first")
         if active.rewriting_history:
             raise SessionConflictError("The history is being compacted; try again when it is done")
+        self._assert_unarchived(active)
+
+    def _assert_unarchived(self, active: ActiveSession) -> None:
         if active.state.attributes.archived:
             raise SessionConflictError("Archived sessions must be unarchived before use")
 
-    async def submit_message(
-        self,
-        session_id: str,
-        content: str,
-        *,
-        attachments: list[Attachment] | None = None,
-        trigger: TurnTrigger | None = None,
-    ) -> str:
-        """Start an agent turn and return its id; *trigger* marks a turn an automation started."""
+    async def send_message(
+        self, session_id: str, message: TurnMessage, *, interrupt: bool = False
+    ) -> MessageStarted | MessageQueued:
+        """Start a turn with the whole queue and then *message* when the session is idle, or queue *message*.
+
+        *interrupt* stops the running turn too; its end then starts the next turn from the queue.
+        """
         active = self._ensure_active(session_id)
+        self._assert_unarchived(active)
+        if not self.is_busy(session_id):
+            # Decided and claimed with no await in between: a concurrent send finds the session busy.
+            return MessageStarted(turn_id=await self._start_turn(active, [*self._take_queue(active), message]))
+        queued = self._enqueue(active, message)
+        if interrupt and self.is_agent_running(session_id):
+            await self.submit_cancel(session_id)
+        return queued
+
+    async def submit_run(self, session_id: str, run: TurnMessage) -> MessageStarted | MessageQueued:
+        """Start a turn with an automation's *run* when the session is idle and its queue empty, or queue it.
+
+        Unlike a send, a run never takes the queue along: a queue that waits at an idle session stalled after a
+        failed turn, and runs restarting it could drive a failing session into a loop.
+        """
+        active = self._ensure_active(session_id)
+        self._assert_unarchived(active)
+        if not self.is_busy(session_id) and not self._session_mgr.load_queue(session_id):
+            # A run says nothing about the user being around: the pending pushes stay.
+            return MessageStarted(turn_id=self._claim_turn(active, [run]))
+        return self._enqueue(active, run)
+
+    def _enqueue(self, active: ActiveSession, message: TurnMessage) -> MessageQueued:
+        queued = self._session_mgr.enqueue(active.state.session_id, message)
+        self._queue_changed(active)
+        return MessageQueued(queued_message_id=queued.id)
+
+    def recall_queued_message(self, session_id: str, message_id: str) -> QueuedMessage:
+        """Take a message back out of the queue, unless a turn already took it."""
+        active = self._ensure_active(session_id)
+        self._assert_unarchived(active)
+        message = self._session_mgr.take_queued(session_id, message_id)
+        if message is None:
+            raise SessionConflictError("The message is no longer queued")
+        self._queue_changed(active)
+        return message
+
+    async def send_queued_message_now(self, session_id: str, message_id: str) -> None:
+        """Hand a queued message to the running turn at its next model call. In an idle session (a queue a
+        failed turn left) it starts a turn with the whole queue, in order."""
+        active = self._ensure_active(session_id)
+        self._assert_unarchived(active)
+        if self.is_busy(session_id):
+            if not self._session_mgr.mark_send_now(session_id, message_id):
+                raise SessionConflictError("The message is no longer queued")
+            self._queue_changed(active)
+            return
+        if all(message.id != message_id for message in self._session_mgr.load_queue(session_id)):
+            raise SessionConflictError("The message is no longer queued")
+        await self._start_turn(active, self._take_queue(active))
+
+    def _take_queue(self, active: ActiveSession) -> list[TurnMessage]:
+        messages: list[TurnMessage] = [*self._session_mgr.take_queue(active.state.session_id)]
+        if messages:
+            self._queue_changed(active)
+        return messages
+
+    def _queue_changed(self, active: ActiveSession) -> None:
+        # Scheduled, not awaited: the queue changes where nothing may wait (between a decision and a claim).
+        self._broadcast_later(active, "on_queue", self._session_mgr.load_queue(active.state.session_id))
+
+    def _flush_queue(self, active: ActiveSession) -> None:
+        """Start the next turn from the whole queue, if anything waits and nothing else runs."""
+        if self.is_busy(active.state.session_id) or active.state.attributes.archived:
+            return
+        if messages := self._take_queue(active):
+            self._claim_turn(active, messages)
+            # Like a start by the user, unless only runs waited.
+            if _from_the_user(messages):
+                self._schedule(active, self.clear_pending_notifications(active.state.session_id))
+
+    def _turn_ended(
+        self,
+        active: ActiveSession,
+        messages: list[TurnMessage],
+        turn_id: str,
+        first_event: int,
+        task: asyncio.Task[SpanStatus],
+    ) -> None:
+        # Only a turn that answered flushes here; the user's Stop flushes in submit_cancel. Any other end leaves
+        # the queue alone: a failed turn, so a session that keeps failing does not run into the same failure
+        # again by itself, and a cancel at shutdown or on delete, so the queue waits across the restart.
+        if task.cancelled():
+            self._close_cancelled_turn(active, messages, turn_id, first_event)
+            outcome = None
+        elif (exc := task.exception()) is not None:
+            logger.opt(exception=exc).error(f"Turn task of session {active.state.session_id} failed")
+            outcome = None
+        else:
+            outcome = task.result()
+        if outcome == "ok":
+            self._flush_queue(active)
+        elif self._session_mgr.clear_send_now(active.state.session_id):
+            # "Send now" only means something to a running turn: what stays queued waits unmarked.
+            self._queue_changed(active)
+
+    async def _start_turn(self, active: ActiveSession, messages: list[TurnMessage]) -> str:
+        """Start an agent turn on *messages* for an action of the user's (send, Retry, send now) and return its id."""
+        turn_id = self._claim_turn(active, messages)
+        # The user started it, so they are around: the previous turn's pending pushes go.
+        await self.clear_pending_notifications(active.state.session_id)
+        return turn_id
+
+    def _claim_turn(self, active: ActiveSession, messages: list[TurnMessage]) -> str:
+        """Claim the session for a turn on *messages* and return its id; no await, so a concurrent send finds it
+        busy."""
         self._assert_idle_and_unarchived(active)
 
         # Drain leftover approval responses
         while not active.tool_approval_queue.empty():
             active.tool_approval_queue.get_nowait()
 
-        # Claimed before the first await: a concurrent send must find the session busy.
+        if (run := next((m.run_context for m in reversed(messages) if m.run_context is not None), None)) is not None:
+            active.state.latest_automation_run = run
+            self._session_mgr.save_state(active.state)
+
         turn_id = secrets.token_hex(4)
-        active.agent_task = asyncio.create_task(
-            self._run_turn(active, content, turn_id=turn_id, trigger=trigger, attachments=attachments or []),
-            name=f"agent-turn-{session_id}",
+        # Before the task can be cancelled: whatever stops it, the messages are in the transcript.
+        first_event = self._record_user_messages(active, messages, turn_id)
+        task = asyncio.create_task(
+            self._run_turn(active, messages, turn_id=turn_id, turn_event_start=first_event),
+            name=f"agent-turn-{active.state.session_id}",
         )
-        await self.clear_pending_notifications(session_id)
+        task.add_done_callback(partial(self._turn_ended, active, messages, turn_id, first_event))
+        active.agent_task = task
         return turn_id
 
     async def retry_latest_turn(self, session_id: str) -> str:
-        """Drop the latest completed turn and run its prompt again; returns the new turn's id."""
+        """Drop the latest completed turn and run all its user messages again, stacked; returns the new turn's id."""
         active = self._ensure_active(session_id)
         self._assert_idle_and_unarchived(active)
 
@@ -609,11 +729,13 @@ class SessionEngine(
             raise SessionConflictError("No completed turn available to retry")
 
         target = turns[-1]
-        user_event = events[target.start_event_index]
-        attachments = [Attachment.model_validate(a) for a in user_event.get("attachments", [])]
-        trigger = TurnTrigger.model_validate(user_event["trigger"]) if "trigger" in user_event else None
+        messages = [
+            TurnMessage.from_event(event)
+            for event in events[target.start_event_index : target.end_event_index + 1]
+            if is_user_message_event(event)
+        ]
         self._rewrite_session_transcript(active, events[: target.start_event_index])
-        return await self.submit_message(session_id, target.user_content, attachments=attachments, trigger=trigger)
+        return await self._start_turn(active, [*messages, *self._take_queue(active)])
 
     async def reset_to_turn(self, session_id: str, event_index: int) -> None:
         """Cut the conversation back to the event at *event_index*, which stays."""
@@ -710,12 +832,16 @@ class SessionEngine(
         active = self._active.get(session_id)
         if active is None or active.agent_task is None or active.agent_task.done():
             raise SessionConflictError("No turn is running")
-        active.agent_task.cancel()
+        task = active.agent_task
+        task.cancel()
         active.tool_approval_queue.put_nowait(None)
         active.escalation_waiters.release_all()
         with contextlib.suppress(asyncio.CancelledError, Exception):
-            await active.agent_task
-        active.agent_task = None
+            await task
+        if active.agent_task is task:
+            active.agent_task = None
+        # Stop ends this turn, not what was queued for the next.
+        self._flush_queue(active)
 
     async def answer_request(self, session_id: str, request_id: str, *, allowed: bool, message: str | None) -> None:
         """Answer the running turn's open approval or escalation request *request_id*, whichever it is."""
@@ -892,11 +1018,20 @@ class SessionEngine(
     def _rewriting_history(self, active: ActiveSession) -> Generator[None]:
         """Claim the session while its history is rewritten, so no turn, retry or reset starts on the old one."""
         self._assert_idle_and_unarchived(active)
+        marked_before = {m.id: m.send_now for m in self._session_mgr.load_queue(active.state.session_id)}
         active.rewriting_history = True
         try:
             yield
         finally:
             active.rewriting_history = False
+            # What was sent meanwhile waited for the new history. A queue a failed turn stalled before only
+            # starts again on an action of the user's meanwhile (a send or a send now), as an idle send or send
+            # now takes it along; runs alone never restart it.
+            queue = self._session_mgr.load_queue(active.state.session_id)
+            sent = [m for m in queue if m.id not in marked_before and m.trigger is None]
+            sent_now = [m for m in queue if m.send_now and not marked_before.get(m.id, False)]
+            if not marked_before or sent or sent_now:
+                self._flush_queue(active)
 
     def _completed_event_turns(self, events: list[dict[str, Any]]) -> list[CompletedEventTurn]:
         return completed_event_turns(events)
@@ -956,7 +1091,7 @@ class SessionEngine(
 
     def _first_user_event_index(self, events: list[dict[str, Any]], *, start: int) -> int | None:
         """Index of the first user event at or after *start* (a turn's prompt)."""
-        return next((index for index in range(start, len(events)) if is_turn_prompt_event(events[index])), None)
+        return next((index for index in range(start, len(events)) if is_user_message_event(events[index])), None)
 
     def _sliced_transcript_for_event_cut(
         self, session_id: str, events: list[dict[str, Any]], cut_index: int

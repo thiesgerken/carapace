@@ -42,7 +42,7 @@ from .tools import TASK_DONE_TOOL, TASK_FAILED_TOOL, create_agent
 
 
 async def run_agent_turn(
-    user_input: str,
+    prompts: list[str],
     deps: Deps,
     message_history: list[Any],
     send_approval_request: Callable[[ApprovalRequest], Awaitable[None]],
@@ -55,15 +55,17 @@ async def run_agent_turn(
     before_llm_call: Callable[[], None] | None = None,
     get_usage_limits: Callable[[], UsageLimits | None] | None = None,
 ) -> tuple[list[Any], str, str, FinalStatus | None]:
-    """Run one full agent turn, handling approval loops.
+    """Run one full agent turn on *prompts*, the user messages it starts with, handling approval loops.
 
     Returns ``(updated_message_history, output_text, thinking_text, final_status)``.
     The caller is responsible for persisting history and delivering the output
     to the user.
     """
-    deps.security.append(UserMessageEntry(content=user_input))
+    for prompt in prompts:
+        deps.security.append(UserMessageEntry(content=prompt))
+    first_prompt, *stacked_prompts = prompts
 
-    agent = create_agent(deps)
+    agent = create_agent(deps, stacked_prompts=stacked_prompts)
     current_thinking_parts: list[str] = []
     # Text the model emits before a tool call is intermediate narration; we flush it as its own
     # assistant segment so it persists at its real position (between tool groups), not lumped into
@@ -130,7 +132,7 @@ async def run_agent_turn(
     provider_cost = ProviderCostCapability()
     with _snapshot_on_failure(on_messages_snapshot):
         result = await agent.run(
-            user_input,
+            first_prompt,
             deps=deps,
             message_history=message_history or None,
             event_stream_handler=_stream_handler,
