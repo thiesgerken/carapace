@@ -299,6 +299,7 @@ export interface AutomationRunResult {
   automation_id: string;
   session_id: string;
   created_new_session: boolean;
+  outcome: "started" | "queued";
   session: SessionInfo;
 }
 

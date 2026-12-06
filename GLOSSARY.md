@@ -59,8 +59,9 @@ the user).
 _Avoid_: Hidden, muted, snoozed
 
 **Run**:
-One firing of an automation: exactly one turn, in a fresh session or in the automation's persistent
-session.
+One firing of an automation: exactly one user message, answered in the turn it lands in, in a fresh
+session or in the automation's persistent session. Runs that pile up while that session is busy wait
+in its queue and are answered together in one turn.
 _Avoid_: Job run, execution
 
 **Trigger**:

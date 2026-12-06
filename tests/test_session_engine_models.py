@@ -36,6 +36,7 @@ from carapace.usage import (
     UsageTracker,
     usage_budget_gauges,
 )
+from carapace.ws_models import TurnMessage
 from tests.session_helpers import (
     _FakeSubscriber,
     _make_engine,
@@ -70,7 +71,7 @@ def test_submit_message_budget_exceeded_persists_history(tmp_path: Path, db_fact
             raise _reached_tool_call_budget_error()
 
         with patch("carapace.session.engine.run_agent_turn", new=_fail_run_agent_turn):
-            await engine.submit_message(sid, "hello")
+            await engine.send_message(sid, TurnMessage(content="hello"))
             await _turn_finished(engine, sid)
 
         history = engine.session_mgr.load_history(sid)
@@ -125,7 +126,7 @@ def test_budget_blocked_turn_leaves_earlier_tool_calls_alone(tmp_path: Path, db_
             raise _reached_tool_call_budget_error()
 
         with patch("carapace.session.engine.run_agent_turn", new=_blocked_run_agent_turn):
-            await engine.submit_message(sid, "go on")
+            await engine.send_message(sid, TurnMessage(content="go on"))
             await _turn_finished(engine, sid)
 
         events = _without_timestamps(engine.session_mgr.load_events(sid))
@@ -160,7 +161,7 @@ def test_submit_message_unexpected_output_marks_terminal_error(tmp_path: Path, d
             )
 
         with patch("carapace.session.engine.run_agent_turn", new=_unexpected_run_agent_turn):
-            await engine.submit_message(sid, "hello")
+            await engine.send_message(sid, TurnMessage(content="hello"))
             active = engine.get_active(sid)
             assert active is not None and active.agent_task is not None
             await active.agent_task

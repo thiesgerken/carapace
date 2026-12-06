@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { Clock, Paperclip, Undo2, Zap } from "lucide-react";
+import { Bot, Clock, Paperclip, Undo2, Zap } from "lucide-react";
 import { useTranslations } from "next-intl";
 
 import type { QueuedMessage } from "@/lib/types";
@@ -32,6 +32,15 @@ export function QueueList({
       <ul className="flex max-h-40 flex-col gap-1 overflow-y-auto">
         {messages.map((message) => (
           <li key={message.id} className="flex items-center gap-2 rounded-lg bg-inset px-2.5 py-1.5 text-xs">
+            {message.trigger ? (
+              <span
+                title={t("run", { name: message.trigger.automation_name })}
+                className="flex max-w-40 shrink-0 items-center gap-1 rounded-md bg-info/10 px-1.5 py-0.5 text-info"
+              >
+                <Bot className="h-3 w-3 shrink-0" aria-hidden="true" />
+                <span className="truncate">{message.trigger.automation_name}</span>
+              </span>
+            ) : null}
             {message.content ? <span className="min-w-0 flex-1 truncate">{message.content}</span> : null}
             <span className={message.content ? "flex shrink-0 gap-1" : "flex min-w-0 flex-1 gap-1"}>
               {message.attachments.map((attachment) => (

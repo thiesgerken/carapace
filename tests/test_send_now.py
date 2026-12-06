@@ -10,10 +10,12 @@ import pytest
 from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, TextPart, ToolReturnPart, UserPromptPart
 from pydantic_ai.models.function import AgentInfo
 
+from carapace.models.session import TurnTrigger
 from carapace.security.context import UserMessageEntry
 from carapace.session.errors import SessionConflictError
 from carapace.ws_models import ApprovalResponse, MessageQueued, TurnMessage
 from tests.test_autonomy_limit import _engine_with_model, _finish_turn, _read_calls, _tool_returns, _wait_until
+from tests.test_multi_message_turns import _TRIGGER
 
 
 def _user_prompts(message: ModelMessage) -> list[str]:
@@ -152,5 +154,37 @@ def test_send_now_in_an_idle_session_starts_a_turn_with_the_whole_queue(tmp_path
         assert [_user_prompts(r[-1]) for r in requests] == [["first", "second"]]
         with pytest.raises(SessionConflictError, match="no longer queued"):
             await engine.send_queued_message_now(sid, second.id)
+
+    asyncio.run(_run())
+
+
+def test_a_queued_run_waits_unmarked_and_the_user_can_send_it_now(tmp_path: Path, db_factory) -> None:
+    requests: list[list[ModelMessage]] = []
+
+    def respond(messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
+        requests.append(messages)
+        return _read_calls("c1") if not _tool_returns(messages) else ModelResponse(parts=[TextPart(content="done")])
+
+    async def _run() -> None:
+        engine, active, _sub = _engine_with_model(tmp_path, db_factory, respond, limit=10)
+        sid = active.state.session_id
+        run = TurnMessage(content="New mail from the plumber.", trigger=_TRIGGER)
+
+        async def _read_while_a_run_arrives(*_args: Any, **_kwargs: Any) -> str:
+            queued = await engine.submit_run(sid, run)
+            assert isinstance(queued, MessageQueued)
+            # Automations never mark their own runs.
+            assert [m.send_now for m in engine.session_mgr.load_queue(sid)] == [False]
+            await engine.send_queued_message_now(sid, queued.queued_message_id)
+            return "content"
+
+        engine.sandbox_mgr.file_read = _read_while_a_run_arrives
+        await engine.send_message(sid, TurnMessage(content="go"))
+        await _wait_until(lambda: len(requests) == 2)
+        await _finish_turn(active)
+
+        assert _user_prompts(requests[1][-1]) == ["New mail from the plumber."]
+        handed_over = [e for e in engine.session_mgr.load_events(sid) if e["role"] == "user"][-1]
+        assert TurnTrigger.model_validate(handed_over["trigger"]) == _TRIGGER
 
     asyncio.run(_run())

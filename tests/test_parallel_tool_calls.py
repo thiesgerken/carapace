@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from carapace.models.tooling import ToolResult
 from carapace.sandbox.exec_scope import RunningExec
+from carapace.ws_models import TurnMessage
 from tests.session_helpers import _drain_background_tasks, _FakeSubscriber, _make_engine, _patch_sentinel
 
 
@@ -34,7 +35,7 @@ def test_overlapping_calls_keep_their_own_tool_ids(tmp_path: Path, db_factory: A
             return [], "done", "", None
 
         with patch("carapace.session.engine.run_agent_turn", new=_parallel_turn):
-            await engine.submit_message(sid, "hello")
+            await engine.send_message(sid, TurnMessage(content="hello"))
             async with asyncio.timeout(5):
                 await _drain_background_tasks(active)
 

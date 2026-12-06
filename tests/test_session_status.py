@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from carapace.models.session import SessionStatus
 from carapace.session.engine import SessionEngine
 from carapace.spans import Span, SpanStatus
+from carapace.ws_models import TurnMessage
 from tests.session_helpers import _drain_background_tasks, _make_engine, _patch_sentinel
 
 
@@ -24,7 +25,7 @@ def _recording_engine(tmp_path: Path, db_factory: Any) -> tuple[SessionEngine, l
 
 async def _run_turn(engine: SessionEngine, sid: str) -> None:
     """Submit a message and wait for its turn task to finish."""
-    await engine.submit_message(sid, "hello")
+    await engine.send_message(sid, TurnMessage(content="hello"))
     task = engine.get_or_activate(sid).agent_task
     assert task is not None
     await task

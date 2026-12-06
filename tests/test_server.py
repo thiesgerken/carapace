@@ -99,11 +99,13 @@ from carapace.spans import Span, TurnTrace
 from carapace.usage import CostSplit, LlmRequestLog, LlmRequestRecord, LlmRequestState
 from carapace.ws_models import ApprovalResponse, EscalationResponse, MessageStarted, TurnMessage
 from tests.fake_bitwarden import FakeBitwardenClient, FakeResponse
+from tests.session_helpers import _drain_background_tasks
 from tests.skills_flake import write_skills_flake
 from tests.test_skill_installs import FakeBuilder as FakeInstallBuilder
 from tests.test_skill_installs import preview_skill, with_input, without_input
 
 _TEST_TOKEN = "test-bearer-token-for-server-tests"
+_STARTED = MessageStarted(turn_id="t1")
 
 
 class _FakeSessionListCache:
@@ -2497,8 +2499,8 @@ def test_automations_crud_roundtrip(client, auth_headers):
 
 
 def test_run_automation_creates_fresh_session_and_submits_message(client, auth_headers, monkeypatch):
-    submit_message = AsyncMock()
-    monkeypatch.setattr(srv._engine, "submit_message", submit_message)
+    submit_run = AsyncMock(return_value=_STARTED)
+    monkeypatch.setattr(srv._engine, "submit_run", submit_run)
 
     client.post(
         "/api/automations",
@@ -2527,15 +2529,9 @@ def test_run_automation_creates_fresh_session_and_submits_message(client, auth_h
     payload = run_resp.json()
     assert payload["automation_id"] == "daily-briefing"
     assert payload["created_new_session"] is True
+    assert payload["outcome"] == "started"
     assert payload["session"]["origin"] == "automation"
     assert payload["session"]["owner"] == {"kind": "automation", "id": "daily-briefing", "name": "Daily Briefing"}
-    assert payload["session"]["latest_automation_run"]["automation_id"] == "daily-briefing"
-    assert payload["session"]["latest_automation_run"]["data"] == '{"source":"calendar","items":3}'
-
-    session_resp = client.get(f"/api/sessions/{payload['session_id']}", headers=auth_headers)
-    assert session_resp.status_code == 200
-    assert session_resp.json()["latest_automation_run"]["automation_id"] == "daily-briefing"
-    assert session_resp.json()["latest_automation_run"]["data"] == '{"source":"calendar","items":3}'
 
     state = srv._engine.session_mgr.load_state(payload["session_id"])
     assert state is not None
@@ -2546,20 +2542,25 @@ def test_run_automation_creates_fresh_session_and_submits_message(client, auth_h
     assert state.sentinel_model_name == "openai:gpt-5.4-mini"
     assert state.title_model_name == "openai:gpt-5.4-nano"
 
-    (session_id, message), kwargs = submit_message.await_args
+    (session_id, run), _ = submit_run.await_args
     assert session_id == payload["session_id"]
-    assert kwargs["trigger"].model_dump(exclude={"triggered_at"}) == {
+    assert run.run_context.model_dump(include={"automation_id", "trigger_kind", "data"}) == {
+        "automation_id": "daily-briefing",
+        "trigger_kind": "api",
+        "data": '{"source":"calendar","items":3}',
+    }
+    assert run.trigger.model_dump(exclude={"triggered_at"}) == {
         "automation_id": "daily-briefing",
         "automation_name": "Daily Briefing",
         "kind": "api",
     }
-    assert "Summarize the day." in message
-    assert "triggered via the API" in message
-    assert '{"source":"calendar","items":3}' in message
+    assert "Summarize the day." in run.content
+    assert "triggered via the API" in run.content
+    assert '{"source":"calendar","items":3}' in run.content
 
 
 def test_run_automation_archives_previous_sessions(client, auth_headers, monkeypatch):
-    monkeypatch.setattr(srv._engine, "submit_message", AsyncMock())
+    monkeypatch.setattr(srv._engine, "submit_run", AsyncMock(return_value=_STARTED))
 
     create_resp = client.post(
         "/api/automations",
@@ -2584,7 +2585,7 @@ def test_run_automation_archives_previous_sessions(client, auth_headers, monkeyp
 
 
 def test_run_automation_archive_rolls_back_flag_on_commit_failure(client, auth_headers, monkeypatch):
-    monkeypatch.setattr(srv._engine, "submit_message", AsyncMock())
+    monkeypatch.setattr(srv._engine, "submit_run", AsyncMock(return_value=_STARTED))
     monkeypatch.setattr(srv._session_archive, "commit_session", AsyncMock(side_effect=RuntimeError("boom")))
 
     client.post(
@@ -2607,8 +2608,8 @@ def test_run_automation_archive_rolls_back_flag_on_commit_failure(client, auth_h
 
 
 def test_run_automation_uses_existing_persistent_session(client, auth_headers, monkeypatch):
-    submit_message = AsyncMock()
-    monkeypatch.setattr(srv._engine, "submit_message", submit_message)
+    submit_run = AsyncMock(return_value=_STARTED)
+    monkeypatch.setattr(srv._engine, "submit_run", submit_run)
 
     state = srv._engine.session_mgr.create_session("user", user="thies", unattended=False)
     create_resp = client.post(
@@ -2632,19 +2633,17 @@ def test_run_automation_uses_existing_persistent_session(client, auth_headers, m
     assert payload["created_new_session"] is False
     assert payload["session_id"] == state.session_id
 
-    (session_id, message), kwargs = submit_message.await_args
+    (session_id, run), _ = submit_run.await_args
     assert session_id == state.session_id
-    assert kwargs["trigger"].model_dump(exclude={"triggered_at"}) == {
+    assert run.trigger.model_dump(exclude={"triggered_at"}) == {
         "automation_id": "team-planning",
         "automation_name": "Team Planning",
         "kind": "api",
     }
-    assert "Continue planning." in message
+    assert "Continue planning." in run.content
 
 
-def test_run_automation_into_a_session_being_compacted_is_a_conflict(client, auth_headers, monkeypatch):
-    submit_message = AsyncMock()
-    monkeypatch.setattr(srv._engine, "submit_message", submit_message)
+def test_run_automation_into_a_session_being_compacted_queues_the_run(client, auth_headers):
     state = srv._engine.session_mgr.create_session("user", user="thies", unattended=False)
     automation = {"id": "planning", "name": "Planning", "prompt": "Go on.", "unattended": False, "triggers": []}
     client.post(
@@ -2654,8 +2653,10 @@ def test_run_automation_into_a_session_being_compacted_is_a_conflict(client, aut
 
     run_resp = client.post("/api/automations/planning/run", headers=auth_headers)
 
-    assert (run_resp.status_code, run_resp.json()["detail"]) == (409, "Target session is busy")
-    submit_message.assert_not_awaited()
+    assert (run_resp.status_code, run_resp.json()["outcome"]) == (200, "queued")
+    assert not srv._engine.is_agent_running(state.session_id)
+    [queued] = srv._engine.session_mgr.load_queue(state.session_id)
+    assert queued.trigger is not None and queued.trigger.automation_id == "planning"
 
 
 def test_saving_an_automation_rejects_a_missing_persistent_session(client, auth_headers):
@@ -2724,7 +2725,7 @@ def test_an_automation_can_leave_a_persistent_session_the_user_deleted(client, a
 
 
 def test_an_automation_pointed_elsewhere_keeps_its_own_run_session(client, auth_headers, monkeypatch):
-    monkeypatch.setattr(srv._engine, "submit_message", AsyncMock())
+    monkeypatch.setattr(srv._engine, "submit_run", AsyncMock(return_value=_STARTED))
     _save_automation(client, auth_headers, "digest", None)
     run = client.post("/api/automations/digest/run", headers=auth_headers).json()["session_id"]
     chat = srv._engine.session_mgr.create_session("user", user="thies").session_id
@@ -2736,7 +2737,7 @@ def test_an_automation_pointed_elsewhere_keeps_its_own_run_session(client, auth_
 
 
 def test_deleting_an_automation_while_its_run_archives_leaves_no_dangling_owner(client, auth_headers, monkeypatch):
-    monkeypatch.setattr(srv._engine, "submit_message", AsyncMock())
+    monkeypatch.setattr(srv._engine, "submit_run", AsyncMock(return_value=_STARTED))
     body = {"id": "digest", "name": "Digest", "prompt": "Go on.", "triggers": [], "archive_previous_sessions": True}
     client.post("/api/automations", headers=auth_headers, json=body)
     client.post("/api/automations/digest/run", headers=auth_headers)
@@ -2932,7 +2933,7 @@ def test_the_background_summary_marks_an_owner_whose_hidden_run_failed_unseen(cl
 
 
 def test_an_automation_can_start_its_sessions_in_the_background(client, auth_headers, monkeypatch):
-    monkeypatch.setattr(srv._engine, "submit_message", AsyncMock())
+    monkeypatch.setattr(srv._engine, "submit_run", AsyncMock(return_value=_STARTED))
     body = {"id": "mail", "name": "Mail", "prompt": "Sort.", "triggers": [], "start_in_background": True}
     client.post("/api/automations", headers=auth_headers, json=body)
 
@@ -2945,7 +2946,7 @@ def test_an_automation_can_start_its_sessions_in_the_background(client, auth_hea
 
 
 def test_deleting_an_automation_releases_its_run_sessions(client, auth_headers, monkeypatch):
-    monkeypatch.setattr(srv._engine, "submit_message", AsyncMock())
+    monkeypatch.setattr(srv._engine, "submit_run", AsyncMock(return_value=_STARTED))
     _save_automation(client, auth_headers, "digest", None)
     session_id = client.post("/api/automations/digest/run", headers=auth_headers).json()["session_id"]
     assert _owner_of(client, auth_headers, session_id)["id"] == "digest"
@@ -2958,8 +2959,8 @@ def test_deleting_an_automation_releases_its_run_sessions(client, auth_headers, 
 
 @pytest.mark.asyncio
 async def test_run_due_automations_once_dispatches_cron_automations(monkeypatch) -> None:
-    submit_message = AsyncMock()
-    monkeypatch.setattr(srv._engine, "submit_message", submit_message)
+    submit_run = AsyncMock(return_value=_STARTED)
+    monkeypatch.setattr(srv._engine, "submit_run", submit_run)
 
     srv._automations_store.create_automation(
         AutomationDefinition.model_validate(
@@ -2979,18 +2980,18 @@ async def test_run_due_automations_once_dispatches_cron_automations(monkeypatch)
     dispatched = await server_automations._run_due_automations_once(now=start + timedelta(minutes=1, seconds=5))
 
     assert dispatched == 1
-    (session_id, message), kwargs = submit_message.await_args
-    assert kwargs["trigger"].kind == "cron"
-    assert kwargs["trigger"].triggered_at == start + timedelta(minutes=1)
+    (session_id, run), _ = submit_run.await_args
+    assert run.trigger.kind == "cron"
+    assert run.trigger.triggered_at == start + timedelta(minutes=1)
     assert session_id
-    assert "triggered automatically" in message
-    assert "* * * * *" in message
+    assert "triggered automatically" in run.content
+    assert "* * * * *" in run.content
 
 
 @pytest.mark.asyncio
 async def test_run_due_automations_once_uses_fired_trigger_timezone(monkeypatch) -> None:
-    submit_message = AsyncMock()
-    monkeypatch.setattr(srv._engine, "submit_message", submit_message)
+    submit_run = AsyncMock(return_value=_STARTED)
+    monkeypatch.setattr(srv._engine, "submit_run", submit_run)
 
     srv._automations_store.create_automation(
         AutomationDefinition.model_validate(
@@ -3019,14 +3020,14 @@ async def test_run_due_automations_once_uses_fired_trigger_timezone(monkeypatch)
     )
 
     assert dispatched.automation_id == "timezone-ambiguous"
-    (_session_id, message), kwargs = submit_message.await_args
-    assert kwargs["trigger"] == TurnTrigger(
+    (_session_id, run), _ = submit_run.await_args
+    assert run.trigger == TurnTrigger(
         automation_id="timezone-ambiguous",
         automation_name="Timezone Ambiguous",
         kind="cron",
         triggered_at=datetime(2026, 5, 9, 10, 1, tzinfo=UTC),
     )
-    assert "2026-05-09T12:01:00+02:00" in message
+    assert "2026-05-09T12:01:00+02:00" in run.content
 
 
 def test_update_session_privacy(client, auth_headers):
@@ -7021,3 +7022,71 @@ def test_admin_sandboxes_show_the_live_disk_usage_or_else_the_last_measured_one(
         (300_000_000, None, 2**30),
         (200_000_000, "2026-12-01T09:00:00Z", 2**30),
     ]
+
+
+@pytest.mark.asyncio
+async def test_a_queued_run_is_answered_after_its_automation_is_deleted(monkeypatch) -> None:
+    state = srv._engine.session_mgr.create_session("user", user="thies", unattended=False)
+    srv._automations_store.create_automation(
+        AutomationDefinition.model_validate(
+            {
+                "id": "mail",
+                "user": "thies",
+                "name": "Mail router",
+                "prompt": "Sort it.",
+                "unattended": False,
+                "persistent_session_id": state.session_id,
+                "triggers": [],
+            }
+        )
+    )
+    active = srv._engine.get_or_activate(state.session_id)
+    active.rewriting_history = True
+    result = await server_automations._run_automation_definition(
+        srv._automations_store.get_automation("mail"), trigger_kind="api"
+    )
+    assert result.outcome == "queued"
+
+    # What DELETE /api/automations/mail does.
+    srv._engine.set_owner(state.session_id, None)
+    srv._automations_store.delete_automation("mail")
+    active.rewriting_history = False
+
+    async def _answer(*_args: object, **_kwargs: object) -> tuple[list[object], str, str, None]:
+        return [], "Sorted.", "", None
+
+    monkeypatch.setattr("carapace.session.engine.run_agent_turn", _answer)
+    await srv._engine.send_message(state.session_id, TurnMessage(content="anything new?"))
+    await _drain_background_tasks(active)
+
+    # The mail had already arrived: its run is answered, with the trigger as it fired.
+    runs = [e for e in srv._engine.session_mgr.load_events(state.session_id) if e["role"] == "user" and "trigger" in e]
+    assert [e["trigger"]["automation_name"] for e in runs] == ["Mail router"]
+    assert active.state.latest_automation_run is not None
+    assert active.state.latest_automation_run.automation_id == "mail"
+
+
+@pytest.mark.asyncio
+async def test_a_scheduled_run_at_a_busy_session_waits_instead_of_being_skipped() -> None:
+    state = srv._engine.session_mgr.create_session("user", user="thies", unattended=False)
+    srv._automations_store.create_automation(
+        AutomationDefinition.model_validate(
+            {
+                "id": "hourly",
+                "user": "thies",
+                "name": "Hourly",
+                "prompt": "Check in.",
+                "unattended": False,
+                "persistent_session_id": state.session_id,
+                "triggers": [{"expression": "* * * * *"}],
+            }
+        )
+    )
+    srv._engine.get_or_activate(state.session_id).rewriting_history = True
+    start = datetime(2026, 5, 9, 10, 0, tzinfo=UTC)
+    srv._automations_scheduler.collect_due_runs(now=start)
+
+    await server_automations._run_due_automations_once(now=start + timedelta(minutes=1, seconds=5))
+
+    [queued] = srv._engine.session_mgr.load_queue(state.session_id)
+    assert queued.trigger is not None and queued.trigger.kind == "cron"
