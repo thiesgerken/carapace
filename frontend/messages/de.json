@@ -1350,8 +1350,8 @@
         }
     },
     "chatView": {
+        "archivedNotice": "Die Session ist archiviert. Wenn du eine Nachricht sendest, wird sie automatisch aus dem Archiv zurückgeholt.",
         "inputDisabled": {
-            "archived": "Zuerst aus dem Archiv holen",
             "unattended": "Diese Session ist unbeaufsichtigt. Forke sie zuerst, um hier weiterzumachen."
         },
         "waiting": {
