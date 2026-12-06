@@ -734,6 +734,18 @@ export async function recallQueuedMessage(server: string, sessionId: string, que
   return (await res.json()) as RecalledMessage;
 }
 
+/**
+ * Hand a queued message to the running turn at its next model call (in an idle session: start a turn with the
+ * whole queue). A message a turn already took (the click raced it) is no error.
+ */
+export async function sendQueuedMessageNow(server: string, sessionId: string, queuedMessageId: string): Promise<void> {
+  const res = await fetch(`${server}/api/sessions/${sessionId}/queue/${queuedMessageId}/send-now`, {
+    method: "POST",
+    headers: headers(""),
+  });
+  if (!res.ok && res.status !== 409) throw new Error(await readErrorMessage(res, "Failed to send the message now"));
+}
+
 /** Stop the running turn. A turn that already ended on its own (the click raced it) is no error. */
 export async function cancelTurn(server: string, sessionId: string): Promise<void> {
   const res = await fetch(`${server}/api/sessions/${sessionId}/cancel`, { method: "POST", headers: headers("") });
