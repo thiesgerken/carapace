@@ -548,7 +548,7 @@ export function Sidebar({
           </div>
         ) : null}
         <SessionRowMenu
-          className="absolute right-1.5 top-1/2 -translate-y-1/2 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 has-focus-visible:opacity-100 has-data-open:opacity-100 pointer-coarse:opacity-100"
+          className="absolute right-1.5 top-1/2 -translate-y-1/2 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 has-focus-visible:opacity-100 data-open:opacity-100 pointer-coarse:opacity-100"
           pinned={session.attributes.pinned}
           favorite={session.attributes.favorite}
           archived={session.attributes.archived}
