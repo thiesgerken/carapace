@@ -620,8 +620,25 @@ class SessionManager:
 
     def take_queue(self, session_id: str) -> list[QueuedMessage]:
         """Take the whole queue out, in order."""
+        return self._take_rows(_queue_rows(session_id))
+
+    def mark_send_now(self, session_id: str, message_id: str) -> bool:
+        """Mark a queued message to be handed to the running turn; False when it is no longer queued."""
         with self._session_factory.begin() as db:
-            rows = list(db.scalars(_queue_rows(session_id)))
+            result = db.execute(
+                update(SessionQueueRow)
+                .where(SessionQueueRow.id == message_id, SessionQueueRow.session_id == session_id)
+                .values(send_now=True)
+            )
+            return affected_rows(result) > 0
+
+    def take_send_now(self, session_id: str) -> list[QueuedMessage]:
+        """Take the messages marked "send now" out, in order: they overtake the unmarked ones."""
+        return self._take_rows(_queue_rows(session_id).where(SessionQueueRow.send_now))
+
+    def _take_rows(self, stmt: Select[SessionQueueRow]) -> list[QueuedMessage]:
+        with self._session_factory.begin() as db:
+            rows = list(db.scalars(stmt))
             for row in rows:
                 db.delete(row)
             return [_queued_message(row) for row in rows]

@@ -87,6 +87,16 @@ async def recall_queued_message(session_id: str, queued_message_id: str, user: _
         return server._engine.recall_queued_message(session_id, queued_message_id)
 
 
+@router.post("/sessions/{session_id}/queue/{queued_message_id}/send-now", status_code=204)
+async def send_queued_message_now(session_id: str, queued_message_id: str, user: _Writer) -> Response:
+    """Hand a queued message to the running turn at its next model call, or start a turn with the whole queue in
+    an idle session; ``409`` when it is no longer queued."""
+    owned_session_state(session_id, user)
+    with _refusals_as_http():
+        await server._engine.send_queued_message_now(session_id, queued_message_id)
+    return Response(status_code=204)
+
+
 @router.post("/sessions/{session_id}/cancel", status_code=204)
 async def cancel_turn(session_id: str, user: _Writer) -> Response:
     owned_session_state(session_id, user)

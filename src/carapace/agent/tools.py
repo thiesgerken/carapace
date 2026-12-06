@@ -38,8 +38,8 @@ from ..usage import LlmRequestLogCapability
 from .autonomy import AutonomyLimitCapability
 from .deps import Deps, TaskDone, TaskFailed
 from .history_compaction import HistoryCompactionCapability, ProviderCompactionMarkerCapability
+from .joining_prompts import JoiningPrompts
 from .sentinel_comments import SentinelCommentCapability
-from .stacked_prompts import StackedPrompts
 
 SEND_FILE_MAX_BYTES = 50 * 1024 * 1024
 
@@ -546,7 +546,7 @@ def create_agent(
         # date and session ID don't split the cached prefix.
         instructions=[system_prompt, lambda: build_session_info(deps)],
         capabilities=[
-            StackedPrompts(list(stacked_prompts)),
+            JoiningPrompts(list(stacked_prompts), deps.hand_over_messages),
             *_compaction_capabilities(deps),
             LlmRequestLogCapability(source="agent", model_id=deps.agent_model_id),
             # Before the autonomy limit, so a call it holds back still shows as a (deferred) tool span.

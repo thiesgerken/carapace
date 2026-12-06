@@ -510,6 +510,7 @@ class SessionEngine(
         tool_call_callback: ToolCallCallback | None = None,
         tool_result_callback: Callable[[ToolResult], None] | None = None,
         compact_history: HistoryCompactor | None = None,
+        hand_over_messages: Callable[[], Awaitable[list[str]]] | None = None,
     ) -> Deps:
         assert active.security is not None and active.sentinel is not None
         self.assert_models_enabled(active)
@@ -557,6 +558,7 @@ class SessionEngine(
             reject_provider_compaction=lambda reason: self.reject_provider_compaction(active, agent_model_id, reason),
             sandbox=self._sandbox_mgr,
             credential_registry=self._session_credential_registry(session_id),
+            hand_over_messages=hand_over_messages,
         )
 
     def _ensure_memory_snapshot(self, active: ActiveSession) -> None:
@@ -605,6 +607,20 @@ class SessionEngine(
             raise SessionConflictError("The message is no longer queued")
         self._queue_changed(active)
         return message
+
+    async def send_queued_message_now(self, session_id: str, message_id: str) -> None:
+        """Hand a queued message to the running turn at its next model call. In an idle session (a queue a
+        failed turn left) it starts a turn with the whole queue, in order."""
+        active = self._ensure_active(session_id)
+        self._assert_unarchived(active)
+        if self.is_busy(session_id):
+            if not self._session_mgr.mark_send_now(session_id, message_id):
+                raise SessionConflictError("The message is no longer queued")
+            self._queue_changed(active)
+            return
+        if all(message.id != message_id for message in self._session_mgr.load_queue(session_id)):
+            raise SessionConflictError("The message is no longer queued")
+        await self._start_turn(active, self._take_queue(active))
 
     def _take_queue(self, active: ActiveSession) -> list[TurnMessage]:
         messages: list[TurnMessage] = [*self._session_mgr.take_queue(active.state.session_id)]
