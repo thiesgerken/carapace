@@ -43,7 +43,7 @@ test("a card says what triggers the automation, when it runs next and how its la
   const restore = installDom();
   try {
     const cases: [string, Automation, string[]][] = [
-      ["never ran", automation(), ["At 07:00", "Next runtomorrow", "Last runnever ran", "No runs yet"]],
+      ["never ran", automation(), ["At 7:00 AM", "Next runtomorrow", "Last runnever ran", "No runs yet"]],
       ["ok", withRuns(run("r2", "ok", 60), run("r1", "ok", 1500)), ["ok · 58 minutes ago"]],
       ["failed", withRuns(run("r2", "failed", 120), run("r1", "ok", 1500)), ["failed · 1 hour ago"]],
       ["running", withRuns(run("r2", "running", 2)), ["running · 1 minute ago"]],
@@ -90,6 +90,19 @@ test("the card's switch and run button act on the automation without opening it"
     await click(view.container.querySelector('button[aria-label="Run now"]')!);
     assert.deepEqual(calls, ["enabled false", "run"]);
     assert.equal(view.container.querySelector('[role="switch"]')!.getAttribute("aria-label"), "Daily digest enabled");
+    await view.unmount();
+  } finally {
+    restore();
+  }
+});
+
+test("the card's switch stays quiet when on: a neutral track, the accent only on its knob", async () => {
+  const restore = installDom();
+  try {
+    const view = await renderCard(automation());
+    const track = view.container.querySelector('[role="switch"] > span')!;
+    assert.ok(track.className.includes("bg-muted-foreground/30"));
+    assert.ok(track.firstElementChild!.className.includes("bg-primary"));
     await view.unmount();
   } finally {
     restore();

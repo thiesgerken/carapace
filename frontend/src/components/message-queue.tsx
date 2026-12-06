@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { Bot, Clock, Paperclip, Undo2, Zap } from "lucide-react";
+import { Clock, Paperclip, Undo2, Zap } from "lucide-react";
 import { useTranslations } from "next-intl";
+import { AutomationIcon } from "@/components/automation-icon";
 
 import type { QueuedMessage } from "@/lib/types";
 
@@ -37,7 +38,7 @@ export function QueueList({
                 title={t("run", { name: message.trigger.automation_name })}
                 className="flex max-w-40 shrink-0 items-center gap-1 rounded-md bg-info/10 px-1.5 py-0.5 text-info"
               >
-                <Bot className="h-3 w-3 shrink-0" aria-hidden="true" />
+                <AutomationIcon icon={message.trigger.automation_icon} size={12} />
                 <span className="truncate">{message.trigger.automation_name}</span>
               </span>
             ) : null}
