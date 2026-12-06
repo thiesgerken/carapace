@@ -17,8 +17,10 @@ import {
   KeyRound,
   MessageSquareText,
   Puzzle,
+  BringToFront,
   Replace,
   Send,
+  SendToBack,
   Shield,
   ShieldAlert,
   ShieldCheck,
@@ -243,12 +245,18 @@ function formatProxyDomainSummary(args: Record<string, unknown>): string {
   return stringArg(args, "domain");
 }
 
+/** A `move_session` call: which way it moves the session. */
+function movesToForeground(args: Record<string, unknown>): boolean {
+  return stringArg(args, "visibility") === "foreground";
+}
+
 function formatArgsSummary(
   tool: string,
   args: Record<string, unknown>,
   t: TranslateFn,
 ): string {
   if (tool === "read_skill") return stringArg(args, "skill_name");
+  if (tool === "move_session") return stringArg(args, "reason");
   if (tool === "write") return formatWriteSummary(args, t);
   if (tool === "str_replace") return formatStrReplaceSummary(args, t);
   if (tool === "credential_access") return formatCredentialAccessSummary(args);
@@ -769,7 +777,10 @@ export function ToolCallBadge({
         t(artifactReference.update ? "labels.artifactUpdated" : "labels.artifact", { title: liveArtifactValue?.title ?? artifactReference.slug }),
         ...(artifactMissing ? [t("labels.noLongerExists")] : []),
       ].join(" · ")
-    : resolveToolLabel(
+    : tool === "move_session"
+      // A failed move did not happen: it keeps the action's wording.
+      ? t(`labels.${movesToForeground(args) ? "movedForeground" : "movedBackground"}${isCompleted && !isError ? "" : "Action"}`)
+      : resolveToolLabel(
     {
       tool,
       isCompleted,
@@ -909,7 +920,11 @@ export function ToolCallBadge({
           {(() => {
             const iconClass = "h-3 w-3 shrink-0 text-foreground/65 dark:text-foreground/70";
             if (skillIcon) return <SkillIcon icon={skillIcon} className={cn(iconClass, "text-[11px]")} />;
-            const ToolIcon = artifactSlug !== null ? ArtifactIcon : TOOL_ICONS[tool];
+            const ToolIcon = artifactSlug !== null
+              ? ArtifactIcon
+              : tool === "move_session"
+                ? (movesToForeground(args) ? BringToFront : SendToBack)
+                : TOOL_ICONS[tool];
             return ToolIcon ? <ToolIcon className={iconClass} /> : null;
           })()}
           <span

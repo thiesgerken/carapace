@@ -1239,7 +1239,11 @@
             "readToolOutputAction": "Lese Tool-Ausgabe",
             "shownArtifact": "Artefakt gezeigt",
             "showArtifact": "Zeige Artefakt",
-            "sendFile": "Datei senden"
+            "sendFile": "Datei senden",
+            "movedForeground": "In den Vordergrund geholt",
+            "movedForegroundAction": "In den Vordergrund holen",
+            "movedBackground": "In den Hintergrund verschoben",
+            "movedBackgroundAction": "In den Hintergrund verschieben"
         },
         "summaries": {
             "readFirstLines": "erste {count} Zeilen von {path}",
@@ -1658,18 +1662,6 @@
         },
         "trigger": {
             "label": "Ausgelöst von Automation"
-        },
-        "visibility": {
-            "background": {
-                "user": "Du hast diese Session in den Hintergrund verschoben",
-                "agent": "Der Agent hat diese Session in den Hintergrund verschoben",
-                "system": "In den Hintergrund verschoben"
-            },
-            "foreground": {
-                "user": "Du hast diese Session in den Vordergrund geholt",
-                "agent": "Der Agent hat diese Session in den Vordergrund geholt",
-                "system": "In den Vordergrund geholt"
-            }
         }
     },
     "turnMeta": {

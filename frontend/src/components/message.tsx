@@ -469,39 +469,6 @@ export function TriggerHeader({ trigger }: { trigger: TurnTrigger }) {
 }
 
 /** A move between foreground and background: who moved the session and, towards the foreground, why. */
-function VisibilityLine({ message }: { message: Extract<ChatMessage, { kind: "visibility" }> }) {
-  const t = useTranslations("message.visibility");
-  const tCause = useTranslations("visibilityCause");
-  const { locale } = useAppLocale();
-  const why = message.reason ?? (message.cause ? tCause(message.cause) : null);
-  return (
-    <div className="flex w-full items-center gap-3 text-xs text-muted-foreground">
-      <span className="h-px flex-1 bg-border" aria-hidden="true" />
-      <span className="flex min-w-0 flex-wrap items-center justify-center gap-x-1.5">
-        {message.visibility === "background" ? (
-          <SendToBack className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-        ) : (
-          <BringToFront className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-        )}
-        <span>{t(`${message.visibility}.${message.actor}`)}</span>
-        {why ? (
-          <>
-            <span aria-hidden="true">·</span>
-            <span className="text-foreground">{why}</span>
-          </>
-        ) : null}
-        {message.timestamp ? (
-          <>
-            <span aria-hidden="true">·</span>
-            <time dateTime={message.timestamp}>{formatAbsoluteTime(message.timestamp, locale)}</time>
-          </>
-        ) : null}
-      </span>
-      <span className="h-px flex-1 bg-border" aria-hidden="true" />
-    </div>
-  );
-}
-
 function FinalStatusNotice({ status }: { status: "success" | "warning" }) {
   const t = useTranslations("message");
   const isWarning = status === "warning";
@@ -966,9 +933,6 @@ export function Message({
           }
         />
       );
-
-    case "visibility":
-      return <VisibilityLine message={message} />;
 
     case "provider_compaction":
       return <ProviderCompactionMarker message={message} />;

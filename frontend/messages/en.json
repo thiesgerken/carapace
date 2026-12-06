@@ -1239,7 +1239,11 @@
             "readToolOutputAction": "read tool output",
             "shownArtifact": "showed artifact",
             "showArtifact": "show artifact",
-            "sendFile": "send file"
+            "sendFile": "send file",
+            "movedForeground": "brought to the foreground",
+            "movedForegroundAction": "bring to the foreground",
+            "movedBackground": "sent to the background",
+            "movedBackgroundAction": "send to the background"
         },
         "summaries": {
             "readFirstLines": "first {count} lines of {path}",
@@ -1658,18 +1662,6 @@
         },
         "trigger": {
             "label": "Triggered by automation"
-        },
-        "visibility": {
-            "background": {
-                "user": "You moved this session to the background",
-                "agent": "The agent moved this session to the background",
-                "system": "Moved to the background"
-            },
-            "foreground": {
-                "user": "You brought this session to the foreground",
-                "agent": "The agent brought this session to the foreground",
-                "system": "Brought to the foreground"
-            }
         }
     },
     "turnMeta": {
