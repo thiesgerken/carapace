@@ -14,6 +14,7 @@ from pydantic_ai.messages import (
     ModelMessage,
     ModelRequest,
     ModelResponse,
+    RetryFeedbackPart,
     TextPart,
     ToolCallPart,
     ToolReturnPart,
@@ -363,3 +364,20 @@ def test_compaction_folds_a_message_handed_over_with_its_turn(tmp_path: Path, db
         assert folded == [True] * 12 + [False] * 6
 
     asyncio.run(_run())
+
+
+def test_rebuilding_a_hand_over_after_a_reply_without_output_keeps_one_turn() -> None:
+    """The events don't record pydantic-ai's feedback on a reply without an output tool call; the rebuild adds it."""
+    events = [
+        _user("sort my mail", "t1"),
+        {"role": "assistant", "content": "Sorting the mail now.", "partial": True},
+        _user("also the spam folder", "t1"),
+        {"role": "assistant", "content": "sorted", "turn_id": "t1"},
+    ]
+
+    rebuilt = rebuild_model_history_from_events(events)
+
+    handed_over = rebuilt[2]
+    assert isinstance(handed_over, ModelRequest)
+    assert [type(p) for p in handed_over.parts] == [RetryFeedbackPart, UserPromptPart]
+    assert len(completed_model_turn_end_indexes(rebuilt)) == len(completed_event_turns(events)) == 1
