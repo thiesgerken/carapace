@@ -91,7 +91,7 @@ from .prompts import router as prompts_router
 from .runtime import KnowledgeGitConfig, KnowledgeGitRuntime
 from .sandbox_api import sandbox_app as sandbox_app
 from .session_actions import router as session_actions_router
-from .session_events import publish_session_change
+from .session_events import publish_run_change, publish_session_change
 from .session_events import router as session_events_router
 from .session_sandbox import router as session_sandbox_router
 from .sessions import router as sessions_router
@@ -685,6 +685,9 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
     _engine.close_orphaned_approval_requests()
     # Likewise "send now": the turns the marks were meant for are gone, so the messages wait unmarked.
     session_mgr.clear_all_send_now()
+    # And a run still running had its turn cut off by the restart.
+    session_mgr.runs.fail_running()
+    session_mgr.runs.on_change = publish_run_change
     _session_archive = SessionArchiveService(
         session_mgr=session_mgr,
         config=_config.sessions.commit,

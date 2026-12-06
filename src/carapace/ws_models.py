@@ -46,6 +46,8 @@ class TurnMessage(BaseModel):
     # A run's context as it fired (payload, cron expression): the turn that answers it makes the last run among its
     # starting messages the session's latest run. Not part of the user event.
     run_context: SessionAutomationRunContext | None = None
+    # The run's record in the automation's run history, which follows the turn that takes it. Not part of the event.
+    run_id: str | None = None
 
     @classmethod
     def from_event(cls, event: dict[str, Any]) -> TurnMessage:
@@ -86,6 +88,7 @@ class QueuedMessage(TurnMessage):
     id: str
     # Kept with the row for the turn that takes it, not sent to clients: the trigger is what they show.
     run_context: SessionAutomationRunContext | None = Field(default=None, exclude=True)
+    run_id: str | None = Field(default=None, exclude=True)
     # Marked to be handed to the running turn at its next model call (#840).
     send_now: bool = False
     created_at: datetime
