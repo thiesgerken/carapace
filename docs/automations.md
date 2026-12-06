@@ -58,7 +58,7 @@ automations:
 | `ask_mode`              | Restrict a fresh session to read-only operations outside the sandbox while keeping sentinel review enabled |
 | `yolo_mode`             | Bypass sentinel review for a fresh session                                                                 |
 | `archive_previous_sessions` | When a fresh session is created, archive earlier still-open sessions from this automation (fresh-session automations only) |
-| `start_in_background` | Sessions the runs create start in the [background](sessions.md#foreground-and-background) (fresh-session automations only) |
+| `start_in_background` | Sessions the runs create start in the [background](sessions.md#foreground-and-background) (fresh-session automations only); the agent gets a note on every run there and brings the session forward with `move_session` when it needs the user |
 | `persistent_session_id` | Reuse an existing attended session instead of creating a fresh one                                         |
 | `agent_model_name`      | Optional agent model override for fresh sessions                                                           |
 | `sentinel_model_name`   | Optional sentinel model override for fresh sessions                                                        |

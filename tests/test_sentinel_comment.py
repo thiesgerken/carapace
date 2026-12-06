@@ -173,6 +173,7 @@ def test_agent_announces_the_system_tag_from_the_first_request(tmp_path: Path) -
         load_session_events=list,
         save_session_state=lambda: None,
         record_skill_use=lambda _skill: None,
+        move_session=AsyncMock(),
     )
 
     settings = create_agent(deps).model_settings

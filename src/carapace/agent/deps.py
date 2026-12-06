@@ -13,7 +13,7 @@ from ..git.store import GitStore
 from ..llm import ProviderCompaction
 from ..models.config import Config
 from ..models.credentials import CredentialRegistryProtocol
-from ..models.session import SessionState
+from ..models.session import SessionState, SessionVisibility
 from ..models.skills import SkillInfo
 from ..models.tooling import ToolCallCallback, ToolResult
 from ..sandbox.manager import SandboxManager
@@ -59,6 +59,8 @@ class Deps(BaseModel):
     save_session_state: Callable[[], None]
     # Notes that the session's owner activated this skill now: hot sandboxes prefetch recently used skills.
     record_skill_use: Callable[[str], None]
+    # Moves the session as the agent: to the foreground with a reason, to the background without.
+    move_session: Callable[[SessionVisibility, str | None], Awaitable[None]]
     usage_tracker: UsageTracker
     autonomy: AutonomyStreak
     # Compacts the run's history before a model request, or returns None to keep it.

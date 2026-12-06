@@ -72,6 +72,7 @@ def _deps(tmp_path: Path, exec_result: ExecResult, results: list[ToolResult], *,
         load_session_events=list,
         save_session_state=lambda: None,
         record_skill_use=lambda _skill: None,
+        move_session=AsyncMock(),
         tool_result_callback=results.append,
     )
 
