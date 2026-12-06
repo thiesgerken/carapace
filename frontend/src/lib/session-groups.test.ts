@@ -28,7 +28,10 @@ function session(session_id: string, last_active: string, overrides: Overrides =
   };
 }
 
-const hidden: Reveal = { all: false, limits: new Map() };
+const hidden: Reveal = new Map();
+
+const showAll = (sessions: GroupableSession[]): Reveal =>
+  new Map(layoutSidebar(sessions, hidden, NOW).backgroundGroups.map((key) => [key, REVEAL_STEP]));
 
 /** Each group as its key and row ids; revealed background rows carry a `~`. */
 function outline(layout: SidebarLayout<GroupableSession>): Record<string, string[]> {
@@ -121,7 +124,7 @@ test("a revealed group shows its background sessions in place, up to its limit",
     session("digest-bg", daysAgo(1), { owner: digest, visibility: "background" }),
   ];
 
-  const first = layoutSidebar(sessions, { all: false, limits: new Map([["automation:mail", REVEAL_STEP]]) }, NOW);
+  const first = layoutSidebar(sessions, new Map([["automation:mail", REVEAL_STEP]]), NOW);
   assert.deepEqual(outline(first), {
     "automation:mail": ["~bg-1", "fg", "~bg-2", "~bg-3", "~bg-4", "~bg-5"],
     "automation:digest": ["digest-fg"],
@@ -129,23 +132,20 @@ test("a revealed group shows its background sessions in place, up to its limit",
   assert.deepEqual([first.groups[0].revealed, first.groups[0].more], [true, 2]);
   assert.deepEqual([first.groups[1].revealed, first.groups[1].more], [false, 0]);
 
-  const more = layoutSidebar(sessions, { all: false, limits: new Map([["automation:mail", 2 * REVEAL_STEP]]) }, NOW);
+  const more = layoutSidebar(sessions, new Map([["automation:mail", 2 * REVEAL_STEP]]), NOW);
   assert.deepEqual(outline(more)["automation:mail"], ["~bg-1", "fg", "~bg-2", "~bg-3", "~bg-4", "~bg-5", "~bg-6", "~bg-7"]);
   assert.equal(more.groups[0].more, 0);
 });
 
 test("revealing all also lists groups without a foreground session, after the others", () => {
-  const layout = layoutSidebar(
-    [
-      session("diary-1", daysAgo(0, 11), { owner: diary, visibility: "background" }),
-      session("digest-fg", daysAgo(1), { owner: digest }),
-      ...[1, 2, 3, 4, 5, 6].map((n) => session(`digest-bg-${n}`, daysAgo(n + 1), { owner: digest, visibility: "background" })),
-      session("chat", daysAgo(0)),
-      session("old-chat-bg", daysAgo(3), { visibility: "background" }),
-    ],
-    { all: true, limits: new Map() },
-    NOW,
-  );
+  const sessions = [
+    session("diary-1", daysAgo(0, 11), { owner: diary, visibility: "background" }),
+    session("digest-fg", daysAgo(1), { owner: digest }),
+    ...[1, 2, 3, 4, 5, 6].map((n) => session(`digest-bg-${n}`, daysAgo(n + 1), { owner: digest, visibility: "background" })),
+    session("chat", daysAgo(0)),
+    session("old-chat-bg", daysAgo(3), { visibility: "background" }),
+  ];
+  const layout = layoutSidebar(sessions, showAll(sessions), NOW);
 
   assert.deepEqual(outline(layout), {
     "automation:digest": ["digest-fg", "~digest-bg-1", "~digest-bg-2", "~digest-bg-3", "~digest-bg-4", "~digest-bg-5"],
@@ -155,6 +155,7 @@ test("revealing all also lists groups without a foreground session, after the ot
   });
   assert.deepEqual(layout.groups.map((group) => group.more), [1, 0, 0, 0]);
   assert.deepEqual(layout.background, { count: 8, running: false, failed: false });
+  assert.deepEqual(layout.backgroundGroups, ["automation:diary", "automation:digest", "last7Days"]);
 });
 
 test("pinned foreground sessions go on top whatever their owner; a pinned background session stays in its group", () => {
@@ -174,6 +175,21 @@ test("pinned foreground sessions go on top whatever their owner; a pinned backgr
   assert.equal(layout.groups[0].background?.count, 1);
 });
 
+test("an automation whose only foreground session is pinned keeps its group and hint", () => {
+  const layout = layoutSidebar(
+    [
+      session("digest-pinned", daysAgo(0), { owner: digest, attributes: { pinned: true } }),
+      session("digest-bg", daysAgo(1), { owner: digest, visibility: "background" }),
+    ],
+    hidden,
+    NOW,
+  );
+
+  assert.deepEqual(layout.pinned.map((pinned) => pinned.session_id), ["digest-pinned"]);
+  assert.deepEqual(outline(layout), { "automation:digest": [] });
+  assert.deepEqual(layout.groups[0].background, { count: 1, running: false, failed: false });
+});
+
 test("archived sessions appear in no group and no count", () => {
   const archived = { attributes: { archived: true } };
   const layout = layoutSidebar(
@@ -184,7 +200,7 @@ test("archived sessions appear in no group and no count", () => {
       session("bg-archived", daysAgo(0), { visibility: "background", status: { running: true }, ...archived }),
       session("pinned-archived", daysAgo(0), { attributes: { archived: true, pinned: true } }),
     ],
-    { all: true, limits: new Map() },
+    new Map([["today", REVEAL_STEP]]),
     NOW,
   );
 
