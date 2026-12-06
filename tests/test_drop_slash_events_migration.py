@@ -160,7 +160,7 @@ def test_slash_events_go_and_what_points_at_later_events_moves_with_them(tmp_pat
     cfg = _alembic_config(str(engine.url))
     with migration_connection(engine) as conn:
         cfg.attributes["connection"] = conn
-        command.upgrade(cfg, "0024")
+        command.upgrade(cfg, "0025")
         conn.execute(
             insert(_users),
             [
@@ -200,7 +200,7 @@ def test_slash_events_go_and_what_points_at_later_events_moves_with_them(tmp_pat
         _session(conn, "only-commands", [_user("/help"), _command("help"), _user("/usage"), _command("usage")])
         _session(conn, "untouched", [_user("/tmp is full"), _assistant("Cleaned.")])
 
-        command.upgrade(cfg, "0025")
+        command.upgrade(cfg, "0026")
 
         assert _events_of(conn, "mixed") == [
             (0, _user("My sister Anna moves to Lisbon.")),
