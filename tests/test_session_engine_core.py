@@ -28,7 +28,7 @@ from carapace.session import SessionEngine
 from carapace.session.turns import BACKGROUND_NOTE
 from carapace.session.types import ActiveSession, RunningToolCall
 from carapace.usage import InputShapeRatios, LlmRequestLog, LlmRequestRecord, LlmRequestState, ModelUsage
-from carapace.ws_models import ApprovalRequest
+from carapace.ws_models import ApprovalRequest, TurnMessage
 from tests.session_helpers import (
     _drain_background_tasks,
     _FakeSubscriber,
@@ -704,7 +704,7 @@ def test_every_subscriber_sees_the_user_message(tmp_path: Path, db_factory):
             return [], "ok", "", None
 
         with patch("carapace.agent.loop.run_agent_turn", new=_noop_turn):
-            await engine.submit_message(sid, "hi")
+            await engine.send_message(sid, TurnMessage(content="hi"))
             await _until(lambda: sub_a.user_messages and sub_b.user_messages)
 
         assert sub_a.user_messages == ["hi"]
@@ -739,7 +739,9 @@ def test_a_triggered_turn_carries_its_trigger_and_the_model_still_gets_the_promp
             return [], "ok", "", None
 
         with patch("carapace.session.engine.run_agent_turn", new=_noop_turn):
-            await engine.submit_message(sid, "This is an invocation of automation `digest`.", trigger=_DIGEST_TRIGGER)
+            await engine.send_message(
+                sid, TurnMessage(content="This is an invocation of automation `digest`.", trigger=_DIGEST_TRIGGER)
+            )
             await _until(lambda: prompts)
 
         assert prompts == [["This is an invocation of automation `digest`."]]
@@ -766,9 +768,9 @@ def test_a_triggered_turn_in_the_background_tells_the_agent_so(tmp_path: Path, d
             return [], "ok", "", None
 
         with patch("carapace.session.engine.run_agent_turn", new=_noop_turn):
-            await engine.submit_message(sid, "Sort my mail.", trigger=_DIGEST_TRIGGER)
+            await engine.send_message(sid, TurnMessage(content="Sort my mail.", trigger=_DIGEST_TRIGGER))
             await _until(lambda: prompts)
-            await engine.submit_message(sid, "And now?")
+            await engine.send_message(sid, TurnMessage(content="And now?"))
             await _until(lambda: len(prompts) == 2)
 
         note = BACKGROUND_NOTE if visibility == "background" else ""
@@ -917,7 +919,7 @@ def test_submit_message_clears_pending_turn_notifications(tmp_path: Path, db_fac
 
         engine._run_turn = _noop_run_turn  # type: ignore[method-assign]
 
-        await engine.submit_message(sid, "hello")
+        await engine.send_message(sid, TurnMessage(content="hello"))
         await asyncio.sleep(0)
 
         engine._notification_router.clear_notifications.assert_awaited_once_with(

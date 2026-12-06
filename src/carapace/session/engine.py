@@ -42,7 +42,6 @@ from ..models.session import (
     SessionState,
     SessionStatus,
     SessionVisibility,
-    TurnTrigger,
     VisibilityActor,
     VisibilityCause,
     VisibilityMove,
@@ -65,7 +64,6 @@ from ..usage import (
 )
 from ..ws_models import (
     ApprovalResponse,
-    Attachment,
     EscalationResponse,
     MessageQueued,
     MessageStarted,
@@ -653,18 +651,6 @@ class SessionEngine(
             return
         if task.result() == "ok":
             self._flush_queue(active)
-
-    async def submit_message(
-        self,
-        session_id: str,
-        content: str,
-        *,
-        attachments: list[Attachment] | None = None,
-        trigger: TurnTrigger | None = None,
-    ) -> str:
-        """Start an agent turn and return its id; *trigger* marks a turn an automation started."""
-        message = TurnMessage(content=content, attachments=attachments or [], trigger=trigger)
-        return await self._start_turn(self._ensure_active(session_id), [message])
 
     async def _start_turn(self, active: ActiveSession, messages: list[TurnMessage]) -> str:
         """Start an agent turn on *messages* and return its id."""

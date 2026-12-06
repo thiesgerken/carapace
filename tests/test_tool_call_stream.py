@@ -19,7 +19,7 @@ from pydantic_ai.messages import (
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 
 from carapace.agent.tool_stream import DELTA_INTERVAL_S, ToolCallStreamer
-from carapace.ws_models import ToolCallDelta, ToolCallEnd, ToolCallStart, ToolCallStream
+from carapace.ws_models import ToolCallDelta, ToolCallEnd, ToolCallStart, ToolCallStream, TurnMessage
 from tests.session_helpers import _FakeSubscriber, _make_engine, _patch_sentinel
 
 
@@ -144,7 +144,7 @@ def _engine_with(tmp_path: Path, db_factory, model: FunctionModel) -> tuple[obje
 def test_a_streamed_call_carries_its_id_into_the_executed_call(tmp_path: Path, db_factory) -> None:
     async def _run() -> _FakeSubscriber:
         engine, sid, sub = _engine_with(tmp_path, db_factory, FunctionModel(stream_function=_write_then_answer))
-        await engine.submit_message(sid, "write a")
+        await engine.send_message(sid, TurnMessage(content="write a"))
         await engine.get_active(sid).agent_task
         await asyncio.sleep(0)
         return sub
@@ -164,7 +164,7 @@ def test_a_streamed_call_carries_its_id_into_the_executed_call(tmp_path: Path, d
 def test_a_request_failing_mid_call_ends_the_call_aborted(tmp_path: Path, db_factory) -> None:
     async def _run() -> _FakeSubscriber:
         engine, sid, sub = _engine_with(tmp_path, db_factory, FunctionModel(stream_function=_fail_mid_call))
-        await engine.submit_message(sid, "echo")
+        await engine.send_message(sid, TurnMessage(content="echo"))
         await engine.get_active(sid).agent_task
         return sub
 

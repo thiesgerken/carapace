@@ -299,10 +299,13 @@ async def test_a_run_at_an_idle_session_with_an_empty_queue_starts_its_turn(tmp_
     async with _session(tmp_path, db_factory) as (engine, active, turns):
         sid = active.state.session_id
 
-        answer = await engine.submit_run(sid, _run("mail 1"))
+        answer = await engine.submit_run(sid, _run("mail 1", data="mail-1"))
 
         assert isinstance(answer, MessageStarted)
         await _until(lambda: turns.prompts == [["mail 1"]])
+        assert active.state.latest_automation_run is not None and active.state.latest_automation_run.data == "mail-1"
+        saved = engine.session_mgr.load_state(sid)
+        assert saved is not None and saved.latest_automation_run == active.state.latest_automation_run
 
 
 @pytest.mark.anyio
@@ -332,9 +335,9 @@ async def test_a_turn_with_a_message_of_the_user_among_runs_is_theirs(tmp_path: 
         router = AsyncMock()
         router.dispatch_turn_outcome = AsyncMock(return_value=SimpleNamespace(delivered_subscription_ids=set()))
         engine._notification_router = router
-        await engine.submit_run(sid, _run("mail 1"))
+        await engine.submit_run(sid, _run("mail 1", data="mail-1"))
         await _until(lambda: turns.prompts)
-        await engine.submit_run(sid, _run("mail 2"))
+        await engine.submit_run(sid, _run("mail 2", data="mail-2"))
         await engine.send_message(sid, _text("and file it"))
 
         turns.release.set()
@@ -347,3 +350,5 @@ async def test_a_turn_with_a_message_of_the_user_among_runs_is_theirs(tmp_path: 
         outcomes = [call.kwargs for call in router.dispatch_turn_outcome.await_args_list]
         assert [events[o["event_index"]]["role"] for o in outcomes] == ["assistant", "user"]
         assert events[outcomes[1]["event_index"]]["content"] == "mail 2"
+        # The session's latest run is the turn's last run, though the user's message came after it.
+        assert active.state.latest_automation_run is not None and active.state.latest_automation_run.data == "mail-2"

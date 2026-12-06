@@ -21,6 +21,7 @@ from carapace.models.session import SessionBudget
 from carapace.models.skills import SkillInfo
 from carapace.session.usage_budget import parse_budget_limit
 from carapace.usage import LlmRequestRecord, LlmRequestState, ModelUsage, UsageTracker
+from carapace.ws_models import TurnMessage
 from tests.session_helpers import (
     _FakeSubscriber,
     _make_engine,
@@ -377,7 +378,7 @@ def test_submit_message_budget_exhausted_broadcasts_error(tmp_path: Path, db_fac
         active.usage_tracker.models["test-model"] = ModelUsage(input_tokens=120)
 
         with patch("carapace.session.engine.run_agent_turn", new=AsyncMock()) as mocked_turn:
-            await engine.submit_message(sid, "hello")
+            await engine.send_message(sid, TurnMessage(content="hello"))
             await _turn_finished(engine, sid)
 
         mocked_turn.assert_not_awaited()
@@ -403,7 +404,7 @@ def test_mixed_session_blocks_on_the_equivalent_cost_limit_only(tmp_path: Path, 
         _record_mixed_usage(active.usage_tracker)
 
         with patch("carapace.session.engine.run_agent_turn", new=AsyncMock()) as mocked_turn:
-            await engine.submit_message(sid, "hello")
+            await engine.send_message(sid, TurnMessage(content="hello"))
             await _turn_finished(engine, sid)
 
         mocked_turn.assert_not_awaited()
@@ -447,7 +448,7 @@ def test_submit_message_without_chatgpt_connection_broadcasts_actionable_error(t
 
         not_connected = AsyncMock(side_effect=CodexNotConnectedError("thies"))
         with patch("carapace.session.engine.run_agent_turn", new=not_connected):
-            await engine.submit_message(sid, "hello")
+            await engine.send_message(sid, TurnMessage(content="hello"))
             await _turn_finished(engine, sid)
 
         assert sub.errors == [str(CodexNotConnectedError("thies"))]
@@ -465,7 +466,7 @@ def test_submit_message_with_revoked_chatgpt_grant_asks_to_reconnect(tmp_path: P
 
         refresh_failed = AsyncMock(side_effect=CredentialsRefreshError("Token request failed: invalid_grant"))
         with patch("carapace.session.engine.run_agent_turn", new=refresh_failed):
-            await engine.submit_message(sid, "hello")
+            await engine.send_message(sid, TurnMessage(content="hello"))
             await _turn_finished(engine, sid)
 
         assert sub.errors == [CODEX_RECONNECT_MESSAGE]
@@ -497,7 +498,7 @@ def test_submit_message_tool_call_budget_exhausted_broadcasts_error(tmp_path: Pa
             return [], "done", "", None
 
         with patch("carapace.session.engine.run_agent_turn", new=_fail_on_second_tool_call):
-            await engine.submit_message(sid, "hello")
+            await engine.send_message(sid, TurnMessage(content="hello"))
             await _turn_finished(engine, sid)
 
         active = engine.get_active(sid)
@@ -521,7 +522,7 @@ def test_submit_message_refreshes_sandbox_once_after_completed_turn(tmp_path: Pa
             return [], "done", "thinking", None
 
         with patch("carapace.session.engine.run_agent_turn", new=_complete_turn):
-            await engine.submit_message(sid, "hello")
+            await engine.send_message(sid, TurnMessage(content="hello"))
             await _turn_finished(engine, sid)
 
         _sandbox_refresh_snapshot_mock(engine).assert_awaited_once_with(sid, measure_usage=True)
@@ -544,7 +545,7 @@ def test_submit_message_refresh_failure_does_not_block_completed_turn(tmp_path: 
         _sandbox_refresh_snapshot_mock(engine).side_effect = RuntimeError("snapshot refresh failed")
 
         with patch("carapace.session.engine.run_agent_turn", new=_complete_turn):
-            await engine.submit_message(sid, "hello")
+            await engine.send_message(sid, TurnMessage(content="hello"))
             await _turn_finished(engine, sid)
 
         assert sub.errors == []
@@ -566,7 +567,7 @@ def test_submit_message_persists_final_status_in_events(tmp_path: Path, db_facto
             return [], "done", "thinking", "success"
 
         with patch("carapace.session.engine.run_agent_turn", new=_complete_turn):
-            await engine.submit_message(sid, "hello")
+            await engine.send_message(sid, TurnMessage(content="hello"))
             await _turn_finished(engine, sid)
 
         event = engine.session_mgr.load_events(sid)[-1]

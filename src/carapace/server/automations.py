@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from loguru import logger
@@ -39,6 +39,8 @@ class AutomationRunResult(BaseModel):
     automation_id: str
     session_id: str
     created_new_session: bool
+    # "queued" when the session was busy, or idle with a queue a failed turn stalled.
+    outcome: Literal["started", "queued"]
     session: SessionInfo
 
 
@@ -168,7 +170,7 @@ async def _run_automation_definition(
         ),
     )
     # A busy session, or one whose queue a failed turn stalled, queues the run instead of refusing it.
-    await server._engine.submit_run(state.session_id, run)
+    answer = await server._engine.submit_run(state.session_id, run)
 
     refreshed = server._engine.session_mgr.load_state(state.session_id)
     if refreshed is None:
@@ -178,6 +180,7 @@ async def _run_automation_definition(
         automation_id=automation.id,
         session_id=refreshed.session_id,
         created_new_session=created_new_session,
+        outcome=answer.outcome,
         session=session,
     )
 

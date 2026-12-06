@@ -28,6 +28,7 @@ from carapace.sandbox.runtime import ExecResult
 from carapace.security.context import SessionSecurity
 from carapace.server.history import HistoryMessage
 from carapace.usage import UsageTracker
+from carapace.ws_models import TurnMessage
 from tests.session_helpers import _FakeSubscriber, _make_engine, _patch_sentinel
 
 
@@ -190,7 +191,7 @@ def test_the_session_saves_and_sends_the_streams_skill_icon_and_duration_of_a_re
             return [], "done", "", None
 
         with patch("carapace.session.engine.run_agent_turn", new=_turn), patch("carapace.session.turns.time", clock):
-            await engine.submit_message(sid, "hello")
+            await engine.send_message(sid, TurnMessage(content="hello"))
             turn = engine.get_or_activate(sid).agent_task
             assert turn is not None
             await asyncio.wait_for(turn, timeout=5)
