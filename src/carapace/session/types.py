@@ -12,7 +12,6 @@ import asyncio
 from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
 
-from pydantic import BaseModel
 from pydantic_ai.messages import ModelMessage
 from pydantic_ai.models import Model
 
@@ -21,13 +20,13 @@ from ..models.session import SessionBudget, SessionState, TurnTrigger
 from ..models.tooling import ToolResult
 from ..security.context import ApprovalSource, ApprovalVerdict, SessionSecurity
 from ..security.sentinel import Sentinel
-from ..spans import SpanNotice, TurnTrace
+from ..spans import SpanNotice, SpanStatus, TurnTrace
 from ..usage import LlmContextStatus, LlmRequestLog, LlmRequestState, LlmSource, UsageTracker
 from ..ws_models import (
     ApprovalRequest,
     ApprovalResponse,
-    Attachment,
     FinalStatus,
+    QueuedMessage,
     ToolCallStream,
     TurnUsage,
     VisibilityChanged,
@@ -35,18 +34,11 @@ from ..ws_models import (
 from .escalation_waiters import EscalationWaiters
 
 
-class TurnMessage(BaseModel):
-    """A user message a turn answers: typed by the user, or a run with its automation's *trigger*."""
-
-    content: str
-    attachments: list[Attachment] = []
-    trigger: TurnTrigger | None = None
-
-
 @runtime_checkable
 class SessionSubscriber(Protocol):
     """Channel callback surface for session events."""
 
+    async def on_queue(self, messages: list[QueuedMessage]) -> None: ...
     async def on_user_message(
         self,
         content: str,
@@ -163,7 +155,7 @@ class ActiveSession:
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     security: SessionSecurity | None = None
     sentinel: Sentinel | None = None
-    agent_task: asyncio.Task[None] | None = None
+    agent_task: asyncio.Task[SpanStatus] | None = None
     # A compaction or uncompaction rewriting the history: no turn may start on the history it replaces.
     rewriting_history: bool = False
     subscribers: list[SessionSubscriber] = field(default_factory=list)

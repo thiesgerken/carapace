@@ -94,11 +94,10 @@ from carapace.server.session_events import hub as session_events_hub
 from carapace.server.session_events import publish_session_change
 from carapace.session import SessionEngine, SessionManager, sent_files
 from carapace.session.archive import SessionArchiveResult, SessionArchiveService
-from carapace.session.errors import SessionConflictError
 from carapace.skill_usage import SkillUsageStore
 from carapace.spans import Span, TurnTrace
 from carapace.usage import CostSplit, LlmRequestLog, LlmRequestRecord, LlmRequestState
-from carapace.ws_models import ApprovalResponse, EscalationResponse
+from carapace.ws_models import ApprovalResponse, EscalationResponse, MessageStarted
 from tests.fake_bitwarden import FakeBitwardenClient, FakeResponse
 from tests.skills_flake import write_skills_flake
 from tests.test_skill_installs import FakeBuilder as FakeInstallBuilder
@@ -554,19 +553,19 @@ def _two_turn_session(headers: dict[str, str]) -> str:
 
 def test_send_message_starts_a_turn_and_names_it(auth_headers, monkeypatch):
     sid = _create_session(auth_headers)
-    submit_message = AsyncMock(return_value="t1")
-    monkeypatch.setattr(srv._engine, "submit_message", submit_message)
+    send_message = AsyncMock(return_value=MessageStarted(turn_id="t1"))
+    monkeypatch.setattr(srv._engine, "send_message", send_message)
     attachments = [{"name": "a.txt", "path": "/tmp/a.txt"}, {"name": "b.txt", "path": "/etc/passwd"}]
 
     resp = TestClient(app).post(
         f"/api/sessions/{sid}/messages", headers=auth_headers, json={"content": " /help ", "attachments": attachments}
     )
 
-    assert (resp.status_code, resp.json()) == (202, {"turn_id": "t1"})
-    (session_id, content), kwargs = submit_message.await_args
+    assert (resp.status_code, resp.json()) == (202, {"outcome": "started", "turn_id": "t1"})
+    (session_id, message), kwargs = send_message.await_args
     # The server parses no commands: a leading slash is message text. Only uploaded paths survive.
-    assert (session_id, content) == (sid, "/help")
-    assert [a.path for a in kwargs["attachments"]] == ["/tmp/a.txt"]
+    assert (session_id, message.content, kwargs) == (sid, "/help", {"interrupt": False})
+    assert [a.path for a in message.attachments] == ["/tmp/a.txt"]
 
 
 def test_send_message_refuses_an_empty_message(auth_headers):
@@ -575,12 +574,22 @@ def test_send_message_refuses_an_empty_message(auth_headers):
     assert resp.status_code == 422
 
 
-def test_send_message_while_a_turn_runs_is_a_conflict(auth_headers, monkeypatch):
+def test_a_message_sent_while_a_turn_runs_is_queued_until_recalled(auth_headers):
     sid = _create_session(auth_headers)
-    busy = AsyncMock(side_effect=SessionConflictError("Agent is busy — cancel first"))
-    monkeypatch.setattr(srv._engine, "submit_message", busy)
-    resp = TestClient(app).post(f"/api/sessions/{sid}/messages", headers=auth_headers, json={"content": "hi"})
-    assert (resp.status_code, resp.json()["detail"]) == (409, "Agent is busy — cancel first")
+    active = srv._engine.get_or_activate(sid)
+    active.agent_task = MagicMock()
+    active.agent_task.done.return_value = False
+    client = TestClient(app)
+
+    resp = client.post(f"/api/sessions/{sid}/messages", headers=auth_headers, json={"content": "hi"})
+
+    assert (resp.status_code, resp.json()["outcome"]) == (202, "queued")
+    queued_id = resp.json()["queued_message_id"]
+    recalled = client.delete(f"/api/sessions/{sid}/queue/{queued_id}", headers=auth_headers)
+    assert (recalled.status_code, recalled.json()) == (200, {"content": "hi", "attachments": [], "trigger": None})
+    again = client.delete(f"/api/sessions/{sid}/queue/{queued_id}", headers=auth_headers)
+    assert (again.status_code, again.json()["detail"]) == (409, "The message is no longer queued")
+    active.agent_task = None
 
 
 def test_send_message_to_an_archived_session_is_a_conflict(auth_headers):
@@ -738,14 +747,17 @@ def test_nothing_starts_while_the_history_is_compacted(auth_headers):
     active.rewriting_history = True
     client = TestClient(app)
     busy = "The history is being compacted; try again when it is done"
+    # A message waits for the compaction instead.
+    sent = client.post(f"/api/sessions/{sid}/messages", headers=auth_headers, json={"content": "hi"})
+    assert (sent.status_code, sent.json()["outcome"]) == (202, "queued")
     for resp in (
-        client.post(f"/api/sessions/{sid}/messages", headers=auth_headers, json={"content": "hi"}),
         client.post(f"/api/sessions/{sid}/retry", headers=auth_headers),
         client.post(f"/api/sessions/{sid}/reset", headers=auth_headers, json={"event_index": 1}),
         client.post(f"/api/sessions/{sid}/compaction", headers=auth_headers),
     ):
         assert (resp.status_code, resp.json()["detail"]) == (409, busy)
     active.rewriting_history = False
+    srv._engine.session_mgr.take_queue(sid)
 
 
 def test_compaction_of_an_archived_session_is_a_conflict(auth_headers):
@@ -4636,13 +4648,13 @@ def test_ws_ticket_allows_cookie_free_websocket(client, auth_headers):
     sid = create_resp.json()["session_id"]
 
     with client.websocket_connect(f"/api/chat/{sid}?ticket={ticket}") as ws:
-        _consume_status(ws)
+        _consume_connect(ws)
 
 
 def test_ws_closes_when_a_client_sends_anything(client, auth_headers):
     sid = _create_session(auth_headers)
     with client.websocket_connect(f"/api/chat/{sid}", headers=auth_headers) as ws:
-        _consume_status(ws)
+        _consume_connect(ws)
         ws.send_json({"type": "message", "content": "hi"})
         with pytest.raises(WebSocketDisconnect) as closed:
             ws.receive_json()
@@ -4656,7 +4668,7 @@ def test_ws_api_key_with_sessions_write_connects(client, auth_headers):
         user="thies", name="ws", grants=[ApiKeyGrant(scope=Scope.sessions, access=Access.write)]
     )
     with client.websocket_connect(f"/api/chat/{sid}?api_key={secret}") as ws:
-        _consume_status(ws)
+        _consume_connect(ws)
 
 
 def test_ws_stale_cookie_falls_through_to_api_key(client, auth_headers):
@@ -4668,7 +4680,7 @@ def test_ws_stale_cookie_falls_through_to_api_key(client, auth_headers):
     # A stale/invalid session cookie must not block a valid api_key in the query string.
     stale_cookie = {"cookie": f"{srv._config.auth.cookie.name}=not-a-valid-token"}
     with client.websocket_connect(f"/api/chat/{sid}?api_key={secret}", headers=stale_cookie) as ws:
-        _consume_status(ws)
+        _consume_connect(ws)
 
 
 def test_the_session_list_shows_live_status_and_presence_reads_a_reply(client, auth_headers):
@@ -4719,7 +4731,7 @@ def test_ws_api_key_with_sessions_read_follows_without_silencing_notifications(c
         user="thies", name="ws", grants=[ApiKeyGrant(scope=Scope.sessions, access=Access.read)]
     )
     with client.websocket_connect(f"/api/chat/{sid}?api_key={secret}&client_id=bot") as ws:
-        _consume_status(ws)
+        _consume_connect(ws)
         assert srv._notification_presence.list_presence(session_id=sid) == []
 
 
@@ -4732,11 +4744,12 @@ def test_ws_api_key_without_sessions_access_is_rejected(client, auth_headers):
         pass
 
 
-def _consume_status(ws):
-    """Consume the initial status message sent on connect."""
-    msg = ws.receive_json()
-    assert msg["type"] == "status"
-    return msg
+def _consume_connect(ws):
+    """Consume the status and queue messages sent on connect; returns the status."""
+    status = ws.receive_json()
+    assert status["type"] == "status"
+    assert ws.receive_json()["type"] == "queue"
+    return status
 
 
 def _receive_skipping_spans(ws):
@@ -4751,7 +4764,7 @@ def test_ws_connection_updates_presence_registry(client, auth_headers):
     sid = create_resp.json()["session_id"]
 
     with client.websocket_connect(f"/api/chat/{sid}?client_id=web-tab-1", headers=auth_headers) as ws:
-        _consume_status(ws)
+        _consume_connect(ws)
         assert srv._notification_presence.is_session_actively_handled(sid) is True
 
     assert srv._notification_presence.is_session_actively_handled(sid) is False
@@ -4762,7 +4775,7 @@ def test_ws_blank_client_id_falls_back_to_generated_source_id(client, auth_heade
     sid = create_resp.json()["session_id"]
 
     with client.websocket_connect(f"/api/chat/{sid}?client_id=%20%20%20", headers=auth_headers) as ws:
-        _consume_status(ws)
+        _consume_connect(ws)
         entries = srv._notification_presence.list_presence(session_id=sid)
         assert len(entries) == 1
         assert entries[0].source_id.startswith("ws:")
@@ -4776,7 +4789,7 @@ def test_ws_observer_registers_no_presence(client, auth_headers):
     sid = client.post("/api/sessions", headers=auth_headers).json()["session_id"]
 
     with client.websocket_connect(f"/api/chat/{sid}?observe=true", headers=auth_headers) as ws:
-        _consume_status(ws)
+        _consume_connect(ws)
         assert srv._notification_presence.list_presence(session_id=sid) == []
         assert srv._notification_presence.is_session_actively_handled(sid) is False
 
@@ -4787,7 +4800,7 @@ def test_ws_status_includes_budget_gauges_for_configured_defaults(client, auth_h
     sid = create_resp.json()["session_id"]
 
     with client.websocket_connect(f"/api/chat/{sid}", headers=auth_headers) as ws:
-        status = _consume_status(ws)
+        status = _consume_connect(ws)
         assert status["usage"]["budget_gauges"][0]["key"] == "input"
         assert status["usage"]["budget_gauges"][0]["current_value"] == "0 tokens"
         assert status["budget"]["input_tokens"] == 1_000
@@ -4808,7 +4821,7 @@ def test_ws_status_includes_live_llm_activity_when_running(client, auth_headers)
     active.agent_task.done.return_value = False
 
     with client.websocket_connect(f"/api/chat/{sid}", headers=auth_headers) as ws:
-        status = _consume_status(ws)
+        status = _consume_connect(ws)
         assert status["llm_activity"]["request_id"] == "req-1"
         assert status["llm_activity"]["phase"] == "thinking"
         assert status["llm_activity"]["source"] == "agent"
@@ -4829,7 +4842,7 @@ def test_ws_connect_mid_turn_replays_the_running_spans(client, auth_headers):
     active.agent_task.done.return_value = False
 
     with client.websocket_connect(f"/api/chat/{sid}", headers=auth_headers) as ws:
-        assert _consume_status(ws)["agent_running"] is True
+        assert _consume_connect(ws)["agent_running"] is True
         replayed = [ws.receive_json() for _ in range(3)]
 
     assert [(m["type"], m["span_id"], m["status"], m["tool_call_id"], m["replayed"]) for m in replayed] == [
@@ -4913,7 +4926,7 @@ def test_update_session_budget_persists_and_refreshes_connected_clients(client, 
     }
 
     with client.websocket_connect(f"/api/chat/{sid}", headers=auth_headers) as ws:
-        _consume_status(ws)
+        _consume_connect(ws)
         resp = client.patch(
             f"/api/sessions/{sid}",
             headers=auth_headers,

@@ -30,6 +30,37 @@ class Attachment(BaseModel):
     mime: str | None = None
 
 
+class TurnMessage(BaseModel):
+    """A user message a turn answers: typed by the user, or a run with its automation's *trigger*."""
+
+    content: str
+    attachments: list[Attachment] = []
+    trigger: TurnTrigger | None = None
+
+
+class MessageStarted(BaseModel):
+    """A sent message started a turn: the session was idle."""
+
+    outcome: Literal["started"] = "started"
+    turn_id: str
+
+
+class MessageQueued(BaseModel):
+    """A sent message waits in the queue: a turn runs, or the history is being compacted."""
+
+    outcome: Literal["queued"] = "queued"
+    queued_message_id: str
+
+
+class QueuedMessage(TurnMessage):
+    """A user message or run that waits in its session's queue for the agent."""
+
+    id: str
+    # Marked to be handed to the running turn at its next model call (#840).
+    send_now: bool = False
+    created_at: datetime
+
+
 class ApprovalResponse(BaseModel):
     """The user's decision on a tool approval request, for the turn that waits on it."""
 
@@ -311,6 +342,13 @@ class UserMessageNotification(BaseModel):
     trigger: TurnTrigger | None = None
 
 
+class QueueUpdate(BaseModel):
+    """Server → Client: the session's whole queue, in order, after every change and on connect."""
+
+    type: Literal["queue"] = "queue"
+    messages: list[QueuedMessage]
+
+
 ServerEnvelope = (
     TokenChunk
     | ThinkingChunk
@@ -333,4 +371,5 @@ ServerEnvelope = (
     | SpanUpdate
     | StatusUpdate
     | UserMessageNotification
+    | QueueUpdate
 )
