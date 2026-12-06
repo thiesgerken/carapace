@@ -104,6 +104,7 @@ async def _run_automation_definition(
             _owner(automation.id),
             budget=effective_user_budget(server._engine.config, automation_user.config),
             user=automation.user,
+            visibility="background" if automation.start_in_background else "foreground",
             private=automation.private,
             unattended=automation.unattended,
             ask_mode=automation.ask_mode,

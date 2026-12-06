@@ -41,6 +41,16 @@ The automation a session belongs to: the sessions its runs created and its persi
 has at most one; it is not the user a session belongs to, and it can change, unlike the session's origin.
 _Avoid_: Parent, source
 
+**Foreground**:
+Where a session is in the user's normal field of view: listed in the sidebar. New sessions start there unless their
+automation starts them in the background. Independent of archived, pinned and read.
+_Avoid_: Visible, active, inbox
+
+**Background**:
+Where a session is alive and reachable but out of the way: hidden in its group behind a hint. Only an explicit move
+by the user (later also the agent or carapace) changes it.
+_Avoid_: Hidden, muted, snoozed
+
 **Run**:
 One firing of an automation: exactly one turn, in a fresh session or in the automation's persistent
 session.

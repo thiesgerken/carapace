@@ -1762,6 +1762,8 @@
             "inputOptional": "Input (Optional)",
             "archivePreviousSessions": "Archive previous sessions",
             "archivePreviousSessionsHelp": "When a new session starts, archive any earlier sessions still open from this automation.",
+            "startInBackground": "Start in background",
+            "startInBackgroundHelp": "New sessions of this automation stay out of your session list until you or the agent bring one forward.",
             "memoryEnabled": "Include in memory",
             "memoryEnabledHelp": "Sessions of this automation are distilled into long-term memory like regular sessions.",
             "memoryContext": "Give the automation memory context",

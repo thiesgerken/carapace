@@ -47,6 +47,7 @@ EVENTS: list[dict[str, Any]] = [
 STATE = SessionState(
     session_id="s1",
     origin="user",
+    visibility="foreground",
     created_at=datetime(2026, 9, 1, 8, tzinfo=UTC),
     last_active=datetime(2026, 9, 6, 22, 30, tzinfo=UTC),
 )

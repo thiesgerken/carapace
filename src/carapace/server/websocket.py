@@ -35,6 +35,7 @@ from ..ws_models import (
     ToolResultInfo,
     TurnUsage,
     UserMessageNotification,
+    VisibilityChanged,
 )
 from .auth import AuthContext, verify_ws_context
 from .notifications import _set_notification_presence
@@ -199,6 +200,9 @@ class WebSocketSubscriber:
 
     async def on_title_update(self, title: str, usage: TurnUsage | None = None) -> None:
         await self._safe_send(SessionTitleUpdate(title=title, usage=usage))
+
+    async def on_visibility_changed(self, change: VisibilityChanged) -> None:
+        await self._safe_send(change)
 
     async def on_domain_info(
         self,

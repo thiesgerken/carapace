@@ -2736,6 +2736,118 @@ def test_saving_an_automation_rejects_a_session_another_automation_owns(client, 
     assert _owner_of(client, auth_headers, chat)["id"] == "planning"
 
 
+def _move(client, auth_headers, session_id: str, visibility: str):
+    return client.post(f"/api/sessions/{session_id}/visibility", headers=auth_headers, json={"visibility": visibility})
+
+
+def _listed(client, auth_headers, **params) -> list[str]:
+    return [
+        item["session_id"] for item in client.get("/api/sessions", headers=auth_headers, params=params).json()["items"]
+    ]
+
+
+def test_a_session_moves_between_foreground_and_background_and_says_so(client, auth_headers):
+    sid = srv._engine.session_mgr.create_session("user", user="thies").session_id
+
+    resp = _move(client, auth_headers, sid, "background")
+
+    assert (resp.status_code, resp.json()["visibility"]) == (200, "background")
+    assert sid not in _listed(client, auth_headers)
+    history = client.get(f"/api/sessions/{sid}/history", headers=auth_headers).json()
+    assert [(m["role"], m["visibility"], m["actor"], m.get("reason")) for m in history] == [
+        ("visibility", "background", "user", None)
+    ]
+    assert _move(client, auth_headers, sid, "background").status_code == 200
+    assert len(srv._engine.session_mgr.load_events(sid)) == 1
+
+    _move(client, auth_headers, sid, "foreground")
+    assert sid in _listed(client, auth_headers)
+
+
+def test_pinning_archiving_and_restoring_leave_the_visibility_alone(client, auth_headers):
+    sid = srv._engine.session_mgr.create_session("user", user="thies").session_id
+    _move(client, auth_headers, sid, "background")
+
+    for attributes in ({"pinned": True}, {"archived": True}, {"archived": False}):
+        client.patch(f"/api/sessions/{sid}", headers=auth_headers, json={"attributes": attributes})
+        assert srv._engine.session_mgr.load_state(sid).visibility == "background"
+    assert sid not in _listed(client, auth_headers)
+
+
+def test_archived_sessions_are_listed_whatever_their_visibility(client, auth_headers):
+    sid = srv._engine.session_mgr.create_session("user", user="thies").session_id
+    _move(client, auth_headers, sid, "background")
+    client.patch(f"/api/sessions/{sid}", headers=auth_headers, json={"attributes": {"archived": True}})
+
+    assert sid in _listed(client, auth_headers, include_archived=True)
+    assert sid not in _listed(client, auth_headers, visibility="background", owner="none")
+
+
+def test_background_pages_go_by_owner_newest_first_and_continue_after_their_last_row(client, auth_headers):
+    mgr = srv._engine.session_mgr
+    _save_automation(client, auth_headers, "mail", None)
+    chats = []
+    for hour in range(4):
+        state = mgr.create_session("user", user="thies", visibility="background")
+        state.last_active = datetime(2026, 12, 6, hour, tzinfo=UTC)
+        mgr.save_state(state)
+        chats.append(state.session_id)
+    run = mgr.create_session(
+        "automation", SessionOwner(kind="automation", id="mail"), user="thies", visibility="background"
+    )
+
+    first = client.get(
+        "/api/sessions", headers=auth_headers, params={"visibility": "background", "owner": "none", "limit": 3}
+    ).json()
+    assert ([item["session_id"] for item in first["items"]], first["has_more"]) == (chats[:0:-1], True)
+    # A session arriving at the top between two pages does not shift the next one.
+    mgr.create_session("user", user="thies", visibility="background")
+    rest = client.get(
+        "/api/sessions",
+        headers=auth_headers,
+        params={"visibility": "background", "owner": "none", "limit": 3, "cursor": first["next_cursor"]},
+    ).json()
+    assert ([item["session_id"] for item in rest["items"]], rest["has_more"]) == ([chats[0]], False)
+
+    assert _listed(client, auth_headers, visibility="background", owner="automation:mail") == [run.session_id]
+    for params in ({"visibility": "background"}, {"owner": "none"}, {"visibility": "background", "owner": "mail"}):
+        assert client.get("/api/sessions", headers=auth_headers, params=params).status_code == 400
+
+
+def test_the_background_summary_counts_each_owners_hidden_sessions(client, auth_headers):
+    mgr = srv._engine.session_mgr
+    _save_automation(client, auth_headers, "mail", None)
+    mail = SessionOwner(kind="automation", id="mail")
+    for _ in range(2):
+        mgr.create_session("automation", mail, user="thies", visibility="background")
+    mgr.create_session("automation", mail, user="thies")
+    chat = mgr.create_session("user", user="thies", visibility="background").session_id
+    archived = mgr.create_session("user", user="thies", visibility="background")
+    archived.attributes.archived = True
+    mgr.save_state(archived)
+
+    summary = client.get("/api/sessions/background-summary", headers=auth_headers).json()
+
+    assert summary == [
+        {"owner": None, "count": 1, "running": False, "failed": False},
+        {"owner": {"kind": "automation", "id": "mail", "name": "Mail"}, "count": 2, "running": False, "failed": False},
+    ]
+    assert chat in _listed(client, auth_headers, visibility="background", owner="none")
+
+
+def test_an_automation_can_start_its_sessions_in_the_background(client, auth_headers, monkeypatch):
+    monkeypatch.setattr(srv._engine, "submit_message", AsyncMock())
+    body = {"id": "mail", "name": "Mail", "prompt": "Sort.", "triggers": [], "start_in_background": True}
+    client.post("/api/automations", headers=auth_headers, json=body)
+
+    session = client.post("/api/automations/mail/run", headers=auth_headers).json()["session"]
+
+    assert session["visibility"] == "background"
+    chat = srv._engine.session_mgr.create_session("user", user="thies").session_id
+    persistent = body | {"unattended": False, "persistent_session_id": chat}
+    assert client.put("/api/automations/mail", headers=auth_headers, json=persistent).status_code == 422
+
+
 def test_deleting_an_automation_releases_its_run_sessions(client, auth_headers, monkeypatch):
     monkeypatch.setattr(srv._engine, "submit_message", AsyncMock())
     _save_automation(client, auth_headers, "digest", None)
