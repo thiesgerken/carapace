@@ -103,6 +103,13 @@ def _engine_module() -> Any:
     return module
 
 
+# Ends the message of a triggered turn in a background session, so the agent does not talk into the void.
+BACKGROUND_NOTE = (
+    "\n\n[This session runs in the background: the user sees nothing you write here. If they need to see or"
+    " answer something, bring the session forward with move_session and a short reason.]"
+)
+
+
 class SessionTurnHost(Protocol):
     """Minimal engine surface required by SessionTurnMixin.
 
@@ -116,6 +123,8 @@ class SessionTurnHost(Protocol):
     _notification_router: NotificationRouter | None
 
     def _session_changed(self, session_id: str) -> None: ...
+
+    async def follow_open_requests(self, active: ActiveSession) -> None: ...
 
     def _record_reply(self, session_id: str) -> None: ...
 
@@ -257,6 +266,10 @@ class SessionTurnMixin(SessionTurnHost):
         # The user's bubble shows only *user_input*; the agent prompt (and history.yaml)
         # gets a hidden preamble describing any uploaded files.
         agent_input = augment_prompt(user_input, attachments)
+        if trigger is not None and active.state.visibility == "background":
+            # On every such turn, at the end of the turn's own message: a once-only note would not survive
+            # compaction, and in the system prompt it would break the cached prefix.
+            agent_input += BACKGROUND_NOTE
         latest_messages: list[ModelMessage] | None = None
         # Mark where this turn's LLM-request records begin so the turn's generation stats (tok/s,
         # TTFT, provider token totals) can be aggregated over just this turn's requests.
@@ -592,6 +605,7 @@ class SessionTurnMixin(SessionTurnHost):
         active.pending_approval_requests.append(req.model_dump())
         self._session_changed(session_id)
         await self._broadcast(active, "on_approval_request", req)
+        await self.follow_open_requests(active)
 
     def _append_approval_response_events(
         self,
@@ -639,6 +653,7 @@ class SessionTurnMixin(SessionTurnHost):
         self._append_approval_response_events(session_id, results, responses)
         active.pending_approval_requests.clear()
         self._session_changed(session_id)
+        await self.follow_open_requests(active)
         return results
 
     async def _refresh_sandbox_snapshot_after_turn(self, session_id: str) -> None:
@@ -728,6 +743,7 @@ class SessionTurnMixin(SessionTurnHost):
         opened_by_user: bool,
     ) -> None:
         self._close_turn_approvals(active, session_id)
+        await self.follow_open_requests(active)
         self._session_mgr.save_history(session_id, messages)
         self._session_mgr.save_state(active.state)
         self._save_turn_progress(session_id, active)
@@ -807,6 +823,7 @@ class SessionTurnMixin(SessionTurnHost):
         error_traceback: str | None = None,
     ) -> None:
         self._close_turn_approvals(active, session_id)
+        await self.follow_open_requests(active)
         active.llm_request_thinking.clear()
         if save_progress:
             self._save_turn_progress(session_id, active)

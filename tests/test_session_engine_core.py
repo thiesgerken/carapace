@@ -20,9 +20,11 @@ from pydantic_ai.messages import (
 )
 
 import carapace.usage as usage_mod
-from carapace.models.session import SessionFork, SessionOwner, TurnTrigger
+from carapace.models.session import SessionFork, SessionOwner, TurnTrigger, VisibilityMove
 from carapace.sandbox.exec_scope import RunningExec
 from carapace.sandbox.state import SessionSandboxSnapshot
+from carapace.session.engine import NEEDS_APPROVAL
+from carapace.session.turns import BACKGROUND_NOTE
 from carapace.session.types import RunningToolCall
 from carapace.usage import InputShapeRatios, LlmRequestLog, LlmRequestRecord, LlmRequestState, ModelUsage
 from tests.session_helpers import (
@@ -747,6 +749,84 @@ def test_a_triggered_turn_carries_its_trigger_and_the_model_still_gets_the_promp
 
     with _patch_sentinel():
         asyncio.run(_run())
+
+
+@pytest.mark.parametrize("visibility", ["foreground", "background"])
+def test_a_triggered_turn_in_the_background_tells_the_agent_so(tmp_path: Path, db_factory, visibility: str):
+    async def _run() -> None:
+        engine = _make_engine(tmp_path, session_factory=db_factory)
+        sid = engine.session_mgr.create_session("automation", user="thies", visibility=visibility).session_id
+        active = engine.get_or_activate(sid)
+        prompts: list[str] = []
+
+        async def _noop_turn(prompt: str, *_a: Any, **_kw: Any) -> tuple[list[Any], str, str, None]:
+            prompts.append(prompt)
+            return [], "ok", "", None
+
+        with patch("carapace.session.engine.run_agent_turn", new=_noop_turn):
+            await engine.submit_message(sid, "Sort my mail.", trigger=_DIGEST_TRIGGER)
+            await _until(lambda: prompts)
+            await engine.submit_message(sid, "And now?")
+            await _until(lambda: len(prompts) == 2)
+
+        note = BACKGROUND_NOTE if visibility == "background" else ""
+        # Only triggered turns get it, and the user's bubble never does.
+        assert prompts == [f"Sort my mail.{note}", "And now?"]
+        assert engine.session_mgr.load_events(sid)[0]["content"] == "Sort my mail."
+        await _drain_background_tasks(active)
+
+    with _patch_sentinel():
+        asyncio.run(_run())
+
+
+def test_a_waiting_request_brings_a_background_session_forward_and_back(tmp_path: Path, db_factory) -> None:
+    async def _run() -> None:
+        with _patch_sentinel():
+            engine = _make_engine(tmp_path, session_factory=db_factory)
+        sid = engine.session_mgr.create_session("user", user="thies", visibility="background").session_id
+        active = engine.get_or_activate(sid)
+
+        active.pending_escalations.append({"request_id": "r1", "kind": "domain_access", "domain": "example.com"})
+        await engine.follow_open_requests(active)
+        assert (active.state.visibility, active.state.latest_move) == (
+            "foreground",
+            VisibilityMove(actor="system", reason=NEEDS_APPROVAL),
+        )
+
+        active.pending_escalations.clear()
+        await engine.follow_open_requests(active)
+        assert (active.state.visibility, active.state.latest_move) == (
+            "background",
+            VisibilityMove(actor="system", reason=None),
+        )
+        visibility_events = [e for e in engine.session_mgr.load_events(sid) if e["role"] == "visibility"]
+        assert [(e["visibility"], e["actor"], e["reason"]) for e in visibility_events] == [
+            ("foreground", "system", NEEDS_APPROVAL),
+            ("background", "system", None),
+        ]
+
+    asyncio.run(_run())
+
+
+@pytest.mark.parametrize("actor", ["user", "agent"])
+def test_a_session_someone_else_moved_meanwhile_stays_where_they_put_it(tmp_path: Path, db_factory, actor: str) -> None:
+    async def _run() -> None:
+        with _patch_sentinel():
+            engine = _make_engine(tmp_path, session_factory=db_factory)
+        sid = engine.session_mgr.create_session("user", user="thies", visibility="background").session_id
+        active = engine.get_or_activate(sid)
+        active.pending_approval_requests.append({"tool_call_id": "c1"})
+        await engine.follow_open_requests(active)
+
+        # The user (or the agent) moved it while the request was open: the system no longer owns the move.
+        await engine.set_visibility(sid, "background", actor=actor)
+        await engine.set_visibility(sid, "foreground", actor=actor, reason="Look" if actor == "agent" else None)
+        active.pending_approval_requests.clear()
+        await engine.follow_open_requests(active)
+
+        assert active.state.visibility == "foreground"
+
+    asyncio.run(_run())
 
 
 def test_retry_latest_turn_keeps_the_trigger(tmp_path: Path, db_factory):

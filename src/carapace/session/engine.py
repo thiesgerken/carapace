@@ -43,6 +43,7 @@ from ..models.session import (
     SessionVisibility,
     TurnTrigger,
     VisibilityActor,
+    VisibilityMove,
 )
 from ..models.skills import SkillInfo
 from ..models.tooling import ToolCallCallback, ToolResult
@@ -107,6 +108,11 @@ def current_llm_request_state() -> LlmRequestState | None:
 def _user_prompts(events: list[dict[str, Any]]) -> list[str]:
     """The turn-starting user messages in *events*."""
     return [event["content"] for event in events if is_turn_prompt_event(event)]
+
+
+# Why carapace brings a background session forward: a request in it waits on the user.
+NEEDS_APPROVAL = "Needs approval"
+_SYSTEM_FORWARD = VisibilityMove(actor="system", reason=NEEDS_APPROVAL)
 
 
 def _awaits_user(active: ActiveSession) -> bool:
@@ -531,6 +537,9 @@ class SessionEngine(
             load_session_events=_load_session_events,
             save_session_state=lambda: self._session_mgr.save_state(active.state),
             record_skill_use=lambda skill: self._skill_usage.record(active.owner, skill),
+            move_session=lambda visibility, reason: self.set_visibility(
+                session_id, visibility, actor="agent", reason=reason
+            ),
             usage_tracker=active.usage_tracker,
             autonomy=active.autonomy,
             compact_history=compact_history,
@@ -651,6 +660,7 @@ class SessionEngine(
                 "origin": "user",
                 "owner": None,
                 "visibility": "foreground",
+                "latest_move": None,
                 "title": f"{source_state.title} (Copy)" if source_state.title else None,
                 "created_at": now,
                 "last_active": now,
@@ -742,8 +752,11 @@ class SessionEngine(
         self._session_mgr.save_state(state)
         self._session_changed(session_id)
 
-    async def set_visibility(self, session_id: str, visibility: SessionVisibility, *, actor: VisibilityActor) -> None:
-        """Move the session and leave an event line saying who did; nothing happens when it already is there."""
+    async def set_visibility(
+        self, session_id: str, visibility: SessionVisibility, *, actor: VisibilityActor, reason: str | None = None
+    ) -> None:
+        """Move the session and leave an event line saying who did and, coming forward, why; nothing happens when it
+        already is there. Every move of the user, the agent and carapace goes through here."""
         active = self._active.get(session_id)
         state = active.state if active is not None else self._session_mgr.load_state(session_id)
         if state is None:
@@ -751,20 +764,33 @@ class SessionEngine(
         if state.visibility == visibility:
             return
         state.visibility = visibility
+        state.latest_move = VisibilityMove(actor=actor, reason=reason)
         self._session_mgr.save_state(state)
         now = datetime.now(tz=UTC)
         event = {
             "role": "visibility",
             "visibility": visibility,
             "actor": actor,
-            "reason": None,
+            "reason": reason,
             "timestamp": now.isoformat(),
         }
         event_index = self._session_mgr.append_events(session_id, [event])
         if active is not None:
-            change = VisibilityChanged(visibility=visibility, actor=actor, timestamp=now, event_index=event_index)
+            change = VisibilityChanged(
+                visibility=visibility, actor=actor, reason=reason, timestamp=now, event_index=event_index
+            )
             await self._broadcast(active, "on_visibility_changed", change)
         self._session_changed(session_id)
+
+    async def follow_open_requests(self, active: ActiveSession) -> None:
+        """An attended background session that waits on the user comes forward; once nothing waits, carapace sends
+        it back, unless the user or the agent moved it since. Unattended sessions never wait: they deny instead."""
+        session_id = active.state.session_id
+        if _awaits_user(active):
+            if active.state.visibility == "background":
+                await self.set_visibility(session_id, "foreground", actor="system", reason=NEEDS_APPROVAL)
+        elif active.state.visibility == "foreground" and active.state.latest_move == _SYSTEM_FORWARD:
+            await self.set_visibility(session_id, "background", actor="system")
 
     async def set_title(self, session_id: str, title: str) -> None:
         active = self._active.get(session_id)

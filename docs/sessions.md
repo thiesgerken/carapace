@@ -150,7 +150,15 @@ The user moves a session with `POST /api/sessions/{id}/visibility` and `{"visibi
 {"role": "visibility", "visibility": "background", "actor": "user", "reason": null, "timestamp": "…"}
 ```
 
-`actor` is `user`, `agent` or `system`; for now only the user moves sessions, and `reason` is null (`GET …/history` leaves null fields out). An open chat gets the move over its WebSocket as `{"type": "visibility_changed", "visibility", "actor", "reason", "timestamp", "event_index"}`, and the session list's socket pushes the row (`session_upserted`) as for any other change.
+`actor` is `user`, `agent` or `system`. `reason` says why the agent or the system brought the session forward; it is null for the user's moves and for every move to the background (`GET …/history` leaves null fields out). An open chat gets the move over its WebSocket as `{"type": "visibility_changed", "visibility", "actor", "reason", "timestamp", "event_index"}`, and the session list's socket pushes the row (`session_upserted`) as for any other change.
+
+The **agent** moves its own session with the `move_session` tool: towards the foreground only with a short reason, which the session list shows under the session (`SessionInfo.foreground_reason`, null again once it goes back). The tool is the agent's only way to get the user's attention, and it exists in every session with the same definition, so the tool list never differs between sessions. The agent also sends a session to the background when the user is done with it.
+
+A turn an automation starts in a background session tells the agent so: the message the model gets ends with a note that the user sees nothing of this session until the agent brings it forward. The note is part of that turn's own message, on every such turn, never part of the system prompt, so the cached prefix stays intact and compaction cannot fold it away. The user's bubble and the event keep the plain prompt.
+
+**carapace** moves a session when a request in it waits on the user. A tool approval (the autonomy pause), a sentinel escalation (domain, git push) or a credential request in an attended background session brings it forward with the reason "Needs approval". Once no request waits any more (answered, or closed with the turn), carapace sends it back, unless the latest move is no longer its own: a session the user or the agent moved in between stays where they put it. Unattended sessions never wait on the user (their escalations are denied), so they never come forward this way.
+
+The latest move (actor and reason) is kept in the session state (`latest_move`), not read from the events: retrying and resetting a turn rewrite the event log, move events included.
 
 The visibility is a column of `sessions` next to `archived` and `pinned`, since the list filters on it. `GET /api/sessions` lists foreground sessions only (see [Clients](#web-frontend-websocket)); the background is read per owner, a page at a time, and summed up by `GET /api/sessions/background-summary`.
 

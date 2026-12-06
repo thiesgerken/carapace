@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from pydantic_ai import RunContext
@@ -42,6 +42,7 @@ def _deps(tmp_path: Path) -> Deps:
         load_session_events=lambda: [],
         save_session_state=lambda: None,
         record_skill_use=lambda _skill: None,
+        move_session=AsyncMock(),
     )
 
 

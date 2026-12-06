@@ -2764,6 +2764,16 @@ def test_a_session_moves_between_foreground_and_background_and_says_so(client, a
     assert sid in _listed(client, auth_headers)
 
 
+def test_the_reason_a_session_came_forward_shows_until_it_goes_back(client, auth_headers):
+    sid = srv._engine.session_mgr.create_session("user", user="thies", visibility="background").session_id
+
+    asyncio.run(srv._engine.set_visibility(sid, "foreground", actor="agent", reason="Invoice needs you"))
+    assert client.get(f"/api/sessions/{sid}", headers=auth_headers).json()["foreground_reason"] == "Invoice needs you"
+
+    _move(client, auth_headers, sid, "background")
+    assert client.get(f"/api/sessions/{sid}", headers=auth_headers).json()["foreground_reason"] is None
+
+
 def test_pinning_archiving_and_restoring_leave_the_visibility_alone(client, auth_headers):
     sid = srv._engine.session_mgr.create_session("user", user="thies").session_id
     _move(client, auth_headers, sid, "background")
