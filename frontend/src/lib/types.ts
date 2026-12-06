@@ -229,6 +229,18 @@ export interface SessionLatestAutomationRun {
   cron_expression?: string | null;
 }
 
+/** `GET /api/sessions/background-summary`: what a hint says about hidden sessions. No unread: the background must not become a second inbox. */
+export interface BackgroundSummary {
+  count: number;
+  running: boolean;
+  failed: boolean;
+}
+
+/** The server's summary of one owner's background sessions; `owner` null stands for the chats without owner. */
+export interface BackgroundGroupSummary extends BackgroundSummary {
+  owner: SessionOwner | null;
+}
+
 export interface SessionListPage {
   items: SessionInfo[];
   next_cursor?: string | null;

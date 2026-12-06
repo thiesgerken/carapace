@@ -21,11 +21,11 @@ import {
   dateGroups,
   layoutSidebar,
   type BackgroundHint,
-  type BackgroundSummary,
   type GroupHeading,
   type SessionGroup,
 } from "@/lib/session-groups";
 import type {
+  BackgroundSummary,
   SandboxUsage,
   SessionAttributesPatch,
   SessionInfo,

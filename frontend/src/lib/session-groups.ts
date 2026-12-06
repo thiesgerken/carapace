@@ -1,19 +1,7 @@
-import type { SessionInfo, SessionOwner } from "./types";
+import type { BackgroundGroupSummary, BackgroundSummary, SessionInfo, SessionOwner } from "./types";
 
 /** What the sidebar layout reads of a session list item. */
 export type GroupableSession = Pick<SessionInfo, "session_id" | "last_active" | "attributes" | "owner">;
-
-/** What a hint says about hidden sessions. No unread: the background must not become a second inbox. */
-export interface BackgroundSummary {
-  count: number;
-  running: boolean;
-  failed: boolean;
-}
-
-/** The server's summary of one owner's background sessions; `owner` null stands for the chats without owner. */
-export interface BackgroundGroupSummary extends BackgroundSummary {
-  owner: SessionOwner | null;
-}
 
 /** The date groups of chats without owner; the values are the `sidebar.sections` message keys. */
 export type Period = "today" | "yesterday" | "last7Days" | "last30Days" | "unknownDate";
