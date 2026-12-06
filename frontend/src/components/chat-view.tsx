@@ -4,7 +4,7 @@ import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Archive, Bot, ExternalLink, Link2, Link2Off, Loader2, Lock, MessageSquare, PanelRightClose, PanelRightOpen, Pin, Play, RotateCcw, Save, Settings2, Square, Star } from "lucide-react";
+import { Archive, ArrowDownToLine, ArrowUpFromLine, Bot, ExternalLink, Link2, Link2Off, Loader2, Lock, MessageSquare, PanelRightClose, PanelRightOpen, Pin, Play, RotateCcw, Save, Settings2, Square, Star } from "lucide-react";
 import { EmojiText } from "@/components/emoji-text";
 import { ChatMemorySection } from "@/components/chat-memory-section";
 import { ChatUsageSection, useSessionUsage } from "@/components/chat-usage-section";
@@ -55,6 +55,7 @@ import type {
   ServerMessage,
   SessionInfo,
   SessionSandboxSnapshot,
+  SessionVisibility,
   SpanUpdate,
   ToolResultInfo,
   TurnUsage,
@@ -115,6 +116,7 @@ interface ChatViewProps {
   onSandboxUpdate?: (sandbox: SessionSandboxSnapshot) => void;
   onForkSession?: (session: SessionInfo) => void;
   onOpenAutomationSettings?: (automationId: string) => void;
+  onMoveSession?: (sessionId: string, visibility: SessionVisibility) => Promise<SessionInfo>;
   onUpdateSessionAttributes?: (sessionId: string, attributes: SessionAttributesPatch) => Promise<SessionInfo>;
   /** Archiving goes through the shell's undo window, see `AppShell.onSetSessionArchived`. */
   onSetSessionArchived: (sessionId: string, archived: boolean) => Promise<void>;
@@ -260,6 +262,40 @@ function formatUsd(value: number, locale: string): string {
     minimumFractionDigits: value < 0.01 ? 4 : 2,
     maximumFractionDigits: value < 0.01 ? 4 : 2,
   }).format(value);
+}
+
+/** Moves the open session out of the foreground or brings it back; reading or writing never moves it by itself. */
+function MoveSessionButton({
+  session,
+  onMove,
+}: {
+  session: SessionInfo;
+  onMove: (sessionId: string, visibility: SessionVisibility) => Promise<SessionInfo>;
+}) {
+  const t = useTranslations("sidebar.background");
+  const [moving, setMoving] = useState(false);
+  const inBackground = session.visibility === "background";
+  const label = inBackground ? t("bringToForeground") : t("moveToBackground");
+  return (
+    <button
+      type="button"
+      disabled={moving}
+      onClick={() => {
+        setMoving(true);
+        void onMove(session.session_id, inBackground ? "foreground" : "background")
+          .catch(() => {
+            // The button stays as it was; the session did not move.
+          })
+          .finally(() => setMoving(false));
+      }}
+      title={label}
+      aria-label={label}
+      className="inline-flex h-9 items-center gap-2 rounded-lg px-2.5 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+    >
+      {inBackground ? <ArrowUpFromLine className="h-4 w-4" /> : <ArrowDownToLine className="h-4 w-4" />}
+      <span className="hidden sm:inline">{label}</span>
+    </button>
+  );
 }
 
 function formatAutomationTriggerKind(
@@ -959,6 +995,11 @@ export function projectHistoryToMessages(history: HistoryMessage[]): ChatMessage
       continue;
     }
 
+    if (entry.role === "visibility" && entry.visibility && entry.actor) {
+      messages.push({ kind: "visibility", visibility: entry.visibility, actor: entry.actor, reason: entry.reason, timestamp: entry.timestamp });
+      continue;
+    }
+
     if (entry.role === "compaction") {
       messages.push({ kind: "provider_compaction", provider: entry.provider, summary: entry.summary, failed: entry.failed, rejected: entry.rejected });
       continue;
@@ -1146,6 +1187,7 @@ export function ChatView({
   onSandboxUpdate,
   onForkSession,
   onOpenAutomationSettings,
+  onMoveSession,
   onUpdateSessionAttributes,
   onSetSessionArchived,
   onDeleteSession,
@@ -1755,6 +1797,12 @@ export function ChatView({
           } else if (msg.llm_activity?.phase === "processing_prompt") {
             lastThinkingStartedAtRef.current = null;
           }
+          break;
+        case "visibility_changed":
+          setMessages((prev) => [
+            ...prev,
+            { kind: "visibility", visibility: msg.visibility, actor: msg.actor, reason: msg.reason, timestamp: msg.timestamp },
+          ]);
           break;
         case "user_message":
           resetRollbackRef.current = null;
@@ -2928,6 +2976,7 @@ export function ChatView({
             badge={session?.owner ? <OwnerBadge owner={session.owner} onOpen={onOpenAutomationSettings} /> : null}
             idAccessory={<SandboxHeaderStatus sandbox={sandbox} t={t} />}
           >
+            {session && onMoveSession ? <MoveSessionButton session={session} onMove={onMoveSession} /> : null}
             <SessionMenu
               sessionId={sessionId}
               pinned={sessionPinned}

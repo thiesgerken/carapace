@@ -7,6 +7,7 @@ import english from "../../messages/en.json";
 import german from "../../messages/de.json";
 import { LocaleProvider } from "./locale-provider";
 import { Message } from "./message";
+import type { ChatMessage } from "@/lib/types";
 
 test("an assistant message without content says the agent gave no answer", () => {
   for (const [locale, messages] of [["en", english], ["de", german]] as const) {
@@ -57,4 +58,21 @@ test("a user message without trigger stays a bubble", () => {
   );
   assert.ok(html.includes("Hello there"));
   assert.ok(!html.includes(english.message.trigger.label));
+});
+
+test("a move between foreground and background says who moved the session and why", () => {
+  const render = (message: Extract<ChatMessage, { kind: "visibility" }>) =>
+    renderToStaticMarkup(
+      <LocaleProvider>
+        <NextIntlClientProvider locale="en" messages={english} timeZone="UTC">
+          <Message message={message} />
+        </NextIntlClientProvider>
+      </LocaleProvider>,
+    );
+  const moved = render({ kind: "visibility", visibility: "background", actor: "user", timestamp: "2026-12-06T07:00:00Z" });
+  assert.ok(moved.includes(english.message.visibility.background.user));
+  assert.ok(moved.includes('dateTime="2026-12-06T07:00:00Z"'));
+  const forward = render({ kind: "visibility", visibility: "foreground", actor: "agent", reason: "Which garage should I book?" });
+  assert.ok(forward.includes(english.message.visibility.foreground.agent));
+  assert.ok(forward.includes("Which garage should I book?"));
 });
