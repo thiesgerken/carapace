@@ -118,7 +118,7 @@ Use this when you want recurring work to accumulate in one long-lived session th
 
 An automation owns the sessions its runs create and its persistent session. The sidebar row and the chat header show the owner's name as a badge; the header badge opens the automation. The session API returns it as `owner: {kind, id, name}`, `null` for the user's own chats.
 
-The owner is written in two places only: when a run creates a session, and when an automation is saved with a `persistent_session_id`. Saving accepts a session without owner or one this automation already owns, and rejects any other with a `409`. When an automation points at another persistent session, or at none, the session it leaves loses its owner. Deleting an automation clears the owner of every session it owned, its runs included. Such sessions become normal chats in the list; their origin stays `automation`, so [memory](memory.md) still treats them as automation sessions.
+The owner is written in two places only: when a run creates a session, and when an automation is saved with a `persistent_session_id`. Saving accepts a session without owner or one this automation already owns, and rejects any other with a `409`. When an automation points at another persistent session, or at none, a chat it leaves loses its owner; one of its own run sessions keeps it. Deleting an automation clears the owner of every session it owned, its runs included. Such sessions become normal chats in the list; their origin stays `automation`, so [memory](memory.md) still treats them as automation sessions.
 
 ## Run context in the session
 

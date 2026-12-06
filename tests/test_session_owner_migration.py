@@ -51,7 +51,7 @@ def _automation(conn, automation_id: str, persistent_session_id: str | None = No
     conn.execute(insert(_automations), [definition | {"memory_enabled": False, "data": data}])
 
 
-def _session(conn, session_id: str, automation_id: str | None) -> dict[str, Any]:
+def _session(conn, session_id: str, automation_id: str | None, *, user: str = "thies") -> dict[str, Any]:
     origin = "automation" if automation_id is not None else "user"
     state = SessionState.now(origin=origin, session_id=session_id).model_dump(mode="json")
     run = {"automation_id": automation_id, "trigger_kind": "cron", "triggered_at": _NOW.isoformat()}
@@ -59,7 +59,7 @@ def _session(conn, session_id: str, automation_id: str | None) -> dict[str, Any]
         "automation_id": automation_id,
         "latest_automation_run": run if automation_id is not None else None,
     }
-    row = {"session_id": session_id, "user": "thies", "origin": origin, "automation_id": automation_id}
+    row = {"session_id": session_id, "user": user, "origin": origin, "automation_id": automation_id}
     flags = {"archived": False, "pinned": False, "favorite": False}
     conn.execute(insert(_sessions_before), [row | flags | {"created_at": _NOW, "last_active": _NOW, "state": before}])
     return before
@@ -76,10 +76,12 @@ def test_automations_own_their_runs_and_persistent_sessions(tmp_path) -> None:
             "orphan": _session(conn, "orphan", "gone"),
             "chat": _session(conn, "chat", None),
             "plain": _session(conn, "plain", None),
+            "alices": _session(conn, "alices", None, user="alice"),
         }
         _automation(conn, "digest")
         _automation(conn, "planning", persistent_session_id="chat")
         _automation(conn, "dangling", persistent_session_id="missing")
+        _automation(conn, "foreign", persistent_session_id="alices")
 
         command.upgrade(cfg, "0028")
 
@@ -89,6 +91,8 @@ def test_automations_own_their_runs_and_persistent_sessions(tmp_path) -> None:
             "orphan": (None, None),
             "chat": ("automation", "planning"),
             "plain": (None, None),
+            # Saving never checked the persistent session: another user's chat gets no owner.
+            "alices": (None, None),
         }
         states = {sid: SessionState.model_validate(row[2]) for sid, row in rows.items()}
         assert states["chat"].owner is not None and states["chat"].owner.id == "planning"
@@ -115,6 +119,9 @@ def test_two_automations_claiming_one_session_stop_the_migration(tmp_path) -> No
         _automation(conn, "review", persistent_session_id="chat")
         _automation(conn, "triage", persistent_session_id="run")
 
-        with pytest.raises(RuntimeError, match=r"chat: planning, review; run: digest, triage"):
+        with pytest.raises(
+            RuntimeError,
+            match=r"chat: planning \(planning\), review \(review\); run: digest \(digest\), triage \(triage\)",
+        ):
             command.upgrade(cfg, "0028")
     engine.dispose()

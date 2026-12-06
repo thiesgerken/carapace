@@ -90,17 +90,15 @@ async def _run_automation_definition(
             raise HTTPException(status_code=409, detail=detail)
         raise ValueError(detail)
 
+    previous_session_ids: list[str] = []
     if automation.persistent_session_id is None:
         automation_user = server._auth_store.get_user(automation.user)
         if automation_user is None:
             raise_automation_conflict("Automation owner was not found")
         # Snapshot prior-run sessions before creating the new one, so a concurrent run's
         # freshly-created session can't end up in the archive set.
-        previous_session_ids = (
-            server._engine.session_mgr.owned_sessions(_owner(automation.id))
-            if automation.archive_previous_sessions
-            else []
-        )
+        if automation.archive_previous_sessions:
+            previous_session_ids = server._engine.session_mgr.owned_sessions(_owner(automation.id))
         state = server._engine.session_mgr.create_session(
             "automation",
             _owner(automation.id),
@@ -119,12 +117,6 @@ async def _run_automation_definition(
             title_model_name=automation.title_model_name,
         )
         created_new_session = True
-
-        for previous_id in previous_session_ids:
-            try:
-                await archive_session(previous_id)
-            except Exception as exc:
-                logger.warning(f"Automation {automation.id} failed to archive previous session {previous_id}: {exc}")
     else:
         state = server._engine.session_mgr.load_state(automation.persistent_session_id)
         if state is None or not server._engine.session_mgr.is_owned_by(state.session_id, automation.user):
@@ -147,6 +139,14 @@ async def _run_automation_definition(
     state.latest_automation_run = automation_run_context
     server._engine.session_mgr.save_state(state)
     server._engine.update_active_state(state.session_id, latest_automation_run=automation_run_context)
+
+    # Only after the save: the state above is a copy, and saving it after an await could write back an owner that a
+    # deletion of the automation released in between.
+    for previous_id in previous_session_ids:
+        try:
+            await archive_session(previous_id)
+        except Exception as exc:
+            logger.warning(f"Automation {automation.id} failed to archive previous session {previous_id}: {exc}")
 
     resolved_trigger_timezone = trigger_timezone or (
         next(
@@ -205,10 +205,12 @@ def _check_persistent_session(automation: AutomationDefinition) -> None:
 
 
 def _move_persistent_session(automation: AutomationDefinition, *, previous_session_id: str | None) -> None:
-    """Release the session the automation leaves, unless the user deleted it, and take its persistent session."""
+    """Release the persistent session the automation leaves and take the new one. A left session the user deleted
+    is skipped, and so is one of the automation's own runs: run sessions keep their owner while it exists."""
     left = previous_session_id if previous_session_id != automation.persistent_session_id else None
-    if left is not None and server._engine.session_mgr.load_state(left) is not None:
-        server._engine.set_owner(left, None)
+    left_state = server._engine.session_mgr.load_state(left) if left is not None else None
+    if left_state is not None and left_state.origin == "user":
+        server._engine.set_owner(left_state.session_id, None)
     if automation.persistent_session_id is not None:
         server._engine.set_owner(automation.persistent_session_id, _owner(automation.id))
 

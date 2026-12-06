@@ -31,6 +31,7 @@ _CHECK = "ck_sessions_owner_complete"
 _sessions = sa.table(
     "sessions",
     sa.column("session_id", sa.String),
+    sa.column("user", sa.String),
     sa.column("origin", sa.String),
     sa.column("automation_id", sa.String),
     sa.column("owner_kind", sa.String),
@@ -46,12 +47,14 @@ def upgrade() -> None:
         batch_op.add_column(sa.Column("owner_id", sa.String(length=256), nullable=True))
 
     bind = op.get_bind()
-    sessions = bind.execute(sa.select(_sessions.c.session_id, _sessions.c.automation_id, _sessions.c.state)).all()
+    sessions = bind.execute(
+        sa.select(_sessions.c.session_id, _sessions.c.user, _sessions.c.automation_id, _sessions.c.state)
+    ).all()
     owners = session_owners(
-        sessions={session_id: automation_id for session_id, automation_id, _ in sessions},
+        sessions={session_id: (user, automation_id) for session_id, user, automation_id, _ in sessions},
         automations=dict(bind.execute(sa.select(_automations.c.id, _automations.c.data)).all()),
     )
-    for session_id, _, state in sessions:
+    for session_id, _, _, state in sessions:
         owner_id = owners.get(session_id)
         owner = {"kind": "automation", "id": owner_id} if owner_id is not None else None
         values: dict[str, Any] = {"owner_kind": "automation" if owner_id is not None else None, "owner_id": owner_id}
@@ -67,19 +70,28 @@ def upgrade() -> None:
         batch_op.create_check_constraint(_CHECK, "(owner_kind IS NULL) = (owner_id IS NULL)")
 
 
-def session_owners(*, sessions: dict[str, str | None], automations: dict[str, dict[str, Any]]) -> dict[str, str]:
-    """The owning automation per session, from *sessions* (session id: the automation its run was for) and the
-    automation definitions (automation id: definition); fails naming the automations that claim one session."""
+def session_owners(
+    *, sessions: dict[str, tuple[str, str | None]], automations: dict[str, dict[str, Any]]
+) -> dict[str, str]:
+    """The owning automation per session, from *sessions* (session id: its user and the automation its run was for)
+    and the automation definitions (automation id: definition). A persistent session of another user is not claimed:
+    saving never checked it, and it must not show that user a foreign automation. Fails naming the automations that
+    claim one session."""
     claims: defaultdict[str, set[str]] = defaultdict(set)
-    for session_id, automation_id in sessions.items():
+    for session_id, (_, automation_id) in sessions.items():
         if automation_id in automations:
             claims[session_id].add(automation_id)
     for automation_id, definition in automations.items():
-        if (session_id := definition.get("persistent_session_id")) in sessions:
+        session_id = definition.get("persistent_session_id")
+        if session_id in sessions and sessions[session_id][0] == definition["user"]:
             claims[session_id].add(automation_id)
     shared = {session_id: sorted(ids) for session_id, ids in claims.items() if len(ids) > 1}
     if shared:
-        listed = "; ".join(f"{session_id}: {', '.join(ids)}" for session_id, ids in sorted(shared.items()))
+
+        def named(ids: list[str]) -> str:
+            return ", ".join(f"{automation_id} ({automations[automation_id]['name']})" for automation_id in ids)
+
+        listed = "; ".join(f"{session_id}: {named(ids)}" for session_id, ids in sorted(shared.items()))
         raise RuntimeError(f"Sessions claimed by more than one automation, resolve by hand: {listed}")
     return {session_id: ids.pop() for session_id, ids in claims.items()}
 

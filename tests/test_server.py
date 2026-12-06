@@ -2691,6 +2691,37 @@ def test_an_automation_can_leave_a_persistent_session_the_user_deleted(client, a
     assert _save_automation(client, auth_headers, "planning", None, update=True).status_code == 200
 
 
+def test_an_automation_pointed_elsewhere_keeps_its_own_run_session(client, auth_headers, monkeypatch):
+    monkeypatch.setattr(srv._engine, "submit_message", AsyncMock())
+    _save_automation(client, auth_headers, "digest", None)
+    run = client.post("/api/automations/digest/run", headers=auth_headers).json()["session_id"]
+    chat = srv._engine.session_mgr.create_session("user", user="thies").session_id
+
+    _save_automation(client, auth_headers, "digest", run, update=True)
+    _save_automation(client, auth_headers, "digest", chat, update=True)
+
+    assert _owner_of(client, auth_headers, run)["id"] == "digest"
+
+
+def test_deleting_an_automation_while_its_run_archives_leaves_no_dangling_owner(client, auth_headers, monkeypatch):
+    monkeypatch.setattr(srv._engine, "submit_message", AsyncMock())
+    body = {"id": "digest", "name": "Digest", "prompt": "Go on.", "triggers": [], "archive_previous_sessions": True}
+    client.post("/api/automations", headers=auth_headers, json=body)
+    client.post("/api/automations/digest/run", headers=auth_headers)
+
+    async def archive_while_the_automation_is_deleted(session_id: str) -> None:
+        # What DELETE /api/automations/digest does, landing in the run's await.
+        for owned in srv._engine.session_mgr.owned_sessions(SessionOwner(kind="automation", id="digest")):
+            srv._engine.set_owner(owned, None)
+        srv._automations_store.delete_automation("digest")
+
+    monkeypatch.setattr(server_automations, "archive_session", archive_while_the_automation_is_deleted)
+    second = client.post("/api/automations/digest/run", headers=auth_headers).json()["session_id"]
+
+    assert srv._engine.session_mgr.load_state(second).owner is None
+    assert client.get("/api/sessions", headers=auth_headers).status_code == 200
+
+
 def test_saving_an_automation_rejects_a_session_another_automation_owns(client, auth_headers):
     chat = srv._engine.session_mgr.create_session("user", user="thies").session_id
     _save_automation(client, auth_headers, "planning", chat)
