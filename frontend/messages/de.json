@@ -1246,7 +1246,12 @@
             "readToolOutputAction": "Lese Tool-Ausgabe",
             "shownArtifact": "Artefakt gezeigt",
             "showArtifact": "Zeige Artefakt",
-            "sendFile": "Datei senden"
+            "sendFile": "Datei senden",
+            "movedForeground": "In den Vordergrund geholt",
+            "movedForegroundAction": "In den Vordergrund holen",
+            "movedBackground": "In den Hintergrund verschoben",
+            "movedBackgroundAction": "In den Hintergrund verschieben",
+            "moveSessionAction": "Session verschieben"
         },
         "summaries": {
             "readFirstLines": "erste {count} Zeilen von {path}",

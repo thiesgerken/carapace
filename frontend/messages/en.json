@@ -1246,7 +1246,12 @@
             "readToolOutputAction": "read tool output",
             "shownArtifact": "showed artifact",
             "showArtifact": "show artifact",
-            "sendFile": "send file"
+            "sendFile": "send file",
+            "movedForeground": "brought to the foreground",
+            "movedForegroundAction": "bring to the foreground",
+            "movedBackground": "sent to the background",
+            "movedBackgroundAction": "send to the background",
+            "moveSessionAction": "move session"
         },
         "summaries": {
             "readFirstLines": "first {count} lines of {path}",

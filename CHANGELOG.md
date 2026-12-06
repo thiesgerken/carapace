@@ -1,6 +1,38 @@
 # CHANGELOG
 
 
+## v0.227.3 (2026-12-06)
+
+### 💄 Add or update the UI and style files
+
+- style: share the trigger header's divider with the move line, and keep the move row's reason on one line
+- style: let a long reason give way first on the move line, and word a move only once its direction is known
+- style: keep the move line as a one-line divider, and name send_file's file plainly
+- style: show a move_session call as a worded row, and no move line in the transcript
+
+### 🍱 Add or update assets
+
+- chore: let the demo's forwarded mail run send the invoice with send_file
+
+### 📝 Add or update documentation
+
+- docs: put TriggerHeader's docstring back above it
+- docs: scope the prefix-caching rule to a session's lifetime
+
+## v0.227.2 (2026-12-06)
+
+### 🐛 Fix a bug
+
+- fix: split off only an emoji shown as one, never a title's whole text
+
+### 💄 Add or update the UI and style files
+
+- style: stand a session title's leading emoji in its own column in the sidebar
+
+### ✅ Add, update, or pass tests
+
+- test: drop names the emoji column test copied from its neighbour
+
 ## v0.227.1 (2026-12-06)
 
 ### 🐛 Fix a bug
