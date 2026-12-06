@@ -42,11 +42,14 @@ import type {
   SessionBudgetSettings,
   SessionInfo,
   SessionListPage,
+  SessionOwner,
   SessionSandboxSnapshot,
   SessionSearchHit,
+  SessionVisibility,
   TurnSummary,
   TurnTimeline,
 } from "./types";
+import type { BackgroundGroupSummary } from "./session-groups";
 import { isRecord, readNumber, readString, readStringArray } from "./decoding";
 
 export const AUTH_REQUIRED_EVENT = "carapace:auth-required";
@@ -417,6 +420,48 @@ export async function getServerMeta(
   });
   if (!res.ok)
     throw new Error(`Failed to fetch server metadata: ${res.status}`);
+  return res.json();
+}
+
+/** Moves a session between foreground and background; the server appends the move to its conversation. */
+export async function moveSession(
+  server: string,
+  token: string,
+  sessionId: string,
+  visibility: SessionVisibility,
+): Promise<SessionInfo> {
+  const res = await fetch(`${server}/api/sessions/${sessionId}/visibility`, {
+    method: "POST",
+    headers: headers(token),
+    body: JSON.stringify({ visibility }),
+  });
+  if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to move session"));
+  return res.json();
+}
+
+/** The background sessions per owner (null: chats without owner), newest background activity first. */
+export async function fetchBackgroundSummary(server: string, token: string): Promise<BackgroundGroupSummary[]> {
+  const res = await fetch(`${server}/api/sessions/background-summary`, { headers: headers(token) });
+  if (!res.ok) throw new Error(`Failed to load background summary: ${res.status}`);
+  return res.json();
+}
+
+/** One page of an owner's background sessions (null: chats without owner), most recently active first. */
+export async function listBackgroundSessions(
+  server: string,
+  token: string,
+  owner: SessionOwner | null,
+  options: { limit: number; cursor?: string | null },
+): Promise<SessionListPage> {
+  const params = new URLSearchParams({
+    visibility: "background",
+    owner: owner ? `${owner.kind}:${owner.id}` : "none",
+    limit: String(options.limit),
+    include_message_count: "true",
+  });
+  if (options.cursor) params.set("cursor", options.cursor);
+  const res = await fetch(`${server}/api/sessions?${params.toString()}`, { headers: headers(token) });
+  if (!res.ok) throw new Error(`Failed to list background sessions: ${res.status}`);
   return res.json();
 }
 
