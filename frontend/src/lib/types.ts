@@ -696,6 +696,30 @@ export interface UserMessageNotification {
   trigger?: TurnTrigger | null;
 }
 
+/** A message waiting for the agent in the session's queue: the user's own, or an automation run's (`trigger`). */
+export interface QueuedMessage {
+  id: string;
+  content: string;
+  attachments: Attachment[];
+  trigger: TurnTrigger | null;
+  /** Marked to reach the agent at the running turn's next model call. */
+  send_now: boolean;
+  created_at: string;
+}
+
+/** The session's whole queue, in order: on connect and on every change. */
+export interface QueueUpdate {
+  type: "queue";
+  messages: QueuedMessage[];
+}
+
+/** A queued message taken back out of the queue, for the composer. */
+export interface RecalledMessage {
+  content: string;
+  attachments: Attachment[];
+  trigger: TurnTrigger | null;
+}
+
 /** A move between foreground and background, for the event line in the open conversation. */
 export interface VisibilityChanged {
   type: "visibility_changed";
@@ -728,6 +752,7 @@ export type ServerMessage =
   | SpanUpdate
   | StatusUpdate
   | UserMessageNotification
+  | QueueUpdate
   | VisibilityChanged;
 
 /** The user's answer to an approval or escalation request (sent over REST). */

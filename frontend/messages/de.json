@@ -1065,7 +1065,6 @@
         "sendMessageTooltip": "Nachricht senden (Enter)",
         "queueInterruptStopTooltip": "Enter zum Einreihen · ⌥Enter zum Unterbrechen · Klicken zum Stoppen",
         "stopGenerationTooltip": "Generierung stoppen",
-        "queued": "Warteschlange: {message}",
         "startVoiceInput": "Spracheingabe starten",
         "stopVoiceInput": "Spracheingabe stoppen",
         "attachFile": "Datei anhängen",
@@ -1095,6 +1094,18 @@
             "remaining": "Verbleibend: {value}",
             "exhausted": "Budget ausgeschöpft.",
             "equivalentCostHint": "Listenpreis, inklusive Abo-Nutzung, die nicht pro Token abgerechnet wird."
+        },
+        "queue": {
+            "label": "Wartende Nachrichten",
+            "title": "{count, plural, one {# Nachricht wartet} other {# Nachrichten warten}} auf den Agenten",
+            "recall": "In die Eingabe zurückholen",
+            "recallDialog": {
+                "title": "Die Eingabe ist nicht leer",
+                "description": "Die zurückgeholte Nachricht anstelle des Geschriebenen einsetzen oder dahinter anhängen?",
+                "replace": "Ersetzen",
+                "append": "Anhängen",
+                "cancel": "Abbrechen"
+            }
         }
     },
     "approval": {
@@ -1598,7 +1609,8 @@
             "uncompactHint": "Den vollständigen Verlauf wiederherstellen und alle Kompaktierung verwerfen (/uncompact).",
             "cancel": "Abbrechen",
             "run": "Kompaktieren"
-        }
+        },
+        "recallTooLate": "Zu spät zum Zurückholen: Der Agent hat die Nachricht schon."
     },
     "message": {
         "traceback": "Traceback",

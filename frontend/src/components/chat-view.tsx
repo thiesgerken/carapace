@@ -4,7 +4,7 @@ import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Archive, ArrowDownToLine, ArrowUpFromLine, Bot, ExternalLink, Link2, Link2Off, Loader2, Lock, MessageSquare, PanelRightClose, PanelRightOpen, Pin, Play, RotateCcw, Save, Settings2, Square, Star } from "lucide-react";
+import { Archive, ArrowDownToLine, ArrowUpFromLine, Bot, Clock, ExternalLink, Link2, Link2Off, Loader2, Lock, MessageSquare, PanelRightClose, PanelRightOpen, Pin, Play, RotateCcw, Save, Settings2, Square, Star } from "lucide-react";
 import { EmojiText } from "@/components/emoji-text";
 import { ChatMemorySection } from "@/components/chat-memory-section";
 import { ChatUsageSection, useSessionUsage } from "@/components/chat-usage-section";
@@ -32,6 +32,7 @@ import {
   forkSession,
   resetToTurn,
   retryLatestTurn,
+  recallQueuedMessage,
   sendSessionMessage,
   startSandbox,
   stopSandbox,
@@ -50,6 +51,8 @@ import type {
   EscalationDecision,
   HistoryMessage,
   LlmActivity,
+  QueuedMessage,
+  RecalledMessage,
   SessionAttributesPatch,
   SandboxStatsWindow,
   ServerMessage,
@@ -1201,7 +1204,8 @@ export function ChatView({
   const agentName = currentUser?.agentName?.trim() || tRoot("app.name");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [waiting, setWaiting] = useState(false);
-  const [queuedMessage, setQueuedMessage] = useState<string | null>(null);
+  const [queue, setQueue] = useState<QueuedMessage[]>([]);
+  const [recallTooLate, setRecallTooLate] = useState(false);
   const [usage, setUsage] = useState<TurnUsage | null>(null);
   const [llmActivity, setLlmActivity] = useState<LlmActivity | null>(null);
   const [loadingHistory, setLoadingHistory] = useState(true);
@@ -1264,14 +1268,11 @@ export function ChatView({
   // The turn's steps still running, by span id. The replay on connect can arrive before the history load
   // brings the cards it belongs to, so the load applies them again.
   const runningSpansRef = useRef(new Map<string, SpanUpdate>());
-  const queueRef = useRef<string | null>(null);
-  const queuedAttachmentsRef = useRef<Attachment[]>([]);
   const resetRollbackRef = useRef<ChatMessage[] | null>(null);
   // Monotonic id for the on-done history re-projection so only the newest turn's refetch applies
   // (older async responses are dropped, preventing duplicate/missing bubbles when turns overlap).
   const doneRefetchSeqRef = useRef(0);
   // The latest submit, for the queue flush that runs from a callback created before it.
-  const submitRef = useRef<(content: string, attachments: Attachment[]) => void>(() => {});
   const onSandboxUpdateRef = useRef(onSandboxUpdate);
   const sandboxRef = useRef(sandbox);
   const previousSessionIdRef = useRef(sessionId);
@@ -1438,19 +1439,10 @@ export function ChatView({
     });
   }, []);
 
-  // Flush a queued message if present, otherwise mark as not-waiting
+  // The server starts the next turn from its queue by itself; that turn's user_message sets waiting again.
   const finishWaiting = useCallback(() => {
     clearToolLoading();
-    const queued = queueRef.current;
-    if (queued !== null || queuedAttachmentsRef.current.length > 0) {
-      const queuedAttachments = queuedAttachmentsRef.current;
-      queueRef.current = null;
-      queuedAttachmentsRef.current = [];
-      setQueuedMessage(null);
-      submitRef.current(queued ?? "", queuedAttachments);
-    } else {
-      setWaiting(false);
-    }
+    setWaiting(false);
   }, [clearToolLoading]);
 
   // The turn is over: a streamed call that has not become a real one by now never ran.
@@ -1798,6 +1790,9 @@ export function ChatView({
             lastThinkingStartedAtRef.current = null;
           }
           break;
+        case "queue":
+          setQueue(msg.messages);
+          break;
         case "visibility_changed":
           setMessages((prev) => [
             ...prev,
@@ -1858,12 +1853,9 @@ export function ChatView({
 
   const onWsDisconnect = useCallback(() => {
     resetRollbackRef.current = null;
-    queueRef.current = null;
-    queuedAttachmentsRef.current = [];
     lastThinkingStartedAtRef.current = null;
     // The server sends the spans still running again on the reconnect; one that ends meanwhile must not stay.
     runningSpansRef.current.clear();
-    setQueuedMessage(null);
     // The server keeps writing and running these calls; after the reconnect they arrive as tool_call.
     setMessages((prev) => dropRunningSpans(dropOpenCalls(prev)));
     clearToolLoading();
@@ -1968,26 +1960,11 @@ export function ChatView({
     if (sessionArchived) {
       return sendAfterUnarchive(
         () => onSetSessionArchived(sessionId, false),
-        () => queueOrSubmit(content, attachments),
+        () => submit(content, attachments),
         showActionError,
       );
     }
-    queueOrSubmit(content, attachments);
-  }
-
-  function queueOrSubmit(content: string, attachments: Attachment[]) {
-    resetRollbackRef.current = null;
-    if (waiting) {
-      queueRef.current = content;
-      queuedAttachmentsRef.current = attachments;
-      // Surface the queued state even for attachment-only sends so the banner shows and
-      // the composer's submit guard blocks a second send from silently overwriting it.
-      setQueuedMessage(
-        content || attachments.map((a) => a.name).join(", "),
-      );
-    } else {
-      submit(content, attachments);
-    }
+    submit(content, attachments);
   }
 
   /** An action that failed while the turn goes on (an answer, a stop): the chat says why. */
@@ -2005,16 +1982,16 @@ export function ChatView({
     setWaiting(false);
   }
 
+  // The server decides whether a message starts a turn or waits in the queue.
   function submit(content: string, attachments: Attachment[]) {
+    resetRollbackRef.current = null;
+    setRecallTooLate(false);
     if (attachments.length === 0 && content.trim().startsWith("/")) {
       void submitShorthand(content);
       return;
     }
     postMessage(content, attachments);
   }
-  useEffect(() => {
-    submitRef.current = submit;
-  });
 
   function postMessage(content: string, attachments: Attachment[]) {
     lastThinkingStartedAtRef.current = null;
@@ -2026,7 +2003,6 @@ export function ChatView({
 
   /** Run a shorthand and show its result; a slash line that is none goes to the agent. Neither is kept in the history. */
   async function submitShorthand(line: string) {
-    setWaiting(false);
     let result;
     try {
       result = await runShorthand(line, {
@@ -2074,12 +2050,21 @@ export function ChatView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialMessage, status, loadingHistory]);
 
-  function handleInterrupt(content: string) {
+  function handleInterrupt(content: string, attachments: Attachment[]) {
     resetRollbackRef.current = null;
-    queueRef.current = content;
-    queuedAttachmentsRef.current = [];
-    setQueuedMessage(content);
-    cancelTurn(server, sessionId).catch(showActionError);
+    sendSessionMessage(server, sessionId, content, attachments, { interrupt: true }).catch(showActionError);
+  }
+
+  async function handleRecall(id: string): Promise<RecalledMessage | null> {
+    setRecallTooLate(false);
+    try {
+      const recalled = await recallQueuedMessage(server, sessionId, id);
+      setRecallTooLate(recalled === null);
+      return recalled;
+    } catch (error) {
+      showActionError(error);
+      return null;
+    }
   }
 
   function handleRetry() {
@@ -2089,9 +2074,6 @@ export function ChatView({
     if (startIndex >= messages.length) return;
 
     resetRollbackRef.current = currentMessages;
-    queueRef.current = null;
-    queuedAttachmentsRef.current = [];
-    setQueuedMessage(null);
     lastThinkingStartedAtRef.current = null;
     setLlmActivity(null);
     setMessages((prev) => prev.slice(0, startIndex));
@@ -3110,8 +3092,15 @@ export function ChatView({
             disabledPlaceholder={t("inputDisabled.unattended")}
             agentName={agentName}
             waiting={waiting}
-            queuedMessage={queuedMessage}
-            notice={sessionArchived ? { icon: Archive, message: t("archivedNotice") } : null}
+            queue={queue}
+            onRecall={handleRecall}
+            notice={
+              sessionArchived
+                ? { icon: Archive, message: t("archivedNotice") }
+                : recallTooLate
+                  ? { icon: Clock, message: t("recallTooLate") }
+                  : null
+            }
             commands={SHORTHANDS}
             availableModelEntries={availableModelEntries}
             usage={usage}

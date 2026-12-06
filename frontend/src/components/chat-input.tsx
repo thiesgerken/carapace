@@ -2,13 +2,16 @@
 
 import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ArrowUp, Clock, Loader2, Mic, MicOff, Paperclip, Square, X, type LucideIcon } from "lucide-react";
+import { ArrowUp, Loader2, Mic, MicOff, Paperclip, Square, X, type LucideIcon } from "lucide-react";
 import { cn, formatBytes } from "@/lib/utils";
 import { getChatDraft, saveChatDraft } from "@/lib/storage";
 import type { AvailableModelInfo, SlashCommand, UploadedFile } from "@/lib/api";
+import { QueueList, RecallDialog, type RecallMode } from "./message-queue";
 import type {
   Attachment,
   BudgetGauge,
+  QueuedMessage,
+  RecalledMessage,
   TurnUsage,
   TurnUsageBreakdownPct,
 } from "@/lib/types";
@@ -24,6 +27,24 @@ interface PendingAttachment {
   mime?: string;
   error?: string;
   controller: AbortController;
+}
+
+function newAttachmentId(): string {
+  return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+function recalledAttachment(attachment: Attachment): PendingAttachment {
+  return {
+    id: newAttachmentId(),
+    name: attachment.name,
+    status: "done",
+    progress: 1,
+    path: attachment.path,
+    fileId: attachment.file_id,
+    size: attachment.size,
+    mime: attachment.mime,
+    controller: new AbortController(),
+  };
 }
 
 function formatTokens(n: number): string {
@@ -110,14 +131,18 @@ interface ChatInputProps {
    */
   onSend: (content: string, attachments?: Attachment[]) => void | Promise<boolean>;
   onCancel?: () => void;
-  onInterrupt?: (content: string) => void;
+  /** Queue the message and stop the running turn. */
+  onInterrupt?: (content: string, attachments: Attachment[]) => void;
   connected: boolean;
   disabled?: boolean;
   disabledPlaceholder?: string;
   agentName: string;
   waiting?: boolean;
-  queuedMessage?: string | null;
-  /** A hint above the input, styled like the queued-message hint. */
+  /** The session's queue, shown above the input. */
+  queue?: QueuedMessage[];
+  /** Takes a queued message out of the queue: null when there is nothing to put into the composer. */
+  onRecall?: (id: string) => Promise<RecalledMessage | null>;
+  /** A hint above the input. */
   notice?: { icon: LucideIcon; message: string } | null;
   commands?: SlashCommand[];
   availableModelEntries?: AvailableModelInfo[];
@@ -148,7 +173,8 @@ export function ChatInput({
   disabledPlaceholder,
   agentName,
   waiting,
-  queuedMessage,
+  queue = [],
+  onRecall,
   notice,
   commands = [],
   availableModelEntries = [],
@@ -185,7 +211,7 @@ export function ChatInput({
     (files: FileList | File[]) => {
       if (!canUpload || !uploadFile) return;
       for (const file of Array.from(files)) {
-        const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        const id = newAttachmentId();
         const controller = new AbortController();
         setAttachments((prev) => [
           ...prev,
@@ -459,7 +485,6 @@ export function ChatInput({
     const trimmed = value.trim();
     if (disabled || sending || !connected || uploading) return;
     if (!trimmed && completedAttachments.length === 0) return;
-    if (waiting && queuedMessage) return;
     const clearComposer = () => {
       clearInput();
       setAttachments([]);
@@ -482,18 +507,50 @@ export function ChatInput({
     connected,
     uploading,
     completedAttachments,
-    waiting,
-    queuedMessage,
     onSend,
     clearInput,
   ]);
 
   const interrupt = useCallback(() => {
     const trimmed = value.trim();
-    if (disabled || !trimmed || !connected || !waiting || !!queuedMessage) return;
-    onInterrupt?.(trimmed);
+    if (disabled || !connected || !waiting || uploading) return;
+    if (!trimmed && completedAttachments.length === 0) return;
+    onInterrupt?.(trimmed, completedAttachments);
     clearInput();
-  }, [value, disabled, connected, waiting, queuedMessage, onInterrupt, clearInput]);
+    setAttachments([]);
+  }, [value, disabled, connected, waiting, uploading, completedAttachments, onInterrupt, clearInput]);
+
+  // The queued message waiting for the Replace / Append choice.
+  const [recallPending, setRecallPending] = useState<string | null>(null);
+
+  async function takeBack(id: string, mode: RecallMode) {
+    const recalled = await onRecall?.(id);
+    if (!recalled) return;
+    const added = recalled.attachments.map(recalledAttachment);
+    if (mode === "replace") {
+      updateValue(recalled.content);
+      setAttachments((prev) => {
+        prev.filter((a) => a.status === "uploading").forEach((a) => a.controller.abort());
+        return added;
+      });
+    } else {
+      updateValue([value.trim(), recalled.content].filter(Boolean).join("\n\n"));
+      setAttachments((prev) => [...prev, ...added]);
+    }
+    textareaRef.current?.focus();
+  }
+
+  function recall(id: string) {
+    const composerEmpty = !value.trim() && attachments.length === 0;
+    if (composerEmpty) void takeBack(id, "replace");
+    else setRecallPending(id);
+  }
+
+  function chooseRecall(mode: RecallMode | null) {
+    const id = recallPending;
+    setRecallPending(null);
+    if (id && mode) void takeBack(id, mode);
+  }
 
   function handleKeyDown(e: React.KeyboardEvent) {
     if (disabled) return;
@@ -571,12 +628,8 @@ export function ChatInput({
           <span>{notice.message}</span>
         </div>
       )}
-      {queuedMessage && (
-        <div className="mx-auto max-w-3xl mb-2 flex items-center gap-1.5 text-xs text-muted-foreground">
-          <Clock className="h-3 w-3" />
-          <span className="truncate">{t("queued", { message: queuedMessage })}</span>
-        </div>
-      )}
+      <QueueList messages={queue} onRecall={recall} recallDisabled={!onRecall || disabled || sending} />
+      {recallPending && <RecallDialog onChoose={chooseRecall} />}
       <div className="relative mx-auto max-w-3xl">
         {/* Slash command autocomplete menu */}
         {showMenu && filtered.length > 0 && (
