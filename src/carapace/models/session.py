@@ -143,7 +143,7 @@ class SessionState(BaseModel):
     session_id: str
     origin: SessionOrigin
     owner: SessionOwner | None = None
-    visibility: SessionVisibility = "foreground"
+    visibility: SessionVisibility
     title: str | None = None
     agent_model_name: str | None = None
     sentinel_model_name: str | None = None
@@ -178,6 +178,7 @@ class SessionState(BaseModel):
         session_id: str,
         origin: SessionOrigin,
         owner: SessionOwner | None = None,
+        visibility: SessionVisibility = "foreground",
         title: str | None = None,
         private: bool = False,
         unattended: bool = False,
@@ -190,6 +191,7 @@ class SessionState(BaseModel):
             session_id=session_id,
             origin=origin,
             owner=owner,
+            visibility=visibility,
             title=title,
             attributes=SessionAttributes(
                 private=private,

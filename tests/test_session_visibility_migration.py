@@ -39,8 +39,11 @@ def test_every_existing_session_stays_in_the_foreground(tmp_path) -> None:
 
         command.upgrade(cfg, "0029")
 
-        visibility = table("sessions", column("visibility", String), column("state", JSON))
-        ((column_value, loaded),) = conn.execute(select(visibility.c.visibility, visibility.c.state)).all()
+        after = table("sessions", column("visibility", String), column("state", JSON))
+        ((column_value, loaded),) = conn.execute(select(after.c.visibility, after.c.state)).all()
         assert (column_value, SessionState.model_validate(loaded).visibility) == ("foreground", "foreground")
+
         command.downgrade(cfg, "0028")
+
+        assert conn.scalar(select(_sessions.c.state)) == stored
     engine.dispose()

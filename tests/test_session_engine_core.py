@@ -495,6 +495,24 @@ def test_fork_session_normalizes_unattended_history_with_thinking_parts(tmp_path
     assert response_part.content == "completed"
 
 
+def test_a_fork_of_a_background_session_starts_in_the_foreground(tmp_path: Path, db_factory) -> None:
+    with _patch_sentinel():
+        engine = _make_engine(tmp_path, session_factory=db_factory)
+    source = engine.session_mgr.create_session("user", user="thies", visibility="background")
+    engine.session_mgr.append_events(
+        source.session_id, [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "hello"}]
+    )
+    engine.session_mgr.save_history(
+        source.session_id,
+        [ModelRequest(parts=[UserPromptPart(content="hi")]), ModelResponse(parts=[TextPart(content="hello")])],
+    )
+
+    forked = engine.fork_session(source.session_id, event_index=1)
+
+    assert forked.visibility == "foreground"
+    assert engine.session_mgr.load_state(forked.session_id).visibility == "foreground"
+
+
 def test_a_move_leaves_an_event_line_and_tells_the_open_chat(tmp_path: Path, db_factory) -> None:
     async def _run() -> None:
         with _patch_sentinel():

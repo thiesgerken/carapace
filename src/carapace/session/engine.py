@@ -650,6 +650,7 @@ class SessionEngine(
                 # The user forks, so even an automation run's fork is the user's session.
                 "origin": "user",
                 "owner": None,
+                "visibility": "foreground",
                 "title": f"{source_state.title} (Copy)" if source_state.title else None,
                 "created_at": now,
                 "last_active": now,
