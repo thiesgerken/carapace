@@ -1795,7 +1795,8 @@
         "status": {
             "needsYou": "Needs you",
             "running": "Running",
-            "unread": "New reply"
+            "unread": "New reply",
+            "failed": "Last turn failed"
         },
         "unattendedSession": "Unattended session",
         "privateSession": "Private session",

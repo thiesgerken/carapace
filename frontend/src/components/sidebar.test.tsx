@@ -26,7 +26,7 @@ const session: SessionInfo = {
   disabled_rules: [],
   message_count: 3,
   sandbox: { exists: true, status: "running", storage_present: true, last_measured_used_bytes: 77 * 1024 * 1024 },
-  status: { needs_you: false, running: false, unread: false },
+  status: { needs_you: false, running: false, unread: false, failed: false },
 };
 
 const noBackground: BackgroundSessions = {
@@ -375,6 +375,49 @@ test("automation groups sit above the chats, background sessions hide behind hin
     const archivedRow = view.container.querySelector('[role="button"][aria-pressed]')!;
     assert.ok(archivedRow.textContent!.includes("Old plan"));
     assert.equal(archivedRow.querySelector('button[aria-label="Move to background"]'), null);
+    await view.unmount();
+  } finally {
+    globalThis.fetch = originalFetch;
+    restore();
+  }
+});
+
+test("a session whose latest turn failed shows the failure marker until it is read", async () => {
+  const restore = installDom();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(JSON.stringify({ configured: false }))) as typeof fetch;
+  try {
+    const failed: SessionInfo = { ...session, status: { needs_you: false, running: false, unread: true, failed: true } };
+    const view = await renderReact(
+      <PathnameContext.Provider value="/">
+        <LocaleProvider>
+          <NextIntlClientProvider locale="en" messages={english} timeZone="UTC">
+            <Sidebar
+              server=""
+              token="demo"
+              isAdmin={false}
+              sessions={[failed]}
+              activeSessionId={null}
+              onSelect={() => {}}
+              onNew={() => {}}
+              onNavigate={() => {}}
+              onUpdateAttributes={async () => failed}
+              background={noBackground}
+              onMoveSession={async () => failed}
+              onSetArchived={async () => {}}
+              archivingSessionIds={[]}
+              onDelete={async () => {}}
+              onDisconnect={() => {}}
+              githubUrl="https://github.com/thiesgerken/carapace"
+            />
+          </NextIntlClientProvider>
+        </LocaleProvider>
+      </PathnameContext.Provider>,
+    );
+    const row = view.container.querySelector('[role="button"][aria-pressed]')!;
+    // Failed outranks unread: the row shows the one, not the other.
+    assert.ok(row.querySelector(`[title="${english.sidebar.status.failed}"]`));
+    assert.equal(row.querySelector(`[title="${english.sidebar.status.unread}"]`), null);
     await view.unmount();
   } finally {
     globalThis.fetch = originalFetch;
