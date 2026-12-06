@@ -7016,3 +7016,29 @@ def test_a_queued_run_outlives_its_deleted_automation(client, auth_headers):
     [queued] = srv._engine.session_mgr.load_queue(state.session_id)
     assert queued.trigger is not None and queued.trigger.automation_name == "Mail router"
     assert "Sort it." in queued.content
+
+
+@pytest.mark.asyncio
+async def test_a_scheduled_run_at_a_busy_session_waits_instead_of_being_skipped() -> None:
+    state = srv._engine.session_mgr.create_session("user", user="thies", unattended=False)
+    srv._automations_store.create_automation(
+        AutomationDefinition.model_validate(
+            {
+                "id": "hourly",
+                "user": "thies",
+                "name": "Hourly",
+                "prompt": "Check in.",
+                "unattended": False,
+                "persistent_session_id": state.session_id,
+                "triggers": [{"expression": "* * * * *"}],
+            }
+        )
+    )
+    srv._engine.get_or_activate(state.session_id).rewriting_history = True
+    start = datetime(2026, 5, 9, 10, 0, tzinfo=UTC)
+    srv._automations_scheduler.collect_due_runs(now=start)
+
+    await server_automations._run_due_automations_once(now=start + timedelta(minutes=1, seconds=5))
+
+    [queued] = srv._engine.session_mgr.load_queue(state.session_id)
+    assert queued.trigger is not None and queued.trigger.kind == "cron"
