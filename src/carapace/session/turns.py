@@ -599,9 +599,11 @@ class SessionTurnMixin(SessionTurnHost):
             prompts[-1] += BACKGROUND_NOTE
         return prompts
 
-    def _close_cancelled_turn(self, active: ActiveSession, messages: list[TurnMessage], turn_id: str) -> None:
-        """Close a turn cancelled before it could close itself (before it ran), as a stopped one, so its messages
-        reach the history too."""
+    def _close_cancelled_turn(
+        self, active: ActiveSession, messages: list[TurnMessage], turn_id: str, first_event: int
+    ) -> None:
+        """Close a turn cancelled before it could close itself (before it ran, or again while it closed), as a
+        stopped one: its messages reach the history, and the tool calls it left open get their results."""
         session_id = active.state.session_id
         events = self._session_mgr.load_events(session_id)
         if any(event.get("turn_id") == turn_id and is_turn_terminal_event(event) for event in events):
@@ -610,11 +612,12 @@ class SessionTurnMixin(SessionTurnHost):
             session_id,
             self._agent_prompts(active, messages),
             turn_id=turn_id,
-            turn_event_start=len(events),
+            turn_event_start=first_event,
             terminal_message=TURN_INTERRUPTED_MESSAGE,
             pending_tool_message=_TURN_CANCELLED_TOOL_MESSAGE,
         )
         self._broadcast_later(active, "on_cancelled", turn_id=turn_id)
+        self._record_reply(session_id)
         self._session_changed(session_id)
 
     def _hand_over_marked_messages(self, active: ActiveSession, turn_id: str) -> list[str]:

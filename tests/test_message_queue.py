@@ -428,30 +428,33 @@ async def test_a_flushed_turn_cancelled_before_it_ran_is_closed_like_a_stopped_o
 
 
 @pytest.mark.parametrize(
-    ("joins", "starts"),
+    ("joins", "started"),
     [
-        (None, False),  # nothing joined: the stalled queue stays
-        ("run", False),  # a run alone never restarts it
-        ("message", True),  # the user's own message takes it along
+        (None, []),  # nothing happened: the stalled queue stays
+        ("run", []),  # a run alone never restarts it
+        ("message", [["left by a failed turn", "and this"]]),  # a send takes it along
+        ("send now", [["left by a failed turn"]]),  # so does a send now
     ],
 )
 @pytest.mark.anyio
 async def test_a_compaction_restarts_a_stalled_queue_only_for_the_user(
-    tmp_path: Path, db_factory, joins: str | None, starts: bool
+    tmp_path: Path, db_factory, joins: str | None, started: list[list[str]]
 ) -> None:
     async with _session(tmp_path, db_factory) as (engine, active, turns):
         sid = active.state.session_id
-        engine.session_mgr.enqueue(sid, _text("left by a failed turn"))
+        stalled = engine.session_mgr.enqueue(sid, _text("left by a failed turn"))
 
         with engine._rewriting_history(active):
             if joins == "run":
                 await engine.submit_run(sid, _run("mail 1"))
             elif joins == "message":
                 await engine.send_message(sid, _text("and this"))
+            elif joins == "send now":
+                await engine.send_queued_message_now(sid, stalled.id)
 
         await asyncio.sleep(0.05)
-        expected = [["left by a failed turn", "and this"]] if starts else []
-        assert turns.prompts == expected
+        assert turns.prompts == started
+        assert not any(m.send_now for m in engine.session_mgr.load_queue(sid))
 
 
 @pytest.mark.anyio
@@ -464,3 +467,56 @@ async def test_a_run_queued_during_a_compaction_of_an_idle_session_starts_after_
 
         await _until(lambda: turns.prompts)
         assert turns.prompts == [["mail 1"]]
+
+
+def _pushes_waiting(engine: SessionEngine, active: ActiveSession) -> list[str]:
+    """A pending push of the previous turn; returns the ids of the pushes the router clears from now on."""
+    engine._notification_router = AsyncMock()
+    engine._notification_router.clear_notifications = AsyncMock(
+        return_value=SimpleNamespace(delivered_subscription_ids={"sub-1"})
+    )
+    active.pending_notifications = {"done:previous": {"sub-1"}}
+    cleared: list[str] = []
+    engine._notification_router.clear_notifications.side_effect = lambda **kwargs: (
+        cleared.append(kwargs["notif_id"]),
+        SimpleNamespace(delivered_subscription_ids={"sub-1"}),
+    )[1]
+    return cleared
+
+
+@pytest.mark.parametrize(("queued", "clears"), [("message", True), ("run", False)])
+@pytest.mark.anyio
+async def test_a_turn_the_queue_starts_clears_pending_pushes_unless_only_runs_waited(
+    tmp_path: Path, db_factory, queued: str, clears: bool
+) -> None:
+    async with _session(tmp_path, db_factory) as (engine, active, turns):
+        sid = active.state.session_id
+        await engine.send_message(sid, _text("first"))
+        await _until(lambda: turns.prompts)
+        if queued == "run":
+            await engine.submit_run(sid, _run("mail 1"))
+        else:
+            await engine.send_message(sid, _text("second"))
+        cleared = _pushes_waiting(engine, active)
+
+        turns.release.set()
+        await _until(lambda: len(turns.prompts) == 2)
+        await asyncio.sleep(0.05)
+
+        assert ("done:previous" in cleared) == clears
+
+
+@pytest.mark.anyio
+async def test_a_run_starting_a_turn_leaves_pending_pushes_and_a_retry_clears_them(tmp_path: Path, db_factory) -> None:
+    async with _session(tmp_path, db_factory) as (engine, active, turns):
+        sid = active.state.session_id
+        cleared = _pushes_waiting(engine, active)
+
+        await engine.submit_run(sid, _run("mail 1"))
+        await _until(lambda: turns.prompts)
+        assert "done:previous" not in cleared
+
+        turns.release.set()
+        await _until(lambda: not engine.is_agent_running(sid))
+        await engine.retry_latest_turn(sid)
+        assert "done:previous" in cleared
