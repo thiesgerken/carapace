@@ -11,6 +11,7 @@ import {
   countSubmittedUserMessages,
   isTurnActionMessage,
   isUnattendedInputLocked,
+  latestCompletedTurnStartMessageIndex,
   nextUnattendedInputLockBaseline,
   projectHistoryToMessages,
   sendAfterUnarchive,
@@ -183,6 +184,69 @@ test("appendEscalationCard skips a request that history already shows", () => {
     appendEscalationCard(once, { kind: "approval", request: { ...request, tool_call_id: "call-2" } }).length,
     2,
   );
+});
+
+// Two runs stacked at the start, a message handed over between tool calls and a move inside the turn.
+const stackedTurnHistory: HistoryMessage[] = [
+  { role: "user", content: "first", event_index: 0, timestamp: "2026-12-06T09:00:00Z", turn_id: "t1" },
+  { role: "assistant", content: "Done.", event_index: 1, timestamp: "2026-12-06T09:00:05Z", turn_id: "t1" },
+  { role: "user", content: "mail one", event_index: 2, timestamp: "2026-12-06T10:00:00Z", turn_id: "t2", trigger: { automation_id: "mail", automation_name: "Mail router", kind: "api", triggered_at: "2026-12-06T10:00:00Z" } },
+  { role: "user", content: "mail two", event_index: 3, timestamp: "2026-12-06T10:00:00Z", turn_id: "t2", trigger: { automation_id: "mail", automation_name: "Mail router", kind: "api", triggered_at: "2026-12-06T10:00:00Z" } },
+  { role: "tool_call", content: "", tool: "exec", tool_id: "a", args: {}, event_index: 4 },
+  { role: "tool_result", tool: "exec", tool_id: "a", content: "ok", event_index: 5 },
+  { role: "visibility", content: "", visibility: "foreground", actor: "agent", reason: "needs a decision", event_index: 6 },
+  { role: "user", content: "also check spam", event_index: 7, timestamp: "2026-12-06T10:00:20Z", turn_id: "t2" },
+  { role: "tool_call", content: "", tool: "exec", tool_id: "b", args: {}, event_index: 8 },
+  { role: "tool_result", tool: "exec", tool_id: "b", content: "ok", event_index: 9 },
+  { role: "assistant", content: "Both filed.", event_index: 10, timestamp: "2026-12-06T10:00:30Z", turn_id: "t2" },
+];
+
+test("the user messages of one turn share it: one turn index, one duration from the first, one tool count", () => {
+  const messages = projectHistoryToMessages(stackedTurnHistory);
+  assert.deepEqual(
+    messages.flatMap((message) => (message.kind === "user" ? [[message.content, message.turnIndex, message.trigger?.automation_name ?? null]] : [])),
+    [["first", 1, null], ["mail one", 2, "Mail router"], ["mail two", 2, "Mail router"], ["also check spam", 2, null]],
+  );
+  const answer = messages.at(-1);
+  assert.equal(answer?.kind, "assistant");
+  assert.deepEqual(answer?.kind === "assistant" ? [answer.turnIndex, answer.turnDurationMs, answer.toolCount] : null, [2, 30_000, 2]);
+});
+
+test("a turn that crashed without an answer or error ends where a user message with another turn id starts", () => {
+  const history: HistoryMessage[] = [
+    { role: "user", content: "go", event_index: 0, turn_id: "t1" },
+    { role: "user", content: "hello?", event_index: 1, turn_id: "t2" },
+    { role: "assistant", content: "Here.", event_index: 2, turn_id: "t2" },
+  ];
+  const messages = projectHistoryToMessages(history);
+  assert.deepEqual(messages.flatMap((message) => (message.kind === "user" ? [message.turnIndex] : [])), [1, 2]);
+  assert.equal(latestCompletedTurnStartMessageIndex(messages), 1);
+});
+
+test("user messages from before turn ids each start a turn", () => {
+  const messages = projectHistoryToMessages([
+    { role: "user", content: "go", event_index: 0 },
+    { role: "user", content: "go again", event_index: 1 },
+  ]);
+  assert.deepEqual(messages.flatMap((message) => (message.kind === "user" ? [message.turnIndex] : [])), [1, 2]);
+});
+
+test("Retry starts from the latest turn's first user message", () => {
+  const messages = projectHistoryToMessages(stackedTurnHistory);
+  const start = latestCompletedTurnStartMessageIndex(messages);
+  assert.equal(messages[start].kind === "user" ? messages[start].content : null, "mail one");
+});
+
+test("Retry on a one-message turn starts from its only user message, as before", () => {
+  const messages = projectHistoryToMessages([
+    { role: "user", content: "one", event_index: 0 },
+    { role: "assistant", content: "1", event_index: 1 },
+    { role: "user", content: "two", event_index: 2 },
+    { role: "assistant", content: "2", event_index: 3 },
+  ]);
+  assert.equal(latestCompletedTurnStartMessageIndex(messages), 2);
+  assert.equal(latestCompletedTurnStartMessageIndex(messages.slice(0, 3)), 0);
+  assert.equal(latestCompletedTurnStartMessageIndex(messages.slice(0, 1)), 1);
 });
 
 test("a failed turn's error carries its turn id, like a successful turn's last bubble", () => {

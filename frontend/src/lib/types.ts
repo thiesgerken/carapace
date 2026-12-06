@@ -694,6 +694,7 @@ export interface UserMessageNotification {
   content: string;
   attachments?: Attachment[];
   trigger?: TurnTrigger | null;
+  turn_id: string;
 }
 
 /** A move between foreground and background, for the event line in the open conversation. */
@@ -744,6 +745,7 @@ export type ChatMessage =
       compaction?: CompactionAnnotation;
       timestamp?: string;
       turnIndex?: number;
+      turnId?: string;
       eventIndex?: number;
     }
   | {
