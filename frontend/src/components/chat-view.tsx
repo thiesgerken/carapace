@@ -99,6 +99,7 @@ import { Message } from "./message";
 import { ToolCallGroup, groupRenderItems } from "./tool-call-group";
 import { hasSessionArtifacts, SessionArtifactsSection, useSessionArtifacts } from "./session-artifacts-section";
 import { ChatInput } from "./chat-input";
+import { OwnerBadge } from "./owner-badge";
 import { SessionHeader } from "./session-header";
 import { SessionMenu } from "./session-menu";
 
@@ -2485,10 +2486,9 @@ export function ChatView({
       () => withSelectedModelOption(availableModelEntries, session?.sentinel_model_name),
       [availableModelEntries, session?.sentinel_model_name],
     );
-  const sourceAutomationId = session?.automation_id ?? null;
   const latestAutomationRun = session?.latest_automation_run ?? null;
   const latestAutomationData = formatSessionAutomationData(latestAutomationRun?.data);
-  const fallbackSourceAutomationId = latestAutomationRun ? null : sourceAutomationId;
+  const fallbackSourceAutomationId = latestAutomationRun ? null : (session?.owner?.id ?? null);
   const totalCostUsd = session?.total_cost_usd ?? 0;
   const totalEquivalentCostUsd = session?.total_equivalent_cost_usd ?? 0;
   // The equivalent total follows its gauge: shown with a limit or when the session used a subscription.
@@ -2925,6 +2925,7 @@ export function ChatView({
           <SessionHeader
             sessionId={sessionId}
             title={session?.title}
+            badge={session?.owner ? <OwnerBadge owner={session.owner} onOpen={onOpenAutomationSettings} /> : null}
             idAccessory={<SandboxHeaderStatus sandbox={sandbox} t={t} />}
           >
             <SessionMenu

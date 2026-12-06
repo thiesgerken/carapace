@@ -120,15 +120,22 @@ class SessionStatus(BaseModel):
     unread: bool = False
 
 
-# Who started the session: the user (web UI or API), or an automation run.
+# Who started the session: the user (web UI or API), or an automation run. It never changes, unlike the owner.
 SessionOrigin = Literal["user", "automation"]
+
+
+class SessionOwner(BaseModel):
+    """What a session belongs to now, independent of its origin: a user's chat can be an automation's persistent
+    session, and an automation's runs lose their owner with the automation."""
+
+    kind: Literal["automation"]
+    id: str
 
 
 class SessionState(BaseModel):
     session_id: str
     origin: SessionOrigin
-    # The automation an automation session runs for; set exactly for those.
-    automation_id: str | None = None
+    owner: SessionOwner | None = None
     title: str | None = None
     agent_model_name: str | None = None
     sentinel_model_name: str | None = None
@@ -156,21 +163,13 @@ class SessionState(BaseModel):
     # clock on both sides, so clock skew cannot make a fresh measurement look stale.
     compacted_through: datetime | None = None
 
-    @model_validator(mode="after")
-    def _automation_id_for_automation_sessions(self) -> SessionState:
-        if (self.origin == "automation") != (self.automation_id is not None):
-            raise ValueError(
-                f"{self.origin} sessions must {'have' if self.origin == 'automation' else 'not have'} an automation_id"
-            )
-        return self
-
     @classmethod
     def now(
         cls,
         *,
         session_id: str,
         origin: SessionOrigin,
-        automation_id: str | None = None,
+        owner: SessionOwner | None = None,
         title: str | None = None,
         private: bool = False,
         unattended: bool = False,
@@ -182,7 +181,7 @@ class SessionState(BaseModel):
         return cls(
             session_id=session_id,
             origin=origin,
-            automation_id=automation_id,
+            owner=owner,
             title=title,
             attributes=SessionAttributes(
                 private=private,

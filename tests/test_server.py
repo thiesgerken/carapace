@@ -72,7 +72,7 @@ from carapace.models.credentials import (
     FileCredentialBackendConfig,
 )
 from carapace.models.git import SessionArtifactChange
-from carapace.models.session import SessionBudget, SessionStatus, TurnTrigger
+from carapace.models.session import SessionBudget, SessionOwner, SessionStatus, TurnTrigger
 from carapace.models.user import UserConfig
 from carapace.notifications.presence import NotificationPresenceRegistry
 from carapace.notifications.store import NotificationStore
@@ -130,6 +130,9 @@ class _FakeSessionListCache:
         return loaded
 
     def invalidate_sync(self) -> None:
+        self._entries.clear()
+
+    async def invalidate(self) -> None:
         self._entries.clear()
 
 
@@ -2267,7 +2270,7 @@ def test_create_session(client, auth_headers):
     assert resp.status_code == 200
     data = resp.json()
     assert "session_id" in data
-    assert (data["origin"], data["automation_id"]) == ("user", None)
+    assert (data["origin"], data["owner"]) == ("user", None)
     assert data["attributes"]["private"] is False
     assert data["attributes"]["archived"] is False
 
@@ -2493,6 +2496,7 @@ def test_run_automation_creates_fresh_session_and_submits_message(client, auth_h
     assert payload["automation_id"] == "daily-briefing"
     assert payload["created_new_session"] is True
     assert payload["session"]["origin"] == "automation"
+    assert payload["session"]["owner"] == {"kind": "automation", "id": "daily-briefing", "name": "Daily Briefing"}
     assert payload["session"]["latest_automation_run"]["automation_id"] == "daily-briefing"
     assert payload["session"]["latest_automation_run"]["data"] == '{"source":"calendar","items":3}'
 
@@ -2622,9 +2626,7 @@ def test_run_automation_into_a_session_being_compacted_is_a_conflict(client, aut
     submit_message.assert_not_awaited()
 
 
-def test_run_automation_rejects_missing_persistent_session(client, auth_headers, monkeypatch):
-    monkeypatch.setattr(srv._engine, "submit_message", AsyncMock())
-
+def test_saving_an_automation_rejects_a_missing_persistent_session(client, auth_headers):
     create_resp = client.post(
         "/api/automations",
         headers=auth_headers,
@@ -2637,11 +2639,113 @@ def test_run_automation_rejects_missing_persistent_session(client, auth_headers,
             "triggers": [],
         },
     )
-    assert create_resp.status_code == 201
+    assert (create_resp.status_code, create_resp.json()["detail"]) == (
+        409,
+        "Configured persistent session was not found",
+    )
 
-    run_resp = client.post("/api/automations/team-planning/run", headers=auth_headers)
-    assert run_resp.status_code == 409
-    assert "persistent session" in run_resp.json()["detail"].lower()
+
+def _save_automation(client, auth_headers, automation_id: str, persistent_session_id: str | None, *, update=False):
+    body = {
+        "id": automation_id,
+        "name": automation_id.title(),
+        "prompt": "Go on.",
+        "unattended": False,
+        "triggers": [],
+        "persistent_session_id": persistent_session_id,
+    }
+    if update:
+        return client.put(f"/api/automations/{automation_id}", headers=auth_headers, json=body)
+    return client.post("/api/automations", headers=auth_headers, json=body)
+
+
+def _owner_of(client, auth_headers, session_id: str) -> dict | None:
+    return client.get(f"/api/sessions/{session_id}", headers=auth_headers).json()["owner"]
+
+
+def test_an_automation_owns_its_persistent_session_until_it_leaves_it(client, auth_headers):
+    chat = srv._engine.session_mgr.create_session("user", user="thies").session_id
+    other = srv._engine.session_mgr.create_session("user", user="thies").session_id
+
+    assert _save_automation(client, auth_headers, "planning", chat).status_code == 201
+    assert _owner_of(client, auth_headers, chat) == {"kind": "automation", "id": "planning", "name": "Planning"}
+    listed = client.get("/api/sessions", headers=auth_headers).json()["items"]
+    assert {item["session_id"]: item["owner"] for item in listed}[chat]["name"] == "Planning"
+
+    # Saving again with the session it already owns is fine; pointing elsewhere releases it.
+    assert _save_automation(client, auth_headers, "planning", chat, update=True).status_code == 200
+    assert _save_automation(client, auth_headers, "planning", other, update=True).status_code == 200
+    assert _owner_of(client, auth_headers, chat) is None
+    assert _owner_of(client, auth_headers, other)["id"] == "planning"
+    assert srv._engine.session_mgr.load_state(other).origin == "user"
+
+    assert client.delete("/api/automations/planning", headers=auth_headers).status_code == 204
+    assert _owner_of(client, auth_headers, other) is None
+
+
+def test_an_automation_can_leave_a_persistent_session_the_user_deleted(client, auth_headers):
+    chat = srv._engine.session_mgr.create_session("user", user="thies").session_id
+    _save_automation(client, auth_headers, "planning", chat)
+    srv._engine.session_mgr.delete_session(chat)
+
+    assert _save_automation(client, auth_headers, "planning", None, update=True).status_code == 200
+
+
+def test_an_automation_pointed_elsewhere_keeps_its_own_run_session(client, auth_headers, monkeypatch):
+    monkeypatch.setattr(srv._engine, "submit_message", AsyncMock())
+    _save_automation(client, auth_headers, "digest", None)
+    run = client.post("/api/automations/digest/run", headers=auth_headers).json()["session_id"]
+    chat = srv._engine.session_mgr.create_session("user", user="thies").session_id
+
+    _save_automation(client, auth_headers, "digest", run, update=True)
+    _save_automation(client, auth_headers, "digest", chat, update=True)
+
+    assert _owner_of(client, auth_headers, run)["id"] == "digest"
+
+
+def test_deleting_an_automation_while_its_run_archives_leaves_no_dangling_owner(client, auth_headers, monkeypatch):
+    monkeypatch.setattr(srv._engine, "submit_message", AsyncMock())
+    body = {"id": "digest", "name": "Digest", "prompt": "Go on.", "triggers": [], "archive_previous_sessions": True}
+    client.post("/api/automations", headers=auth_headers, json=body)
+    client.post("/api/automations/digest/run", headers=auth_headers)
+
+    async def archive_while_the_automation_is_deleted(session_id: str) -> None:
+        # What DELETE /api/automations/digest does, landing in the run's await.
+        for owned in srv._engine.session_mgr.owned_sessions(SessionOwner(kind="automation", id="digest")):
+            srv._engine.set_owner(owned, None)
+        srv._automations_store.delete_automation("digest")
+
+    monkeypatch.setattr(server_automations, "archive_session", archive_while_the_automation_is_deleted)
+    second = client.post("/api/automations/digest/run", headers=auth_headers).json()["session_id"]
+
+    assert srv._engine.session_mgr.load_state(second).owner is None
+    assert client.get("/api/sessions", headers=auth_headers).status_code == 200
+
+
+def test_saving_an_automation_rejects_a_session_another_automation_owns(client, auth_headers):
+    chat = srv._engine.session_mgr.create_session("user", user="thies").session_id
+    _save_automation(client, auth_headers, "planning", chat)
+
+    resp = _save_automation(client, auth_headers, "review", chat)
+
+    assert (resp.status_code, resp.json()["detail"]) == (
+        409,
+        "The session already belongs to the automation 'Planning'",
+    )
+    assert client.get("/api/automations/review", headers=auth_headers).status_code == 404
+    assert _owner_of(client, auth_headers, chat)["id"] == "planning"
+
+
+def test_deleting_an_automation_releases_its_run_sessions(client, auth_headers, monkeypatch):
+    monkeypatch.setattr(srv._engine, "submit_message", AsyncMock())
+    _save_automation(client, auth_headers, "digest", None)
+    session_id = client.post("/api/automations/digest/run", headers=auth_headers).json()["session_id"]
+    assert _owner_of(client, auth_headers, session_id)["id"] == "digest"
+
+    client.delete("/api/automations/digest", headers=auth_headers)
+
+    state = srv._engine.session_mgr.load_state(session_id)
+    assert (state.origin, state.owner) == ("automation", None)
 
 
 @pytest.mark.asyncio
@@ -3218,7 +3322,7 @@ def test_fork_session_creates_new_session_from_turn(client, auth_headers):
     state = srv._engine.session_mgr.load_state(sid)
     state.title = "Fork me"
     state.origin = "automation"
-    state.automation_id = "nightly"
+    state.owner = SessionOwner(kind="automation", id="nightly")
     srv._engine.session_mgr.save_state(state)
     srv._engine.session_mgr.append_events(
         sid,
@@ -3239,7 +3343,7 @@ def test_fork_session_creates_new_session_from_turn(client, auth_headers):
     assert resp.status_code == 200
     data = resp.json()
     assert data["session_id"] != sid
-    assert (data["origin"], data["automation_id"]) == ("user", None)
+    assert (data["origin"], data["owner"]) == ("user", None)
     assert data["title"] == "Fork me (Copy)"
     assert data["message_count"] == 2
     forked_sid = data["session_id"]

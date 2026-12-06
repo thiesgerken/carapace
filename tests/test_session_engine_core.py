@@ -20,7 +20,7 @@ from pydantic_ai.messages import (
 )
 
 import carapace.usage as usage_mod
-from carapace.models.session import SessionFork, TurnTrigger
+from carapace.models.session import SessionFork, SessionOwner, TurnTrigger
 from carapace.sandbox.exec_scope import RunningExec
 from carapace.sandbox.state import SessionSandboxSnapshot
 from carapace.session.types import RunningToolCall
@@ -157,7 +157,7 @@ def test_fork_session_copies_transcript_and_security_context(tmp_path: Path, db_
 
     source = engine.session_mgr.create_session(
         "automation",
-        "nightly",
+        SessionOwner(kind="automation", id="nightly"),
         user="thies",
         private=True,
     )
@@ -205,7 +205,7 @@ def test_fork_session_copies_transcript_and_security_context(tmp_path: Path, db_
 
     assert forked.session_id != sid
     # The user forks, so an automation run's fork is the user's session.
-    assert (forked.origin, forked.automation_id) == ("user", None)
+    assert (forked.origin, forked.owner) == ("user", None)
     assert forked.title == "Original title (Copy)"
     assert forked.attributes.private is True
     assert forked.attributes.archived is False
@@ -676,7 +676,9 @@ _DIGEST_TRIGGER = TurnTrigger(
 def test_a_triggered_turn_carries_its_trigger_and_the_model_still_gets_the_prompt(tmp_path: Path, db_factory):
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        sid = engine.session_mgr.create_session("automation", "digest", user="thies").session_id
+        sid = engine.session_mgr.create_session(
+            "automation", SessionOwner(kind="automation", id="digest"), user="thies"
+        ).session_id
         active = engine.get_or_activate(sid)
         sub = _FakeSubscriber()
         engine.subscribe(sid, sub)
@@ -704,7 +706,9 @@ def test_a_triggered_turn_carries_its_trigger_and_the_model_still_gets_the_promp
 def test_retry_latest_turn_keeps_the_trigger(tmp_path: Path, db_factory):
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        sid = engine.session_mgr.create_session("automation", "digest", user="thies").session_id
+        sid = engine.session_mgr.create_session(
+            "automation", SessionOwner(kind="automation", id="digest"), user="thies"
+        ).session_id
         engine.get_or_activate(sid)
         engine.session_mgr.append_events(
             sid,

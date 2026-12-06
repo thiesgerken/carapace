@@ -4,7 +4,7 @@ carapace can run saved automations on demand or on a cron schedule. Automations 
 
 ## Overview
 
-Automations let you save a prompt plus execution mode and optional model overrides, then run it:
+Automations let you save a prompt plus session mode and optional model overrides, then run it:
 
 - manually from the web UI or REST API
 - automatically from cron triggers
@@ -84,20 +84,20 @@ Notes:
 
 ## Fresh session vs persistent session
 
-Automations support two execution patterns.
+Automations run in one of two ways.
 
 ### Fresh session automation
 
 If `persistent_session_id` is not set, each run creates a new session with:
 
 - `origin: "automation"`
-- `automation_id: "<automation-id>"`
+- `owner: {kind: "automation", id: "<automation-id>"}`
 - the configured `private`, `unattended`, `ask_mode`, and `yolo_mode` flags
 - optional per-automation model overrides
 
 This is the usual pattern for unattended automation.
 
-If `archive_previous_sessions` is set, the run archives any earlier sessions created by this automation (`automation_id: "<automation-id>"`) that are not already archived: each is committed to knowledge, marked archived, and has its sandbox torn down. Sessions with an agent turn still running are skipped. This keeps a recurring automation (e.g. a daily digest) from accumulating idle sessions and sandboxes. It only applies to fresh-session automations and is rejected together with `persistent_session_id`.
+If `archive_previous_sessions` is set, the run archives any earlier sessions this automation owns that are not already archived: each is committed to knowledge, marked archived, and has its sandbox torn down. Sessions with an agent turn still running are skipped. This keeps a recurring automation (e.g. a daily digest) from accumulating idle sessions and sandboxes. It only applies to fresh-session automations and is rejected together with `persistent_session_id`.
 
 ### Persistent session automation
 
@@ -105,18 +105,24 @@ If `persistent_session_id` is set, the run reuses an existing session instead of
 
 Restrictions enforced by validation:
 
-- the referenced session must exist
+- the referenced session must exist, be the user's, and belong to no other automation (checked on save; the error names the automation that owns it)
 - it must be attended, not unattended
 - it must not be archived
 - automation-level session mode overrides are not allowed
 - automation-level model overrides are not allowed
 - `archive_previous_sessions` is not allowed
 
-Use this when you want recurring work to accumulate in one long-lived session thread.
+Use this when you want recurring work to accumulate in one long-lived session thread. It can be a chat you started yourself: its origin stays `user`.
+
+## Owner
+
+An automation owns the sessions its runs create and its persistent session. The sidebar row and the chat header show the owner's name as a badge; the header badge opens the automation. The session API returns it as `owner: {kind, id, name}`, `null` for the user's own chats.
+
+The owner is written in two places only: when a run creates a session, and when an automation is saved with a `persistent_session_id`. Saving accepts a session without owner or one this automation already owns, and rejects any other with a `409`. When an automation points at another persistent session, or at none, a chat it leaves loses its owner; one of its own run sessions keeps it. Deleting an automation clears the owner of every session it owned, its runs included. Such sessions become normal chats in the list; their origin stays `automation`, so [memory](memory.md) still treats them as automation sessions.
 
 ## Run context in the session
 
-Each execution stores lightweight metadata in `SessionState.latest_automation_run`, including:
+Each run stores lightweight metadata in `SessionState.latest_automation_run`, including:
 
 - `automation_id`
 - `trigger_kind`: `api`, `cron`, or `manual`
@@ -181,7 +187,7 @@ The server runs an internal scheduler loop that:
 - wakes periodically
 - loads the enabled automations from the database
 - computes due cron runs
-- starts automation executions one by one
+- starts the due runs one by one
 
 Cron-triggered runs use `trigger_kind="cron"`. Manual API-triggered runs use `trigger_kind="api"`.
 

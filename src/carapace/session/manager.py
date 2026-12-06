@@ -30,7 +30,7 @@ from ..database.models import (
     SessionUsageRow,
 )
 from ..models.compaction import SessionCompaction
-from ..models.session import SessionAttributes, SessionBudget, SessionOrigin, SessionState
+from ..models.session import SessionAttributes, SessionBudget, SessionOrigin, SessionOwner, SessionState
 from ..sandbox.state import SessionSandboxSnapshot
 from ..spans import Span
 from ..usage import LlmContext, LlmRequestLog, LlmRequestState, LlmSource, UsageTracker
@@ -123,7 +123,8 @@ def _snippet_around(text: str, query: str) -> str | None:
 def _state_columns(state: SessionState) -> dict[str, Any]:
     return {
         "origin": state.origin,
-        "automation_id": state.automation_id,
+        "owner_kind": state.owner.kind if state.owner is not None else None,
+        "owner_id": state.owner.id if state.owner is not None else None,
         "title": state.title,
         "created_at": state.created_at,
         "last_active": state.last_active,
@@ -167,7 +168,7 @@ class SessionManager:
     def create_session(
         self,
         origin: SessionOrigin,
-        automation_id: str | None = None,
+        owner: SessionOwner | None = None,
         budget: SessionBudget | None = None,
         *,
         user: str,
@@ -181,7 +182,7 @@ class SessionManager:
         state = SessionState(
             session_id=session_id,
             origin=origin,
-            automation_id=automation_id,
+            owner=owner,
             attributes=SessionAttributes(
                 private=private,
                 unattended=unattended,
@@ -304,11 +305,11 @@ class SessionManager:
                 snippets[session_id] = snippet
         return snippets
 
-    def automation_sessions(self, automation_id: str) -> list[str]:
-        """The sessions of *automation_id*'s runs, newest first."""
+    def owned_sessions(self, owner: SessionOwner) -> list[str]:
+        """The sessions *owner* owns, newest first."""
         stmt = (
             select(SessionRow.session_id)
-            .where(SessionRow.automation_id == automation_id)
+            .where(SessionRow.owner_kind == owner.kind, SessionRow.owner_id == owner.id)
             .order_by(SessionRow.last_active.desc())
         )
         with self._session_factory() as db:

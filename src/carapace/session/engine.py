@@ -33,7 +33,15 @@ from ..llm import ModelFactory, SlotLimitedModel
 from ..models.compaction import CompactionReport, SessionCompaction, UncompactionReport
 from ..models.config import Config
 from ..models.credentials import CredentialRegistryProtocol
-from ..models.session import MemorySnapshot, SessionAttributes, SessionFork, SessionState, SessionStatus, TurnTrigger
+from ..models.session import (
+    MemorySnapshot,
+    SessionAttributes,
+    SessionFork,
+    SessionOwner,
+    SessionState,
+    SessionStatus,
+    TurnTrigger,
+)
 from ..models.skills import SkillInfo
 from ..models.tooling import ToolCallCallback, ToolResult
 from ..notifications.router import NotificationRouter
@@ -635,7 +643,7 @@ class SessionEngine(
                 "session_id": forked_session_id,
                 # The user forks, so even an automation run's fork is the user's session.
                 "origin": "user",
-                "automation_id": None,
+                "owner": None,
                 "title": f"{source_state.title} (Copy)" if source_state.title else None,
                 "created_at": now,
                 "last_active": now,
@@ -717,6 +725,15 @@ class SessionEngine(
             active.tool_approval_queue.put_nowait(response)
         elif active is None or not active.escalation_waiters.answer(response):
             raise UnknownTargetError(f"No open approval request {response.request_id}")
+
+    def set_owner(self, session_id: str, owner: SessionOwner | None) -> None:
+        active = self._active.get(session_id)
+        state = active.state if active is not None else self._session_mgr.load_state(session_id)
+        if state is None:
+            raise KeyError(session_id)
+        state.owner = owner
+        self._session_mgr.save_state(state)
+        self._session_changed(session_id)
 
     async def set_title(self, session_id: str, title: str) -> None:
         active = self._active.get(session_id)

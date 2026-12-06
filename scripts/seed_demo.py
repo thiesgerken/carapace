@@ -63,7 +63,7 @@ from carapace.memory.periods import month_key_for_week, week_key
 from carapace.memory.prompts import SESSION_EXTRACT
 from carapace.memory.store import MemoryStore
 from carapace.models.automations import AutomationCronTrigger, AutomationDefinition
-from carapace.models.session import SessionAttributes, SessionBudget, SessionState, TurnTrigger
+from carapace.models.session import SessionAttributes, SessionBudget, SessionOwner, SessionState, TurnTrigger
 from carapace.models.tooling import CapturedStream, ExecStreams
 from carapace.models.user import MemoryBudget, UserConfig, UserDefaultModelsConfig, UserMemoryConfig
 from carapace.sandbox.runtime import ExecResult
@@ -1408,6 +1408,9 @@ def seed(data_dir: Path, now: datetime, *, dev_stack: bool = False) -> None:
             SessionState(
                 session_id=session_id,
                 origin="user",
+                owner=SessionOwner(kind="automation", id=DIGEST_AUTOMATION.id)
+                if session_id == DIGEST_SESSION
+                else None,
                 title=demo.title,
                 attributes=demo.attributes,
                 budget=demo.budget,

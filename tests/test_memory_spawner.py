@@ -101,7 +101,7 @@ class Env:
         origin: SessionOrigin = "user",
         automation_id: str | None = None,
     ) -> SessionState:
-        state = self.sessions.create_session(origin, automation_id if origin == "automation" else None, user="alice")
+        state = self.sessions.create_session(origin, user="alice")
         state.last_active = last_active
         state.attributes.archived = archived
         if automation_id is not None:

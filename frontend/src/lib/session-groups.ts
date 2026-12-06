@@ -1,16 +1,7 @@
-import type { SessionInfo } from "./types";
-
-/** The automation a session belongs to. */
-export interface SessionOwner {
-  kind: "automation";
-  id: string;
-  name: string;
-}
+import type { SessionInfo, SessionOwner } from "./types";
 
 /** What the sidebar layout reads of a session list item. */
-export interface GroupableSession extends Pick<SessionInfo, "session_id" | "last_active" | "attributes"> {
-  owner: SessionOwner | null;
-}
+export type GroupableSession = Pick<SessionInfo, "session_id" | "last_active" | "attributes" | "owner">;
 
 /** What a hint says about hidden sessions. No unread: the background must not become a second inbox. */
 export interface BackgroundSummary {

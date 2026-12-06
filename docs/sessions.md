@@ -10,7 +10,7 @@ Each session has a `SessionState` (`models/session.py`), stored in the `state` c
 class SessionState(BaseModel):
     session_id: str
     origin: SessionOrigin       # "user" (web UI or API) | "automation"
-    automation_id: str | None          # the automation an automation session runs for; set exactly for those
+    owner: SessionOwner | None  # what the session belongs to now ({kind: "automation", id}); see automations.md
     title: str | None           # auto-generated after first messages
     agent_model_name: str | None
     sentinel_model_name: str | None
@@ -46,7 +46,7 @@ Sessions are stored in carapace's database (`database/models.py`), one table per
 
 | Table                  | Contents                                                                                                  |
 | ---------------------- | --------------------------------------------------------------------------------------------------------- |
-| `sessions`             | Session metadata (`SessionState`, plus queryable columns such as owner, origin, automation id, title, archived; a check constraint keeps `automation_id` set exactly for automation sessions), read tracking (see [Session status](#session-status)) and the latest sandbox snapshot |
+| `sessions`             | Session metadata (`SessionState`, plus queryable columns such as user, origin, owner (kind and id), title, archived; a check constraint keeps the owner's kind and id set together), read tracking (see [Session status](#session-status)) and the latest sandbox snapshot |
 | `session_history`      | Raw Pydantic AI message history used as model conversation state                                          |
 | `session_events`       | User-facing session transcript and event stream (messages, tool calls/results, approvals)                 |
 | `session_usage`        | Token usage breakdown by model                                                                            |
@@ -85,7 +85,7 @@ carapace can optionally commit session histories into the Git-backed knowledge r
 - The canonical committed artifact is `conversation.json`
 - Session snapshots are written under `<knowledge_dir>/sessions/YYYY/MM/<session_id>/conversation.json` by default
 - The payload is built from the normalized session event log, so it includes user messages, assistant replies, tool calls, tool results, approvals, and event timestamps
-- The payload carries a `schema_version` (currently 3) next to `session`, `archive` and `history`. Readers outside carapace gate on it, so a breaking change to the payload's shape (a renamed, removed or re-typed field) bumps it. Version 1 had `session.channel_type` and `session.channel_ref` where version 2 has `session.origin` (`user` or `job`) and `session.job_id` (the job's id, `null` for a user session). Version 3 renames jobs to automations: `session.origin` is `user` or `automation`, and `session.automation_id` replaces `session.job_id`
+- The payload carries a `schema_version` (currently 4) next to `session`, `archive` and `history`. Readers outside carapace gate on it, so a breaking change to the payload's shape (a renamed, removed or re-typed field) bumps it. Version 1 had `session.channel_type` and `session.channel_ref` where version 2 has `session.origin` (`user` or `job`) and `session.job_id` (the job's id, `null` for a user session). Version 3 renames jobs to automations: `session.origin` is `user` or `automation`, and `session.automation_id` replaces `session.job_id`. Version 4 replaces `session.automation_id` with `session.owner` (`{"kind": "automation", "id": ...}` or `null`): what the session belongs to when it was committed, which is not always where it came from
 - The user event of an automation run's turn has a `trigger` (`automation_id`, `automation_name`, `kind`, `triggered_at`; see [automations.md](automations.md#trigger-header)). It is an added field, so the schema version stays; older runs have none
 - A snapshot is only rewritten when its session is committed again, so the repo keeps older versions next to the current one. Autosave skips sessions without activity since their last commit; a manual commit rewrites a snapshot of an older version even if the session itself is unchanged
 - A forked session's snapshot has `session.forked_from` (`session_id`, `event_count`): its first `event_count` history entries are copies of the source's, with the source's timestamps. Readers that index archives (e.g. search) skip them so each turn appears once, under the session it was written in. Other snapshots don't have the key.

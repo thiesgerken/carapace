@@ -13,7 +13,7 @@ const lastActive = new Date().toISOString();
 const session: SessionInfo = {
   session_id: "demo-1",
   origin: "user",
-  automation_id: null,
+  owner: null,
   created_at: "2026-11-26T08:00:00Z",
   last_active: lastActive,
   knowledge_last_committed_at: lastActive,
@@ -26,6 +26,47 @@ const session: SessionInfo = {
   sandbox: { exists: true, status: "running", storage_present: true, last_measured_used_bytes: 77 * 1024 * 1024 },
   status: { needs_you: false, running: false, unread: false },
 };
+
+test("a session that belongs to an automation shows the automation's name on its meta line", async () => {
+  const restore = installDom();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(JSON.stringify({ configured: false }))) as typeof fetch;
+  try {
+    const owned: SessionInfo = { ...session, owner: { kind: "automation", id: "digest", name: "Daily digest" } };
+    const view = await renderReact(
+      <PathnameContext.Provider value="/">
+        <LocaleProvider>
+          <NextIntlClientProvider locale="en" messages={english} timeZone="UTC">
+            <Sidebar
+              server=""
+              token="demo"
+              isAdmin={false}
+              sessions={[owned]}
+              activeSessionId={null}
+              onSelect={() => {}}
+              onNew={() => {}}
+              onNavigate={() => {}}
+              onUpdateAttributes={async () => owned}
+              onSetArchived={async () => {}}
+              archivingSessionIds={[]}
+              onDelete={async () => {}}
+              onDisconnect={() => {}}
+              githubUrl="https://github.com/thiesgerken/carapace"
+            />
+          </NextIntlClientProvider>
+        </LocaleProvider>
+      </PathnameContext.Provider>,
+    );
+    const row = view.container.querySelector('[role="button"][aria-pressed]')!;
+    assert.equal(row.children[1].textContent, "just nowDaily digest");
+    // Inside the row the badge is no button of its own: a click on it opens the session.
+    assert.equal(row.children[1].querySelector("button"), null);
+    await view.unmount();
+  } finally {
+    globalThis.fetch = originalFetch;
+    restore();
+  }
+});
 
 test("a session row is a title and one meta line, with its actions behind a ⋯ menu that never opens the row", async () => {
   const restore = installDom();
