@@ -218,7 +218,11 @@ class SessionSpanRow(Base):
     status: Mapped[str] = mapped_column(String(16))
     attrs: Mapped[dict[str, Any]] = mapped_column(JsonType)
 
-    __table_args__ = (Index("ix_session_spans_session_turn", "session_id", "turn_id"),)
+    __table_args__ = (
+        Index("ix_session_spans_session_turn", "session_id", "turn_id"),
+        # A session's latest root span (SessionManager.failed_sessions) without reading its child spans.
+        Index("ix_session_spans_session_parent_started", "session_id", "parent_id", "started_at"),
+    )
 
 
 class SessionCompactionRow(Base):
