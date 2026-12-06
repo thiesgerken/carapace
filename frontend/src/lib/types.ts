@@ -168,14 +168,19 @@ export type SessionVisibility = "foreground" | "background";
 /** Who moved a session between foreground and background. */
 export type VisibilityActor = "user" | "agent" | "system";
 
+/** Why carapace brought a session forward; the client words it (`visibilityCause` messages). */
+export type VisibilityCause = "needs_approval";
+
 export interface SessionInfo {
   session_id: string;
   origin: SessionOrigin;
   /** What the session belongs to now, independent of its origin; null for the user's own chats. */
   owner: SessionOwner | null;
   visibility: SessionVisibility;
-  /** Why the agent brought the session forward; null for the user's own moves and once it went back. */
+  /** Why the agent brought the session forward, in its words; null otherwise and once it went back. */
   foreground_reason: string | null;
+  /** Why carapace brought the session forward; null otherwise and once it went back. */
+  foreground_cause: VisibilityCause | null;
   created_at: string;
   last_active: string;
   title?: string;
@@ -353,6 +358,7 @@ export interface HistoryMessage {
   visibility?: SessionVisibility;
   actor?: VisibilityActor;
   reason?: string | null;
+  cause?: VisibilityCause | null;
   usage?: {
     model?: string | null;
     input_tokens?: number;
@@ -684,6 +690,7 @@ export interface VisibilityChanged {
   visibility: SessionVisibility;
   actor: VisibilityActor;
   reason?: string | null;
+  cause?: VisibilityCause | null;
   timestamp: string;
   event_index: number;
 }
@@ -767,6 +774,7 @@ export type ChatMessage =
       visibility: SessionVisibility;
       actor: VisibilityActor;
       reason?: string | null;
+      cause?: VisibilityCause | null;
       timestamp?: string;
     }
   | {

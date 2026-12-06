@@ -75,4 +75,7 @@ test("a move between foreground and background says who moved the session and wh
   const forward = render({ kind: "visibility", visibility: "foreground", actor: "agent", reason: "Which garage should I book?" });
   assert.ok(forward.includes(english.message.visibility.foreground.agent));
   assert.ok(forward.includes("Which garage should I book?"));
+  const approval = render({ kind: "visibility", visibility: "foreground", actor: "system", cause: "needs_approval" });
+  assert.ok(approval.includes(english.message.visibility.foreground.system));
+  assert.ok(approval.includes(english.visibilityCause.needs_approval));
 });

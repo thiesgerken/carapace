@@ -17,6 +17,7 @@ const session: SessionInfo = {
   owner: null,
   visibility: "foreground",
   foreground_reason: null,
+  foreground_cause: null,
   created_at: "2026-11-26T08:00:00Z",
   last_active: lastActive,
   knowledge_last_committed_at: lastActive,
@@ -426,7 +427,7 @@ test("a session whose latest turn failed shows the failure marker until it is re
   }
 });
 
-test("a session the agent brought forward shows its reason under the title", async () => {
+test("a session brought forward shows why under the title: the agent's reason or carapace's cause", async () => {
   const restore = installDom();
   const originalFetch = globalThis.fetch;
   globalThis.fetch = (async () => new Response(JSON.stringify({ configured: false }))) as typeof fetch;
@@ -460,6 +461,36 @@ test("a session the agent brought forward shows its reason under the title", asy
     );
     const row = view.container.querySelector('[role="button"][aria-pressed]')!;
     assert.ok(row.textContent!.includes("The plumber's invoice needs your approval"));
+
+    // carapace's own move gives a cause, which the client words.
+    const approval: SessionInfo = { ...failed, foreground_reason: null, foreground_cause: "needs_approval" };
+    await view.rerender(
+      <PathnameContext.Provider value="/">
+        <LocaleProvider>
+          <NextIntlClientProvider locale="en" messages={english} timeZone="UTC">
+            <Sidebar
+              server=""
+              token="demo"
+              isAdmin={false}
+              sessions={[approval]}
+              activeSessionId={null}
+              onSelect={() => {}}
+              onNew={() => {}}
+              onNavigate={() => {}}
+              onUpdateAttributes={async () => approval}
+              background={noBackground}
+              onMoveSession={async () => approval}
+              onSetArchived={async () => {}}
+              archivingSessionIds={[]}
+              onDelete={async () => {}}
+              onDisconnect={() => {}}
+              githubUrl="https://github.com/thiesgerken/carapace"
+            />
+          </NextIntlClientProvider>
+        </LocaleProvider>
+      </PathnameContext.Provider>,
+    );
+    assert.ok(view.container.querySelector('[role="button"][aria-pressed]')!.textContent!.includes(english.visibilityCause.needs_approval));
     await view.unmount();
   } finally {
     globalThis.fetch = originalFetch;

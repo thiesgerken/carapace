@@ -2144,5 +2144,8 @@
         "undo": "Undo",
         "archiveFailed": "Archiving failed",
         "close": "Close"
+    },
+    "visibilityCause": {
+        "needs_approval": "Needs approval"
     }
 }

@@ -2144,5 +2144,8 @@
         "undo": "Rückgängig",
         "archiveFailed": "Archivieren fehlgeschlagen",
         "close": "Schließen"
+    },
+    "visibilityCause": {
+        "needs_approval": "Wartet auf Freigabe"
     }
 }

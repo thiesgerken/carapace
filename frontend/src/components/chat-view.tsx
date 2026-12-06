@@ -996,7 +996,7 @@ export function projectHistoryToMessages(history: HistoryMessage[]): ChatMessage
     }
 
     if (entry.role === "visibility" && entry.visibility && entry.actor) {
-      messages.push({ kind: "visibility", visibility: entry.visibility, actor: entry.actor, reason: entry.reason, timestamp: entry.timestamp });
+      messages.push({ kind: "visibility", visibility: entry.visibility, actor: entry.actor, reason: entry.reason, cause: entry.cause, timestamp: entry.timestamp });
       continue;
     }
 
@@ -1801,7 +1801,7 @@ export function ChatView({
         case "visibility_changed":
           setMessages((prev) => [
             ...prev,
-            { kind: "visibility", visibility: msg.visibility, actor: msg.actor, reason: msg.reason, timestamp: msg.timestamp },
+            { kind: "visibility", visibility: msg.visibility, actor: msg.actor, reason: msg.reason, cause: msg.cause, timestamp: msg.timestamp },
           ]);
           break;
         case "user_message":

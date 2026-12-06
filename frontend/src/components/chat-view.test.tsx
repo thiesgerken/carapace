@@ -105,7 +105,14 @@ test("a move to the background survives a reload as its event line", () => {
     { role: "visibility", content: "", visibility: "background", actor: "user", reason: null, timestamp: "2026-12-06T07:00:00Z", event_index: 1 },
   ]);
 
-  assert.deepEqual(messages.at(-1), { kind: "visibility", visibility: "background", actor: "user", reason: null, timestamp: "2026-12-06T07:00:00Z" });
+  assert.deepEqual(messages.at(-1), {
+    kind: "visibility",
+    visibility: "background",
+    actor: "user",
+    reason: null,
+    cause: undefined,
+    timestamp: "2026-12-06T07:00:00Z",
+  });
 });
 
 test("a failed turn's persisted error renders as a turn-terminal error after reload", () => {

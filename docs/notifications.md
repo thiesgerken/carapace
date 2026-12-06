@@ -18,7 +18,7 @@ The notification system has two separate concerns:
 The backend currently emits notifications for:
 
 - `escalation_pending`
-- `session_foreground`: the agent brought a session to the foreground because it needs the user; the body is the agent's reason, and a click opens the session at that move
+- `session_foreground`: a session asks for the user's attention: the agent brought it forward with a reason (also when it already was in the foreground), or carapace did for a request the user has to answer. The body is the agent's reason, or "Needs approval" for carapace's move, and a click opens the session at that move
 - `attended_turn_completed`
 - `unattended_turn_completed`
 - `unattended_turn_failed`
@@ -26,7 +26,13 @@ The backend currently emits notifications for:
 
 An attended turn that ends without an answer (the model had nothing to say) sends no `attended_turn_completed`.
 
-A session in the background stays quiet: its turns send no `attended_turn_completed`, `unattended_turn_completed` or `unattended_turn_failed` (whether it ends in the background counts), and a failed one shows the failure marker on its hint instead. Its agent reaches the user by bringing it forward, which sends `session_foreground`. The user's own moves push nothing, and neither do carapace's moves for an approval: the `escalation_pending` of the same request announces it already.
+A session in the background stays quiet: its turns send no `attended_turn_completed`, `unattended_turn_completed` or `unattended_turn_failed` (whether it ends in the background counts), and a failed one shows the failure marker on its hint instead. Its agent reaches the user by bringing it forward, which sends `session_foreground`.
+
+One push per call for attention:
+
+- The user's own moves push nothing.
+- carapace's move for a request the user has to answer pushes only when nothing else announces it. An escalation (domain, credential, git push) has its own `escalation_pending`, so its move adds none; a plain tool approval has no push of its own, so its move sends `session_foreground`.
+- A turn that sent `session_foreground` ends without `attended_turn_completed` or `unattended_turn_completed`: the agent already asked. `unattended_turn_failed` is unaffected.
 
 ## Subscription model
 
