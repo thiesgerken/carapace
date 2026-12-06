@@ -130,7 +130,7 @@ Payload shape includes:
 
 Current payload actions use a single `open` action with title `Open session`.
 
-Clicking a turn-outcome notification opens `/?session=<id>&event=<event_index>` with that event at the top, so the reader scrolls down from there instead of starting below the turn's last message. For a turn the user started the event is their own message, which they want as context. For an automation turn, in an attended session or not, it is the turn's terminal event: the final answer, or the error a failed automation ended with. The automation's invocation prompt is boilerplate and its tool calls are the way there, so the reader starts at the outcome.
+Clicking a turn-outcome notification opens `/?session=<id>&event=<event_index>` with that event at the top, so the reader scrolls down from there instead of starting below the turn's last message. For a turn the user started the event is its first message, which they want as context. A turn counts as the user's when one of its starting messages is theirs, also next to automation runs; a message handed over mid-turn ([send now](sessions.md#message-queue)) does not change that. For an automation turn, in an attended session or not, it is the turn's terminal event: the final answer, or the error a failed automation ended with. The automation's invocation prompt is boilerplate and its tool calls are the way there, so the reader starts at the outcome.
 
 ## Configuration
 
