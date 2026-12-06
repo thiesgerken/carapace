@@ -97,7 +97,7 @@ from .transcript import (
     turn_start_indexes,
 )
 from .turns import SessionTurnMixin
-from .types import ActiveSession, SessionSubscriber, TurnEnd
+from .types import TURN_FAILED, TURN_INTERRUPTED, ActiveSession, SessionSubscriber, TurnEnd
 from .usage_budget import SessionUsageBudgetMixin
 
 
@@ -625,6 +625,8 @@ class SessionEngine(
         message = self._session_mgr.take_queued(session_id, message_id)
         if message is None:
             raise SessionConflictError("The message is no longer queued")
+        if message.run_id is not None:
+            self._session_mgr.runs.cancel_queued(message.run_id)
         self._queue_changed(active)
         return message
 
@@ -676,21 +678,35 @@ class SessionEngine(
         # waits across the restart.
         if task.cancelled():
             self._close_cancelled_turn(active, messages, turn_id, first_event)
-            answered = False
+            end = TURN_INTERRUPTED
         elif (exc := task.exception()) is not None:
             logger.opt(exception=exc).error(f"Turn task of session {active.state.session_id} failed")
-            answered = False
+            end = TURN_FAILED
         else:
-            answered = task.result().answered
+            end = task.result()
+        answered = end.answered
+        # A run whose turn was stopped is already cancelled (submit_cancel): one that ends interrupted here was cut
+        # off (shutdown, delete), which the run counts as failed.
+        self._session_mgr.runs.end_turn(active.state.session_id, turn_id, "ok" if end.status == "ok" else "failed")
         if answered:
             self._flush_queue(active)
         elif self._session_mgr.clear_send_now(active.state.session_id):
             # "Send now" only means something to a running turn: what stays queued waits unmarked.
             self._queue_changed(active)
 
-    async def _start_turn(self, active: ActiveSession, messages: list[TurnMessage]) -> str:
-        """Start an agent turn on *messages* for an action of the user's (send, Retry, send now) and return its id."""
+    async def _start_turn(
+        self, active: ActiveSession, messages: list[TurnMessage], *, retried_turn_id: str | None = None
+    ) -> str:
+        """Start an agent turn on *messages* for an action of the user's (send, Retry, send now) and return its id.
+
+        A Retry names the turn it runs again: that turn's runs follow the new attempt.
+        """
         turn_id = self._claim_turn(active, messages)
+        if retried_turn_id is not None:
+            # Before the await: nothing may end the new attempt while its runs still point at the old one.
+            self._session_mgr.runs.retry(
+                active.state.session_id, turn_id, retried_turn_id, turn_messages=active.turn_messages
+            )
         # The user started it, so they are around: the previous turn's pending pushes go.
         await self.clear_pending_notifications(active.state.session_id)
         return turn_id
@@ -711,6 +727,8 @@ class SessionEngine(
         turn_id = secrets.token_hex(4)
         # Before the task can be cancelled: whatever stops it, the messages are in the transcript.
         first_event = self._record_user_messages(active, messages, turn_id)
+        active.turn_messages = 0
+        self._join_turn(active, messages, turn_id)
         task = asyncio.create_task(
             self._run_turn(active, messages, turn_id=turn_id, turn_event_start=first_event),
             name=f"agent-turn-{active.state.session_id}",
@@ -736,7 +754,11 @@ class SessionEngine(
             if is_user_message_event(event)
         ]
         self._rewrite_session_transcript(active, events[: target.start_event_index])
-        return await self._start_turn(active, [*messages, *self._take_queue(active)])
+        return await self._start_turn(
+            active,
+            [*messages, *self._take_queue(active)],
+            retried_turn_id=events[target.start_event_index].get("turn_id"),
+        )
 
     async def reset_to_turn(self, session_id: str, event_index: int) -> None:
         """Cut the conversation back to the event at *event_index*, which stays."""
@@ -834,6 +856,8 @@ class SessionEngine(
         if active is None or active.agent_task is None or active.agent_task.done():
             raise SessionConflictError("No turn is running")
         task = active.agent_task
+        # Before the cancel: the turn's end counts a run it cut off as failed, unless it was stopped.
+        self._session_mgr.runs.stop(session_id)
         task.cancel()
         active.tool_approval_queue.put_nowait(None)
         active.escalation_waiters.release_all()

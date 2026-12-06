@@ -91,12 +91,13 @@ from carapace.security.context import CredentialAccessEntry, SentinelVerdict, Se
 from carapace.server import app, internal_app, sandbox_app
 from carapace.server.runtime import KnowledgeGitRuntime
 from carapace.server.session_events import hub as session_events_hub
-from carapace.server.session_events import publish_session_change
+from carapace.server.session_events import publish_run_change, publish_session_change
+from carapace.server.sessions import session_info
 from carapace.session import SessionEngine, SessionManager, sent_files
 from carapace.session.archive import SessionArchiveResult, SessionArchiveService
 from carapace.skill_usage import SkillUsageStore
 from carapace.spans import Span, TurnTrace
-from carapace.usage import CostSplit, LlmRequestLog, LlmRequestRecord, LlmRequestState
+from carapace.usage import CostSplit, LlmRequestLog, LlmRequestRecord, LlmRequestState, RequestCost
 from carapace.ws_models import ApprovalResponse, EscalationResponse, MessageStarted, TurnMessage
 from tests.fake_bitwarden import FakeBitwardenClient, FakeResponse
 from tests.session_helpers import _drain_background_tasks
@@ -2531,7 +2532,12 @@ def test_run_automation_creates_fresh_session_and_submits_message(client, auth_h
     assert payload["created_new_session"] is True
     assert payload["outcome"] == "started"
     assert payload["session"]["origin"] == "automation"
-    assert payload["session"]["owner"] == {"kind": "automation", "id": "daily-briefing", "name": "Daily Briefing"}
+    assert payload["session"]["owner"] == {
+        "kind": "automation",
+        "id": "daily-briefing",
+        "name": "Daily Briefing",
+        "icon": None,
+    }
 
     state = srv._engine.session_mgr.load_state(payload["session_id"])
     assert state is not None
@@ -2552,6 +2558,7 @@ def test_run_automation_creates_fresh_session_and_submits_message(client, auth_h
     assert run.trigger.model_dump(exclude={"triggered_at"}) == {
         "automation_id": "daily-briefing",
         "automation_name": "Daily Briefing",
+        "automation_icon": None,
         "kind": "api",
     }
     assert "Summarize the day." in run.content
@@ -2638,6 +2645,7 @@ def test_run_automation_uses_existing_persistent_session(client, auth_headers, m
     assert run.trigger.model_dump(exclude={"triggered_at"}) == {
         "automation_id": "team-planning",
         "automation_name": "Team Planning",
+        "automation_icon": None,
         "kind": "api",
     }
     assert "Continue planning." in run.content
@@ -2701,7 +2709,12 @@ def test_an_automation_owns_its_persistent_session_until_it_leaves_it(client, au
     other = srv._engine.session_mgr.create_session("user", user="thies").session_id
 
     assert _save_automation(client, auth_headers, "planning", chat).status_code == 201
-    assert _owner_of(client, auth_headers, chat) == {"kind": "automation", "id": "planning", "name": "Planning"}
+    assert _owner_of(client, auth_headers, chat) == {
+        "kind": "automation",
+        "id": "planning",
+        "name": "Planning",
+        "icon": None,
+    }
     listed = client.get("/api/sessions", headers=auth_headers).json()["items"]
     assert {item["session_id"]: item["owner"] for item in listed}[chat]["name"] == "Planning"
 
@@ -2905,7 +2918,12 @@ def test_the_background_summary_counts_each_owners_hidden_sessions(client, auth_
 
     assert summary == [
         {"owner": None, "count": 1, "running": False, "failed": False},
-        {"owner": {"kind": "automation", "id": "mail", "name": "Mail"}, "count": 2, "running": False, "failed": False},
+        {
+            "owner": {"kind": "automation", "id": "mail", "name": "Mail", "icon": None},
+            "count": 2,
+            "running": False,
+            "failed": False,
+        },
     ]
     assert chat in _listed(client, auth_headers, visibility="background", owner="none")
 
@@ -7090,3 +7108,154 @@ async def test_a_scheduled_run_at_a_busy_session_waits_instead_of_being_skipped(
 
     [queued] = srv._engine.session_mgr.load_queue(state.session_id)
     assert queued.trigger is not None and queued.trigger.kind == "cron"
+
+
+# --- Automation run history ---
+
+
+def _mail_automation(**fields: Any) -> AutomationDefinition:
+    return srv._automations_store.create_automation(
+        AutomationDefinition.model_validate(
+            {"id": "mail", "user": "thies", "name": "Mail router", "prompt": "Sort it.", "triggers": []} | fields
+        )
+    )
+
+
+def _priced(session_id: str, turn_id: str, cost: str, equivalent: str) -> None:
+    """One request of *turn_id* that cost *cost* billed and *equivalent* at list price."""
+    log = srv._engine.session_mgr.load_llm_request_log(session_id)
+    log.records.append(
+        LlmRequestRecord(
+            ts=datetime.now(tz=UTC),
+            source="agent",
+            turn_id=turn_id,
+            cost=RequestCost(cost_usd=Decimal(cost), equivalent_cost_usd=Decimal(equivalent), provider_cost_usd=None),
+        )
+    )
+    srv._engine.session_mgr.save_llm_request_log(session_id, log)
+
+
+@pytest.mark.asyncio
+async def test_runs_of_one_turn_share_its_cost_and_the_summary_counts_them(monkeypatch) -> None:
+    state = srv._engine.session_mgr.create_session("user", user="thies", unattended=False)
+    automation = _mail_automation(
+        unattended=False, persistent_session_id=state.session_id, triggers=[{"expression": "0 7 * * *"}]
+    )
+    active = srv._engine.get_or_activate(state.session_id)
+    active.rewriting_history = True
+    for _ in range(2):
+        await server_automations._run_automation_definition(automation, trigger_kind="api")
+    active.rewriting_history = False
+
+    async def _answer(*_args: object, **_kwargs: object) -> tuple[list[object], str, str, None]:
+        return [], "Sorted.", "", None
+
+    monkeypatch.setattr("carapace.session.engine.run_agent_turn", _answer)
+    await srv._engine.send_message(state.session_id, TurnMessage(content="and mine?"))
+    await _drain_background_tasks(active)
+    [run, _] = srv._engine.session_mgr.runs.recent("mail", limit=2)
+    assert run.turn_id is not None
+    _priced(state.session_id, run.turn_id, "0.03", "0.09")
+
+    summary = server_automations.automation_summary(automation, now=datetime.now(tz=UTC))
+
+    # Two runs and the user's message: a third of the turn each.
+    assert [(r.outcome, r.cost.cost_usd if r.cost else None) for r in summary.recent_runs] == [
+        ("ok", Decimal("0.01")),
+        ("ok", Decimal("0.01")),
+    ]
+    assert summary.last_30_days.model_dump() == {
+        "runs": 2,
+        "failed": 0,
+        "cost_usd": Decimal("0.02"),
+        "equivalent_cost_usd": Decimal("0.06"),
+    }
+    assert summary.next_run_at is not None and summary.next_run_at.hour == 7
+
+
+def test_the_list_carries_each_automations_summary_and_the_runs_page(client, auth_headers) -> None:
+    automation = _mail_automation(enabled=False, triggers=[{"expression": "0 7 * * *"}])
+    state = srv._engine.session_mgr.create_session("automation", user="thies")
+    runs = srv._engine.session_mgr.runs
+    for minute in range(3):
+        runs.create(
+            automation_id=automation.id,
+            session_id=state.session_id,
+            trigger_kind="cron",
+            triggered_at=datetime(2026, 12, 6, 7, minute, tzinfo=UTC),
+        )
+
+    [listed] = client.get("/api/automations", headers=auth_headers).json()["automations"]
+    first = client.get("/api/automations/mail/runs?limit=2", headers=auth_headers).json()
+    rest = client.get(f"/api/automations/mail/runs?limit=2&cursor={first['next_cursor']}", headers=auth_headers).json()
+
+    # Paused: no next run.
+    assert listed["summary"]["next_run_at"] is None
+    assert [r["outcome"] for r in listed["summary"]["recent_runs"]] == ["queued"] * 3
+    assert listed["summary"]["recent_runs"][0]["cost"] is None
+    assert [r["triggered_at"][14:16] for r in first["items"] + rest["items"]] == ["02", "01", "00"]
+    assert (first["has_more"], rest["has_more"], rest["next_cursor"]) == (True, False, None)
+
+
+def test_deleting_an_automation_takes_its_runs_with_it(client, auth_headers) -> None:
+    automation = _mail_automation()
+    state = srv._engine.session_mgr.create_session("automation", user="thies")
+    srv._engine.session_mgr.runs.create(
+        automation_id=automation.id, session_id=state.session_id, trigger_kind="api", triggered_at=datetime.now(tz=UTC)
+    )
+
+    assert client.delete("/api/automations/mail", headers=auth_headers).status_code == 204
+    _mail_automation()
+
+    assert client.get("/api/automations/mail/runs", headers=auth_headers).json()["items"] == []
+
+
+@pytest.mark.asyncio
+async def test_the_scheduler_and_the_api_each_record_a_run(monkeypatch) -> None:
+    _mail_automation(triggers=[{"expression": "* * * * *"}])
+    monkeypatch.setattr(srv._engine, "submit_run", AsyncMock(return_value=MessageStarted(turn_id="t")))
+    start = datetime(2026, 5, 9, 10, 0, tzinfo=UTC)
+    srv._automations_scheduler.collect_due_runs(now=start)
+
+    await server_automations._run_due_automations_once(now=start + timedelta(minutes=1, seconds=5))
+    await server_automations._run_automation_definition(
+        srv._automations_store.get_automation("mail"), trigger_kind="api"
+    )
+
+    runs = srv._engine.session_mgr.runs.recent("mail", limit=5)
+    assert [run.trigger_kind for run in runs] == ["api", "cron"]
+    # Each run reaches its session with its id, so the turn that takes it finds it.
+    sent = [call.args[1].run_id for call in srv._engine.submit_run.await_args_list]
+    assert sent == [runs[1].id, runs[0].id]
+
+
+@pytest.mark.asyncio
+async def test_a_run_change_reaches_the_owners_open_lists() -> None:
+    automation = _mail_automation()
+    state = srv._engine.session_mgr.create_session("automation", user="thies")
+    srv._engine.session_mgr.runs.on_change = publish_run_change
+
+    with session_events_hub.subscribe("thies") as queue:
+        srv._engine.session_mgr.runs.create(
+            automation_id=automation.id,
+            session_id=state.session_id,
+            trigger_kind="api",
+            triggered_at=datetime.now(tz=UTC),
+        )
+        notice = await asyncio.wait_for(queue.get(), timeout=1)
+
+    assert isinstance(notice, server_automations.AutomationRunNotice)
+    assert notice.run.outcome == "queued"
+    assert notice.summary.last_30_days.runs == 1
+
+
+def test_an_automation_icon_is_one_emoji_and_shows_on_its_sessions(client, auth_headers) -> None:
+    body = {"id": "mail", "name": "Mail router", "prompt": "Sort it.", "triggers": []}
+
+    assert client.post("/api/automations", json=body | {"icon": "Mx"}, headers=auth_headers).status_code == 422
+    assert client.post("/api/automations", json=body | {"icon": "📬"}, headers=auth_headers).status_code == 201
+    state = srv._engine.session_mgr.create_session(
+        "automation", SessionOwner(kind="automation", id="mail"), user="thies"
+    )
+
+    assert session_info(state).owner is not None and session_info(state).owner.icon == "📬"

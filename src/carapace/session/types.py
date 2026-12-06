@@ -173,6 +173,8 @@ class ActiveSession:
     security: SessionSecurity | None = None
     sentinel: Sentinel | None = None
     agent_task: asyncio.Task[TurnEnd] | None = None
+    # The user messages the running turn has taken so far: each run among them carries one share of its cost.
+    turn_messages: int = 0
     # A compaction or uncompaction rewriting the history: no turn may start on the history it replaces.
     rewriting_history: bool = False
     subscribers: list[SessionSubscriber] = field(default_factory=list)

@@ -136,6 +136,7 @@ class SessionForkRequest(BaseModel):
 
 class SessionOwnerInfo(SessionOwner):
     name: str
+    icon: str | None
 
 
 class SessionInfo(BaseModel):
@@ -269,7 +270,7 @@ def owner_info(owner: SessionOwner) -> SessionOwnerInfo:
     automation = server._automations_store.get_automation(owner.id)
     if automation is None:
         raise RuntimeError(f"Session owner {owner.kind} {owner.id} does not exist")
-    return SessionOwnerInfo(kind=owner.kind, id=owner.id, name=automation.name)
+    return SessionOwnerInfo(kind=owner.kind, id=owner.id, name=automation.name, icon=automation.icon)
 
 
 def session_info(state: SessionState) -> SessionInfo:

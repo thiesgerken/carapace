@@ -1,4 +1,5 @@
-"""Live session list: every status change of a session goes to its owner's open clients."""
+"""Live session list: every status change of a session goes to its owner's open clients, and so does every change of
+an automation's run (see docs/automations.md, "Run history")."""
 
 from __future__ import annotations
 
@@ -11,7 +12,9 @@ from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
 
 from ..auth import UserIdentity
+from ..models.automations import AutomationRun
 from .auth import verify_ws_token
+from .automations import AutomationRunNotice, run_notice
 from .sessions import SessionInfo, session_info
 from .state import server_module
 
@@ -27,6 +30,9 @@ class SessionUpserted(BaseModel):
     session: SessionInfo
 
 
+SessionNotice = SessionUpserted | AutomationRunNotice
+
+
 class SessionEventHub:
     """Per-user fan-out to open session list sockets.
 
@@ -34,11 +40,11 @@ class SessionEventHub:
     """
 
     def __init__(self) -> None:
-        self._queues: dict[str, set[asyncio.Queue[SessionUpserted]]] = {}
+        self._queues: dict[str, set[asyncio.Queue[SessionNotice]]] = {}
 
     @contextmanager
-    def subscribe(self, user: str) -> Generator[asyncio.Queue[SessionUpserted]]:
-        queue: asyncio.Queue[SessionUpserted] = asyncio.Queue()
+    def subscribe(self, user: str) -> Generator[asyncio.Queue[SessionNotice]]:
+        queue: asyncio.Queue[SessionNotice] = asyncio.Queue()
         self._queues.setdefault(user, set()).add(queue)
         try:
             yield queue
@@ -51,7 +57,7 @@ class SessionEventHub:
     def has_subscribers(self, user: str) -> bool:
         return user in self._queues
 
-    def publish(self, user: str, event: SessionUpserted) -> None:
+    def publish(self, user: str, event: SessionNotice) -> None:
         for queue in self._queues.get(user, ()):
             queue.put_nowait(event)
 
@@ -69,7 +75,18 @@ def publish_session_change(session_id: str) -> None:
         hub.publish(owner, SessionUpserted(session=session_info(state)))
 
 
-async def _forward(websocket: WebSocket, queue: asyncio.Queue[SessionUpserted]) -> None:
+def publish_run_change(run: AutomationRun) -> None:
+    # Deferred: a run changes where the engine must not wait (a turn's claim), and the summary reads the database.
+    asyncio.get_running_loop().call_soon(_publish_run, run)
+
+
+def _publish_run(run: AutomationRun) -> None:
+    automation = server._automations_store.get_automation(run.automation_id)
+    if automation is not None and hub.has_subscribers(automation.user):
+        hub.publish(automation.user, run_notice(run, automation))
+
+
+async def _forward(websocket: WebSocket, queue: asyncio.Queue[SessionNotice]) -> None:
     while True:
         event = await queue.get()
         try:

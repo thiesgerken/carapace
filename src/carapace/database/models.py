@@ -97,6 +97,30 @@ class AutomationRow(Base):
     data: Mapped[AutomationDefinition] = mapped_column(PydanticJson(AutomationDefinition))
 
 
+class AutomationRunRow(Base):
+    """One run of an automation, from its trigger to the end of the turn that answered it (see docs/automations.md,
+    "Run history")."""
+
+    __tablename__ = "automation_runs"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    automation_id: Mapped[str] = mapped_column(String(256), ForeignKey("automations.id", ondelete="CASCADE"))
+    session_id: Mapped[str] = mapped_column(String(256), ForeignKey("sessions.session_id", ondelete="CASCADE"))
+    trigger_kind: Mapped[str] = mapped_column(String(16))
+    triggered_at: Mapped[datetime] = mapped_column(UtcDateTime)
+    outcome: Mapped[str] = mapped_column(String(16))
+    turn_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # The user messages of that turn: the run's share of the turn's cost is one of them.
+    turn_messages: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    started_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
+    ended_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
+
+    __table_args__ = (
+        Index("ix_automation_runs_automation_triggered", "automation_id", "triggered_at"),
+        Index("ix_automation_runs_session_turn", "session_id", "turn_id"),
+    )
+
+
 class NotificationSubscriptionRow(Base):
     __tablename__ = "notification_subscriptions"
 

@@ -4,12 +4,31 @@ from datetime import UTC, datetime
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+import regex
 from croniter import CroniterBadCronError, croniter
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from ..usernames import normalize_username
 
 AutomationTriggerKind = Literal["api", "cron", "manual"]
+# queued until a turn takes the run, running while it runs, then how that turn ended.
+AutomationRunOutcome = Literal["queued", "running", "ok", "failed", "cancelled"]
+
+
+class AutomationRun(BaseModel):
+    """One run of an automation (see docs/automations.md, "Run history")."""
+
+    id: str
+    automation_id: str
+    trigger_kind: AutomationTriggerKind
+    triggered_at: datetime
+    started_at: datetime | None
+    ended_at: datetime | None
+    outcome: AutomationRunOutcome
+    session_id: str
+    turn_id: str | None
+    # The user messages of that turn, each taking an equal share of its cost: for the cost, not for clients.
+    turn_messages: int | None = Field(default=None, exclude=True)
 
 
 class AutomationCronTrigger(BaseModel):
@@ -69,6 +88,16 @@ class AutomationDefinitionInput(BaseModel):
     # purpose: an automation that reads memory (a daily digest) must not be extracted back into it unless
     # it also opts in there, or its own summaries of memory would feed the next digests.
     memory_context: bool = False
+    # One emoji, shown where the automation shows with the generic automation icon otherwise.
+    icon: str | None = None
+
+    @field_validator("icon")
+    @classmethod
+    def _validate_icon(cls, icon: str | None) -> str | None:
+        # One grapheme cluster (flags, skin tones and ZWJ sequences are one), and a pictographic one: no letters.
+        if icon is not None and not regex.fullmatch(r"(?=\p{Extended_Pictographic}|\p{Regional_Indicator})\X", icon):
+            raise ValueError("automation icon must be a single emoji")
+        return icon
 
     @model_validator(mode="after")
     def _validate_automation(self) -> AutomationDefinitionInput:

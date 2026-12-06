@@ -12,7 +12,7 @@ import asyncio
 import sys
 import time
 import traceback
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -619,6 +619,12 @@ class SessionTurnMixin(SessionTurnHost):
         self._record_reply(session_id)
         self._session_changed(session_id)
 
+    def _join_turn(self, active: ActiveSession, messages: Sequence[TurnMessage], turn_id: str) -> None:
+        """Count *messages* into the running turn *turn_id* and start the runs among them."""
+        active.turn_messages += len(messages)
+        run_ids = [message.run_id for message in messages if message.run_id is not None]
+        self._session_mgr.runs.join(active.state.session_id, turn_id, run_ids, turn_messages=active.turn_messages)
+
     def _hand_over_marked_messages(self, active: ActiveSession, turn_id: str) -> list[str]:
         """Give the running turn the queued messages marked "send now"; their prompts, for its next request.
 
@@ -631,6 +637,7 @@ class SessionTurnMixin(SessionTurnHost):
             return []
         self._queue_changed(active)
         self._record_user_messages(active, messages, turn_id)
+        self._join_turn(active, messages, turn_id)
         prompts = [augment_prompt(message.content, message.attachments) for message in messages]
         assert active.security is not None
         for prompt in prompts:

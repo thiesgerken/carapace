@@ -59,6 +59,17 @@ def build_automation_run_message(
     return "\n".join(sections).strip()
 
 
+def next_run_at(automation: AutomationDefinition, *, now: datetime) -> datetime | None:
+    """When a cron trigger fires next; None for a paused automation or one without cron triggers."""
+    if not automation.enabled:
+        return None
+    upcoming = [
+        croniter(trigger.expression, now.astimezone(ZoneInfo(trigger.timezone or "UTC"))).get_next(datetime)
+        for trigger in automation.triggers
+    ]
+    return min(upcoming).astimezone(UTC) if upcoming else None
+
+
 def _automation_columns(automation: AutomationDefinition) -> dict[str, object]:
     """Column values for an automation row: the full definition plus its queryable projections."""
     return {
