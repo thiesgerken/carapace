@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils";
 
 export default function SettingsLayout({ children }: { children: ReactNode }) {
   const t = useTranslations();
-  const tJobs = useTranslations("jobs");
+  const tAutomations = useTranslations("automations");
   const { name: brand } = useBrand();
   const segment = useSelectedLayoutSegment() as SettingsTab | null;
   const activeTab: SettingsTab = segment ?? "preferences";
@@ -56,7 +56,7 @@ export default function SettingsLayout({ children }: { children: ReactNode }) {
           <div
             role="tablist"
             onKeyDown={handleTabListKeyDown}
-            aria-label={tJobs("settingsSections")}
+            aria-label={tAutomations("settingsSections")}
             className="flex items-end gap-x-4 gap-y-2 overflow-x-auto shadow-[inset_0_-1px_0_var(--border)] [scrollbar-width:none] md:flex-wrap md:overflow-visible md:border-b md:border-border/80 md:shadow-none"
           >
             <div className="flex items-end gap-1 md:flex-wrap">

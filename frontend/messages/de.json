@@ -7,7 +7,7 @@
         "openSidebar": "Navigation öffnen",
         "home": "Start",
         "settings": "Einstellungen",
-        "jobs": "Jobs",
+        "automations": "Automationen",
         "account": "Konto",
         "preferences": "Allgemein",
         "admin": "Admin",
@@ -439,7 +439,7 @@
             "spawnedWithSkips": "{count, plural, one {# Aufgabe erzeugt} other {# Aufgaben erzeugt}}; übersprungen: {reasons}.",
             "origins": {
                 "user": "Chat",
-                "job": "Job"
+                "automation": "Automation"
             }
         },
         "outdatedReasons": {
@@ -448,7 +448,7 @@
             "input_format_version": "Eingabeformat geändert"
         },
         "drawer": {
-            "notEligible": "Diese Session gehört nicht zum Gedächtnis (privat, ausgeschlossener Job oder unbekannt).",
+            "notEligible": "Diese Session gehört nicht zum Gedächtnis (privat, ausgeschlossene Automation oder unbekannt).",
             "notExtracted": "Noch nicht extrahiert.",
             "taskStatus": "Aufgabe ist <status></status>.",
             "history": "Frühere Versionen",
@@ -1016,8 +1016,8 @@
                 "label": "Benachrichtigungen senden für",
                 "escalation_pending": "Eskalationen, die Freigabe brauchen",
                 "attended_turn_completed": "Begleitete Sessions, wenn ein Turn endet",
-                "unattended_turn_completed": "Unbeaufsichtigte Jobs mit erfolgreichem Abschluss",
-                "unattended_turn_failed": "Unbeaufsichtigte Jobs mit Fehler"
+                "unattended_turn_completed": "Unbeaufsichtigte Automationen mit erfolgreichem Abschluss",
+                "unattended_turn_failed": "Unbeaufsichtigte Automationen mit Fehler"
             },
             "meta": {
                 "permission": "Browser-Freigabe: {permission}",
@@ -1454,7 +1454,7 @@
             "lastActive": "Zuletzt aktiv",
             "totalCost": "Kosten",
             "totalEquivalentCost": "Äquivalente Kosten",
-            "job": "Job",
+            "automation": "Automation",
             "modes": "Modi",
             "askMode": "Lese-Modus",
             "askModeHelp": "Außerhalb der Sandbox nur lesend arbeiten. Externe Schreibzugriffe werden verweigert.",
@@ -1482,12 +1482,12 @@
         },
         "source": {
             "unknown": "Unbekannt",
-            "job": "Job",
+            "automation": "Automation",
             "user": "Chat"
         },
-        "jobRun": {
-            "title": "Letzter Joblauf",
-            "job": "Job",
+        "automationRun": {
+            "title": "Letzter Lauf",
+            "automation": "Automation",
             "ranAt": "Ausgeführt am",
             "schedule": "Zeitplan",
             "data": "Daten",
@@ -1649,23 +1649,23 @@
         "tps": "{n} Tok/s",
         "ttft": "{value} TTFT"
     },
-    "jobs": {
+    "automations": {
         "settingsSections": "Einstellungsbereiche",
-        "savedJobs": "Gespeicherte Jobs",
-        "loading": "Jobs werden geladen...",
+        "savedAutomations": "Gespeicherte Automationen",
+        "loading": "Automationen werden geladen...",
         "paused": "Pausiert",
         "unattendedTooltip": "Läuft ohne jemanden, der Anfragen freigibt",
-        "confirmDelete": "Job {name} löschen?",
+        "confirmDelete": "Automation {name} löschen?",
         "summary": {
             "onDemandOnly": "Nur manuell",
             "cronTriggerCount": "{count, plural, one {# Cron-Trigger} other {# Cron-Trigger}}"
         },
         "validation": {
-            "idRequired": "Job-ID ist erforderlich.",
-            "nameRequired": "Job-Name ist erforderlich.",
+            "idRequired": "Automations-ID ist erforderlich.",
+            "nameRequired": "Name der Automation ist erforderlich.",
             "promptRequired": "Prompt ist erforderlich.",
             "persistentSessionIdRequired": "Wähle eine persistente Session-ID oder deaktiviere die Option.",
-            "persistentSessionMustBeAttended": "Jobs mit persistenter Session müssen beaufsichtigt sein.",
+            "persistentSessionMustBeAttended": "Automationen mit persistenter Session müssen beaufsichtigt sein.",
             "sessionModesRequireFreshSession": "Session-Modi brauchen eine neue Session.",
             "modelOverridesRequireFreshSession": "Modell-Overrides brauchen eine neue Session.",
             "askAndYoloMutuallyExclusive": "Lese-Modus und YOLO sind gegenseitig ausschließend.",
@@ -1680,25 +1680,25 @@
             "manual": "Manuell"
         },
         "errors": {
-            "load": "Jobs konnten nicht geladen werden.",
-            "refresh": "Jobs konnten nicht aktualisiert werden.",
-            "save": "Job konnte nicht gespeichert werden.",
-            "delete": "Job konnte nicht gelöscht werden.",
-            "run": "Job konnte nicht gestartet werden.",
-            "saveBeforeRun": "Speichere den Job, bevor du ihn startest.",
-            "saveChangesBeforeRun": "Speichere die Änderungen am Job, bevor du ihn startest."
+            "load": "Automationen konnten nicht geladen werden.",
+            "refresh": "Automationen konnten nicht aktualisiert werden.",
+            "save": "Automation konnte nicht gespeichert werden.",
+            "delete": "Automation konnte nicht gelöscht werden.",
+            "run": "Automation konnte nicht gestartet werden.",
+            "saveBeforeRun": "Speichere die Automation, bevor du sie startest.",
+            "saveChangesBeforeRun": "Speichere die Änderungen an der Automation, bevor du sie startest."
         },
         "notices": {
-            "refreshed": "Jobs aktualisiert.",
-            "created": "Job erstellt.",
-            "saved": "Job gespeichert.",
-            "deleted": "Job gelöscht.",
+            "refreshed": "Automationen aktualisiert.",
+            "created": "Automation erstellt.",
+            "saved": "Automation gespeichert.",
+            "deleted": "Automation gelöscht.",
             "runStartedNewSession": "Ausführung in neuer Session {sessionId} gestartet.",
             "runStartedSession": "Ausführung in Session {sessionId} gestartet."
         },
         "actions": {
-            "refresh": "Jobs aktualisieren",
-            "new": "Neuer Job",
+            "refresh": "Automationen aktualisieren",
+            "new": "Neue Automation",
             "clear": "Leeren",
             "clearPersistentSession": "Persistente Session entfernen",
             "delete": "Löschen",
@@ -1708,20 +1708,20 @@
             "runNow": "Jetzt ausführen"
         },
         "empty": {
-            "noJobs": "Noch keine Jobs. Erstelle einen, um Prompts und optionale Cron-Zeitpläne in jobs.yaml zu speichern."
+            "noAutomations": "Noch keine Automationen. Erstelle eine, um einen Prompt manuell oder per Cron-Zeitplan auszuführen."
         },
         "editor": {
-            "newJob": "Neuer Job",
+            "newAutomation": "Neue Automation",
             "editing": "Bearbeite {name}",
-            "jobFallback": "Job"
+            "automationFallback": "Automation"
         },
         "fields": {
             "name": "Name",
-            "jobId": "Job-ID",
+            "automationId": "Automations-ID",
             "enabled": "Aktiviert",
-            "enabledHelp": "Pausierte Jobs bleiben in jobs.yaml, werden aber nie per Cron ausgeführt.",
+            "enabledHelp": "Pausierte Automationen bleiben erhalten, werden aber nie per Cron ausgeführt.",
             "newSession": "Optionen",
-            "newSessionHelp": "Diese Optionen gelten nur für neue Sessions, die der Job selbst erstellt.",
+            "newSessionHelp": "Diese Optionen gelten nur für neue Sessions, die die Automation selbst erstellt.",
             "unattended": "Unbeaufsichtigt ausführen",
             "unattendedHelp": "Tool-Aufrufe werden nicht an dich eskaliert.",
             "persistentSession": "Persistente Session",
@@ -1729,10 +1729,10 @@
             "persistentSessionDisabled": "Kann im unbeaufsichtigten Modus nicht verwendet werden",
             "persistentSessionUncheckedHelp": "Aktiviere die Option, um unten eine bestehende Session-ID auszuwählen.",
             "persistentSessionMissingIdHelp": "Aktiv, aber noch ohne Session-ID. Wähle unten eine bestehende Session aus.",
-            "persistentSessionHelp": "Verwende eine bestehende Session, statt bei jedem Joblauf eine neue zu erstellen.",
+            "persistentSessionHelp": "Verwende eine bestehende Session, statt bei jedem Lauf eine neue zu erstellen.",
             "persistentSessionActiveHelp": "Aktiv: Diese Session-ID überschreibt die Optionen für neue Sessions oben.",
             "models": "Modelle",
-            "modelsHelp": "Optionale job-spezifische Overrides für neue Sessions, die dieser Job erstellt.",
+            "modelsHelp": "Optionale Overrides für neue Sessions, die diese Automation erstellt.",
             "modelsDisabled": "Persistente Sessions behalten ihre eigene Modellauswahl.",
             "modelsLinked": "Modelle verknüpft",
             "modelsLinkedHelp": "Verknüpft: Änderungen an einem Modell setzen beide Modelle.",
@@ -1746,27 +1746,27 @@
             "timeZone": "Zeitzone",
             "inputOptional": "Eingabe (optional)",
             "archivePreviousSessions": "Vorherige Sessions archivieren",
-            "archivePreviousSessionsHelp": "Beim Start einer neuen Session alle noch offenen früheren Sessions dieses Jobs archivieren.",
+            "archivePreviousSessionsHelp": "Beim Start einer neuen Session alle noch offenen früheren Sessions dieser Automation archivieren.",
             "memoryEnabled": "Ins Gedächtnis aufnehmen",
-            "memoryEnabledHelp": "Sessions dieses Jobs fließen wie normale Sessions ins Langzeitgedächtnis ein.",
+            "memoryEnabledHelp": "Sessions dieser Automation fließen wie normale Sessions ins Langzeitgedächtnis ein.",
             "memoryContext": "Gedächtnis als Kontext",
-            "memoryContextHelp": "Der Agent des Jobs sieht das jüngste Gedächtnis in seinem Prompt. Kostet bei jedem Lauf Input-Tokens und gibt dem Job Einblick in persönlichen Kontext der letzten Zeit."
+            "memoryContextHelp": "Der Agent der Automation sieht das jüngste Gedächtnis in seinem Prompt. Kostet bei jedem Lauf Input-Tokens und gibt der Automation Einblick in persönlichen Kontext der letzten Zeit."
         },
         "placeholders": {
             "name": "Nächtliche Inbox-Prüfung",
-            "jobId": "naechtliche-inbox-pruefung",
+            "automationId": "naechtliche-inbox-pruefung",
             "persistentSession": "session-id auswählen",
             "prompt": "Fasse neue Aufgaben zusammen, priorisiere Dringendes und schlage dann nächste Schritte vor.",
             "model": "Leer lassen für Standardmodell"
         },
         "sections": {
             "cronTriggers": "Cron-Trigger",
-            "cronTriggersDescription": "Leer lassen für Jobs, die nur manuell gestartet werden.",
+            "cronTriggersDescription": "Leer lassen für Automationen, die nur manuell gestartet werden.",
             "noTriggers": "Keine Cron-Trigger konfiguriert.",
-            "runJob": "Job ausführen",
+            "runAutomation": "Automation ausführen",
             "previousInvocations": "Vorherige Ausführungen",
             "previousInvocationsDescription": "Wähle eine Ausführung, um ihre Session zu öffnen.",
-            "saveToViewHistory": "Speichere diesen Job, um den Ausführungsverlauf zu sehen.",
+            "saveToViewHistory": "Speichere diese Automation, um den Ausführungsverlauf zu sehen.",
             "noInvocations": "Noch keine Ausführungen. Aktualisiere die Sessions, um neu abgeschlossene Läufe zu laden.",
             "ranAt": "Ausgeführt am {timestamp}"
         }
@@ -1866,7 +1866,7 @@
         },
         "scopes": {
             "sessions": "Sessions",
-            "jobs": "Jobs",
+            "automations": "Automationen",
             "preferences": "Einstellungen",
             "notifications": "Benachrichtigungen",
             "history": "Verlauf",

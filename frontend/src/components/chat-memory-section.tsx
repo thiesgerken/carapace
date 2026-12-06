@@ -14,7 +14,7 @@ const chevronClassName = "h-3.5 w-3.5 shrink-0 text-muted-foreground transition-
 /**
  * The session's extraction in the chat inspector, collapsed to its status line by default so the
  * inspector's other cards stay in view. Rendered twice (desktop column and mobile sheet), so the
- * open state lives in the caller. Sessions memory doesn't cover (private, excluded jobs) get nothing.
+ * open state lives in the caller. Sessions memory doesn't cover (private, excluded automations) get nothing.
  */
 export function ChatMemorySection({ sessionId, state, open, onOpenChange, onSourceNavigate }: {
   sessionId: string;

@@ -754,11 +754,11 @@ class SessionTurnMixin(SessionTurnHost):
             delivered = await self._notification_router.dispatch_turn_outcome(
                 session_id=session_id,
                 assistant_event_index=assistant_event_index,
-                # A user wants their own message as context. A job's prompt is boilerplate, attended
+                # A user wants their own message as context. An automation's prompt is boilerplate, attended
                 # or not: its reader wants the answer, past the prompt and the tool calls.
                 event_index=turn_event_start if opened_by_user else assistant_event_index,
                 kind=notification_kind,
-                title="Job Completed" if active.state.attributes.unattended else "Session Update",
+                title="Automation Completed" if active.state.attributes.unattended else "Session Update",
                 body=_truncate_for_log(output, 160),
             )
             if delivered.delivered_subscription_ids:
@@ -832,10 +832,10 @@ class SessionTurnMixin(SessionTurnHost):
             delivered = await self._notification_router.dispatch_turn_outcome(
                 session_id=session_id,
                 assistant_event_index=terminal_event_index,
-                # The error the job ended with, past its prompt and tool calls.
+                # The error the automation ended with, past its prompt and tool calls.
                 event_index=terminal_event_index,
                 kind="unattended_turn_failed",
-                title="Job Failed",
+                title="Automation Failed",
                 body=_truncate_for_log(terminal_message, 160),
             )
             if delivered.delivered_subscription_ids:

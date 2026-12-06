@@ -14,9 +14,9 @@ from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.usage import RequestUsage
 
+from carapace.automations import AutomationsStore
 from carapace.database.models import User
 from carapace.git.store import GitStore
-from carapace.jobs import JobsStore
 from carapace.knowledge import KnowledgeRepoHandle
 from carapace.memory.coverage import coverage_hash, month_coverage, week_coverage
 from carapace.memory.handlers import DigestHandler, MirrorHandler, SessionExtractHandler
@@ -35,9 +35,9 @@ from carapace.memory.models import (
 from carapace.memory.service import MemoryService, ModelOverrideError
 from carapace.memory.store import MemoryStore
 from carapace.memory.worker import WorkerTiming
+from carapace.models.automations import AutomationDefinition
 from carapace.models.config import AvailableModelEntry, Config
-from carapace.models.jobs import JobDefinition
-from carapace.models.session import SessionJobRunContext
+from carapace.models.session import SessionAutomationRunContext
 from carapace.models.user import MemoryBudget, UserConfig, UserMemoryConfig
 from carapace.prompt_prefix import shared_prompt_prefix
 from carapace.session import SessionManager
@@ -126,7 +126,7 @@ class Pipeline:
         self.now = NOW
         self.config = Config()
         self.sessions = SessionManager(db_factory, tmp_path / "data")
-        self.jobs = JobsStore(db_factory)
+        self.automations = AutomationsStore(db_factory)
         self.store = MemoryStore(db_factory)
         self.user_configs = {
             "alice": UserConfig(timezone="Europe/Berlin"),
@@ -156,7 +156,7 @@ class Pipeline:
             current_config=lambda: self.config,
             store=self.store,
             sessions=self.sessions,
-            jobs=self.jobs,
+            automations=self.automations,
             handlers={
                 TaskKind.session_extract: SessionExtractHandler(
                     current_config=lambda: self.config,
@@ -191,13 +191,19 @@ class Pipeline:
             git_store=GitStore(knowledge_dir),
         )
 
-    def session(self, user: str, first_message_at: str, *, private: bool = False, job_id: str | None = None) -> str:
-        state = self.sessions.create_session("job" if job_id else "user", job_id, user=user, private=private)
+    def session(
+        self, user: str, first_message_at: str, *, private: bool = False, automation_id: str | None = None
+    ) -> str:
+        state = self.sessions.create_session(
+            "automation" if automation_id else "user", automation_id, user=user, private=private
+        )
         state.title = f"chat {first_message_at}"
         state.last_active = LONG_AGO
         state.attributes.archived = True
-        if job_id is not None:
-            state.latest_job_run = SessionJobRunContext(job_id=job_id, trigger_kind="cron", triggered_at=LONG_AGO)
+        if automation_id is not None:
+            state.latest_automation_run = SessionAutomationRunContext(
+                automation_id=automation_id, trigger_kind="cron", triggered_at=LONG_AGO
+            )
         self.sessions.save_state(state)
         self.sessions.append_events(
             state.session_id,
@@ -243,13 +249,15 @@ def _by_target(tasks: list[MemoryTask]) -> dict[str, MemoryTask]:
 
 async def test_memory_pipeline_end_to_end(pipeline: Pipeline) -> None:
     p = pipeline
-    p.jobs.create_job(JobDefinition(user="alice", id="nightly", name="Nightly", prompt="p"))  # no memory opt-in
+    p.automations.create_automation(
+        AutomationDefinition(user="alice", id="nightly", name="Nightly", prompt="p")
+    )  # no memory opt-in
     # Sunday 23:30 vs Monday 00:30 in Berlin, both on Sunday in UTC: the week boundary is the user's.
     sunday = p.session("alice", "2026-09-13T21:30:00+00:00")
     wednesday = p.session("alice", "2026-09-09T10:00:00+00:00")
     monday = p.session("alice", "2026-09-13T22:30:00+00:00")
     private = p.session("alice", "2026-09-10T10:00:00+00:00", private=True)
-    job = p.session("alice", "2026-09-10T11:00:00+00:00", job_id="nightly")
+    automation = p.session("alice", "2026-09-10T11:00:00+00:00", automation_id="nightly")
     bobs = p.session("bob", "2026-09-10T09:00:00+00:00")
 
     # --- Sweep: pending extractions, periods in the user's timezone, nothing for ineligible sessions.
@@ -264,7 +272,7 @@ async def test_memory_pipeline_end_to_end(pipeline: Pipeline) -> None:
         monday: "2026-W38",
     }
     assert all(t.status is TaskStatus.pending and t.estimate is not None for t in extracts.values())
-    assert private not in extracts and job not in extracts
+    assert private not in extracts and automation not in extracts
     # Alice is in manual mode: none of hers ran (the one call is Bob's, in auto mode), and no
     # digest exists while her weeks still have open extractions.
     assert p.calls == ["extract"] and p.tasks("alice", TaskKind.week_digest) == []
@@ -333,7 +341,7 @@ async def test_memory_pipeline_end_to_end(pipeline: Pipeline) -> None:
     assert sum(f.startswith("weeks/") for f in alice_files) == 2
     assert sum(f.startswith("months/") for f in alice_files) == 1
     assert any(sunday in f for f in alice_files)
-    assert not any(private in f or job in f for f in alice_files)
+    assert not any(private in f or automation in f for f in alice_files)
     assert await p.commits("alice")
     assert not any(sunday in f for f in p.mirror_files("bob"))
 
@@ -357,7 +365,7 @@ async def test_memory_pipeline_end_to_end(pipeline: Pipeline) -> None:
 
     # Ineligible sessions never got a task of any kind.
     every_target = {t.target for kind in TaskKind for t in p.tasks("alice", kind)}
-    assert private not in every_target and job not in every_target
+    assert private not in every_target and automation not in every_target
 
 
 async def test_a_model_added_at_runtime_is_usable_without_a_restart(pipeline: Pipeline) -> None:

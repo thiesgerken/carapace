@@ -109,7 +109,7 @@ test("the account menu holds the navigation, marks the current route and closes 
     assert.deepEqual(items(), []);
 
     await click(view.container.querySelector('button[aria-haspopup="menu"]')!);
-    assert.deepEqual(items().map((item) => item.textContent), ["Knowledge", "Skills", "Memory", "Jobs", "Settings", "thiesgerken/carapacev1.0.0", "Log out"]);
+    assert.deepEqual(items().map((item) => item.textContent), ["Knowledge", "Skills", "Memory", "Automations", "Settings", "thiesgerken/carapacev1.0.0", "Log out"]);
     assert.deepEqual(items().map((item) => item.getAttribute("aria-current")), [null, null, "page", null, null, null, null]);
 
     await click(items()[0]);

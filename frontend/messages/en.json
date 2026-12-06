@@ -7,7 +7,7 @@
         "openSidebar": "Open navigation",
         "home": "Home",
         "settings": "Settings",
-        "jobs": "Jobs",
+        "automations": "Automations",
         "account": "Account",
         "preferences": "Preferences",
         "admin": "Admin",
@@ -439,7 +439,7 @@
             "spawnedWithSkips": "{count, plural, one {Spawned # task} other {Spawned # tasks}}; skipped: {reasons}.",
             "origins": {
                 "user": "Chat",
-                "job": "Job"
+                "automation": "Automation"
             }
         },
         "outdatedReasons": {
@@ -448,7 +448,7 @@
             "input_format_version": "input format changed"
         },
         "drawer": {
-            "notEligible": "This session is not part of memory (private, excluded job, or unknown).",
+            "notEligible": "This session is not part of memory (private, excluded automation, or unknown).",
             "notExtracted": "Not extracted yet.",
             "taskStatus": "Task is <status></status>.",
             "history": "Earlier versions",
@@ -1016,8 +1016,8 @@
                 "label": "Send notifications for",
                 "escalation_pending": "Escalations that need approval",
                 "attended_turn_completed": "Attended sessions when a turn finishes",
-                "unattended_turn_completed": "Unattended jobs that finish successfully",
-                "unattended_turn_failed": "Unattended jobs that fail"
+                "unattended_turn_completed": "Unattended automations that finish successfully",
+                "unattended_turn_failed": "Unattended automations that fail"
             },
             "meta": {
                 "permission": "Browser permission: {permission}",
@@ -1454,7 +1454,7 @@
             "lastActive": "Last active",
             "totalCost": "Cost",
             "totalEquivalentCost": "Equivalent cost",
-            "job": "Job",
+            "automation": "Automation",
             "modes": "Modes",
             "askMode": "Read-Only Mode",
             "askModeHelp": "Only read-only work outside the sandbox. External writes are denied.",
@@ -1482,12 +1482,12 @@
         },
         "source": {
             "unknown": "Unknown",
-            "job": "Job",
+            "automation": "Automation",
             "user": "Chat"
         },
-        "jobRun": {
-            "title": "Latest job run",
-            "job": "Job",
+        "automationRun": {
+            "title": "Latest automation run",
+            "automation": "Automation",
             "ranAt": "Ran at",
             "schedule": "Schedule",
             "data": "Data",
@@ -1649,23 +1649,23 @@
         "tps": "{n} tok/s",
         "ttft": "{value} TTFT"
     },
-    "jobs": {
+    "automations": {
         "settingsSections": "Settings sections",
-        "savedJobs": "Saved Jobs",
-        "loading": "Loading jobs...",
+        "savedAutomations": "Saved Automations",
+        "loading": "Loading automations...",
         "paused": "Paused",
         "unattendedTooltip": "Runs without anyone to approve requests",
-        "confirmDelete": "Delete job {name}?",
+        "confirmDelete": "Delete automation {name}?",
         "summary": {
             "onDemandOnly": "On-demand only",
             "cronTriggerCount": "{count, plural, one {# cron trigger} other {# cron triggers}}"
         },
         "validation": {
-            "idRequired": "Job ID is required.",
-            "nameRequired": "Job name is required.",
+            "idRequired": "Automation ID is required.",
+            "nameRequired": "Automation name is required.",
             "promptRequired": "Prompt is required.",
             "persistentSessionIdRequired": "Select a persistent session ID or disable the option.",
-            "persistentSessionMustBeAttended": "Persistent-session jobs must be attended.",
+            "persistentSessionMustBeAttended": "Persistent-session automations must be attended.",
             "sessionModesRequireFreshSession": "Session modes require a fresh session.",
             "modelOverridesRequireFreshSession": "Model overrides require a fresh session.",
             "askAndYoloMutuallyExclusive": "Read-only mode and YOLO are mutually exclusive.",
@@ -1680,25 +1680,25 @@
             "manual": "Manual"
         },
         "errors": {
-            "load": "Failed to load jobs.",
-            "refresh": "Failed to refresh jobs.",
-            "save": "Failed to save job.",
-            "delete": "Failed to delete job.",
-            "run": "Failed to run job.",
-            "saveBeforeRun": "Save the job before running it.",
-            "saveChangesBeforeRun": "Save job changes before running it."
+            "load": "Failed to load automations.",
+            "refresh": "Failed to refresh automations.",
+            "save": "Failed to save automation.",
+            "delete": "Failed to delete automation.",
+            "run": "Failed to run automation.",
+            "saveBeforeRun": "Save the automation before running it.",
+            "saveChangesBeforeRun": "Save automation changes before running it."
         },
         "notices": {
-            "refreshed": "Jobs refreshed.",
-            "created": "Job created.",
-            "saved": "Job saved.",
-            "deleted": "Job deleted.",
+            "refreshed": "Automations refreshed.",
+            "created": "Automation created.",
+            "saved": "Automation saved.",
+            "deleted": "Automation deleted.",
             "runStartedNewSession": "Run started in new session {sessionId}.",
             "runStartedSession": "Run started in session {sessionId}."
         },
         "actions": {
-            "refresh": "Refresh jobs",
-            "new": "New job",
+            "refresh": "Refresh automations",
+            "new": "New automation",
             "clear": "Clear",
             "clearPersistentSession": "Clear persistent session",
             "delete": "Delete",
@@ -1708,20 +1708,20 @@
             "runNow": "Run now"
         },
         "empty": {
-            "noJobs": "No jobs yet. Create one to store prompts and optional cron schedules in jobs.yaml."
+            "noAutomations": "No automations yet. Create one to run a prompt on demand or on a cron schedule."
         },
         "editor": {
-            "newJob": "New job",
+            "newAutomation": "New automation",
             "editing": "Editing {name}",
-            "jobFallback": "job"
+            "automationFallback": "automation"
         },
         "fields": {
             "name": "Name",
-            "jobId": "Job ID",
+            "automationId": "Automation ID",
             "enabled": "Enabled",
-            "enabledHelp": "Paused jobs stay in jobs.yaml but never run from cron.",
+            "enabledHelp": "Paused automations are kept but never run from cron.",
             "newSession": "Options",
-            "newSessionHelp": "These options only apply to fresh sessions created by this job.",
+            "newSessionHelp": "These options only apply to fresh sessions created by this automation.",
             "unattended": "Run unattended",
             "unattendedHelp": "Tool calls will not be escalated to you.",
             "persistentSession": "Persistent Session",
@@ -1729,10 +1729,10 @@
             "persistentSessionDisabled": "Can't be used in unattended mode",
             "persistentSessionUncheckedHelp": "Enable this option to choose an existing session ID below.",
             "persistentSessionMissingIdHelp": "Enabled, but no session ID selected yet. Choose an existing session below.",
-            "persistentSessionHelp": "Reuse an existing session instead of creating a new one on every job invocation.",
+            "persistentSessionHelp": "Reuse an existing session instead of creating a new one on every run.",
             "persistentSessionActiveHelp": "Active: this session ID overrides the fresh-session options above.",
             "models": "Models",
-            "modelsHelp": "Optional per-job overrides for fresh sessions created by this job.",
+            "modelsHelp": "Optional per-automation overrides for fresh sessions created by this automation.",
             "modelsDisabled": "Persistent sessions keep their own model selection.",
             "modelsLinked": "Models linked",
             "modelsLinkedHelp": "Linked: changing either model updates both.",
@@ -1746,27 +1746,27 @@
             "timeZone": "Time Zone",
             "inputOptional": "Input (Optional)",
             "archivePreviousSessions": "Archive previous sessions",
-            "archivePreviousSessionsHelp": "When a new session starts, archive any earlier sessions still open from this job.",
+            "archivePreviousSessionsHelp": "When a new session starts, archive any earlier sessions still open from this automation.",
             "memoryEnabled": "Include in memory",
-            "memoryEnabledHelp": "Sessions of this job are distilled into long-term memory like regular sessions.",
-            "memoryContext": "Give the job memory context",
-            "memoryContextHelp": "The job's agent sees recent memory in its prompt. Costs input tokens on every run and exposes recent personal context to the job."
+            "memoryEnabledHelp": "Sessions of this automation are distilled into long-term memory like regular sessions.",
+            "memoryContext": "Give the automation memory context",
+            "memoryContextHelp": "The automation's agent sees recent memory in its prompt. Costs input tokens on every run and exposes recent personal context to the automation."
         },
         "placeholders": {
             "name": "Nightly inbox review",
-            "jobId": "nightly-inbox-review",
+            "automationId": "nightly-inbox-review",
             "persistentSession": "select session ID",
             "prompt": "Summarize new tasks, triage urgent items, then propose next actions.",
             "model": "Leave empty for default"
         },
         "sections": {
             "cronTriggers": "Cron Triggers",
-            "cronTriggersDescription": "Leave empty for on-demand jobs.",
+            "cronTriggersDescription": "Leave empty for on-demand automations.",
             "noTriggers": "No cron triggers configured.",
-            "runJob": "Run Job",
+            "runAutomation": "Run Automation",
             "previousInvocations": "Previous Invocations",
             "previousInvocationsDescription": "Select an invocation to open its session.",
-            "saveToViewHistory": "Save this job to view invocation history.",
+            "saveToViewHistory": "Save this automation to view invocation history.",
             "noInvocations": "No invocations yet. Refresh sessions to load newly completed runs.",
             "ranAt": "Ran at {timestamp}"
         }
@@ -1866,7 +1866,7 @@
         },
         "scopes": {
             "sessions": "Sessions",
-            "jobs": "Jobs",
+            "automations": "Automations",
             "preferences": "Preferences",
             "notifications": "Notifications",
             "history": "History",

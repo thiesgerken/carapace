@@ -123,7 +123,7 @@ def _snippet_around(text: str, query: str) -> str | None:
 def _state_columns(state: SessionState) -> dict[str, Any]:
     return {
         "origin": state.origin,
-        "job_id": state.job_id,
+        "automation_id": state.automation_id,
         "title": state.title,
         "created_at": state.created_at,
         "last_active": state.last_active,
@@ -167,7 +167,7 @@ class SessionManager:
     def create_session(
         self,
         origin: SessionOrigin,
-        job_id: str | None = None,
+        automation_id: str | None = None,
         budget: SessionBudget | None = None,
         *,
         user: str,
@@ -181,7 +181,7 @@ class SessionManager:
         state = SessionState(
             session_id=session_id,
             origin=origin,
-            job_id=job_id,
+            automation_id=automation_id,
             attributes=SessionAttributes(
                 private=private,
                 unattended=unattended,
@@ -304,9 +304,13 @@ class SessionManager:
                 snippets[session_id] = snippet
         return snippets
 
-    def job_sessions(self, job_id: str) -> list[str]:
-        """The sessions of *job_id*'s runs, newest first."""
-        stmt = select(SessionRow.session_id).where(SessionRow.job_id == job_id).order_by(SessionRow.last_active.desc())
+    def automation_sessions(self, automation_id: str) -> list[str]:
+        """The sessions of *automation_id*'s runs, newest first."""
+        stmt = (
+            select(SessionRow.session_id)
+            .where(SessionRow.automation_id == automation_id)
+            .order_by(SessionRow.last_active.desc())
+        )
         with self._session_factory() as db:
             return list(db.scalars(stmt).all())
 

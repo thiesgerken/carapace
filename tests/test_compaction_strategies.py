@@ -189,7 +189,7 @@ def test_second_fold_rolls_the_earlier_summary_up():
 
 def _long_turn(steps: int) -> list:
     """One running turn: a prompt, then *steps* tool steps, ending in the pending tool returns."""
-    msgs: list = [ModelRequest(parts=[UserPromptPart(content="do the long job")])]
+    msgs: list = [ModelRequest(parts=[UserPromptPart(content="do the long automation")])]
     for i in range(steps):
         msgs.append(ModelResponse(parts=[ToolCallPart(tool_name="exec", args={"n": i}, tool_call_id=f"s{i}")]))
         msgs.append(ModelRequest(parts=[ToolReturnPart(tool_name="exec", content="x " * 100, tool_call_id=f"s{i}")]))
@@ -208,7 +208,7 @@ def test_step_fold_cuts_inside_a_running_turn_and_keeps_pairs():
     calls = {p.tool_call_id for m in plan.kept for p in m.parts if isinstance(p, ToolCallPart)}
     returns = {p.tool_call_id for m in plan.kept for p in m.parts if isinstance(p, ToolReturnPart)}
     assert calls == returns == {"s7", "s8", "s9"}
-    assert "User: do the long job" in fold_render_text(plan.foldable)
+    assert "User: do the long automation" in fold_render_text(plan.foldable)
 
 
 def test_step_fold_keeps_the_newest_step_however_large():
@@ -221,7 +221,7 @@ def test_step_fold_keeps_the_newest_step_however_large():
 def test_slice_keeps_the_verbatim_tail_of_a_turn_the_fold_cut_in_two():
     plan = plan_step_fold(_long_turn(4), keep_tokens=1)
     assert plan is not None
-    folded = [*apply_fold(plan, "SUM"), ModelResponse(parts=[TextPart(content="job done")]), *_history(2)]
+    folded = [*apply_fold(plan, "SUM"), ModelResponse(parts=[TextPart(content="automation done")]), *_history(2)]
 
     assert slice_compacted_history(folded, tail_turns=0, keep_split_turn=True) == folded[:-4]
     assert slice_compacted_history(folded, tail_turns=0, keep_split_turn=False) == folded[:1]

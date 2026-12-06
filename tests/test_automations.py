@@ -6,35 +6,35 @@ import pytest
 from pydantic import ValidationError
 from sqlalchemy import select
 
-from carapace.database.models import JobRow
-from carapace.jobs import JobsScheduler, JobsStore, build_job_run_message
-from carapace.models.jobs import JobDefinition
+from carapace.automations import AutomationsScheduler, AutomationsStore, build_automation_run_message
+from carapace.database.models import AutomationRow
+from carapace.models.automations import AutomationDefinition
 
 
-def test_jobs_store_roundtrip(db_factory):
-    store = JobsStore(db_factory)
-    job = JobDefinition(user="thies", id="daily", name="Daily", prompt="Summarize.")
+def test_automations_store_roundtrip(db_factory):
+    store = AutomationsStore(db_factory)
+    automation = AutomationDefinition(user="thies", id="daily", name="Daily", prompt="Summarize.")
 
-    store.create_job(job)
+    store.create_automation(automation)
 
     loaded = store.load()
-    assert [entry.id for entry in loaded.jobs] == ["daily"]
+    assert [entry.id for entry in loaded.automations] == ["daily"]
 
 
-def test_jobs_store_update_keeps_memory_enabled_projection(db_factory):
-    store = JobsStore(db_factory)
-    job = JobDefinition(user="thies", id="daily", name="Daily", prompt="Summarize.")
-    store.create_job(job)
+def test_automations_store_update_keeps_memory_enabled_projection(db_factory):
+    store = AutomationsStore(db_factory)
+    automation = AutomationDefinition(user="thies", id="daily", name="Daily", prompt="Summarize.")
+    store.create_automation(automation)
 
-    store.update_job("daily", job.model_copy(update={"memory_enabled": True}))
+    store.update_automation("daily", automation.model_copy(update={"memory_enabled": True}))
 
     with db_factory() as db:
-        assert db.scalar(select(JobRow.memory_enabled).where(JobRow.id == "daily")) is True
+        assert db.scalar(select(AutomationRow.memory_enabled).where(AutomationRow.id == "daily")) is True
 
 
 def test_archive_previous_sessions_conflicts_with_persistent_session():
     with pytest.raises(ValidationError, match="archive_previous_sessions"):
-        JobDefinition(
+        AutomationDefinition(
             user="thies",
             id="daily",
             name="Daily",
@@ -45,11 +45,11 @@ def test_archive_previous_sessions_conflicts_with_persistent_session():
         )
 
 
-def test_build_job_run_message_includes_trigger_context_and_payload():
-    job = JobDefinition(user="thies", id="daily", name="Daily", prompt="Summarize.")
+def test_build_automation_run_message_includes_trigger_context_and_payload():
+    automation = AutomationDefinition(user="thies", id="daily", name="Daily", prompt="Summarize.")
 
-    message = build_job_run_message(
-        job,
+    message = build_automation_run_message(
+        automation,
         trigger_kind="api",
         triggered_at=datetime(2026, 5, 9, 10, 30, tzinfo=UTC),
         payload='{"items":3}',
@@ -64,11 +64,11 @@ def test_build_job_run_message_includes_trigger_context_and_payload():
     assert '{"items":3}' in message
 
 
-def test_build_job_run_message_manual_trigger():
-    job = JobDefinition(user="thies", id="report", name="Report", prompt="Generate report.")
+def test_build_automation_run_message_manual_trigger():
+    automation = AutomationDefinition(user="thies", id="report", name="Report", prompt="Generate report.")
 
-    message = build_job_run_message(
-        job,
+    message = build_automation_run_message(
+        automation,
         trigger_kind="manual",
         triggered_at=datetime(2026, 5, 9, 10, 30, tzinfo=UTC),
     )
@@ -80,11 +80,11 @@ def test_build_job_run_message_manual_trigger():
     assert "2026-05-09T10:30:00+00:00" in message
 
 
-def test_build_job_run_message_cron_trigger():
-    job = JobDefinition(user="thies", id="nightly", name="Nightly", prompt="Archive old items.")
+def test_build_automation_run_message_cron_trigger():
+    automation = AutomationDefinition(user="thies", id="nightly", name="Nightly", prompt="Archive old items.")
 
-    message = build_job_run_message(
-        job,
+    message = build_automation_run_message(
+        automation,
         trigger_kind="cron",
         triggered_at=datetime(2026, 5, 9, 0, 0, tzinfo=UTC),
         cron_expression="0 2 * * *",
@@ -100,10 +100,10 @@ def test_build_job_run_message_cron_trigger():
     assert "additional data" not in message
 
 
-def test_jobs_scheduler_skips_first_scan(db_factory):
-    store = JobsStore(db_factory)
-    store.create_job(
-        JobDefinition.model_validate(
+def test_automations_scheduler_skips_first_scan(db_factory):
+    store = AutomationsStore(db_factory)
+    store.create_automation(
+        AutomationDefinition.model_validate(
             {
                 "id": "daily",
                 "user": "thies",
@@ -113,17 +113,17 @@ def test_jobs_scheduler_skips_first_scan(db_factory):
             }
         )
     )
-    scheduler = JobsScheduler(store)
+    scheduler = AutomationsScheduler(store)
 
     due_runs = scheduler.collect_due_runs(now=datetime(2026, 5, 9, 10, 0, tzinfo=UTC))
 
     assert due_runs == []
 
 
-def test_jobs_scheduler_collects_due_runs_once_per_window(db_factory):
-    store = JobsStore(db_factory)
-    store.create_job(
-        JobDefinition.model_validate(
+def test_automations_scheduler_collects_due_runs_once_per_window(db_factory):
+    store = AutomationsStore(db_factory)
+    store.create_automation(
+        AutomationDefinition.model_validate(
             {
                 "id": "daily",
                 "user": "thies",
@@ -133,7 +133,7 @@ def test_jobs_scheduler_collects_due_runs_once_per_window(db_factory):
             }
         )
     )
-    scheduler = JobsScheduler(store)
+    scheduler = AutomationsScheduler(store)
 
     start = datetime(2026, 5, 9, 10, 0, tzinfo=UTC)
     assert scheduler.collect_due_runs(now=start) == []
@@ -141,16 +141,16 @@ def test_jobs_scheduler_collects_due_runs_once_per_window(db_factory):
     due_runs = scheduler.collect_due_runs(now=start + timedelta(minutes=1, seconds=5))
 
     assert len(due_runs) == 1
-    assert due_runs[0].job.id == "daily"
+    assert due_runs[0].automation.id == "daily"
     assert due_runs[0].scheduled_at == datetime(2026, 5, 9, 10, 1, tzinfo=UTC)
 
     assert scheduler.collect_due_runs(now=start + timedelta(minutes=1, seconds=30)) == []
 
 
-def test_jobs_scheduler_collects_due_run_on_exact_now_boundary(db_factory):
-    store = JobsStore(db_factory)
-    store.create_job(
-        JobDefinition.model_validate(
+def test_automations_scheduler_collects_due_run_on_exact_now_boundary(db_factory):
+    store = AutomationsStore(db_factory)
+    store.create_automation(
+        AutomationDefinition.model_validate(
             {
                 "id": "daily",
                 "user": "thies",
@@ -160,7 +160,7 @@ def test_jobs_scheduler_collects_due_run_on_exact_now_boundary(db_factory):
             }
         )
     )
-    scheduler = JobsScheduler(store)
+    scheduler = AutomationsScheduler(store)
 
     start = datetime(2026, 5, 9, 10, 0, tzinfo=UTC)
     assert scheduler.collect_due_runs(now=start) == []
@@ -168,14 +168,14 @@ def test_jobs_scheduler_collects_due_run_on_exact_now_boundary(db_factory):
     due_runs = scheduler.collect_due_runs(now=start + timedelta(minutes=1))
 
     assert len(due_runs) == 1
-    assert due_runs[0].job.id == "daily"
+    assert due_runs[0].automation.id == "daily"
     assert due_runs[0].scheduled_at == datetime(2026, 5, 9, 10, 1, tzinfo=UTC)
 
 
-def test_jobs_scheduler_does_not_duplicate_run_near_exact_boundary(db_factory):
-    store = JobsStore(db_factory)
-    store.create_job(
-        JobDefinition.model_validate(
+def test_automations_scheduler_does_not_duplicate_run_near_exact_boundary(db_factory):
+    store = AutomationsStore(db_factory)
+    store.create_automation(
+        AutomationDefinition.model_validate(
             {
                 "id": "daily",
                 "user": "thies",
@@ -185,7 +185,7 @@ def test_jobs_scheduler_does_not_duplicate_run_near_exact_boundary(db_factory):
             }
         )
     )
-    scheduler = JobsScheduler(store)
+    scheduler = AutomationsScheduler(store)
 
     start = datetime(2026, 5, 9, 10, 0, tzinfo=UTC)
     assert scheduler.collect_due_runs(now=start) == []
@@ -196,10 +196,10 @@ def test_jobs_scheduler_does_not_duplicate_run_near_exact_boundary(db_factory):
     assert due_runs[0].scheduled_at == datetime(2026, 5, 9, 10, 1, tzinfo=UTC)
 
 
-def test_jobs_scheduler_does_not_regress_checkpoint_when_clock_moves_backwards(db_factory):
-    store = JobsStore(db_factory)
-    store.create_job(
-        JobDefinition.model_validate(
+def test_automations_scheduler_does_not_regress_checkpoint_when_clock_moves_backwards(db_factory):
+    store = AutomationsStore(db_factory)
+    store.create_automation(
+        AutomationDefinition.model_validate(
             {
                 "id": "daily",
                 "user": "thies",
@@ -209,7 +209,7 @@ def test_jobs_scheduler_does_not_regress_checkpoint_when_clock_moves_backwards(d
             }
         )
     )
-    scheduler = JobsScheduler(store)
+    scheduler = AutomationsScheduler(store)
 
     start = datetime(2026, 5, 9, 10, 0, tzinfo=UTC)
     assert scheduler.collect_due_runs(now=start) == []
@@ -226,17 +226,17 @@ def test_jobs_scheduler_does_not_regress_checkpoint_when_clock_moves_backwards(d
     assert scheduler.collect_due_runs(now=start + timedelta(minutes=4)) == []
     assert scheduler.collect_due_runs(now=start + timedelta(minutes=6)) == [
         due_runs[0].__class__(
-            job=due_runs[0].job,
+            automation=due_runs[0].automation,
             trigger=due_runs[0].trigger,
             scheduled_at=datetime(2026, 5, 9, 10, 6, tzinfo=UTC),
         )
     ]
 
 
-def test_jobs_scheduler_honors_trigger_timezone(db_factory):
-    store = JobsStore(db_factory)
-    store.create_job(
-        JobDefinition.model_validate(
+def test_automations_scheduler_honors_trigger_timezone(db_factory):
+    store = AutomationsStore(db_factory)
+    store.create_automation(
+        AutomationDefinition.model_validate(
             {
                 "id": "berlin-morning",
                 "user": "thies",
@@ -246,7 +246,7 @@ def test_jobs_scheduler_honors_trigger_timezone(db_factory):
             }
         )
     )
-    scheduler = JobsScheduler(store)
+    scheduler = AutomationsScheduler(store)
 
     assert scheduler.collect_due_runs(now=datetime(2026, 5, 9, 6, 55, tzinfo=UTC)) == []
 

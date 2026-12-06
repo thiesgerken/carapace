@@ -13,7 +13,7 @@ const lastActive = new Date().toISOString();
 const session: SessionInfo = {
   session_id: "demo-1",
   origin: "user",
-  job_id: null,
+  automation_id: null,
   created_at: "2026-11-26T08:00:00Z",
   last_active: lastActive,
   knowledge_last_committed_at: lastActive,

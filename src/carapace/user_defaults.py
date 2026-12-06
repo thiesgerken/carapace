@@ -24,7 +24,7 @@ def apply_user_model_defaults(state: SessionState, user_config: UserConfig) -> N
         state.compaction_model_name = defaults.compaction
 
 
-def apply_job_model_defaults(
+def apply_automation_model_defaults(
     state: SessionState,
     user_config: UserConfig,
     *,

@@ -550,7 +550,10 @@ class SessionEngine(
         attachments: list[Attachment] | None = None,
         opened_by_user: bool = True,
     ) -> str:
-        """Start an agent turn and return its id. A job's turn is not *opened_by_user*: its prompt is boilerplate."""
+        """Start an agent turn and return its id.
+
+        An automation's turn is not *opened_by_user*: its prompt is boilerplate.
+        """
         active = self._ensure_active(session_id)
         self._assert_idle_and_unarchived(active)
 
@@ -634,9 +637,9 @@ class SessionEngine(
             deep=True,
             update={
                 "session_id": forked_session_id,
-                # The user forks, so even a job run's fork is the user's session.
+                # The user forks, so even an automation run's fork is the user's session.
                 "origin": "user",
-                "job_id": None,
+                "automation_id": None,
                 "title": f"{source_state.title} (Copy)" if source_state.title else None,
                 "created_at": now,
                 "last_active": now,

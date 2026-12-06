@@ -31,6 +31,16 @@ _Avoid_: Reset, undo
 A new session that starts as a copy of another session up to a chosen turn.
 _Avoid_: Clone, branch
 
+**Automation**:
+A saved prompt that carapace runs for its user: on demand, through the API or on a cron schedule,
+in a fresh session or in the automation's persistent session.
+_Avoid_: Job, cron job, schedule
+
+**Run**:
+One firing of an automation: exactly one turn, in a fresh session or in the automation's persistent
+session.
+_Avoid_: Job run, execution
+
 **Compaction**:
 Shrinking a model history or shadow conversation so it fits the model. For a model history the
 transcript keeps the originals; a shadow conversation is overwritten, and the action log remains.
