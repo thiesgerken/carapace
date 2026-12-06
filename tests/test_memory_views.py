@@ -5,8 +5,8 @@ from decimal import Decimal
 
 import pytest
 
+from carapace.automations import AutomationsStore
 from carapace.database.models import User
-from carapace.jobs import JobsStore
 from carapace.memory.coverage import coverage_hash, month_coverage, week_coverage
 from carapace.memory.input import INPUT_FORMAT_VERSION
 from carapace.memory.models import (
@@ -77,7 +77,7 @@ def setup(db_factory, tmp_path):
         current_config=Config,
         store=store,
         sessions=sessions,
-        jobs=JobsStore(db_factory),
+        automations=AutomationsStore(db_factory),
         handlers={
             kind: FakeHandler(kind, role)  # type: ignore[dict-item]
             for kind, role in (
@@ -103,7 +103,7 @@ def _session(
     private: bool = False,
     events: bool = True,
 ) -> str:
-    state = sessions.create_session(origin, "nightly" if origin == "job" else None, user=user, private=private)
+    state = sessions.create_session(origin, "nightly" if origin == "automation" else None, user=user, private=private)
     state.title = title
     sessions.save_state(state)
     if events:
@@ -233,7 +233,7 @@ def listed(setup):
     )
     _session(sessions, "private", private=True)
     _session(sessions, "legacy", events=False)
-    _session(sessions, "job", origin="job")
+    _session(sessions, "automation", origin="automation")
     _session(sessions, "bobs", user="bob")
     return service, store, {"current": current, "outdated": outdated, "pending": pending, "new": new}
 

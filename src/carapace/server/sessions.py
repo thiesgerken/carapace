@@ -16,8 +16,8 @@ from ..auth import UserIdentity
 from ..models.compaction import CompactionPreview
 from ..models.session import (
     SessionAttributes,
+    SessionAutomationRunContext,
     SessionBudget,
-    SessionJobRunContext,
     SessionOrigin,
     SessionState,
     SessionStatus,
@@ -132,7 +132,7 @@ class SessionForkRequest(BaseModel):
 class SessionInfo(BaseModel):
     session_id: str
     origin: SessionOrigin
-    job_id: str | None = None
+    automation_id: str | None = None
     created_at: str
     last_active: str
     title: str | None = None
@@ -142,7 +142,7 @@ class SessionInfo(BaseModel):
     compaction_model_name: str | None = None
     attributes: SessionAttributes
     budget: SessionBudget
-    latest_job_run: SessionJobRunContext | None = None
+    latest_automation_run: SessionAutomationRunContext | None = None
     knowledge_last_committed_at: str | None = None
     knowledge_last_archive_path: str | None = None
     knowledge_last_commit_trigger: str | None = None
@@ -166,7 +166,7 @@ class SessionInfo(BaseModel):
         return cls(
             session_id=state.session_id,
             origin=state.origin,
-            job_id=state.job_id,
+            automation_id=state.automation_id,
             created_at=state.created_at.isoformat(),
             last_active=state.last_active.isoformat(),
             title=state.title,
@@ -176,7 +176,9 @@ class SessionInfo(BaseModel):
             compaction_model_name=state.compaction_model_name,
             attributes=state.attributes,
             budget=state.budget,
-            latest_job_run=state.latest_job_run.model_copy(deep=True) if state.latest_job_run is not None else None,
+            latest_automation_run=state.latest_automation_run.model_copy(deep=True)
+            if state.latest_automation_run is not None
+            else None,
             knowledge_last_committed_at=(
                 state.knowledge_last_committed_at.isoformat() if state.knowledge_last_committed_at else None
             ),

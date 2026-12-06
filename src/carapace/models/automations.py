@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field, model_validator
 from ..usernames import normalize_username
 
 
-class JobCronTrigger(BaseModel):
+class AutomationCronTrigger(BaseModel):
     type: Literal["cron"] = "cron"
     expression: str
     timezone: str | None = Field(
@@ -19,10 +19,10 @@ class JobCronTrigger(BaseModel):
     )
 
     @model_validator(mode="after")
-    def _validate_trigger(self) -> JobCronTrigger:
+    def _validate_trigger(self) -> AutomationCronTrigger:
         expression = self.expression.strip()
         if not expression:
-            raise ValueError("job cron trigger expression must not be empty")
+            raise ValueError("automation cron trigger expression must not be empty")
         try:
             croniter(expression, datetime.now(tz=UTC))
         except CroniterBadCronError as exc:
@@ -33,22 +33,22 @@ class JobCronTrigger(BaseModel):
             return self
         timezone = self.timezone.strip()
         if not timezone:
-            raise ValueError("job cron trigger timezone must not be empty")
+            raise ValueError("automation cron trigger timezone must not be empty")
         try:
             ZoneInfo(timezone)
         except ZoneInfoNotFoundError as exc:
             raise ValueError(
-                "job cron trigger timezone must be an IANA time zone name such as 'UTC' or 'Europe/Berlin'"
+                "automation cron trigger timezone must be an IANA time zone name such as 'UTC' or 'Europe/Berlin'"
             ) from exc
         self.timezone = timezone
         return self
 
 
-class JobDefinitionInput(BaseModel):
+class AutomationDefinitionInput(BaseModel):
     id: str
     name: str
     enabled: bool = True
-    triggers: Annotated[list[JobCronTrigger], Field(default_factory=list)]
+    triggers: Annotated[list[AutomationCronTrigger], Field(default_factory=list)]
     prompt: str
     private: bool = False
     unattended: bool = True
@@ -59,15 +59,15 @@ class JobDefinitionInput(BaseModel):
     agent_model_name: str | None = None
     sentinel_model_name: str | None = None
     title_model_name: str | None = None
-    # Sessions of this job are excluded from long-term memory unless it opts in.
+    # Sessions of this automation are excluded from long-term memory unless it opts in.
     memory_enabled: bool = False
-    # The job's agent gets the memory block in its system prompt. Separate from memory_enabled on
-    # purpose: a job that reads memory (a daily digest) must not be extracted back into it unless
+    # The automation's agent gets the memory block in its system prompt. Separate from memory_enabled on
+    # purpose: an automation that reads memory (a daily digest) must not be extracted back into it unless
     # it also opts in there, or its own summaries of memory would feed the next digests.
     memory_context: bool = False
 
     @model_validator(mode="after")
-    def _validate_job(self) -> JobDefinitionInput:
+    def _validate_automation(self) -> AutomationDefinitionInput:
         def normalize_optional_model_name(value: str | None) -> str | None:
             if value is None:
                 return None
@@ -76,58 +76,58 @@ class JobDefinitionInput(BaseModel):
 
         self.id = self.id.strip()
         if not self.id:
-            raise ValueError("job id must not be empty")
+            raise ValueError("automation id must not be empty")
 
         self.name = self.name.strip()
         if not self.name:
-            raise ValueError("job name must not be empty")
+            raise ValueError("automation name must not be empty")
 
         self.prompt = self.prompt.strip()
         if not self.prompt:
-            raise ValueError("job prompt must not be empty")
+            raise ValueError("automation prompt must not be empty")
 
         self.agent_model_name = normalize_optional_model_name(self.agent_model_name)
         self.sentinel_model_name = normalize_optional_model_name(self.sentinel_model_name)
         self.title_model_name = normalize_optional_model_name(self.title_model_name)
 
         if self.ask_mode and self.yolo_mode:
-            raise ValueError("job ask_mode and yolo_mode are mutually exclusive")
+            raise ValueError("automation ask_mode and yolo_mode are mutually exclusive")
 
         if self.persistent_session_id is None:
             return self
 
         persistent_session_id = self.persistent_session_id.strip()
         if not persistent_session_id:
-            raise ValueError("job persistent_session_id must not be empty when set")
+            raise ValueError("automation persistent_session_id must not be empty when set")
         if self.unattended:
-            raise ValueError("job unattended must be false when persistent_session_id is set")
+            raise ValueError("automation unattended must be false when persistent_session_id is set")
         if any((self.private, self.ask_mode, self.yolo_mode)):
-            raise ValueError("job session mode overrides cannot be used with persistent_session_id")
+            raise ValueError("automation session mode overrides cannot be used with persistent_session_id")
         if any((self.agent_model_name, self.sentinel_model_name, self.title_model_name)):
-            raise ValueError("job model overrides cannot be used with persistent_session_id")
+            raise ValueError("automation model overrides cannot be used with persistent_session_id")
         if self.archive_previous_sessions:
-            raise ValueError("job archive_previous_sessions cannot be used with persistent_session_id")
+            raise ValueError("automation archive_previous_sessions cannot be used with persistent_session_id")
         self.persistent_session_id = persistent_session_id
         return self
 
 
-class JobDefinition(JobDefinitionInput):
+class AutomationDefinition(AutomationDefinitionInput):
     user: str
 
     @model_validator(mode="after")
-    def _validate_owner(self) -> JobDefinition:
+    def _validate_owner(self) -> AutomationDefinition:
         self.user = normalize_username(self.user)
         return self
 
 
-class JobsFile(BaseModel):
-    jobs: Annotated[list[JobDefinition], Field(default_factory=list)]
+class AutomationsFile(BaseModel):
+    automations: Annotated[list[AutomationDefinition], Field(default_factory=list)]
 
     @model_validator(mode="after")
-    def _validate_unique_ids(self) -> JobsFile:
+    def _validate_unique_ids(self) -> AutomationsFile:
         seen: set[str] = set()
-        for job in self.jobs:
-            if job.id in seen:
-                raise ValueError(f"duplicate job id: {job.id}")
-            seen.add(job.id)
+        for automation in self.automations:
+            if automation.id in seen:
+                raise ValueError(f"duplicate automation id: {automation.id}")
+            seen.add(automation.id)
         return self

@@ -3,9 +3,9 @@ import type {
   DebugRole,
   HistoryMessage,
   HomeData,
-  JobDefinition,
-  JobRunResult,
-  JobsFile,
+  AutomationDefinition,
+  AutomationRunResult,
+  AutomationsFile,
   LlmContext,
   LlmRequestRecord,
   MemoryDigestLevel,
@@ -1745,73 +1745,73 @@ export async function updatePlatformSettings(
   return decodePlatformSettingsResponse(await res.json());
 }
 
-export async function listJobs(
+export async function listAutomations(
   server: string,
   token: string,
-): Promise<JobsFile> {
-  const res = await fetch(`${server}/api/jobs`, {
+): Promise<AutomationsFile> {
+  const res = await fetch(`${server}/api/automations`, {
     headers: headers(token),
   });
-  if (!res.ok) throw new Error(`Failed to list jobs: ${res.status}`);
+  if (!res.ok) throw new Error(`Failed to list automations: ${res.status}`);
   return res.json();
 }
 
-export async function createJob(
+export async function createAutomation(
   server: string,
   token: string,
-  body: JobDefinition,
-): Promise<JobDefinition> {
-  const res = await fetch(`${server}/api/jobs`, {
+  body: AutomationDefinition,
+): Promise<AutomationDefinition> {
+  const res = await fetch(`${server}/api/automations`, {
     method: "POST",
     headers: headers(token),
     body: JSON.stringify(body),
   });
-  if (!res.ok) throw new Error(`Failed to create job: ${res.status}`);
+  if (!res.ok) throw new Error(`Failed to create automation: ${res.status}`);
   return res.json();
 }
 
-export async function updateJob(
+export async function updateAutomation(
   server: string,
   token: string,
-  jobId: string,
-  body: JobDefinition,
-): Promise<JobDefinition> {
-  const res = await fetch(`${server}/api/jobs/${encodeURIComponent(jobId)}`, {
+  automationId: string,
+  body: AutomationDefinition,
+): Promise<AutomationDefinition> {
+  const res = await fetch(`${server}/api/automations/${encodeURIComponent(automationId)}`, {
     method: "PUT",
     headers: headers(token),
     body: JSON.stringify(body),
   });
-  if (!res.ok) throw new Error(`Failed to update job: ${res.status}`);
+  if (!res.ok) throw new Error(`Failed to update automation: ${res.status}`);
   return res.json();
 }
 
-export async function deleteJob(
+export async function deleteAutomation(
   server: string,
   token: string,
-  jobId: string,
+  automationId: string,
 ): Promise<void> {
-  const res = await fetch(`${server}/api/jobs/${encodeURIComponent(jobId)}`, {
+  const res = await fetch(`${server}/api/automations/${encodeURIComponent(automationId)}`, {
     method: "DELETE",
     headers: headers(token),
   });
-  if (!res.ok) throw new Error(`Failed to delete job: ${res.status}`);
+  if (!res.ok) throw new Error(`Failed to delete automation: ${res.status}`);
 }
 
-export async function runJob(
+export async function runAutomation(
   server: string,
   token: string,
-  jobId: string,
+  automationId: string,
   data?: string,
-): Promise<JobRunResult> {
+): Promise<AutomationRunResult> {
   const res = await fetch(
-    `${server}/api/jobs/${encodeURIComponent(jobId)}/run`,
+    `${server}/api/automations/${encodeURIComponent(automationId)}/run`,
     {
       method: "POST",
       headers: headers(token),
       body: JSON.stringify({ data: data ?? null }),
     },
   );
-  if (!res.ok) throw new Error(`Failed to run job: ${res.status}`);
+  if (!res.ok) throw new Error(`Failed to run automation: ${res.status}`);
   return res.json();
 }
 
@@ -2430,7 +2430,7 @@ export async function listMemorySessions(
   return (await res.json()) as MemorySessionListResponse;
 }
 
-/** Null when the session is not eligible for memory (private, excluded job, or unknown). */
+/** Null when the session is not eligible for memory (private, excluded automation, or unknown). */
 export async function getMemorySession(server: string, sessionId: string): Promise<MemorySessionDetail | null> {
   const res = await fetch(`${server}/api/memory/sessions/${encodeURIComponent(sessionId)}`);
   if (res.status === 404) return null;

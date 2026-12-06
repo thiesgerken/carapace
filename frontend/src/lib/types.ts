@@ -150,14 +150,14 @@ export interface SessionBudgetSettings {
 /** Limits as `/budget` accepts them ("100k", "2.50"); `null` clears one, an omitted key keeps it. */
 export type SessionBudgetPatch = Partial<Record<keyof SessionBudgetSettings, string | null>>;
 
-/** Who started a session: the user (web UI or API), or a job run. */
-export type SessionOrigin = "user" | "job";
+/** Who started a session: the user (web UI or API), or an automation run. */
+export type SessionOrigin = "user" | "automation";
 
 export interface SessionInfo {
   session_id: string;
   origin: SessionOrigin;
-  /** The job a job session runs for; set exactly for those. */
-  job_id: string | null;
+  /** The automation an automation session runs for; set exactly for those. */
+  automation_id: string | null;
   created_at: string;
   last_active: string;
   title?: string;
@@ -167,7 +167,7 @@ export interface SessionInfo {
   compaction_model_name?: string | null;
   attributes: SessionAttributes;
   budget: SessionBudgetSettings;
-  latest_job_run?: SessionLatestJobRun | null;
+  latest_automation_run?: SessionLatestAutomationRun | null;
   knowledge_last_committed_at?: string | null;
   knowledge_last_archive_path?: string | null;
   knowledge_last_commit_trigger?: string | null;
@@ -196,8 +196,8 @@ export interface SessionUpserted {
   session: SessionInfo;
 }
 
-export interface SessionLatestJobRun {
-  job_id: string;
+export interface SessionLatestAutomationRun {
+  automation_id: string;
   trigger_kind: "api" | "cron" | "manual";
   triggered_at: string;
   data?: string | null;
@@ -225,19 +225,19 @@ export interface SessionArchiveCommitResponse {
   reason?: string | null;
 }
 
-// Jobs
+// Automations
 
-export interface JobCronTrigger {
+export interface AutomationCronTrigger {
   type: "cron";
   expression: string;
   timezone?: string | null;
 }
 
-export interface JobDefinition {
+export interface AutomationDefinition {
   id: string;
   name: string;
   enabled: boolean;
-  triggers: JobCronTrigger[];
+  triggers: AutomationCronTrigger[];
   prompt: string;
   private: boolean;
   unattended: boolean;
@@ -252,12 +252,12 @@ export interface JobDefinition {
   memory_context: boolean;
 }
 
-export interface JobsFile {
-  jobs: JobDefinition[];
+export interface AutomationsFile {
+  automations: AutomationDefinition[];
 }
 
-export interface JobRunResult {
-  job_id: string;
+export interface AutomationRunResult {
+  automation_id: string;
   session_id: string;
   created_new_session: boolean;
   session: SessionInfo;
@@ -1047,7 +1047,7 @@ export interface MemoryTaskCountResponse {
 
 export interface MemorySpawnSkip {
   target: string;
-  /** An ineligibility reason (private, job_excluded, agent_running, no_transcript, no_user_message, deleted) or why the target got no task. */
+  /** An ineligibility reason (private, automation_excluded, agent_running, no_transcript, no_user_message, deleted) or why the target got no task. */
   reason: string;
 }
 

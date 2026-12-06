@@ -156,7 +156,7 @@ def test_fork_session_copies_transcript_and_security_context(tmp_path: Path, db_
         engine = _make_engine(tmp_path, session_factory=db_factory)
 
     source = engine.session_mgr.create_session(
-        "job",
+        "automation",
         "nightly",
         user="thies",
         private=True,
@@ -204,8 +204,8 @@ def test_fork_session_copies_transcript_and_security_context(tmp_path: Path, db_
     forked = engine.fork_session(sid, event_index=2)
 
     assert forked.session_id != sid
-    # The user forks, so a job run's fork is the user's session.
-    assert (forked.origin, forked.job_id) == ("user", None)
+    # The user forks, so an automation run's fork is the user's session.
+    assert (forked.origin, forked.automation_id) == ("user", None)
     assert forked.title == "Original title (Copy)"
     assert forked.attributes.private is True
     assert forked.attributes.archived is False
@@ -762,7 +762,7 @@ def test_finalize_successful_turn_dispatches_attended_notification(tmp_path: Pat
         asyncio.run(_run())
 
 
-def test_finalize_successful_job_turn_links_attended_notification_to_the_answer(tmp_path: Path, db_factory):
+def test_finalize_successful_automation_turn_links_attended_notification_to_the_answer(tmp_path: Path, db_factory):
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
         engine._notification_router = AsyncMock()
@@ -772,7 +772,8 @@ def test_finalize_successful_job_turn_links_attended_notification_to_the_answer(
         sid = engine.session_mgr.create_session("user", user="thies").session_id
         active = engine.get_or_activate(sid)
         engine.session_mgr.append_events(
-            sid, [{"role": "user", "content": "This is an invocation of job"}, {"role": "tool_call", "tool": "exec"}]
+            sid,
+            [{"role": "user", "content": "This is an invocation of automation"}, {"role": "tool_call", "tool": "exec"}],
         )
 
         await engine._finalize_successful_turn(
@@ -862,7 +863,7 @@ def test_finalize_failed_turn_dispatches_unattended_failure_notification(tmp_pat
             assistant_event_index=1,
             event_index=1,
             kind="unattended_turn_failed",
-            title="Job Failed",
+            title="Automation Failed",
             body="The previous turn failed before completion.",
         )
         assert active.pending_notifications == {f"done:{sid}:1:unattended_turn_failed": {"sub-1"}}

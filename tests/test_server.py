@@ -28,13 +28,14 @@ from pydantic_ai.usage import RunUsage
 
 # We patch the server module globals directly for testing
 import carapace.server as srv
-import carapace.server.jobs as server_jobs
+import carapace.server.automations as server_automations
 import carapace.server.knowledge as knowledge_routes
 import carapace.server.platform_settings as platform_settings
 import carapace.server.sandbox_api as sandbox_api
 from carapace.api_keys import Access, ApiKeyGrant, ApiKeyStore, Scope
 from carapace.artifact_shares import ArtifactShareStore
 from carapace.auth import AuthStore, UserIdentity
+from carapace.automations import AutomationsScheduler, AutomationsStore
 from carapace.bootstrap import ensure_data_dir
 from carapace.builder.client import BuilderClient
 from carapace.builder.models import (
@@ -58,9 +59,9 @@ from carapace.credentials import BitwardenBackend, CredentialBackendError, Crede
 from carapace.credentials.protocol import UnsupportedCredentialValueKindError
 from carapace.database.models import ArtifactRow
 from carapace.git.store import ConcurrentChangeError, GitStore
-from carapace.jobs import JobsScheduler, JobsStore
 from carapace.knowledge import KnowledgeRepoRegistry
 from carapace.memory.prompt_block import MemoryBlock
+from carapace.models.automations import AutomationDefinition
 from carapace.models.config import AgentConfig, AvailableModelEntry, SandboxConfig, Secret
 from carapace.models.credentials import (
     BasicAuthConfig,
@@ -71,7 +72,6 @@ from carapace.models.credentials import (
     FileCredentialBackendConfig,
 )
 from carapace.models.git import SessionArtifactChange
-from carapace.models.jobs import JobDefinition
 from carapace.models.session import SessionBudget, SessionStatus
 from carapace.models.user import UserConfig
 from carapace.notifications.presence import NotificationPresenceRegistry
@@ -200,8 +200,8 @@ def _setup_server(tmp_path, monkeypatch, db_factory):
         config=config.sessions.commit,
         knowledge_repo_for_session=knowledge_repo_for_session,
     )
-    srv._jobs_store = JobsStore(db_factory)
-    srv._jobs_scheduler = JobsScheduler(srv._jobs_store)
+    srv._automations_store = AutomationsStore(db_factory)
+    srv._automations_scheduler = AutomationsScheduler(srv._automations_store)
     srv._auth_store = AuthStore(db_factory, config.auth, tmp_path)
     srv._auth_store.create_user(username="admin", password="admin-secret", display_name="Admin", roles=["admin"])
     srv._auth_store.create_user(username="thies", password="secret", display_name="Thies")
@@ -422,9 +422,9 @@ def test_api_key_write_scope_allows_write():
 
 
 def test_api_key_wrong_scope_forbidden():
-    headers = _api_key_headers("thies", [ApiKeyGrant(scope=Scope.jobs, access=Access.write)])
+    headers = _api_key_headers("thies", [ApiKeyGrant(scope=Scope.automations, access=Access.write)])
     client = TestClient(app)
-    assert client.get("/api/jobs", headers=headers).status_code == 200
+    assert client.get("/api/automations", headers=headers).status_code == 200
     assert client.get("/api/sessions", headers=headers).status_code == 403
 
 
@@ -476,17 +476,17 @@ def test_api_key_management_requires_cookie_not_key():
 def test_list_api_keys_omits_secret():
     cookie = _headers_for_user("thies")
     client = TestClient(app)
-    client.post("/api/keys", headers=cookie, json={"name": "ci", "scopes": ["jobs:write"]})
+    client.post("/api/keys", headers=cookie, json={"name": "ci", "scopes": ["automations:write"]})
     listed = client.get("/api/keys", headers=cookie).json()
     assert len(listed) == 1
     assert "secret" not in listed[0]
     assert "secret_hash" not in listed[0]
-    assert listed[0]["scopes"] == ["jobs:write"]
+    assert listed[0]["scopes"] == ["automations:write"]
 
 
 def test_revoke_other_users_key_returns_404():
     info, _secret = srv._api_key_store.create_key(
-        user="admin", name="k", grants=[ApiKeyGrant(scope=Scope.jobs, access=Access.read)]
+        user="admin", name="k", grants=[ApiKeyGrant(scope=Scope.automations, access=Access.read)]
     )
     cookie = _headers_for_user("thies")
     client = TestClient(app)
@@ -647,7 +647,7 @@ def test_answering_approvals_with_an_api_key_needs_the_approve_grant(auth_header
 def test_approve_access_exists_only_for_sessions():
     cookie = _headers_for_user("thies")
     client = TestClient(app)
-    assert client.post("/api/keys", headers=cookie, json={"scopes": ["jobs:approve"]}).status_code == 400
+    assert client.post("/api/keys", headers=cookie, json={"scopes": ["automations:approve"]}).status_code == 400
     created = client.post("/api/keys", headers=cookie, json={"scopes": ["sessions:write", "sessions:approve"]})
     assert created.json()["key"]["scopes"] == ["sessions:approve", "sessions:write"]
 
@@ -1052,9 +1052,9 @@ def _patch_lifespan_dependencies(tmp_path, monkeypatch, *, stub_model_factory: b
     monkeypatch.setattr(srv, "UpdatePrices", _FakeUpdatePrices)
     monkeypatch.setattr(srv, "SessionEngine", _FakeSessionEngine)
     monkeypatch.setattr(srv, "SessionArchiveService", _FakeSessionArchiveService)
-    monkeypatch.setattr(srv, "JobsStore", lambda _data_dir: MagicMock())
-    monkeypatch.setattr(srv, "JobsScheduler", lambda _store: MagicMock())
-    monkeypatch.setattr(srv, "_jobs_scheduler_loop", AsyncMock())
+    monkeypatch.setattr(srv, "AutomationsStore", lambda _data_dir: MagicMock())
+    monkeypatch.setattr(srv, "AutomationsScheduler", lambda _store: MagicMock())
+    monkeypatch.setattr(srv, "_automations_scheduler_loop", AsyncMock())
 
     return sandbox_mgr
 
@@ -2267,7 +2267,7 @@ def test_create_session(client, auth_headers):
     assert resp.status_code == 200
     data = resp.json()
     assert "session_id" in data
-    assert (data["origin"], data["job_id"]) == ("user", None)
+    assert (data["origin"], data["automation_id"]) == ("user", None)
     assert data["attributes"]["private"] is False
     assert data["attributes"]["archived"] is False
 
@@ -2416,9 +2416,9 @@ def test_get_session_includes_total_cost_usd(client, auth_headers, monkeypatch):
     assert resp.json()["total_equivalent_cost_usd"] == pytest.approx(0.05)
 
 
-def test_jobs_crud_roundtrip(client, auth_headers):
+def test_automations_crud_roundtrip(client, auth_headers):
     create_resp = client.post(
-        "/api/jobs",
+        "/api/automations",
         headers=auth_headers,
         json={
             "id": "daily-briefing",
@@ -2432,16 +2432,16 @@ def test_jobs_crud_roundtrip(client, auth_headers):
     assert create_resp.status_code == 201
     assert create_resp.json()["id"] == "daily-briefing"
 
-    list_resp = client.get("/api/jobs", headers=auth_headers)
+    list_resp = client.get("/api/automations", headers=auth_headers)
     assert list_resp.status_code == 200
-    assert [job["id"] for job in list_resp.json()["jobs"]] == ["daily-briefing"]
+    assert [automation["id"] for automation in list_resp.json()["automations"]] == ["daily-briefing"]
 
-    get_resp = client.get("/api/jobs/daily-briefing", headers=auth_headers)
+    get_resp = client.get("/api/automations/daily-briefing", headers=auth_headers)
     assert get_resp.status_code == 200
     assert get_resp.json()["name"] == "Daily Briefing"
 
     update_resp = client.put(
-        "/api/jobs/daily-briefing",
+        "/api/automations/daily-briefing",
         headers=auth_headers,
         json={
             "id": "daily-briefing",
@@ -2454,19 +2454,19 @@ def test_jobs_crud_roundtrip(client, auth_headers):
     assert update_resp.status_code == 200
     assert update_resp.json()["name"] == "Updated Briefing"
 
-    delete_resp = client.delete("/api/jobs/daily-briefing", headers=auth_headers)
+    delete_resp = client.delete("/api/automations/daily-briefing", headers=auth_headers)
     assert delete_resp.status_code == 204
 
-    missing_resp = client.get("/api/jobs/daily-briefing", headers=auth_headers)
+    missing_resp = client.get("/api/automations/daily-briefing", headers=auth_headers)
     assert missing_resp.status_code == 404
 
 
-def test_run_job_creates_fresh_session_and_submits_message(client, auth_headers, monkeypatch):
+def test_run_automation_creates_fresh_session_and_submits_message(client, auth_headers, monkeypatch):
     submit_message = AsyncMock()
     monkeypatch.setattr(srv._engine, "submit_message", submit_message)
 
     client.post(
-        "/api/jobs",
+        "/api/automations",
         headers=auth_headers,
         json={
             "id": "daily-briefing",
@@ -2483,23 +2483,23 @@ def test_run_job_creates_fresh_session_and_submits_message(client, auth_headers,
     )
 
     run_resp = client.post(
-        "/api/jobs/daily-briefing/run",
+        "/api/automations/daily-briefing/run",
         headers=auth_headers,
         json={"data": '{"source":"calendar","items":3}'},
     )
 
     assert run_resp.status_code == 200
     payload = run_resp.json()
-    assert payload["job_id"] == "daily-briefing"
+    assert payload["automation_id"] == "daily-briefing"
     assert payload["created_new_session"] is True
-    assert payload["session"]["origin"] == "job"
-    assert payload["session"]["latest_job_run"]["job_id"] == "daily-briefing"
-    assert payload["session"]["latest_job_run"]["data"] == '{"source":"calendar","items":3}'
+    assert payload["session"]["origin"] == "automation"
+    assert payload["session"]["latest_automation_run"]["automation_id"] == "daily-briefing"
+    assert payload["session"]["latest_automation_run"]["data"] == '{"source":"calendar","items":3}'
 
     session_resp = client.get(f"/api/sessions/{payload['session_id']}", headers=auth_headers)
     assert session_resp.status_code == 200
-    assert session_resp.json()["latest_job_run"]["job_id"] == "daily-briefing"
-    assert session_resp.json()["latest_job_run"]["data"] == '{"source":"calendar","items":3}'
+    assert session_resp.json()["latest_automation_run"]["automation_id"] == "daily-briefing"
+    assert session_resp.json()["latest_automation_run"]["data"] == '{"source":"calendar","items":3}'
 
     state = srv._engine.session_mgr.load_state(payload["session_id"])
     assert state is not None
@@ -2518,11 +2518,11 @@ def test_run_job_creates_fresh_session_and_submits_message(client, auth_headers,
     assert '{"source":"calendar","items":3}' in message
 
 
-def test_run_job_archives_previous_sessions(client, auth_headers, monkeypatch):
+def test_run_automation_archives_previous_sessions(client, auth_headers, monkeypatch):
     monkeypatch.setattr(srv._engine, "submit_message", AsyncMock())
 
     create_resp = client.post(
-        "/api/jobs",
+        "/api/automations",
         headers=auth_headers,
         json={
             "id": "morning-digest",
@@ -2534,8 +2534,8 @@ def test_run_job_archives_previous_sessions(client, auth_headers, monkeypatch):
     )
     assert create_resp.status_code == 201
 
-    first = client.post("/api/jobs/morning-digest/run", headers=auth_headers).json()
-    second = client.post("/api/jobs/morning-digest/run", headers=auth_headers).json()
+    first = client.post("/api/automations/morning-digest/run", headers=auth_headers).json()
+    second = client.post("/api/automations/morning-digest/run", headers=auth_headers).json()
 
     assert first["session_id"] != second["session_id"]
     assert srv._engine.session_mgr.load_state(first["session_id"]).attributes.archived is True
@@ -2543,12 +2543,12 @@ def test_run_job_archives_previous_sessions(client, auth_headers, monkeypatch):
     srv._engine.sandbox_mgr.destroy_session.assert_any_await(first["session_id"])
 
 
-def test_run_job_archive_rolls_back_flag_on_commit_failure(client, auth_headers, monkeypatch):
+def test_run_automation_archive_rolls_back_flag_on_commit_failure(client, auth_headers, monkeypatch):
     monkeypatch.setattr(srv._engine, "submit_message", AsyncMock())
     monkeypatch.setattr(srv._session_archive, "commit_session", AsyncMock(side_effect=RuntimeError("boom")))
 
     client.post(
-        "/api/jobs",
+        "/api/automations",
         headers=auth_headers,
         json={
             "id": "morning-digest",
@@ -2559,20 +2559,20 @@ def test_run_job_archive_rolls_back_flag_on_commit_failure(client, auth_headers,
         },
     )
 
-    first = client.post("/api/jobs/morning-digest/run", headers=auth_headers).json()
-    client.post("/api/jobs/morning-digest/run", headers=auth_headers)
+    first = client.post("/api/automations/morning-digest/run", headers=auth_headers).json()
+    client.post("/api/automations/morning-digest/run", headers=auth_headers)
 
     # Commit failed, so the flag is rolled back and the session is left for a later retry.
     assert srv._engine.session_mgr.load_state(first["session_id"]).attributes.archived is False
 
 
-def test_run_job_uses_existing_persistent_session(client, auth_headers, monkeypatch):
+def test_run_automation_uses_existing_persistent_session(client, auth_headers, monkeypatch):
     submit_message = AsyncMock()
     monkeypatch.setattr(srv._engine, "submit_message", submit_message)
 
     state = srv._engine.session_mgr.create_session("user", user="thies", unattended=False)
     create_resp = client.post(
-        "/api/jobs",
+        "/api/automations",
         headers=auth_headers,
         json={
             "id": "team-planning",
@@ -2585,7 +2585,7 @@ def test_run_job_uses_existing_persistent_session(client, auth_headers, monkeypa
     )
     assert create_resp.status_code == 201
 
-    run_resp = client.post("/api/jobs/team-planning/run", headers=auth_headers)
+    run_resp = client.post("/api/automations/team-planning/run", headers=auth_headers)
 
     assert run_resp.status_code == 200
     payload = run_resp.json()
@@ -2598,25 +2598,27 @@ def test_run_job_uses_existing_persistent_session(client, auth_headers, monkeypa
     assert "Continue planning." in message
 
 
-def test_run_job_into_a_session_being_compacted_is_a_conflict(client, auth_headers, monkeypatch):
+def test_run_automation_into_a_session_being_compacted_is_a_conflict(client, auth_headers, monkeypatch):
     submit_message = AsyncMock()
     monkeypatch.setattr(srv._engine, "submit_message", submit_message)
     state = srv._engine.session_mgr.create_session("user", user="thies", unattended=False)
-    job = {"id": "planning", "name": "Planning", "prompt": "Go on.", "unattended": False, "triggers": []}
-    client.post("/api/jobs", headers=auth_headers, json={**job, "persistent_session_id": state.session_id})
+    automation = {"id": "planning", "name": "Planning", "prompt": "Go on.", "unattended": False, "triggers": []}
+    client.post(
+        "/api/automations", headers=auth_headers, json={**automation, "persistent_session_id": state.session_id}
+    )
     srv._engine.get_or_activate(state.session_id).rewriting_history = True
 
-    run_resp = client.post("/api/jobs/planning/run", headers=auth_headers)
+    run_resp = client.post("/api/automations/planning/run", headers=auth_headers)
 
     assert (run_resp.status_code, run_resp.json()["detail"]) == (409, "Target session is busy")
     submit_message.assert_not_awaited()
 
 
-def test_run_job_rejects_missing_persistent_session(client, auth_headers, monkeypatch):
+def test_run_automation_rejects_missing_persistent_session(client, auth_headers, monkeypatch):
     monkeypatch.setattr(srv._engine, "submit_message", AsyncMock())
 
     create_resp = client.post(
-        "/api/jobs",
+        "/api/automations",
         headers=auth_headers,
         json={
             "id": "team-planning",
@@ -2629,18 +2631,18 @@ def test_run_job_rejects_missing_persistent_session(client, auth_headers, monkey
     )
     assert create_resp.status_code == 201
 
-    run_resp = client.post("/api/jobs/team-planning/run", headers=auth_headers)
+    run_resp = client.post("/api/automations/team-planning/run", headers=auth_headers)
     assert run_resp.status_code == 409
     assert "persistent session" in run_resp.json()["detail"].lower()
 
 
 @pytest.mark.asyncio
-async def test_run_due_jobs_once_dispatches_cron_jobs(monkeypatch) -> None:
+async def test_run_due_automations_once_dispatches_cron_automations(monkeypatch) -> None:
     submit_message = AsyncMock()
     monkeypatch.setattr(srv._engine, "submit_message", submit_message)
 
-    srv._jobs_store.create_job(
-        JobDefinition.model_validate(
+    srv._automations_store.create_automation(
+        AutomationDefinition.model_validate(
             {
                 "id": "daily-briefing",
                 "user": "thies",
@@ -2652,9 +2654,9 @@ async def test_run_due_jobs_once_dispatches_cron_jobs(monkeypatch) -> None:
     )
 
     start = datetime(2026, 5, 9, 10, 0, tzinfo=UTC)
-    assert srv._jobs_scheduler.collect_due_runs(now=start) == []
+    assert srv._automations_scheduler.collect_due_runs(now=start) == []
 
-    dispatched = await server_jobs._run_due_jobs_once(now=start + timedelta(minutes=1, seconds=5))
+    dispatched = await server_automations._run_due_automations_once(now=start + timedelta(minutes=1, seconds=5))
 
     assert dispatched == 1
     (session_id, message), kwargs = submit_message.await_args
@@ -2665,12 +2667,12 @@ async def test_run_due_jobs_once_dispatches_cron_jobs(monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
-async def test_run_due_jobs_once_uses_fired_trigger_timezone(monkeypatch) -> None:
+async def test_run_due_automations_once_uses_fired_trigger_timezone(monkeypatch) -> None:
     submit_message = AsyncMock()
     monkeypatch.setattr(srv._engine, "submit_message", submit_message)
 
-    srv._jobs_store.create_job(
-        JobDefinition.model_validate(
+    srv._automations_store.create_automation(
+        AutomationDefinition.model_validate(
             {
                 "id": "timezone-ambiguous",
                 "user": "thies",
@@ -2685,17 +2687,17 @@ async def test_run_due_jobs_once_uses_fired_trigger_timezone(monkeypatch) -> Non
     )
 
     start = datetime(2026, 5, 9, 10, 0, tzinfo=UTC)
-    assert srv._jobs_scheduler.collect_due_runs(now=start) == []
+    assert srv._automations_scheduler.collect_due_runs(now=start) == []
 
-    dispatched = await server_jobs._run_job_definition(
-        srv._jobs_store.get_job("timezone-ambiguous"),
+    dispatched = await server_automations._run_automation_definition(
+        srv._automations_store.get_automation("timezone-ambiguous"),
         trigger_kind="cron",
         triggered_at=datetime(2026, 5, 9, 10, 1, tzinfo=UTC),
         cron_expression="* * * * *",
         trigger_timezone="Europe/Berlin",
     )
 
-    assert dispatched.job_id == "timezone-ambiguous"
+    assert dispatched.automation_id == "timezone-ambiguous"
     (_session_id, message), kwargs = submit_message.await_args
     assert kwargs == {"opened_by_user": False}
     assert "2026-05-09T12:01:00+02:00" in message
@@ -3201,8 +3203,8 @@ def test_fork_session_creates_new_session_from_turn(client, auth_headers):
     sid = create_resp.json()["session_id"]
     state = srv._engine.session_mgr.load_state(sid)
     state.title = "Fork me"
-    state.origin = "job"
-    state.job_id = "nightly"
+    state.origin = "automation"
+    state.automation_id = "nightly"
     srv._engine.session_mgr.save_state(state)
     srv._engine.session_mgr.append_events(
         sid,
@@ -3223,7 +3225,7 @@ def test_fork_session_creates_new_session_from_turn(client, auth_headers):
     assert resp.status_code == 200
     data = resp.json()
     assert data["session_id"] != sid
-    assert (data["origin"], data["job_id"]) == ("user", None)
+    assert (data["origin"], data["automation_id"]) == ("user", None)
     assert data["title"] == "Fork me (Copy)"
     assert data["message_count"] == 2
     forked_sid = data["session_id"]

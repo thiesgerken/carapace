@@ -176,7 +176,7 @@ The spawner polls the session table every five minutes. It is not hooked into th
 A `session_extract` task is spawned when all of these hold:
 
 - the session is not private
-- the session is not a job session, or its job has `memory_enabled: true` (see [jobs.md](jobs.md))
+- the session is not an automation session, or its automation has `memory_enabled: true` (see [automations.md](automations.md))
 - the session is archived, or idle for `sessions.commit.autosave_inactivity_hours`
 - no agent turn is running
 - the rendered input differs from the current extraction, or none exists
@@ -265,7 +265,7 @@ See [persistent-context.md](persistent-context.md) for how the knowledge repo re
 
 The main agent's system prompt carries a **memory block**: what has been going on lately, built from your current records without an LLM call (`memory/prompt_block.py`). Compaction, the sentinel, the titler and memory tasks never get it, so memory cannot feed back into itself.
 
-Interactive sessions get it, including a persistent session a job runs in. Sessions a job creates get it only when their job sets `memory_context` (see [jobs.md](jobs.md)), and other unattended sessions never do. `memory_context` is independent of `memory_enabled`, so a job that reads memory isn't extracted back into it by default.
+Interactive sessions get it, including a persistent session an automation runs in. Sessions an automation creates get it only when their automation sets `memory_context` (see [automations.md](automations.md)), and other unattended sessions never do. `memory_context` is independent of `memory_enabled`, so an automation that reads memory isn't extracted back into it by default.
 
 - **Selection** walks back from now, newest first, and takes per period the highest level that exists:
   - the current week: its session extractions
@@ -287,7 +287,7 @@ Interactive sessions get it, including a persistent session a job runs in. Sessi
 - **Deleted sessions**: their extractions and facts are deleted with them. Digests covering them turn stale, and the mirror removes their files.
 - A session's frozen memory block (see [In the agent's prompt](#in-the-agents-prompt)) keeps what it showed until that session is compacted, including text from sessions deleted since.
 - Digests can still contain text derived from a deleted or private session until they are regenerated. Stale digests are flagged in the Timeline, and regenerating takes one click.
-- **Job sessions** are excluded unless the job opts in with `memory_enabled`.
+- **Automation sessions** are excluded unless the automation opts in with `memory_enabled`.
 
 ---
 
@@ -307,7 +307,7 @@ Clicking a week row or the month digest row shows that digest: summary, on my mi
 
 ### Sessions
 
-All eligible sessions with their extraction state: date, title and abstract, fact counts (You · People · Surroundings), model, status and cost. Filter by week, extraction state (not extracted, current, outdated), outdated reason (prompt, model, input format; shown once the state filter is outdated), task status, model and origin (chat or job).
+All eligible sessions with their extraction state: date, title and abstract, fact counts (You · People · Surroundings), model, status and cost. Filter by week, extraction state (not extracted, current, outdated), outdated reason (prompt, model, input format; shown once the state filter is outdated), task status, model and origin (chat or automation).
 
 Select rows, or **select all N matching** a filter, then:
 
@@ -318,7 +318,7 @@ Clicking a session expands its **extraction**: all schema fields, facts by categ
 
 `/memory/sessions?session=<id>` expands a session directly.
 
-In the chat, the **Content** tab of the session's inspector (the right-hand column, or **Details** on mobile) has a collapsible **Memory** card: the extraction state (current, outdated with reason, not extracted), an unfinished task's status, the abstract, the facts by category with their sources, and a link to the session in the Memory tab. Sessions memory doesn't cover (private, excluded jobs) show no card. The **Content** tab itself appears only once the session has a memory card or [session artifacts](artifacts.md#session-artifacts); until then the inspector shows **Session** in its place. Sessions with a current extraction also show a **Memory** chip in the chat header, which opens the card.
+In the chat, the **Content** tab of the session's inspector (the right-hand column, or **Details** on mobile) has a collapsible **Memory** card: the extraction state (current, outdated with reason, not extracted), an unfinished task's status, the abstract, the facts by category with their sources, and a link to the session in the Memory tab. Sessions memory doesn't cover (private, excluded automations) show no card. The **Content** tab itself appears only once the session has a memory card or [session artifacts](artifacts.md#session-artifacts); until then the inspector shows **Session** in its place. Sessions with a current extraction also show a **Memory** chip in the chat header, which opens the card.
 
 ### Facts
 
@@ -354,7 +354,7 @@ The page without an open session (`/`) stays minimal: a composer, a turtle and w
 - **Settings → Account → Memory** (`/settings/account#memory`): auto mode, the six budget limits, timezone, the `memory_low` and `memory_high` models, and the memory prompt budget (tokens of memory in a new session's agent prompt; empty uses the platform default, 0 turns it off).
 - **Settings → System prompts** (`/settings/prompts`): the complete simulated system prompt of every role (agent, sentinel, titler, compaction, session extraction, week and month digests) with its model, each section with its token count, the total, where the cacheable prefix ends and, for the agent, how much of the memory budget is used. A bar above the sections shows each section's share of the tokens; clicking a segment opens that section. Sections show rendered Markdown by default, or the exact raw text; the tool definitions are highlighted JSON and the memory block is raw text either way, since it is distilled from untrusted session content.
 - **Admin → Models**: platform defaults for `memory_low` and `memory_high`.
-- **Jobs**: "Include in memory" (`memory_enabled`) and "Give the job memory context" (`memory_context`) per job.
+- **Automations**: "Include in memory" (`memory_enabled`) and "Give the automation memory context" (`memory_context`) per automation.
 
 ---
 
@@ -384,5 +384,5 @@ Memory settings use the existing user-settings and platform-settings endpoints.
 ## Related docs
 
 - [persistent-context.md](persistent-context.md) for the knowledge repo and the `memory/` mirror
-- [jobs.md](jobs.md) for `memory_enabled` and `memory_context`
+- [automations.md](automations.md) for `memory_enabled` and `memory_context`
 - [architecture.md](architecture.md) for the `memory` package and its boundaries

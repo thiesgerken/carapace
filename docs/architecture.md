@@ -122,7 +122,7 @@ rendering constraints, navigation risk, and authoring workflow.
 
 ### Session Engine
 
-The central coordinator. Takes the actions the REST routes and jobs hand it (messages, cancels, approval answers, rewinds), manages session lifecycle, runs agent turns, and broadcasts what happens to subscribers (the chat WebSockets). `session/engine.py` is the lifecycle and dependency-wiring facade; model selection, approvals, transcript helpers, turn execution, and usage/budget logic live in focused `session/` modules. See [sessions.md](sessions.md).
+The central coordinator. Takes the actions the REST routes and automations hand it (messages, cancels, approval answers, rewinds), manages session lifecycle, runs agent turns, and broadcasts what happens to subscribers (the chat WebSockets). `session/engine.py` is the lifecycle and dependency-wiring facade; model selection, approvals, transcript helpers, turn execution, and usage/budget logic live in focused `session/` modules. See [sessions.md](sessions.md).
 
 ### Memory Service
 
@@ -211,7 +211,7 @@ This map describes the Python modules under `src/carapace/`. It is meant as a na
 | `cache.py`     | Redis cache for paginated session-list responses.                                             |
 | `codex_auth.py` | Per-user ChatGPT subscription credentials, login flow, and `openai-codex` providers.         |
 | `config.py`    | Config construction from env vars, knowledge path resolution, and workspace-file loading.     |
-| `jobs.py`      | Job persistence in the database, cron scheduling, and job-run prompt construction.            |
+| `automations.py`      | Automation persistence in the database, cron scheduling, and automation-run prompt construction.            |
 | `knowledge.py` | Per-user knowledge repo registry and `contained_target`, the guard for reads inside a repo.   |
 | `llm.py`       | Pydantic AI model factory and model settings helpers.                                         |
 | `platform_store.py` | Database store for platform settings and the model catalog.                              |
@@ -221,7 +221,7 @@ This map describes the Python modules under `src/carapace/`. It is meant as a na
 | `skill_usage.py` | When each user last activated each skill, and its database store.                          |
 | `spans.py`     | Timing spans of a running turn (`TurnTrace`, `span()`, `attach_sandbox_call`) and the span names clients match on. |
 | `usage.py`     | Usage tracking, cost estimation, budget gauges, and LLM request activity records.             |
-| `user_defaults.py` | A user's effective default models and budgets for new sessions, jobs and memory.          |
+| `user_defaults.py` | A user's effective default models and budgets for new sessions, automations and memory.          |
 | `usernames.py` | Username normalization.                                                                       |
 | `ws_models.py` | WebSocket protocol models and client-message parser.                                          |
 
@@ -256,7 +256,7 @@ This map describes the Python modules under `src/carapace/`. It is meant as a na
 | `database/__init__.py` | Re-exports the declarative base, engine factory and migration runner.    |
 | `database/base.py`     | Declarative base and the JSON/UTC column types.                          |
 | `database/engine.py`   | Database URL resolution (SQLite or Postgres), engine and session factory, Alembic migrations. |
-| `database/models.py`   | ORM tables for users, sessions, jobs, notifications, API keys, platform settings, and memory. |
+| `database/models.py`   | ORM tables for users, sessions, automations, notifications, API keys, platform settings, and memory. |
 | `database/cli.py`      | Command that upgrades the schema.                                        |
 | `database/alembic/`    | Alembic migrations.                                                      |
 
@@ -302,8 +302,8 @@ This map describes the Python modules under `src/carapace/`. It is meant as a na
 | `models/config.py`      | Runtime configuration models and secret resolution.                    |
 | `models/credentials.py` | Credential metadata, declarations, and registry protocol models.       |
 | `models/git.py`         | Git status and action result models for the UI.                        |
-| `models/jobs.py`        | Scheduled job configuration models.                                    |
-| `models/session.py`     | Session state, attributes, budgets, job-run context, and audit models. |
+| `models/automations.py`        | Scheduled automation configuration models.                                    |
+| `models/session.py`     | Session state, attributes, budgets, automation-run context, and audit models. |
 | `models/skills.py`      | Skill catalog and carapace-specific skill metadata models.             |
 | `models/tooling.py`     | Tool callback/result types and tool-argument normalization.            |
 | `models/user.py`        | Per-user settings: credentials, git, default models, memory.          |
@@ -383,7 +383,7 @@ This map describes the Python modules under `src/carapace/`. It is meant as a na
 | `server/auth.py`          | Login/logout, cookie-session and API-key FastAPI dependencies, WebSocket auth, and admin user-management routes.                      |
 | `server/codex_auth.py`    | ChatGPT subscription status, login, and disconnect routes.                                                                            |
 | `server/history.py`       | Session history, LLM contexts and requests, turn list and turn timeline routes.                                                       |
-| `server/jobs.py`          | Job CRUD and run routes.                                                                                                              |
+| `server/automations.py`          | Automation CRUD and run routes.                                                                                                              |
 | `server/internal_api.py`  | Loopback-only `internal_app`: the sentinel's review of a sandbox push, called by the pre-receive hook.                                |
 | `server/knowledge.py`     | Knowledge repo browsing, skill builds, updates and config, and credentials list.                                                      |
 | `server/knowledge_git.py` | Sandbox git (`/sessions/{id}/sandbox/git…`) and global knowledge git routes (`/git/*`).                                               |
@@ -523,7 +523,7 @@ agent:
 
 `max_parallel_llm` sizes the pool of LLM slots that sessions share: agent model requests, sentinel reviews, title generation, and compaction summaries each take a slot for the duration of one request. Tool runs and waits for approvals and escalations hold no slot, so the number of concurrently running turns is not limited by it. The memory worker runs its tasks in a separate pool of the same size, so the server can have up to twice that many LLM requests in flight.
 
-Admins can update the model catalog, platform defaults, provider keys, and default session budget from the web UI. Users can override the default agent, sentinel, and title models plus their own default session budget from **Settings** -> **Account**. Those defaults apply to newly created web and non-persistent job sessions; existing sessions keep their current model overrides and budget.
+Admins can update the model catalog, platform defaults, provider keys, and default session budget from the web UI. Users can override the default agent, sentinel, and title models plus their own default session budget from **Settings** -> **Account**. Those defaults apply to newly created web and non-persistent automation sessions; existing sessions keep their current model overrides and budget.
 
 OpenRouter is exposed as its own model provider. It uses Pydantic AI's `OpenRouterProvider`, including `OPENROUTER_API_KEY`, `OPENROUTER_APP_URL`, and `OPENROUTER_APP_TITLE` environment variable fallback. Example row:
 
@@ -606,4 +606,4 @@ Resolution priority: `raw` > `env` > `file`. Exactly one source should be set. `
 
 Secret fields are optional (`Secret | None`). When omitted, the feature that requires the secret is simply unavailable.
 
-Scheduled jobs are stored in the database (`jobs` table) and managed through `/api/jobs` and the web UI; see [jobs.md](jobs.md).
+Scheduled automations are stored in the database (`automations` table) and managed through `/api/automations` and the web UI; see [automations.md](automations.md).

@@ -6,8 +6,8 @@ from typing import Any
 
 import pytest
 
+from carapace.automations import AutomationsStore
 from carapace.database.models import User
-from carapace.jobs import JobsStore
 from carapace.memory.coverage import coverage_hash, week_coverage
 from carapace.memory.input import INPUT_FORMAT_VERSION, render_extraction_input
 from carapace.memory.models import (
@@ -31,9 +31,9 @@ from carapace.memory.models import (
 )
 from carapace.memory.spawner import Spawner
 from carapace.memory.store import MemoryStore
+from carapace.models.automations import AutomationDefinition
 from carapace.models.config import Config
-from carapace.models.jobs import JobDefinition
-from carapace.models.session import SessionJobRunContext, SessionOrigin, SessionState
+from carapace.models.session import SessionAutomationRunContext, SessionOrigin, SessionState
 from carapace.models.user import UserConfig
 from carapace.session import SessionManager
 
@@ -73,7 +73,7 @@ class Env:
             )
         self.store = MemoryStore(db_factory)
         self.sessions = SessionManager(db_factory, tmp_path)
-        self.jobs = JobsStore(db_factory)
+        self.automations = AutomationsStore(db_factory)
         self.user_config = UserConfig(timezone="Europe/Berlin")
         self.running: set[str] = set()
         self.changed: list[str] = []
@@ -83,7 +83,7 @@ class Env:
         self.spawner = Spawner(
             store=self.store,
             sessions=self.sessions,
-            jobs=self.jobs,
+            automations=self.automations,
             handlers=self.handlers,  # type: ignore[arg-type]
             current_config=Config,
             user_config_for=lambda _: self.user_config,
@@ -99,13 +99,15 @@ class Env:
         last_active: datetime = LONG_AGO,
         archived: bool = False,
         origin: SessionOrigin = "user",
-        job_id: str | None = None,
+        automation_id: str | None = None,
     ) -> SessionState:
-        state = self.sessions.create_session(origin, job_id if origin == "job" else None, user="alice")
+        state = self.sessions.create_session(origin, automation_id if origin == "automation" else None, user="alice")
         state.last_active = last_active
         state.attributes.archived = archived
-        if job_id is not None:
-            state.latest_job_run = SessionJobRunContext(job_id=job_id, trigger_kind="cron", triggered_at=LONG_AGO)
+        if automation_id is not None:
+            state.latest_automation_run = SessionAutomationRunContext(
+                automation_id=automation_id, trigger_kind="cron", triggered_at=LONG_AGO
+            )
         self.sessions.save_state(state)
         if events is None:
             # Sunday evening in Berlin, Sunday afternoon UTC: week 2026-W37 either way.
@@ -193,7 +195,7 @@ async def test_skips_active_and_ineligible_sessions(env: Env):
     archived = env.session(last_active=NOW - timedelta(minutes=5), archived=True)
     running = env.session()
     env.running.add(running.session_id)
-    env.session(origin="job", job_id="nightly")  # job did not opt in
+    env.session(origin="automation", automation_id="nightly")  # automation did not opt in
     env.session([{"role": "assistant", "content": "no user here", "timestamp": "2026-09-13T15:00:00+00:00"}])
     legacy = env.session([])
 
@@ -204,9 +206,11 @@ async def test_skips_active_and_ineligible_sessions(env: Env):
     assert env.spawner.quick_ineligibility(legacy) is None
 
 
-async def test_job_sessions_need_the_job_opt_in(env: Env):
-    env.jobs.create_job(JobDefinition(user="alice", id="nightly", name="Nightly", prompt="p", memory_enabled=True))
-    state = env.session(origin="job", job_id="nightly")
+async def test_automation_sessions_need_the_automation_opt_in(env: Env):
+    env.automations.create_automation(
+        AutomationDefinition(user="alice", id="nightly", name="Nightly", prompt="p", memory_enabled=True)
+    )
+    state = env.session(origin="automation", automation_id="nightly")
     await env.spawner.sweep(NOW)
     assert [t.target for t in env.tasks()] == [state.session_id]
 

@@ -80,8 +80,8 @@ class MemorySnapshot(BaseModel):
     as_of: datetime
 
 
-class SessionJobRunContext(BaseModel):
-    job_id: str
+class SessionAutomationRunContext(BaseModel):
+    automation_id: str
     trigger_kind: Literal["api", "cron", "manual"]
     triggered_at: datetime
     data: str | None = None
@@ -108,15 +108,15 @@ class SessionStatus(BaseModel):
     unread: bool = False
 
 
-# Who started the session: the user (web UI or API), or a job run.
-SessionOrigin = Literal["user", "job"]
+# Who started the session: the user (web UI or API), or an automation run.
+SessionOrigin = Literal["user", "automation"]
 
 
 class SessionState(BaseModel):
     session_id: str
     origin: SessionOrigin
-    # The job a job session runs for; set exactly for those.
-    job_id: str | None = None
+    # The automation an automation session runs for; set exactly for those.
+    automation_id: str | None = None
     title: str | None = None
     agent_model_name: str | None = None
     sentinel_model_name: str | None = None
@@ -127,7 +127,7 @@ class SessionState(BaseModel):
     budget: Annotated[SessionBudget, Field(default_factory=SessionBudget)]
     created_at: datetime
     last_active: datetime
-    latest_job_run: SessionJobRunContext | None = None
+    latest_automation_run: SessionAutomationRunContext | None = None
     knowledge_last_committed_at: datetime | None = None
     knowledge_last_archive_path: str | None = None
     knowledge_last_export_hash: str | None = None
@@ -145,9 +145,11 @@ class SessionState(BaseModel):
     compacted_through: datetime | None = None
 
     @model_validator(mode="after")
-    def _job_id_for_job_sessions(self) -> SessionState:
-        if (self.origin == "job") != (self.job_id is not None):
-            raise ValueError(f"a {self.origin} session must {'have' if self.origin == 'job' else 'not have'} a job_id")
+    def _automation_id_for_automation_sessions(self) -> SessionState:
+        if (self.origin == "automation") != (self.automation_id is not None):
+            raise ValueError(
+                f"{self.origin} sessions must {'have' if self.origin == 'automation' else 'not have'} an automation_id"
+            )
         return self
 
     @classmethod
@@ -156,7 +158,7 @@ class SessionState(BaseModel):
         *,
         session_id: str,
         origin: SessionOrigin,
-        job_id: str | None = None,
+        automation_id: str | None = None,
         title: str | None = None,
         private: bool = False,
         unattended: bool = False,
@@ -168,7 +170,7 @@ class SessionState(BaseModel):
         return cls(
             session_id=session_id,
             origin=origin,
-            job_id=job_id,
+            automation_id=automation_id,
             title=title,
             attributes=SessionAttributes(
                 private=private,

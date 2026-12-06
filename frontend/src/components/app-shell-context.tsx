@@ -121,7 +121,7 @@ export interface AppShell {
   onSelectSession: (id: string) => void;
   /** Resolves to the created session, or null when creating it failed. */
   onNewSession: (options?: NewSessionOptions) => Promise<SessionInfo | null>;
-  onOpenJobSettings: (jobId: string) => void;
+  onOpenAutomationSettings: (automationId: string) => void;
   onShowArchivedSessionsChange: (showArchivedSessions: boolean) => void;
   onUpdateSessionAttributes: (
     id: string,
@@ -635,8 +635,8 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
     router.push(`/?session=${id}`);
   }, [router]);
 
-  const onOpenJobSettings = useCallback((jobId: string) => {
-    router.push(`/jobs?job=${encodeURIComponent(jobId)}`);
+  const onOpenAutomationSettings = useCallback((automationId: string) => {
+    router.push(`/automations?automation=${encodeURIComponent(automationId)}`);
   }, [router]);
 
   const value = useMemo<AppShell>(() => ({
@@ -659,7 +659,7 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
     onDisconnect,
     onSelectSession,
     onNewSession,
-    onOpenJobSettings,
+    onOpenAutomationSettings,
     onShowArchivedSessionsChange,
     onUpdateSessionAttributes,
     onSetSessionArchived,
@@ -689,7 +689,7 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
     onForkSession,
     onLoadMore,
     onNewSession,
-    onOpenJobSettings,
+    onOpenAutomationSettings,
     onBudgetUpdate,
     onSandboxUpdate,
     onSelectSession,

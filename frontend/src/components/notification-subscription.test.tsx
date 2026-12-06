@@ -48,8 +48,8 @@ const messages = {
         label: "Send notifications for",
         escalation_pending: "Escalations that need approval",
         attended_turn_completed: "Attended sessions when a turn finishes",
-        unattended_turn_completed: "Unattended jobs that finish successfully",
-        unattended_turn_failed: "Unattended jobs that fail",
+        unattended_turn_completed: "Unattended automations that finish successfully",
+        unattended_turn_failed: "Unattended automations that fail",
       },
       meta: {
         permission: "Browser permission: {permission}",

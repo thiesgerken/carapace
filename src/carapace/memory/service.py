@@ -6,7 +6,7 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
-from ..jobs import JobsStore
+from ..automations import AutomationsStore
 from ..llm import resolve_available_model_entry
 from ..models.config import Config
 from ..models.session import SessionState
@@ -90,7 +90,7 @@ class MemoryService:
         current_config: Callable[[], Config],
         store: MemoryStore,
         sessions: SessionManager,
-        jobs: JobsStore,
+        automations: AutomationsStore,
         handlers: Mapping[TaskKind, TaskHandler],
         user_config_for: Callable[[str], UserConfig],
         users: Callable[[], list[str]],
@@ -102,14 +102,14 @@ class MemoryService:
         self._sessions = sessions
         self._handlers = handlers
         self._user_config_for = user_config_for
-        self._jobs = jobs
+        self._automations = automations
         self._clock = clock
         # Shared with the handlers, which read records through the same store.
         self._store = store
         self._spawner = Spawner(
             store=self._store,
             sessions=sessions,
-            jobs=jobs,
+            automations=automations,
             handlers=handlers,
             current_config=current_config,
             user_config_for=user_config_for,
@@ -139,15 +139,19 @@ class MemoryService:
         await self._worker.run()
 
     def session_prompt_block(self, user: str, state: SessionState) -> MemoryBlock:
-        """The block for *state*'s agent prompt: job sessions only with their job's memory_context,
+        """The block for *state*'s agent prompt: automation sessions only with their automation's memory_context,
         other unattended sessions never (nobody chose to give them personal context).
 
-        Job sessions go by origin, like extraction eligibility: a persistent session a job runs in
-        is the user's chat and keeps its block, although its latest_job_run stays set.
+        Automation sessions go by origin, like extraction eligibility: a persistent session an automation runs in
+        is the user's chat and keeps its block, although its latest_automation_run stays set.
         """
-        if state.origin == "job":
-            job = self._jobs.get_job(state.latest_job_run.job_id) if state.latest_job_run is not None else None
-            if job is None or not job.memory_context:
+        if state.origin == "automation":
+            automation = (
+                self._automations.get_automation(state.latest_automation_run.automation_id)
+                if state.latest_automation_run is not None
+                else None
+            )
+            if automation is None or not automation.memory_context:
                 return EMPTY_MEMORY_BLOCK
         elif state.attributes.unattended:
             return EMPTY_MEMORY_BLOCK
@@ -420,11 +424,11 @@ class MemoryService:
         """Sessions the memory views list, filtered, newest first.
 
         The one selection behind GET /sessions and spawning by filter, so both always agree.
-        Private sessions and job sessions without memory_enabled are left out; a running agent
+        Private sessions and automation sessions without memory_enabled are left out; a running agent
         turn is transient, so such sessions stay listed.
 
         ponytail: eligibility needs Python, so every matching session of the user loads before
-        paging; fine for thousands of sessions per user, push the private/job rules into SQL beyond.
+        paging; fine for thousands of sessions per user, push the private/automation rules into SQL beyond.
         """
         versions = self._extraction_versions(user)
         candidates = self._store.session_candidates(user, session_filter, versions)
