@@ -1,8 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { fetchBackgroundSummary, listBackgroundSessions } from "@/lib/api";
+import { fetchBackgroundSummary, listOwnerSessions } from "@/lib/api";
 import { backgroundKey, REVEAL_STEP, type Reveal } from "@/lib/session-groups";
+import { appendPage } from "@/lib/session-pages";
 import type { BackgroundGroupSummary, SessionInfo } from "@/lib/types";
 import { useDebounced } from "./use-debounced";
 
@@ -87,15 +88,19 @@ export function useBackgroundSessions(server: string, token: string, enabled: bo
     const summary = summariesRef.current.find((entry) => backgroundKey(entry.owner) === key);
     if (!summary || inFlightRef.current.get(key) === generation) return;
     inFlightRef.current.set(key, generation);
-    void listBackgroundSessions(server, token, summary.owner, { limit: REVEAL_STEP, cursor })
+    void listOwnerSessions(server, token, summary.owner, {
+      visibility: "background",
+      limit: REVEAL_STEP,
+      cursor,
+      includeMessageCount: true,
+    })
       .then((page) => {
         setPages((current) => {
           const loaded = current.get(key);
           if (!loaded || loaded.generation !== generation) return current;
-          const known = new Set(loaded.sessions.map((session) => session.session_id));
           const next = new Map(current);
           next.set(key, {
-            sessions: [...loaded.sessions, ...page.items.filter((session) => !known.has(session.session_id))],
+            sessions: appendPage(loaded.sessions, page.items),
             cursor: page.next_cursor ?? null,
             generation,
           });
