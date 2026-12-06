@@ -1,18 +1,10 @@
-import type { SessionInfo, SessionStatus } from "./types";
-
-/** The automation a session belongs to. */
-export interface SessionOwner {
-  kind: "automation";
-  id: string;
-  name: string;
-}
+import type { SessionInfo, SessionOwner, SessionStatus } from "./types";
 
 /** Foreground is the user's normal field of view; background sessions are alive but out of the way. */
 export type SessionVisibility = "foreground" | "background";
 
 /** What the sidebar layout reads of a session list item. */
-export interface GroupableSession extends Pick<SessionInfo, "session_id" | "last_active" | "attributes"> {
-  owner: SessionOwner | null;
+export interface GroupableSession extends Pick<SessionInfo, "session_id" | "last_active" | "attributes" | "owner"> {
   visibility: SessionVisibility;
   /** `failed`: the last turn failed and the user has not opened the session since. */
   status: SessionStatus & { failed: boolean };

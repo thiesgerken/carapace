@@ -232,9 +232,7 @@ def test_only_automations_with_memory_context_and_interactive_sessions_get_the_p
         return state
 
     def automation_session(automation_id: str, *, unattended: bool = True) -> SessionState:
-        return automation_run(
-            sessions.create_session("automation", automation_id, user="alice", unattended=unattended), automation_id
-        )
+        return automation_run(sessions.create_session("automation", user="alice", unattended=unattended), automation_id)
 
     assert service.session_prompt_block("alice", sessions.create_session("user", user="alice")) == block
     assert service.session_prompt_block("alice", automation_session("digest")) == block

@@ -36,6 +36,11 @@ A saved prompt that carapace runs for its user: on demand, through the API or on
 in a fresh session or in the automation's persistent session.
 _Avoid_: Job, cron job, schedule
 
+**Owner**:
+The automation a session belongs to: the sessions its runs created and its persistent session. A session
+has at most one; it is not the user a session belongs to, and it can change, unlike the session's origin.
+_Avoid_: Parent, source
+
 **Run**:
 One firing of an automation: exactly one turn, in a fresh session or in the automation's persistent
 session.

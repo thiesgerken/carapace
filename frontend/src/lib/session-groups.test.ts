@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { layoutSidebar, REVEAL_STEP, type GroupableSession, type Reveal, type SessionOwner, type SidebarLayout } from "./session-groups";
+import { layoutSidebar, REVEAL_STEP, type GroupableSession, type Reveal, type SidebarLayout } from "./session-groups";
+import type { SessionOwner } from "./types";
 
 // Local times: the date groups follow the user's calendar days.
 const NOW = new Date(2026, 11, 6, 12);

@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Bot, Loader2, Lock, Pin, Search, Star, TriangleAlert, X } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { EmojiText } from "@/components/emoji-text";
+import { OwnerBadge } from "@/components/owner-badge";
 import { useAppLocale } from "@/components/locale-provider";
 import { NewSessionButton, type NewSessionOptions } from "@/components/new-session-button";
 import { SandboxUsageBanner } from "@/components/sandbox-usage-banner";
@@ -453,7 +454,8 @@ export function Sidebar({
           </div>
         ) : null}
         <div className="mt-0.5 flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap text-xs text-muted-foreground">
-          <span className="min-w-0 truncate">{formatTime(session.last_active)}</span>
+          <span className="shrink-0">{formatTime(session.last_active)}</span>
+          {session.owner ? <OwnerBadge owner={session.owner} /> : null}
           {session.attributes.private ? (
             <span className="inline-flex items-center" title={privateLabel}>
               <Lock className="mt-px h-3 w-3 shrink-0" />

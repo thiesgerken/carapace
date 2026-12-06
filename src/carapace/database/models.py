@@ -115,9 +115,10 @@ class SessionRow(Base):
 
     session_id: Mapped[str] = mapped_column(String(256), primary_key=True)
     user: Mapped[str] = mapped_column(String(256), index=True)
-    # Who started the session (SessionOrigin); automation_id is set exactly for automation sessions.
+    # Who started the session (SessionOrigin), and what it belongs to now (SessionOwner, both NULL for none).
     origin: Mapped[str] = mapped_column(String(16), index=True)
-    automation_id: Mapped[str | None] = mapped_column(String(256), nullable=True, index=True)
+    owner_kind: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    owner_id: Mapped[str | None] = mapped_column(String(256), nullable=True)
     title: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(UtcDateTime)
     last_active: Mapped[datetime] = mapped_column(UtcDateTime, index=True)
@@ -138,10 +139,8 @@ class SessionRow(Base):
     )
 
     __table_args__ = (
-        CheckConstraint(
-            "(origin = 'automation') = (automation_id IS NOT NULL)",
-            name="ck_sessions_automation_id_for_automation_origin",
-        ),
+        CheckConstraint("(owner_kind IS NULL) = (owner_id IS NULL)", name="ck_sessions_owner_complete"),
+        Index("ix_sessions_owner", "owner_kind", "owner_id"),
     )
 
 

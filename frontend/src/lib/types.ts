@@ -153,11 +153,18 @@ export type SessionBudgetPatch = Partial<Record<keyof SessionBudgetSettings, str
 /** Who started a session: the user (web UI or API), or an automation run. */
 export type SessionOrigin = "user" | "automation";
 
+/** The automation a session belongs to. */
+export interface SessionOwner {
+  kind: "automation";
+  id: string;
+  name: string;
+}
+
 export interface SessionInfo {
   session_id: string;
   origin: SessionOrigin;
-  /** The automation an automation session runs for; set exactly for those. */
-  automation_id: string | null;
+  /** What the session belongs to now, independent of its origin; null for the user's own chats. */
+  owner: SessionOwner | null;
   created_at: string;
   last_active: string;
   title?: string;

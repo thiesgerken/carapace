@@ -19,6 +19,7 @@ from ..models.session import (
     SessionAutomationRunContext,
     SessionBudget,
     SessionOrigin,
+    SessionOwner,
     SessionState,
     SessionStatus,
 )
@@ -129,10 +130,14 @@ class SessionForkRequest(BaseModel):
         return self
 
 
+class SessionOwnerInfo(SessionOwner):
+    name: str
+
+
 class SessionInfo(BaseModel):
     session_id: str
     origin: SessionOrigin
-    automation_id: str | None = None
+    owner: SessionOwnerInfo | None = None
     created_at: str
     last_active: str
     title: str | None = None
@@ -159,6 +164,7 @@ class SessionInfo(BaseModel):
         state: SessionState,
         *,
         status: SessionStatus,
+        owner: SessionOwnerInfo | None = None,
         message_count: int = 0,
         total_cost: CostSplit | None = None,
         sandbox: SessionSandboxSnapshot | None = None,
@@ -166,7 +172,7 @@ class SessionInfo(BaseModel):
         return cls(
             session_id=state.session_id,
             origin=state.origin,
-            automation_id=state.automation_id,
+            owner=owner,
             created_at=state.created_at.isoformat(),
             last_active=state.last_active.isoformat(),
             title=state.title,
@@ -240,10 +246,18 @@ def _session_info_from_state(state: SessionState, *, include_message_count: bool
     return SessionInfo.from_state(
         state,
         status=status,
+        owner=owner_info(state.owner) if state.owner is not None else None,
         message_count=message_count,
         total_cost=_session_total_cost(state.session_id),
         sandbox=sandbox,
     )
+
+
+def owner_info(owner: SessionOwner) -> SessionOwnerInfo:
+    automation = server._automations_store.get_automation(owner.id)
+    if automation is None:
+        raise RuntimeError(f"Session owner {owner.kind} {owner.id} does not exist")
+    return SessionOwnerInfo(kind=owner.kind, id=owner.id, name=automation.name)
 
 
 def session_info(state: SessionState) -> SessionInfo:

@@ -103,7 +103,7 @@ def _session(
     private: bool = False,
     events: bool = True,
 ) -> str:
-    state = sessions.create_session(origin, "nightly" if origin == "automation" else None, user=user, private=private)
+    state = sessions.create_session(origin, user=user, private=private)
     state.title = title
     sessions.save_state(state)
     if events:

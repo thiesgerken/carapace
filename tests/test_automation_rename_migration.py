@@ -152,11 +152,11 @@ def test_jobs_become_automations_and_back(tmp_path) -> None:
             "persistent": ("user", None),
             "chat": ("user", None),
         }
-        states = {sid: SessionState.model_validate(row[2]) for sid, row in rows.items()}
-        assert (states["run"].origin, states["run"].automation_id) == ("automation", "digest")
-        assert states["persistent"].latest_automation_run is not None
-        assert states["persistent"].latest_automation_run.automation_id == "digest"
-        assert states["chat"].latest_automation_run is None
+        states = {sid: row[2] for sid, row in rows.items()}
+        assert (states["run"]["origin"], states["run"]["automation_id"]) == ("automation", "digest")
+        assert states["persistent"]["latest_automation_run"]["automation_id"] == "digest"
+        assert states["chat"]["latest_automation_run"] is None
+        assert not any("job_id" in state or "latest_job_run" in state for state in states.values())
         assert conn.scalar(select(_api_keys.c.scopes)) == ["automations:write", "sessions:read"]
 
         command.downgrade(cfg, "0026")

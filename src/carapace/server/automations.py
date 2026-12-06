@@ -12,10 +12,10 @@ from ..api_keys import Access, Scope
 from ..auth import UserIdentity
 from ..automations import build_automation_run_message
 from ..models.automations import AutomationDefinition, AutomationDefinitionInput, AutomationsFile
-from ..models.session import SessionAutomationRunContext
+from ..models.session import SessionAutomationRunContext, SessionOwner
 from ..user_defaults import apply_automation_model_defaults, effective_user_budget
 from .auth import require
-from .sessions import SessionInfo, archive_session, session_info
+from .sessions import SessionInfo, archive_session, owner_info, session_info
 from .state import server_module
 
 server = server_module()
@@ -49,9 +49,13 @@ async def _automations_scheduler_loop() -> None:
 async def _run_due_automations_once(*, now: datetime | None = None) -> int:
     due_runs = server._automations_scheduler.collect_due_runs(now=now)
     for due_run in due_runs:
+        # Earlier runs of this sweep await their turns, so the automation may have changed or gone since.
+        automation = server._automations_store.get_automation(due_run.automation.id)
+        if automation is None:
+            continue
         try:
             await _run_automation_definition(
-                due_run.automation,
+                automation,
                 trigger_kind="cron",
                 triggered_at=due_run.scheduled_at,
                 cron_expression=due_run.trigger.expression,
@@ -88,13 +92,13 @@ async def _run_automation_definition(
         # Snapshot prior-run sessions before creating the new one, so a concurrent run's
         # freshly-created session can't end up in the archive set.
         previous_session_ids = (
-            server._engine.session_mgr.automation_sessions(automation.id)
+            server._engine.session_mgr.owned_sessions(_owner(automation.id))
             if automation.archive_previous_sessions
             else []
         )
         state = server._engine.session_mgr.create_session(
             "automation",
-            automation.id,
+            _owner(automation.id),
             budget=effective_user_budget(server._engine.config, automation_user.config),
             user=automation.user,
             private=automation.private,
@@ -169,6 +173,35 @@ async def _run_automation_definition(
     )
 
 
+def _owner(automation_id: str) -> SessionOwner:
+    return SessionOwner(kind="automation", id=automation_id)
+
+
+def _check_persistent_session(automation: AutomationDefinition) -> None:
+    """The persistent session must be one of the user's that belongs to no other automation."""
+    session_id = automation.persistent_session_id
+    if session_id is None:
+        return
+    session_mgr = server._engine.session_mgr
+    state = session_mgr.load_state(session_id)
+    if state is None or not session_mgr.is_owned_by(session_id, automation.user):
+        raise HTTPException(status_code=409, detail="Configured persistent session was not found")
+    if state.owner is not None and state.owner != _owner(automation.id):
+        raise HTTPException(
+            status_code=409,
+            detail=f"The session already belongs to the automation {owner_info(state.owner).name!r}",
+        )
+
+
+def _move_persistent_session(automation: AutomationDefinition, *, previous_session_id: str | None) -> None:
+    """Release the session the automation leaves, unless the user deleted it, and take its persistent session."""
+    left = previous_session_id if previous_session_id != automation.persistent_session_id else None
+    if left is not None and server._engine.session_mgr.load_state(left) is not None:
+        server._engine.set_owner(left, None)
+    if automation.persistent_session_id is not None:
+        server._engine.set_owner(automation.persistent_session_id, _owner(automation.id))
+
+
 @router.get("/automations", response_model=AutomationsFile)
 async def list_automations(
     user: Annotated[UserIdentity, Depends(require(Scope.automations, Access.read))],
@@ -182,10 +215,13 @@ async def create_automation(
     user: Annotated[UserIdentity, Depends(require(Scope.automations, Access.write))],
 ) -> AutomationDefinition:
     automation = AutomationDefinition.model_validate({**body.model_dump(mode="json"), "user": user.username})
+    _check_persistent_session(automation)
     try:
-        return server._automations_store.create_automation(automation)
+        created = server._automations_store.create_automation(automation)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    _move_persistent_session(created, previous_session_id=None)
+    return created
 
 
 @router.get("/automations/{automation_id}", response_model=AutomationDefinition)
@@ -210,10 +246,15 @@ async def update_automation(
     if existing is None:
         raise HTTPException(status_code=404, detail="Automation not found")
     automation = AutomationDefinition.model_validate({**body.model_dump(mode="json"), "user": user.username})
+    _check_persistent_session(automation)
     try:
-        return server._automations_store.update_automation(automation_id, automation)
+        updated = server._automations_store.update_automation(automation_id, automation)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="Automation not found") from exc
+    _move_persistent_session(updated, previous_session_id=existing.persistent_session_id)
+    # Listed sessions carry their owner's name: a rename has to reach them although no session changed.
+    await server._session_list_cache.invalidate()
+    return updated
 
 
 @router.delete("/automations/{automation_id}", status_code=204)
@@ -222,6 +263,9 @@ async def delete_automation(
 ) -> Response:
     if server._automations_store.get_automation_for_user(automation_id, user.username) is None:
         raise HTTPException(status_code=404, detail="Automation not found")
+    # Released first: an owner must always name an automation that exists.
+    for session_id in server._engine.session_mgr.owned_sessions(_owner(automation_id)):
+        server._engine.set_owner(session_id, None)
     deleted = server._automations_store.delete_automation(automation_id)
     if not deleted:
         raise HTTPException(status_code=404, detail="Automation not found")

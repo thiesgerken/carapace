@@ -194,9 +194,7 @@ class Pipeline:
     def session(
         self, user: str, first_message_at: str, *, private: bool = False, automation_id: str | None = None
     ) -> str:
-        state = self.sessions.create_session(
-            "automation" if automation_id else "user", automation_id, user=user, private=private
-        )
+        state = self.sessions.create_session("automation" if automation_id else "user", user=user, private=private)
         state.title = f"chat {first_message_at}"
         state.last_active = LONG_AGO
         state.attributes.archived = True

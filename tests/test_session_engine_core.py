@@ -20,7 +20,7 @@ from pydantic_ai.messages import (
 )
 
 import carapace.usage as usage_mod
-from carapace.models.session import SessionFork
+from carapace.models.session import SessionFork, SessionOwner
 from carapace.sandbox.exec_scope import RunningExec
 from carapace.sandbox.state import SessionSandboxSnapshot
 from carapace.session.types import RunningToolCall
@@ -157,7 +157,7 @@ def test_fork_session_copies_transcript_and_security_context(tmp_path: Path, db_
 
     source = engine.session_mgr.create_session(
         "automation",
-        "nightly",
+        SessionOwner(kind="automation", id="nightly"),
         user="thies",
         private=True,
     )
@@ -205,7 +205,7 @@ def test_fork_session_copies_transcript_and_security_context(tmp_path: Path, db_
 
     assert forked.session_id != sid
     # The user forks, so an automation run's fork is the user's session.
-    assert (forked.origin, forked.automation_id) == ("user", None)
+    assert (forked.origin, forked.owner) == ("user", None)
     assert forked.title == "Original title (Copy)"
     assert forked.attributes.private is True
     assert forked.attributes.archived is False

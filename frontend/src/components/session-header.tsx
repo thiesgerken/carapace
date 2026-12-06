@@ -15,17 +15,19 @@ export function showsSessionHeader(pathname: string | null, activeSessionId: str
 }
 
 /**
- * The session's title and id, with *idAccessory* after the id and *children* as actions on the right. On phones
- * it is the page's only bar, so it starts with the button that opens the sidebar.
+ * The session's title and id, with *badge* after the title, *idAccessory* after the id and *children* as actions on
+ * the right. On phones it is the page's only bar, so it starts with the button that opens the sidebar.
  */
 export function SessionHeader({
   sessionId,
   title,
+  badge,
   idAccessory,
   children,
 }: {
   sessionId: string;
   title: string | null | undefined;
+  badge?: ReactNode;
   idAccessory?: ReactNode;
   children?: ReactNode;
 }) {
@@ -48,8 +50,11 @@ export function SessionHeader({
             </button>
           ) : null}
           <div className="min-w-0">
-            <div className="truncate text-sm font-semibold text-foreground">
-              {trimmedTitle ? <EmojiText text={trimmedTitle} /> : sessionId}
+            <div className="flex min-w-0 items-center gap-2">
+              <div className="truncate text-sm font-semibold text-foreground">
+                {trimmedTitle ? <EmojiText text={trimmedTitle} /> : sessionId}
+              </div>
+              {badge ? <div className="min-w-0 max-w-[50%] shrink-0">{badge}</div> : null}
             </div>
             {/* Hidden on phones, where the header has no room for a second line. */}
             <div className="mt-1 hidden min-w-0 items-center gap-1.5 text-xs text-muted-foreground sm:flex">
