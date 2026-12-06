@@ -16,7 +16,7 @@ from pydantic_ai.messages import (
 
 from ..api_keys import Access, Scope
 from ..auth import UserIdentity
-from ..models.session import TurnTrigger
+from ..models.session import SessionVisibility, TurnTrigger, VisibilityActor
 from ..models.tooling import ExecStreams, SentFileInfo, normalize_tool_call_args
 from ..security.context import ApprovalSource, ApprovalVerdict
 from ..session.compaction import tool_return_is_compacted
@@ -49,6 +49,7 @@ _HistoryRole = Literal[
     "git_push_approval",
     "credential_approval",
     "compaction",
+    "visibility",
 ]
 
 
@@ -95,6 +96,10 @@ class HistoryMessage(BaseModel):
     attachments: list[Attachment] | None = None
     # On the user event of a turn an automation started; older triggered turns have none.
     trigger: TurnTrigger | None = None
+    # On a visibility event: where the session went and who moved it (the reason comes with agent and system moves).
+    visibility: SessionVisibility | None = None
+    actor: VisibilityActor | None = None
+    reason: str | None = None
     files: list[SentFileInfo] | None = None
     # On a tool_result: a finished exec's streams, and how long any recorded call took. Results from
     # before these fields have neither.

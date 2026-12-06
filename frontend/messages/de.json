@@ -1750,6 +1750,8 @@
             "inputOptional": "Eingabe (optional)",
             "archivePreviousSessions": "Vorherige Sessions archivieren",
             "archivePreviousSessionsHelp": "Beim Start einer neuen Session alle noch offenen früheren Sessions dieser Automation archivieren.",
+            "startInBackground": "Im Hintergrund starten",
+            "startInBackgroundHelp": "Neue Sessions dieser Automation bleiben aus deiner Session-Liste heraus, bis du oder der Agent eine nach vorn holst.",
             "memoryEnabled": "Ins Gedächtnis aufnehmen",
             "memoryEnabledHelp": "Sessions dieser Automation fließen wie normale Sessions ins Langzeitgedächtnis ein.",
             "memoryContext": "Gedächtnis als Kontext",

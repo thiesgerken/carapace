@@ -35,6 +35,7 @@ automations:
     ask_mode: false
     yolo_mode: false
     archive_previous_sessions: false
+    start_in_background: false
     persistent_session_id: null
     agent_model_name: null
     sentinel_model_name: null
@@ -57,6 +58,7 @@ automations:
 | `ask_mode`              | Restrict a fresh session to read-only operations outside the sandbox while keeping sentinel review enabled |
 | `yolo_mode`             | Bypass sentinel review for a fresh session                                                                 |
 | `archive_previous_sessions` | When a fresh session is created, archive earlier still-open sessions from this automation (fresh-session automations only) |
+| `start_in_background` | Sessions the runs create start in the [background](sessions.md#foreground-and-background) (fresh-session automations only) |
 | `persistent_session_id` | Reuse an existing attended session instead of creating a fresh one                                         |
 | `agent_model_name`      | Optional agent model override for fresh sessions                                                           |
 | `sentinel_model_name`   | Optional sentinel model override for fresh sessions                                                        |
@@ -93,6 +95,7 @@ If `persistent_session_id` is not set, each run creates a new session with:
 - `origin: "automation"`
 - `owner: {kind: "automation", id: "<automation-id>"}`
 - the configured `private`, `unattended`, `ask_mode`, and `yolo_mode` flags
+- `visibility: "background"` with `start_in_background`, `"foreground"` otherwise
 - optional per-automation model overrides
 
 This is the usual pattern for unattended automation.
@@ -111,6 +114,7 @@ Restrictions enforced by validation:
 - automation-level session mode overrides are not allowed
 - automation-level model overrides are not allowed
 - `archive_previous_sessions` is not allowed
+- `start_in_background` is not allowed: a run never moves the session it reuses
 
 Use this when you want recurring work to accumulate in one long-lived session thread. It can be a chat you started yourself: its origin stays `user`.
 

@@ -22,7 +22,7 @@ from ..security.context import ApprovalSource, ApprovalVerdict, SessionSecurity
 from ..security.sentinel import Sentinel
 from ..spans import SpanNotice, TurnTrace
 from ..usage import LlmContextStatus, LlmRequestLog, LlmRequestState, LlmSource, UsageTracker
-from ..ws_models import ApprovalRequest, ApprovalResponse, FinalStatus, ToolCallStream, TurnUsage
+from ..ws_models import ApprovalRequest, ApprovalResponse, FinalStatus, ToolCallStream, TurnUsage, VisibilityChanged
 from .escalation_waiters import EscalationWaiters
 
 
@@ -79,6 +79,7 @@ class SessionSubscriber(Protocol):
         self, request_id: str, ref: str, explanation: str, changed_files: list[str]
     ) -> None: ...
     async def on_title_update(self, title: str, usage: TurnUsage | None = None) -> None: ...
+    async def on_visibility_changed(self, change: VisibilityChanged) -> None: ...
     async def on_domain_info(
         self,
         domain: str,

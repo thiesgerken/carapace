@@ -119,6 +119,8 @@ UI PRs show the pages they change: before and after, light and dark, plus phone 
 | `demo-unexpected-error` | LED Controller Pinout | a turn that stopped on an unexpected error: the failed call and the error box with its traceback |
 | `demo-autonomy-limit` | Checking Outdated Dependencies | an autonomy-limit approval card |
 | `demo-sales-dashboard` | Q3 Sales Dashboard | artifact references: a first reference, an artifact update, and a deleted artifact; its commits are in the demo user's knowledge repo |
+| `demo-mail-triage-1` … `-8` | Invoice Needs Approval, Mail Sorted | runs of the seeded `mail-triage` automation (`start_in_background`): the newest in the foreground, seven in the background over the last three days, so a revealed group shows "more" |
+| `demo-phone-plans`, `demo-repotting` | Comparing Phone Plans, Repotting The Monstera | background chats without owner |
 | `demo-subscription` | Refactoring Date Parsing | a Codex (subscription) agent with a paid sentinel, actual and equivalent cost limits, an `exec` note about a killed leftover process |
 
 A session opens at `/?session=<ID>`.

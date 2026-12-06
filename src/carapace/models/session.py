@@ -124,6 +124,13 @@ class SessionStatus(BaseModel):
 SessionOrigin = Literal["user", "automation"]
 
 
+# Foreground is the user's normal field of view; background sessions are alive and reachable, but out of the way.
+# Independent of archived, pinned and read: only an explicit move changes it.
+SessionVisibility = Literal["foreground", "background"]
+# Who moved a session: the user, the agent (part of #827's agent side) or carapace itself.
+VisibilityActor = Literal["user", "agent", "system"]
+
+
 class SessionOwner(BaseModel):
     """What a session belongs to now, independent of its origin: a user's chat can be an automation's persistent
     session, and an automation's runs lose their owner with the automation."""
@@ -136,6 +143,7 @@ class SessionState(BaseModel):
     session_id: str
     origin: SessionOrigin
     owner: SessionOwner | None = None
+    visibility: SessionVisibility = "foreground"
     title: str | None = None
     agent_model_name: str | None = None
     sentinel_model_name: str | None = None
