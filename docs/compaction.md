@@ -46,7 +46,9 @@ Every run of pydantic-ai merges consecutive requests and persists the merged his
 absorbs the next turn's prompt, and an unattended turn's `task_done`/`task_failed` return absorbs the
 next task. Compaction, rewind and fork recognize folds and turn boundaries only on separate requests,
 so the agent's history is split back apart whenever it is loaded (and the sentinel's shadow
-conversation before it is compacted).
+conversation before it is compacted). Only those merges are undone: the user messages a turn starts
+with stay in one request, and so do messages handed to a turn with the tool returns they follow
+(see [Turns with several user messages](sessions.md#turns-with-several-user-messages)).
 
 The model is always told that content was compacted: folded blocks become a clearly marked summary
 message, and compacted tool outputs are prefixed with a marker naming the way back,

@@ -30,7 +30,6 @@ _ACCESS_DECISION_TOOLS = frozenset({"proxy_domain", "git_push", "credential_acce
 class CompletedEventTurn:
     start_event_index: int
     end_event_index: int
-    user_content: str
 
 
 def awaits_tool_result(event: dict[str, Any]) -> bool:
@@ -46,9 +45,27 @@ def awaits_tool_result(event: dict[str, Any]) -> bool:
     )
 
 
-def is_turn_prompt_event(event: dict[str, Any]) -> bool:
-    """A turn starts at a user message."""
+def is_user_message_event(event: dict[str, Any]) -> bool:
     return event.get("role") == "user" and isinstance(event.get("content"), str)
+
+
+def turn_start_indexes(events: list[dict[str, Any]]) -> list[int]:
+    """Indexes of the user events that start a turn.
+
+    A turn's user messages share its turn id: those it starts with and those handed to it while it
+    runs. Any other user event starts a turn: one with a new id, including the first after a turn a
+    restart cut off before its end, and one without an id (written before turns had ids).
+    """
+    starts: list[int] = []
+    open_turn_id: str | None = None
+    for index, event in enumerate(events):
+        if not is_user_message_event(event):
+            continue
+        turn_id = event.get("turn_id")
+        if turn_id is None or turn_id != open_turn_id:
+            starts.append(index)
+        open_turn_id = turn_id
+    return starts
 
 
 def is_turn_terminal_event(event: dict[str, Any]) -> bool:
@@ -67,25 +84,29 @@ def is_turn_terminal_event(event: dict[str, Any]) -> bool:
 
 def completed_event_turns(events: list[dict[str, Any]]) -> list[CompletedEventTurn]:
     turns: list[CompletedEventTurn] = []
+    starts = set(turn_start_indexes(events))
     start_event_index: int | None = None
-    user_content: str | None = None
 
     for index, event in enumerate(events):
-        if is_turn_prompt_event(event):
+        if index in starts:
             start_event_index = index
-            user_content = event["content"]
-        elif is_turn_terminal_event(event) and start_event_index is not None and user_content is not None:
-            turns.append(
-                CompletedEventTurn(
-                    start_event_index=start_event_index,
-                    end_event_index=index,
-                    user_content=user_content,
-                )
-            )
+        elif is_turn_terminal_event(event) and start_event_index is not None:
+            turns.append(CompletedEventTurn(start_event_index=start_event_index, end_event_index=index))
             start_event_index = None
-            user_content = None
 
     return turns
+
+
+def starts_model_turn(message: ModelMessage) -> bool:
+    """A turn starts at a request with user prompts and no tool returns.
+
+    Messages handed to a running turn ride in the request with the tool returns they follow.
+    """
+    return (
+        isinstance(message, ModelRequest)
+        and any(isinstance(part, UserPromptPart) and isinstance(part.content, str) for part in message.parts)
+        and not any(isinstance(part, ToolReturnPart) for part in message.parts)
+    )
 
 
 def completed_model_turn_end_indexes(messages: list[ModelMessage]) -> list[int]:
@@ -93,10 +114,7 @@ def completed_model_turn_end_indexes(messages: list[ModelMessage]) -> list[int]:
     current_turn_start: int | None = None
 
     for index, message in enumerate(messages):
-        has_user_prompt = isinstance(message, ModelRequest) and any(
-            isinstance(part, UserPromptPart) and isinstance(part.content, str) for part in message.parts
-        )
-        if not has_user_prompt:
+        if not starts_model_turn(message):
             continue
         if (
             current_turn_start is not None
@@ -150,9 +168,12 @@ def rebuild_model_history_from_events(events: list[dict[str, Any]]) -> list[Mode
     The inverse of the message→event projection, used by ``/uncompact``. Faithful in content and
     order, pairing tool calls to returns by ``tool_id``. Lossy only where events do not record the
     detail: thinking parts are dropped (events never stored them; compaction drops them anyway) and
-    each part becomes its own message rather than regrouping into the original turn.
+    each part becomes its own message rather than regrouping into the original turn. Only a turn's
+    further user messages regroup: they join the request before them (its first message's, or the tool
+    returns they were handed over after), so they never start a turn of their own.
     Non-conversational events (approvals, …) are skipped.
     """
+    turn_starts = set(turn_start_indexes(events))
     paired_tool_ids = {e.get("tool_id") for e in events if e.get("role") == "tool_result"}
     # Provider tool-call ids ride only on tool_result events; map them back onto the paired call so
     # both the call and the return carry the model's id (not the carapace UUID), keeping tool pairing
@@ -163,7 +184,7 @@ def rebuild_model_history_from_events(events: list[dict[str, Any]]) -> list[Mode
         if e.get("role") == "tool_result" and e.get("tool_id") and e.get("model_tool_call_id")
     }
     messages: list[ModelMessage] = []
-    for event in events:
+    for index, event in enumerate(events):
         role = event.get("role")
         if role == "user":
             content = event.get("content")
@@ -173,7 +194,11 @@ def rebuild_model_history_from_events(events: list[dict[str, Any]]) -> list[Mode
                 attachments = event.get("attachments")
                 if isinstance(attachments, list) and attachments:
                     content = augment_prompt(content, [Attachment.model_validate(a) for a in attachments])
-                messages.append(ModelRequest(parts=[UserPromptPart(content=content)]))
+                prompt = UserPromptPart(content=content)
+                if index not in turn_starts and messages and isinstance(last := messages[-1], ModelRequest):
+                    messages[-1] = replace(last, parts=[*last.parts, prompt])
+                else:
+                    messages.append(ModelRequest(parts=[prompt]))
         elif role in {"assistant", "error"}:
             # A failed turn's error is part of the model history too (as the turn's final response),
             # so the model knows on the next turn that the previous one did not complete.

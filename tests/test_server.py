@@ -663,13 +663,13 @@ def test_retry_without_a_completed_turn_is_a_conflict(auth_headers):
 
 def test_retry_reruns_the_latest_prompt(auth_headers, monkeypatch):
     sid = _two_turn_session(auth_headers)
-    submit_message = AsyncMock(return_value="t2")
-    monkeypatch.setattr(srv._engine, "submit_message", submit_message)
+    start_turn = AsyncMock(return_value="t2")
+    monkeypatch.setattr(srv._engine, "_start_turn", start_turn)
 
     resp = TestClient(app).post(f"/api/sessions/{sid}/retry", headers=auth_headers)
 
     assert (resp.status_code, resp.json()) == (202, {"turn_id": "t2"})
-    assert submit_message.await_args.args == (sid, "second")
+    assert [m.content for m in start_turn.await_args.args[1]] == ["second"]
     assert [e["content"] for e in srv._engine.session_mgr.load_events(sid)] == ["first", "first answer"]
 
 

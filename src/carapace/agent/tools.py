@@ -5,6 +5,7 @@ import posixpath
 import re
 import secrets
 import signal
+from collections.abc import Sequence
 from datetime import date
 from pathlib import PurePosixPath
 from typing import Annotated, Any, Literal
@@ -38,6 +39,7 @@ from .autonomy import AutonomyLimitCapability
 from .deps import Deps, TaskDone, TaskFailed
 from .history_compaction import HistoryCompactionCapability, ProviderCompactionMarkerCapability
 from .sentinel_comments import SentinelCommentCapability
+from .stacked_prompts import StackedPrompts
 
 SEND_FILE_MAX_BYTES = 50 * 1024 * 1024
 
@@ -517,7 +519,10 @@ TASK_DONE_TOOL = "task_done"
 TASK_FAILED_TOOL = "task_failed"
 
 
-def create_agent(deps: Deps) -> Agent[Deps, str | TaskDone | TaskFailed | DeferredToolRequests | None]:
+def create_agent(
+    deps: Deps, *, stacked_prompts: Sequence[str] = ()
+) -> Agent[Deps, str | TaskDone | TaskFailed | DeferredToolRequests | None]:
+    """The agent for one turn; *stacked_prompts* are the user messages the turn starts with after its first."""
     system_prompt = build_system_prompt(deps)
     supports_vision = model_supports_vision(deps.config, deps.agent_model_id)
 
@@ -541,6 +546,7 @@ def create_agent(deps: Deps) -> Agent[Deps, str | TaskDone | TaskFailed | Deferr
         # date and session ID don't split the cached prefix.
         instructions=[system_prompt, lambda: build_session_info(deps)],
         capabilities=[
+            StackedPrompts(list(stacked_prompts)),
             *_compaction_capabilities(deps),
             LlmRequestLogCapability(source="agent", model_id=deps.agent_model_id),
             # Before the autonomy limit, so a call it holds back still shows as a (deferred) tool span.

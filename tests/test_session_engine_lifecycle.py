@@ -616,19 +616,19 @@ def test_retry_latest_turn_rewinds_and_restarts(tmp_path: Path, db_factory):
         )
 
         async def _fake_run_turn(
-            user_input: str,
+            prompts: list[str],
             _deps: Any,
             message_history: list[Any],
             **_kwargs: Any,
         ) -> tuple[list[Any], str, str, None]:
-            assert user_input == "second"
+            assert prompts == ["second"]
             assert len(message_history) == 2
             assert isinstance(message_history[0], ModelRequest)
             assert isinstance(message_history[1], ModelResponse)
             return (
                 [
                     *message_history,
-                    ModelRequest(parts=[UserPromptPart(content=user_input)]),
+                    ModelRequest(parts=[UserPromptPart(content="second")]),
                     ModelResponse(parts=[TextPart(content="retried answer")]),
                 ],
                 "retried answer",
@@ -680,16 +680,16 @@ def test_retry_latest_turn_after_failure_uses_terminal_marker_history(tmp_path: 
         )
 
         async def _fake_run_turn(
-            user_input: str,
+            prompts: list[str],
             _deps: Any,
             message_history: list[Any],
             **_kwargs: Any,
         ) -> tuple[list[Any], str, str, None]:
-            assert user_input == "hello"
+            assert prompts == ["hello"]
             assert message_history == []
             return (
                 [
-                    ModelRequest(parts=[UserPromptPart(content=user_input)]),
+                    ModelRequest(parts=[UserPromptPart(content="hello")]),
                     ModelResponse(parts=[TextPart(content="recovered")]),
                 ],
                 "recovered",

@@ -80,10 +80,17 @@ class WebSocketSubscriber:
             logger.warning(f"WebSocket send failed: {exc}")
 
     async def on_user_message(
-        self, content: str, *, attachments: list[Any] | None = None, trigger: TurnTrigger | None = None
+        self,
+        content: str,
+        *,
+        turn_id: str,
+        attachments: list[Any] | None = None,
+        trigger: TurnTrigger | None = None,
     ) -> None:
         await self._safe_send(
-            UserMessageNotification(content=content, attachments=list(attachments or []), trigger=trigger)
+            UserMessageNotification(
+                content=content, turn_id=turn_id, attachments=list(attachments or []), trigger=trigger
+            )
         )
 
     async def on_tool_call(
