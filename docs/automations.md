@@ -177,6 +177,8 @@ Automation-linked sessions also show recent automation metadata in the chat view
 | `/api/automations/{automation_id}`     | `DELETE` | Delete an automation          |
 | `/api/automations/{automation_id}/run` | `POST`   | Run an automation immediately |
 
+A run answers `{"automation_id", "session_id", "created_new_session", "outcome", "session"}`. `outcome` is `started` when the run's turn began, or `queued` when its persistent session was busy or held a queue a failed turn left (see [Queued runs](#queued-runs)); a busy session is no `409`.
+
 Example manual run:
 
 ```bash
@@ -207,7 +209,7 @@ Cron-triggered runs use `trigger_kind="cron"`. Manual API-triggered runs use `tr
 
 - Automations target normal carapace sessions, so sandbox lifecycle, credential approval rules, knowledge commits, and notifications still apply.
 - Unattended automation sessions can emit `unattended_turn_completed` and `unattended_turn_failed` notifications.
-- A run that finds its persistent session busy waits in the session's queue (see [Queued runs](#queued-runs)); scheduled runs are no longer skipped for it.
+- A run that finds its persistent session busy waits in the session's queue (see [Queued runs](#queued-runs)), whether it fired on a schedule or through the API.
 - Automation sessions stay out of long-term memory unless `memory_enabled` is set, so a recurring automation does not flood the weekly digests with near-identical runs.
 - Fresh sessions created by an automation only see the memory block when the automation sets `memory_context`, for example a daily digest automation that should know the user and the recent history. It costs input tokens on every run and exposes recent personal context to the automation. A `persistent_session_id` session is your own chat and keeps its block either way. The two flags are separate on purpose: an automation that reads memory is not extracted back into it unless it also sets `memory_enabled`, so its own summaries of memory don't feed the next digests.
 
