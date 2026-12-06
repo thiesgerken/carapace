@@ -418,7 +418,7 @@ class SessionTurnMixin(SessionTurnHost):
                     on_assistant_text=_assistant_text_cb,
                 )
 
-                await self._finalize_successful_turn(
+                await self._finalize_answered_turn(
                     active,
                     session_id,
                     turn_result.messages,
@@ -783,7 +783,7 @@ class SessionTurnMixin(SessionTurnHost):
         active._pending_sends.add(task)
         task.add_done_callback(active._pending_sends.discard)
 
-    async def _finalize_successful_turn(
+    async def _finalize_answered_turn(
         self,
         active: ActiveSession,
         session_id: str,

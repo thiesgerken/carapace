@@ -177,7 +177,7 @@ Automation-linked sessions also show recent automation metadata in the chat view
 | `/api/automations/{automation_id}`     | `DELETE` | Delete an automation          |
 | `/api/automations/{automation_id}/run` | `POST`   | Run an automation immediately |
 
-A run answers `{"automation_id", "session_id", "created_new_session", "outcome", "session"}`. `outcome` is `started` when the run's turn began, or `queued` when its persistent session was busy or held a queue a failed turn left (see [Queued runs](#queued-runs)); a busy session is no `409`.
+A run answers `{"automation_id", "session_id", "created_new_session", "outcome", "session"}`. `outcome` is `started` when the run's turn began, or `queued` when its persistent session was busy or held a queue a turn that failed without an answer left (see [Queued runs](#queued-runs)); a busy session is no `409`.
 
 Example manual run:
 
