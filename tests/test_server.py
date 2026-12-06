@@ -7259,3 +7259,18 @@ def test_an_automation_icon_is_one_emoji_and_shows_on_its_sessions(client, auth_
     )
 
     assert session_info(state).owner is not None and session_info(state).owner.icon == "📬"
+
+
+def test_run_now_from_the_web_ui_records_a_manual_run(client, auth_headers, monkeypatch) -> None:
+    _mail_automation()
+    submit_run = AsyncMock(return_value=MessageStarted(turn_id="t"))
+    monkeypatch.setattr(srv._engine, "submit_run", submit_run)
+
+    assert (
+        client.post("/api/automations/mail/run", json={"trigger_kind": "cron"}, headers=auth_headers).status_code == 422
+    )
+    client.post("/api/automations/mail/run", json={"trigger_kind": "manual"}, headers=auth_headers)
+    client.post("/api/automations/mail/run", headers=auth_headers)
+
+    assert [run.trigger_kind for run in srv._engine.session_mgr.runs.recent("mail", limit=5)] == ["api", "manual"]
+    assert [call.args[1].trigger.kind for call in submit_run.await_args_list] == ["manual", "api"]

@@ -199,7 +199,7 @@ The list, a fetch, a create and a replace answer with the automation and its `su
 
 A run is `{"id", "automation_id", "trigger_kind", "triggered_at", "started_at", "ended_at", "outcome", "session_id", "turn_id", "cost"}`, `cost` being `{"cost_usd", "equivalent_cost_usd"}` or `null` until a turn takes the run. The runs route answers `{"items", "next_cursor", "has_more"}`; `next_cursor` goes back as `cursor` for the next page.
 
-A run answers `{"automation_id", "session_id", "created_new_session", "outcome", "session"}`. `outcome` is `started` when the run's turn began, or `queued` when its persistent session was busy or held a queue a turn that failed without an answer left (see [Queued runs](#queued-runs)); a busy session is no `409`.
+A run takes `{"data", "trigger_kind"}`, both optional: `data` is the [invocation payload](#invocation-payloads), and `trigger_kind` is `api` (the default) or `manual`, which the web UI's "run now" sends so the [run history](#run-history) tells the user's own runs from external callers. A run answers `{"automation_id", "session_id", "created_new_session", "outcome", "session"}`. `outcome` is `started` when the run's turn began, or `queued` when its persistent session was busy or held a queue a turn that failed without an answer left (see [Queued runs](#queued-runs)); a busy session is no `409`.
 
 Example manual run:
 

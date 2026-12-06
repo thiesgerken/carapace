@@ -36,6 +36,8 @@ _AUTOMATION_SCHEDULER_SWEEP_SECONDS = 60
 
 class AutomationRunRequest(BaseModel):
     data: str | None = None
+    # "manual" for the web UI's "run now", so the history tells the user's own runs from external callers.
+    trigger_kind: Literal["api", "manual"] = "api"
 
 
 class AutomationRunResult(BaseModel):
@@ -174,7 +176,7 @@ async def _run_automation_definition(
     effective_triggered_at = triggered_at or datetime.now(tz=UTC)
 
     def raise_automation_conflict(detail: str) -> None:
-        if trigger_kind == "api":
+        if trigger_kind != "cron":
             raise HTTPException(status_code=409, detail=detail)
         raise ValueError(detail)
 
@@ -421,6 +423,6 @@ async def run_automation(
     body = body or AutomationRunRequest()
     return await _run_automation_definition(
         automation,
-        trigger_kind="api",
+        trigger_kind=body.trigger_kind,
         payload=body.data,
     )
