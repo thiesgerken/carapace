@@ -241,3 +241,39 @@ test("without a recall action (an archived session) the queue's recall buttons a
     await composer.cleanup();
   }
 });
+
+test("an interrupt that did not go out leaves the message in the composer", async () => {
+  const composer = await renderComposer("stop, do this", { waiting: true, onInterrupt: async () => false });
+  try {
+    await runInAct(() => {
+      composer.textarea.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", altKey: true, bubbles: true }));
+    });
+    await settle();
+    assert.equal(composer.textarea.value, "stop, do this");
+  } finally {
+    await composer.cleanup();
+  }
+});
+
+test("a recall appends to what was typed while it was on its way", async () => {
+  let answer: (recalled: RecalledMessage | null) => void = () => {};
+  const composer = await renderComposer("", {
+    queue: queued,
+    onRecall: () => new Promise((resolve) => { answer = resolve; }),
+  });
+  try {
+    const [recall] = composer.view.container.querySelectorAll(`button[aria-label="${messages.chatInput.queue.recall}"]`);
+    await click(recall);
+    await runInAct(() => {
+      Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set?.call(composer.textarea, "typed meanwhile");
+      composer.textarea.dispatchEvent(new window.Event("input", { bubbles: true }));
+    });
+    await runInAct(async () => {
+      answer({ content: "also check spam", attachments: [], trigger: null });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    assert.equal(composer.textarea.value, "typed meanwhile\n\nalso check spam");
+  } finally {
+    await composer.cleanup();
+  }
+});

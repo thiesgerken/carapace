@@ -1177,7 +1177,7 @@ export function isUnattendedInputLocked(
  */
 export async function sendAfterUnarchive(
   unarchive: () => Promise<void>,
-  send: () => void,
+  send: () => Promise<boolean>,
   showError: (error: unknown) => void,
 ): Promise<boolean> {
   try {
@@ -1186,8 +1186,26 @@ export async function sendAfterUnarchive(
     showError(error);
     return false;
   }
-  send();
-  return true;
+  return send();
+}
+
+/**
+ * Sends a message and resolves to whether it went out, so the composer keeps a message that did not. A failure
+ * undoes only what this send changed: during a running turn the turn goes on and only the error shows; otherwise
+ * the turn this send started optimistically goes back too.
+ */
+export async function postAndReport(
+  post: () => Promise<void>,
+  turnWasRunning: boolean,
+  { showError, undoStart }: { showError: (error: unknown) => void; undoStart: (error: unknown) => void },
+): Promise<boolean> {
+  try {
+    await post();
+    return true;
+  } catch (error) {
+    (turnWasRunning ? showError : undoStart)(error);
+    return false;
+  }
 }
 
 export function ChatView({
@@ -1284,7 +1302,6 @@ export function ChatView({
   // Monotonic id for the on-done history re-projection so only the newest turn's refetch applies
   // (older async responses are dropped, preventing duplicate/missing bubbles when turns overlap).
   const doneRefetchSeqRef = useRef(0);
-  // The latest submit, for the queue flush that runs from a callback created before it.
   const onSandboxUpdateRef = useRef(onSandboxUpdate);
   const sandboxRef = useRef(sandbox);
   const previousSessionIdRef = useRef(sessionId);
@@ -1968,7 +1985,7 @@ export function ChatView({
     [server, sessionId],
   );
 
-  function handleSend(content: string, attachments: Attachment[] = []): void | Promise<boolean> {
+  function handleSend(content: string, attachments: Attachment[] = []): Promise<boolean> {
     if (sessionArchived) {
       return sendAfterUnarchive(
         () => onSetSessionArchived(sessionId, false),
@@ -1976,7 +1993,7 @@ export function ChatView({
         showActionError,
       );
     }
-    submit(content, attachments);
+    return submit(content, attachments);
   }
 
   /** An action that failed while the turn goes on (an answer, a stop): the chat says why. */
@@ -1995,26 +2012,31 @@ export function ChatView({
   }
 
   // The server decides whether a message starts a turn or waits in the queue.
-  function submit(content: string, attachments: Attachment[]) {
+  // A shorthand runs right away, also during a turn: the server's queue holds only messages for the agent.
+  function submit(content: string, attachments: Attachment[]): Promise<boolean> {
     resetRollbackRef.current = null;
     setRecallTooLate(false);
-    if (attachments.length === 0 && content.trim().startsWith("/")) {
-      void submitShorthand(content);
-      return;
-    }
-    postMessage(content, attachments);
+    if (attachments.length === 0 && content.trim().startsWith("/")) return submitShorthand(content);
+    return postMessage(content, attachments);
   }
 
-  function postMessage(content: string, attachments: Attachment[]) {
+  function postMessage(content: string, attachments: Attachment[]): Promise<boolean> {
+    const turnWasRunning = waiting;
     lastThinkingStartedAtRef.current = null;
     markSessionKnowledgeChanged(true);
     setWaiting(true);
     // The message itself shows when the server echoes it over the WebSocket.
-    sendSessionMessage(server, sessionId, content, attachments).catch(failAction);
+    return postAndReport(() => sendSessionMessage(server, sessionId, content, attachments), turnWasRunning, {
+      showError: showActionError,
+      undoStart: failAction,
+    });
   }
 
-  /** Run a shorthand and show its result; a slash line that is none goes to the agent. Neither is kept in the history. */
-  async function submitShorthand(line: string) {
+  /**
+   * Run a shorthand and show its result; a slash line that is none goes to the agent. Neither is kept in the history.
+   * Resolves to whether it ran: one that failed (a busy session refuses /compact) stays in the composer.
+   */
+  async function submitShorthand(line: string): Promise<boolean> {
     let result;
     try {
       result = await runShorthand(line, {
@@ -2027,19 +2049,16 @@ export function ChatView({
       });
     } catch (error) {
       setMessages((prev) => [...prev, { kind: "error", detail: `${line}: ${errorDetail(error, t)}` }]);
-      return;
+      return false;
     }
-    if (result === null) {
-      postMessage(line, []);
-      return;
-    }
+    if (result === null) return postMessage(line, []);
     const card: ChatMessage = { kind: "command", line, command: result.command, data: result.data };
     let baseline = 0;
     setMessages((prev) => {
       baseline = prev.length;
       return [...prev, card];
     });
-    if (!result.historyChanged) return;
+    if (!result.historyChanged) return true;
     try {
       // The server rewrote the history: re-project it so folds and badges render, and keep what came after.
       const history = await fetchHistory(server, token, sessionId);
@@ -2050,21 +2069,25 @@ export function ChatView({
     } catch {
       setMessages((prev) => [...prev, { kind: "error", detail: t("errors.compactRefresh") }]);
     }
+    return true;
   }
 
   const initialMessageSentRef = useRef(false);
   useEffect(() => {
     if (!initialMessage || initialMessageSentRef.current || status !== "connected" || loadingHistory) return;
     initialMessageSentRef.current = true;
-    handleSend(initialMessage);
+    void handleSend(initialMessage);
     onInitialMessageSent?.();
     // handleSend and the callback are fresh every render; the ref keeps this to one send.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialMessage, status, loadingHistory]);
 
-  function handleInterrupt(content: string, attachments: Attachment[]) {
+  function handleInterrupt(content: string, attachments: Attachment[]): Promise<boolean> {
     resetRollbackRef.current = null;
-    sendSessionMessage(server, sessionId, content, attachments, { interrupt: true }).catch(showActionError);
+    return postAndReport(() => sendSessionMessage(server, sessionId, content, attachments, { interrupt: true }), waiting, {
+      showError: showActionError,
+      undoStart: failAction,
+    });
   }
 
   async function handleRecall(id: string): Promise<RecalledMessage | null> {
@@ -2095,7 +2118,7 @@ export function ChatView({
 
   function handleContinue() {
     if (waiting || status !== "connected") return;
-    handleSend(CONTINUE_PROMPT);
+    void handleSend(CONTINUE_PROMPT);
   }
 
   async function resolveTurnTargetEventIndex(messageIndex: number): Promise<number | undefined> {

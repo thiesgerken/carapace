@@ -131,8 +131,8 @@ interface ChatInputProps {
    */
   onSend: (content: string, attachments?: Attachment[]) => void | Promise<boolean>;
   onCancel?: () => void;
-  /** Queue the message and stop the running turn. */
-  onInterrupt?: (content: string, attachments: Attachment[]) => void;
+  /** Queue the message and stop the running turn; resolves to whether it went out, like a send. */
+  onInterrupt?: (content: string, attachments: Attachment[]) => Promise<boolean>;
   connected: boolean;
   disabled?: boolean;
   disabledPlaceholder?: string;
@@ -481,15 +481,12 @@ export function ChatInput({
     [attachments],
   );
 
-  const submit = useCallback(() => {
-    const trimmed = value.trim();
-    if (disabled || sending || !connected || uploading) return;
-    if (!trimmed && completedAttachments.length === 0) return;
+  // A send that resolves keeps the message (read-only, with a spinner) until it is known to have gone out.
+  const settleSend = useCallback((sent: void | Promise<boolean>) => {
     const clearComposer = () => {
       clearInput();
       setAttachments([]);
     };
-    const sent = onSend(trimmed, completedAttachments);
     if (sent === undefined) {
       clearComposer();
       return;
@@ -500,25 +497,27 @@ export function ChatInput({
         if (wentOut) clearComposer();
       })
       .finally(() => setSending(false));
-  }, [
-    value,
-    disabled,
-    sending,
-    connected,
-    uploading,
-    completedAttachments,
-    onSend,
-    clearInput,
-  ]);
+  }, [clearInput]);
+
+  const submit = useCallback(() => {
+    const trimmed = value.trim();
+    if (disabled || sending || !connected || uploading) return;
+    if (!trimmed && completedAttachments.length === 0) return;
+    settleSend(onSend(trimmed, completedAttachments));
+  }, [value, disabled, sending, connected, uploading, completedAttachments, onSend, settleSend]);
 
   const interrupt = useCallback(() => {
     const trimmed = value.trim();
-    if (disabled || !connected || !waiting || uploading) return;
+    if (!onInterrupt || disabled || sending || !connected || !waiting || uploading) return;
     if (!trimmed && completedAttachments.length === 0) return;
-    onInterrupt?.(trimmed, completedAttachments);
-    clearInput();
-    setAttachments([]);
-  }, [value, disabled, connected, waiting, uploading, completedAttachments, onInterrupt, clearInput]);
+    settleSend(onInterrupt(trimmed, completedAttachments));
+  }, [value, disabled, sending, connected, waiting, uploading, completedAttachments, onInterrupt, settleSend]);
+
+  // The draft as it is now, for a recall whose answer arrives after more typing.
+  const valueRef = useRef(value);
+  useEffect(() => {
+    valueRef.current = value;
+  });
 
   // The queued message waiting for the Replace / Append choice.
   const [recallPending, setRecallPending] = useState<string | null>(null);
@@ -534,7 +533,7 @@ export function ChatInput({
         return added;
       });
     } else {
-      updateValue([value.trim(), recalled.content].filter(Boolean).join("\n\n"));
+      updateValue([valueRef.current.trim(), recalled.content].filter(Boolean).join("\n\n"));
       setAttachments((prev) => [...prev, ...added]);
     }
     textareaRef.current?.focus();
@@ -542,7 +541,8 @@ export function ChatInput({
 
   function recall(id: string) {
     const composerEmpty = !value.trim() && attachments.length === 0;
-    if (composerEmpty) void takeBack(id, "replace");
+    // Into an empty composer: appended, so that whatever is typed while the recall is on its way stays.
+    if (composerEmpty) void takeBack(id, "append");
     else setRecallPending(id);
   }
 
