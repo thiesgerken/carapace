@@ -171,7 +171,7 @@ export function AutomationCard({
           onClick={() => act("enabled", () => onSetEnabled(!automation.enabled))}
           className="relative z-10 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
         >
-          <SwitchTrack checked={automation.enabled} small />
+          <SwitchTrack checked={automation.enabled} small quiet />
         </button>
       </div>
       <p className="-mt-2 flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
