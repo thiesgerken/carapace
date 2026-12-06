@@ -47,7 +47,7 @@ test("a session that belongs to an automation shows the automation's name on its
   const originalFetch = globalThis.fetch;
   globalThis.fetch = (async () => new Response(JSON.stringify({ configured: false }))) as typeof fetch;
   try {
-    const owned: SessionInfo = { ...session, owner: { kind: "automation", id: "digest", name: "Daily digest" } };
+    const owned: SessionInfo = { ...session, owner: { kind: "automation", id: "digest", name: "Daily digest", icon: null } };
     const view = await renderReact(
       <PathnameContext.Provider value="/">
         <LocaleProvider>
@@ -267,7 +267,7 @@ test("automation groups sit above the chats, background sessions hide behind hin
   const originalFetch = globalThis.fetch;
   globalThis.fetch = (async () => new Response(JSON.stringify({ configured: false }))) as typeof fetch;
   try {
-    const mail = { kind: "automation" as const, id: "mail", name: "Mail triage" };
+    const mail = { kind: "automation" as const, id: "mail", name: "Mail triage", icon: null };
     const chat: SessionInfo = { ...session, session_id: "chat", title: "Plan the garden", attributes: { ...session.attributes, pinned: false } };
     const inbox: SessionInfo = { ...chat, session_id: "inbox", title: "Inbox watch", owner: mail };
     const older: SessionInfo = {

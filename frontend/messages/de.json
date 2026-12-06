@@ -1726,7 +1726,9 @@
             "saved": "Automation gespeichert.",
             "deleted": "Automation gelöscht.",
             "runStartedNewSession": "Ausführung in neuer Session {sessionId} gestartet.",
-            "runStartedSession": "Ausführung in Session {sessionId} gestartet."
+            "runStartedSession": "Ausführung in Session {sessionId} gestartet.",
+            "runStarted": "Lauf gestartet.",
+            "runQueued": "Lauf eingereiht: Die Session ist beschäftigt und nimmt ihn als Nächstes."
         },
         "actions": {
             "refresh": "Automationen aktualisieren",
@@ -1737,10 +1739,13 @@
             "save": "Speichern",
             "addTrigger": "Trigger hinzufügen",
             "remove": "Entfernen",
-            "runNow": "Jetzt ausführen"
+            "runNow": "Jetzt ausführen",
+            "create": "Anlegen",
+            "runWithInput": "Mit dieser Eingabe ausführen"
         },
         "empty": {
-            "noAutomations": "Noch keine Automationen. Erstelle eine, um einen Prompt manuell oder per Cron-Zeitplan auszuführen."
+            "noAutomations": "Noch keine Automationen. Erstelle eine, um einen Prompt manuell oder per Cron-Zeitplan auszuführen.",
+            "createFirst": "Erste Automation anlegen"
         },
         "editor": {
             "newAutomation": "Neue Automation",
@@ -1784,7 +1789,8 @@
             "memoryEnabled": "Ins Gedächtnis aufnehmen",
             "memoryEnabledHelp": "Sessions dieser Automation fließen wie normale Sessions ins Langzeitgedächtnis ein.",
             "memoryContext": "Gedächtnis als Kontext",
-            "memoryContextHelp": "Der Agent der Automation sieht das jüngste Gedächtnis in seinem Prompt. Kostet bei jedem Lauf Input-Tokens und gibt der Automation Einblick in persönlichen Kontext der letzten Zeit."
+            "memoryContextHelp": "Der Agent der Automation sieht das jüngste Gedächtnis in seinem Prompt. Kostet bei jedem Lauf Input-Tokens und gibt der Automation Einblick in persönlichen Kontext der letzten Zeit.",
+            "icon": "Icon"
         },
         "placeholders": {
             "name": "Nächtliche Inbox-Prüfung",
@@ -1804,6 +1810,68 @@
             "noInvocations": "Noch keine Läufe.",
             "ranAt": "Ausgeführt am {timestamp}",
             "loadMoreInvocations": "Mehr laden"
+        },
+        "outcome": {
+            "queued": "wartet",
+            "running": "läuft",
+            "ok": "ok",
+            "failed": "fehlgeschlagen",
+            "cancelled": "abgebrochen"
+        },
+        "costWithEquivalent": "{cost} (≈ {equivalent})",
+        "overview": {
+            "count": "{count, plural, one {# Automation} other {# Automationen}}",
+            "active": "{count} aktiv",
+            "running": "{count} {count, plural, one {läuft} other {laufen}} gerade"
+        },
+        "card": {
+            "noRuns": "Noch keine Läufe",
+            "strip": "{count, plural, one {Letzter Lauf} other {Letzte # Läufe}}: {failed, plural, =0 {keiner fehlgeschlagen} other {# fehlgeschlagen}}",
+            "enabled": "{name} aktiviert",
+            "pause": "Pausieren",
+            "enable": "Aktivieren",
+            "nextRun": "Nächster Lauf",
+            "lastRun": "Letzter Lauf",
+            "onDemand": "nur auf Abruf",
+            "never": "noch nie gelaufen",
+            "justNow": "gerade eben",
+            "cost": "{cost} in 30 Tagen"
+        },
+        "detail": {
+            "back": "Alle Automationen",
+            "unsaved": "Ungespeicherte Änderungen: Name, Auslöser, Prompt und Session warten auf Speichern.",
+            "more": "Weitere Aktionen",
+            "sessionMode": "Session pro Lauf",
+            "freshSession": "Neue Session pro Lauf",
+            "modelsDefault": "leer heißt Standard",
+            "onDemandHelp": "Kein Zeitplan: Die Automation läuft nur, wenn sie von Hand oder über die API gestartet wird.",
+            "iconHelp": "Ein Emoji, z. B. aus der Emoji-Auswahl des Systems. Wird sofort gespeichert.",
+            "sections": {
+                "general": "Name und Icon",
+                "trigger": "Auslöser",
+                "session": "Session",
+                "behaviour": "Verhalten",
+                "memory": "Gedächtnis",
+                "runWithInput": "Mit Eingabe ausführen",
+                "runs": "Läufe"
+            }
+        },
+        "history": {
+            "totals": "{runs, plural, one {# Lauf} other {# Läufe}}, {failed} fehlgeschlagen, {cost} in den letzten 30 Tagen",
+            "triggered": "Ausgelöst",
+            "trigger": "Auslöser",
+            "outcome": "Ergebnis",
+            "duration": "Dauer",
+            "cost": "Kosten",
+            "session": "Session",
+            "openSession": "Session öffnen",
+            "seconds": "{seconds} s",
+            "minutes": "{minutes} Min. {seconds} s",
+            "kind": {
+                "cron": "Zeitplan",
+                "manual": "Manuell",
+                "api": "API"
+            }
         }
     },
     "sidebar": {

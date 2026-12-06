@@ -51,7 +51,7 @@ test("the owner badge after the title opens its automation", async () => {
   const restore = installDom();
   const opened: string[] = [];
   try {
-    const owner = { kind: "automation", id: "digest", name: "Daily digest" } as const;
+    const owner = { kind: "automation", id: "digest", name: "Daily digest", icon: null } as const;
     const view = await renderReact(
       <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
         <SessionHeader sessionId="s1" title="Monday" badge={<OwnerBadge owner={owner} onOpen={(id) => opened.push(id)} />} />
