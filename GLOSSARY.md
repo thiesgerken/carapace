@@ -48,7 +48,8 @@ _Avoid_: Visible, active, inbox
 
 **Background**:
 Where a session is alive and reachable but out of the way: hidden in its group behind a hint. Only an explicit move
-by the user (later also the agent or carapace) changes it.
+changes it: by the user, the agent (to get or release the user's attention) or carapace (while a request waits on
+the user).
 _Avoid_: Hidden, muted, snoozed
 
 **Run**:

@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fetchBackgroundSummary, listBackgroundSessions } from "@/lib/api";
-import { backgroundKey, REVEAL_STEP, type BackgroundGroupSummary, type Reveal } from "@/lib/session-groups";
-import type { SessionInfo } from "@/lib/types";
+import { backgroundKey, REVEAL_STEP, type Reveal } from "@/lib/session-groups";
+import type { BackgroundGroupSummary, SessionInfo } from "@/lib/types";
 import { useDebounced } from "./use-debounced";
 
 /** A busy background worker pushes a row on every status change; its summary is refetched at most this often. */

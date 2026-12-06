@@ -4,12 +4,11 @@ import test from "node:test";
 import {
   CHATS_KEY,
   layoutSidebar,
-  type BackgroundGroupSummary,
   type GroupableSession,
   type Reveal,
   type SidebarLayout,
 } from "./session-groups";
-import type { SessionOwner } from "./types";
+import type { BackgroundGroupSummary, SessionOwner } from "./types";
 
 // Local times: the date groups follow the user's calendar days.
 const NOW = new Date(2026, 11, 6, 12);

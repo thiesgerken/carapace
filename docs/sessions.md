@@ -150,7 +150,7 @@ The user moves a session with `POST /api/sessions/{id}/visibility` and `{"visibi
 {"role": "visibility", "visibility": "background", "actor": "user", "reason": null, "cause": null, "timestamp": "…"}
 ```
 
-`actor` is `user`, `agent` or `system`. A move to the foreground by the agent carries its `reason`, in its own words; one by carapace carries a `cause` instead, a code the client translates (`needs_approval`). Both are null for the user's moves and every move to the background (`GET …/history` leaves null fields out). An open chat gets the move over its WebSocket as `{"type": "visibility_changed", "visibility", "actor", "reason", "cause", "timestamp", "event_index"}`, and the session list's socket pushes the row (`session_upserted`) as for any other change.
+`actor` is `user`, `agent` or `system`. A move to the foreground by the agent carries its `reason`, in its own words; one by carapace carries a `cause` instead, a code the client translates (`needs_approval`). Both are null for the user's moves and every move to the background (`GET …/history` leaves null fields out). An open chat gets the move over its WebSocket as `{"type": "visibility_changed", "visibility", "actor", "reason", "cause", "timestamp", "event_index"}`, and the session list's socket pushes the row (`session_upserted`) as for any other change. A move forward with a reason or a cause is a call for the user's attention and sends a push (`session_foreground`, see [notifications](notifications.md)), unless another push announces it already.
 
 The **agent** moves its own session with the `move_session` tool: towards the foreground only with a short reason, which the session list shows under the session (`SessionInfo.foreground_reason`, or `foreground_cause` for carapace's moves; null again once it goes back). Calling it in a session that already is in the foreground still records the reason. The tool is the agent's only way to get the user's attention, and it exists in every session with the same definition, so the tool list never differs between sessions. The agent also sends a session to the background when the user is done with it.
 
@@ -158,7 +158,7 @@ A turn an automation starts in a background session tells the agent so: the mess
 
 **carapace** moves a session when a request in it waits on the user. A tool approval (the autonomy pause), a sentinel escalation (domain, git push) or a credential request in an attended background session brings it forward with the cause `needs_approval`, when the request appears. Once no request waits any more (answered, or closed with the turn), carapace sends it back, unless the latest move is no longer its own: a session the user or the agent moved in between stays where they put it, also when the user sent it back while several requests wait and then answers them. A server restart closes the requests that died with the previous process and sends back the sessions they brought forward. Unattended sessions never wait on the user (their escalations are denied), so they never come forward this way.
 
-The latest move (actor and reason) is kept in the session state (`latest_move`), not read from the events: retrying and resetting a turn rewrite the event log, move events included.
+The latest move (actor, and the reason or cause of a move forward) is kept in the session state (`latest_move`), not read from the events: retrying and resetting a turn rewrite the event log, move events included.
 
 The visibility is a column of `sessions` next to `archived` and `pinned`, since the list filters on it. `GET /api/sessions` lists foreground sessions only (see [Clients](#web-frontend-websocket)); the background is read per owner, a page at a time, and summed up by `GET /api/sessions/background-summary`.
 
@@ -262,7 +262,7 @@ The interactive client. A Next.js web app connects to the carapace server via We
 | ------------------------------------- | -------- | ------------------------------------------------------------------------------ |
 | `/api/sessions`                       | `POST`   | Create a new session                                                           |
 | `/api/sessions`                       | `GET`    | List sessions (`include_archived`, `include_message_count`, `limit`, `cursor`, `visibility`, `owner`) |
-| `/api/sessions/background-summary`    | `GET`    | Background sessions per owner: count and whether one is running               |
+| `/api/sessions/background-summary`    | `GET`    | Background sessions per owner: count, whether one is running and whether one failed unseen |
 | `/api/sessions/search`                | `GET`    | Search titles, or with `fulltext=true` also chat messages (`q`, `fulltext`)    |
 | `/api/sessions/{id}`                  | `GET`    | Get session details                                                            |
 | `/api/sessions/{id}`                  | `PATCH`  | Update session attributes, model overrides, and budget limits                  |
@@ -283,7 +283,7 @@ With `visibility=background&owner=…` the same endpoint returns one owner's una
 
 With `owner=…` alone the endpoint returns that owner's sessions in both visibilities, the same way paged and ordered, archived ones only with `include_archived`. The automation page loads its run history this way (archived runs included) and offers the chats without owner, together with the automation's own sessions, as its persistent session: from the server, not from the sidebar's foreground list. `visibility=foreground` with an `owner` is a `400`.
 
-`GET /api/sessions/background-summary` returns one entry per owner with unarchived background sessions, newest background activity first: `{"owner": {"kind", "id", "name"} | null, "count", "running", "failed"}`, `null` standing for all chats without owner. `running` is live, like a row's status. `failed` is always `false` until the failure marker exists.
+`GET /api/sessions/background-summary` returns one entry per owner with unarchived background sessions, newest background activity first: `{"owner": {"kind", "id", "name"} | null, "count", "running", "failed"}`, `null` standing for all chats without owner. `running` is live, like a row's status. `failed` says that one of them has a failed latest turn the user has not looked at since, the same [failure marker](#session-status) a row shows.
 
 `GET /api/sessions/search` returns at most 50 of the user's sessions, active and archived alike, most recently active first. It matches `q` as a case-insensitive substring of the title; `fulltext=true` also matches the text of user and assistant messages (no tool calls or tool output) and returns a snippet around the first matching message. It scans the event rows without a full-text index. A blank `q` is a 422.
 
