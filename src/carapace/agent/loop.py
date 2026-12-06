@@ -15,13 +15,10 @@ from __future__ import annotations
 import json
 from collections.abc import Awaitable, Callable, Generator
 from contextlib import contextmanager
-from dataclasses import dataclass, field, replace
 from typing import Any
 
-from pydantic_ai import DeferredToolRequests, DeferredToolResults, RunContext, ToolDenied, capture_run_messages
-from pydantic_ai.capabilities import AbstractCapability
+from pydantic_ai import DeferredToolRequests, DeferredToolResults, ToolDenied, capture_run_messages
 from pydantic_ai.messages import (
-    ModelRequest,
     PartDeltaEvent,
     PartStartEvent,
     TextPart,
@@ -29,9 +26,7 @@ from pydantic_ai.messages import (
     ThinkingPart,
     ThinkingPartDelta,
     ToolCallPart,
-    UserPromptPart,
 )
-from pydantic_ai.models import ModelRequestContext
 from pydantic_ai.usage import RunUsage, UsageLimits
 
 from ..security.context import (
@@ -44,32 +39,6 @@ from .autonomy import resolve_user_approvals
 from .deps import Deps, TaskDone, TaskFailed
 from .tool_stream import ToolCallStreamer
 from .tools import TASK_DONE_TOOL, TASK_FAILED_TOOL, create_agent
-
-
-@dataclass
-class StackedPrompts(AbstractCapability[Any]):
-    """Puts a turn's further starting messages into its first request, one user prompt part each.
-
-    ``Agent.run`` takes a single prompt, and a request appended to the history instead would be merged
-    into a trailing one (an unattended turn's ``task_done`` return). This only ever appends to the
-    newest request, before its first model call, so every earlier request stays as it was sent and
-    the cached prefix holds.
-    """
-
-    prompts: list[str] = field(default_factory=list)
-
-    async def before_model_request(
-        self, ctx: RunContext[Any], request_context: ModelRequestContext
-    ) -> ModelRequestContext:
-        if self.prompts:
-            request = ctx.messages[-1]
-            assert isinstance(request, ModelRequest)
-            stacked = replace(request, parts=[*request.parts, *(UserPromptPart(content=p) for p in self.prompts)])
-            # The run's messages persist; the request context's are what this model call sends.
-            ctx.messages[-1] = stacked
-            request_context.messages[-1] = stacked
-            self.prompts = []
-        return request_context
 
 
 async def run_agent_turn(
@@ -96,7 +65,7 @@ async def run_agent_turn(
         deps.security.append(UserMessageEntry(content=prompt))
     first_prompt, *stacked_prompts = prompts
 
-    agent = create_agent(deps)
+    agent = create_agent(deps, stacked_prompts=stacked_prompts)
     current_thinking_parts: list[str] = []
     # Text the model emits before a tool call is intermediate narration; we flush it as its own
     # assistant segment so it persists at its real position (between tool groups), not lumped into
@@ -168,7 +137,7 @@ async def run_agent_turn(
             message_history=message_history or None,
             event_stream_handler=_stream_handler,
             usage_limits=usage_limits,
-            capabilities=[provider_cost, StackedPrompts(stacked_prompts)],
+            capabilities=[provider_cost],
         )
     last_thinking = "".join(current_thinking_parts)
     _record_usage(deps, result.usage, provider_cost)

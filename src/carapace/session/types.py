@@ -42,6 +42,24 @@ class TurnMessage(BaseModel):
     attachments: list[Attachment] = []
     trigger: TurnTrigger | None = None
 
+    @classmethod
+    def from_event(cls, event: dict[str, Any]) -> TurnMessage:
+        """The message a user event records."""
+        return cls(
+            content=event["content"],
+            attachments=[Attachment.model_validate(a) for a in event.get("attachments", [])],
+            trigger=TurnTrigger.model_validate(event["trigger"]) if "trigger" in event else None,
+        )
+
+    def to_event(self, turn_id: str) -> dict[str, Any]:
+        """The user event that records this message in turn *turn_id*."""
+        event: dict[str, Any] = {"role": "user", "content": self.content, "turn_id": turn_id}
+        if self.attachments:
+            event["attachments"] = [att.model_dump() for att in self.attachments]
+        if self.trigger is not None:
+            event["trigger"] = self.trigger.model_dump(mode="json")
+        return event
+
 
 @runtime_checkable
 class SessionSubscriber(Protocol):
