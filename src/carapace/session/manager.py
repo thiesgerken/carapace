@@ -632,6 +632,19 @@ class SessionManager:
             )
             return affected_rows(result) > 0
 
+    def clear_send_now(self, session_id: str) -> bool:
+        """Unmark the session's queued messages; whether any was marked."""
+        return self._unmark(SessionQueueRow.session_id == session_id)
+
+    def clear_all_send_now(self) -> None:
+        """Unmark every queued message, for a start-up: the turns they were meant for ended with the old process."""
+        self._unmark()
+
+    def _unmark(self, *where: ColumnElement[bool]) -> bool:
+        with self._session_factory.begin() as db:
+            result = db.execute(update(SessionQueueRow).where(SessionQueueRow.send_now, *where).values(send_now=False))
+            return affected_rows(result) > 0
+
     def take_send_now(self, session_id: str) -> list[QueuedMessage]:
         """Take the messages marked "send now" out, in order: they overtake the unmarked ones."""
         return self._take_rows(_queue_rows(session_id).where(SessionQueueRow.send_now))

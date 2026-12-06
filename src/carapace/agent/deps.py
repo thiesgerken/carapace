@@ -71,4 +71,4 @@ class Deps(BaseModel):
     reject_provider_compaction: Callable[[str], None] | None = None
     credential_registry: CredentialRegistryProtocol
     # Takes the queued messages the user marked "send now", as the running turn gets them; their prompts.
-    hand_over_messages: Callable[[], Awaitable[list[str]]] | None = None
+    hand_over_messages: Callable[[], list[str]] | None = None

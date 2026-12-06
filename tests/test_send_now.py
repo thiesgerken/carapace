@@ -3,17 +3,30 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
 import pytest
-from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, TextPart, ToolReturnPart, UserPromptPart
-from pydantic_ai.models.function import AgentInfo
+from pydantic_ai.messages import (
+    ModelMessage,
+    ModelRequest,
+    ModelResponse,
+    RetryFeedbackPart,
+    TextPart,
+    ToolCallPart,
+    ToolReturnPart,
+    UserPromptPart,
+)
+from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 
 from carapace.models.session import TurnTrigger
 from carapace.security.context import UserMessageEntry
 from carapace.session.errors import SessionConflictError
+from carapace.session.manager import SessionManager
+from carapace.session.transcript import completed_event_turns, completed_model_turn_end_indexes
 from carapace.ws_models import ApprovalResponse, MessageQueued, TurnMessage
+from tests.session_helpers import _FakeSubscriber
 from tests.test_autonomy_limit import _engine_with_model, _finish_turn, _read_calls, _tool_returns, _wait_until
 from tests.test_multi_message_turns import _TRIGGER
 
@@ -188,3 +201,114 @@ def test_a_queued_run_waits_unmarked_and_the_user_can_send_it_now(tmp_path: Path
         assert TurnTrigger.model_validate(handed_over["trigger"]) == _TRIGGER
 
     asyncio.run(_run())
+
+
+def test_a_message_handed_over_after_retry_feedback_starts_no_turn(tmp_path: Path, db_factory) -> None:
+    """An unattended agent that answers in plain text gets feedback, not a tool return; a hand-over rides with it."""
+    requests: list[list[ModelMessage]] = []
+
+    def respond(messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
+        requests.append(messages)
+        if len(requests) == 1:
+            queued = engine.session_mgr.enqueue(active.state.session_id, TurnMessage(content="also the spam folder"))
+            engine.session_mgr.mark_send_now(active.state.session_id, queued.id)
+            return ModelResponse(parts=[TextPart(content="Sorting the mail now.")])
+        return ModelResponse(parts=[ToolCallPart(tool_name="task_done", args={"result": "sorted"}, tool_call_id="d")])
+
+    async def _run() -> None:
+        nonlocal engine, active
+        engine, active, _sub = _engine_with_model(tmp_path, db_factory, respond, limit=10, unattended=True)
+        sid = active.state.session_id
+        await engine.send_message(sid, TurnMessage(content="sort my mail"))
+        await _wait_until(lambda: len(requests) == 2)
+        await _finish_turn(active)
+
+        history = engine.session_mgr.load_history(sid)
+        events = engine.session_mgr.load_events(sid)
+        [handed_over] = [
+            m for m in history if isinstance(m, ModelRequest) and "also the spam folder" in _user_prompts(m)
+        ]
+        assert [type(p) for p in handed_over.parts] == [RetryFeedbackPart, UserPromptPart]
+        assert len(completed_model_turn_end_indexes(history)) == len(completed_event_turns(events)) == 1
+
+    engine: Any = None
+    active: Any = None
+    asyncio.run(_run())
+
+
+class _StopOnHandOver(_FakeSubscriber):
+    def __init__(self, engine: Any, sid: str) -> None:
+        super().__init__()
+        self._engine, self._sid = engine, sid
+
+    async def on_user_message(self, content: str, **kwargs: Any) -> None:
+        await super().on_user_message(content, **kwargs)
+        if content == "urgent":
+            await self._engine.submit_cancel(self._sid)
+
+
+def test_a_stop_right_at_the_hand_over_keeps_the_message_in_history_and_log(tmp_path: Path, db_factory) -> None:
+    async def stream(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str | DeltaToolCalls]:
+        if not info.function_tools:
+            yield "title"
+            return
+        if not _tool_returns(messages):
+            yield {0: DeltaToolCall(name="read", json_args='{"path": "a.txt"}', tool_call_id="c1")}
+            return
+        await asyncio.Event().wait()  # the request with the handed-over message runs until the Stop
+        yield "never"
+
+    async def _run() -> None:
+        engine, active, _sub = _engine_with_model(tmp_path, db_factory, lambda *_: ModelResponse(parts=[]), limit=10)
+        engine._model_factory = lambda _name, *, user: FunctionModel(stream_function=stream)
+        sid = active.state.session_id
+        engine.subscribe(sid, _StopOnHandOver(engine, sid))
+
+        async def _read_and_mark(*_args: Any, **_kwargs: Any) -> str:
+            answer = await engine.send_message(sid, TurnMessage(content="urgent"))
+            assert isinstance(answer, MessageQueued)
+            await engine.send_queued_message_now(sid, answer.queued_message_id)
+            return "content"
+
+        engine.sandbox_mgr.file_read = _read_and_mark
+        await engine.send_message(sid, TurnMessage(content="go"))
+        await _wait_until(lambda: any(e["role"] == "error" for e in engine.session_mgr.load_events(sid)))
+        await _finish_turn(active)
+
+        history = engine.session_mgr.load_history(sid)
+        assert any("urgent" in _user_prompts(m) for m in history if isinstance(m, ModelRequest))
+        assert UserMessageEntry(content="urgent") in active.security.action_log
+        assert engine.session_mgr.load_queue(sid) == []
+
+    asyncio.run(_run())
+
+
+def test_marks_end_with_a_turn_that_does_not_hand_the_queue_on(tmp_path: Path, db_factory) -> None:
+    def respond(_messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
+        queued = engine.session_mgr.enqueue(active.state.session_id, TurnMessage(content="marked"))
+        engine.session_mgr.mark_send_now(active.state.session_id, queued.id)
+        raise RuntimeError("provider down")
+
+    async def _run() -> None:
+        nonlocal engine, active
+        engine, active, sub = _engine_with_model(tmp_path, db_factory, respond, limit=10)
+        sid = active.state.session_id
+        await engine.send_message(sid, TurnMessage(content="go"))
+        await _finish_turn(active)
+
+        assert [(m.content, m.send_now) for m in engine.session_mgr.load_queue(sid)] == [("marked", False)]
+        await _wait_until(lambda: sub.queue_updates[-1:] == [["marked"]])
+
+    engine: Any = None
+    active: Any = None
+    asyncio.run(_run())
+
+
+def test_a_start_unmarks_every_queued_message(tmp_path: Path, db_factory) -> None:
+    sessions = SessionManager(db_factory, tmp_path)
+    sid = sessions.create_session("user", user="thies").session_id
+    sessions.mark_send_now(sid, sessions.enqueue(sid, TurnMessage(content="marked")).id)
+
+    sessions.clear_all_send_now()
+
+    assert [m.send_now for m in sessions.load_queue(sid)] == [False]

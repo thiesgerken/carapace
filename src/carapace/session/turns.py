@@ -153,7 +153,7 @@ class SessionTurnHost(Protocol):
         tool_call_callback: ToolCallCallback | None = None,
         tool_result_callback: Callable[[ToolResult], None] | None = None,
         compact_history: HistoryCompactor | None = None,
-        hand_over_messages: Callable[[], Awaitable[list[str]]] | None = None,
+        hand_over_messages: Callable[[], list[str]] | None = None,
     ) -> Deps: ...
 
     def _ensure_memory_snapshot(self, active: ActiveSession) -> None: ...
@@ -249,7 +249,11 @@ class SessionTurnMixin(SessionTurnHost):
 
     def _broadcast_span(self, active: ActiveSession, notice: SpanNotice) -> None:
         # Scheduled, not awaited: a span boundary must not wait on slow subscribers.
-        task = asyncio.ensure_future(self._broadcast(active, "on_span", notice))
+        self._broadcast_later(active, "on_span", notice)
+
+    def _broadcast_later(self, active: ActiveSession, method: str, *args: Any, **kwargs: Any) -> None:
+        """Broadcast from where nothing may wait; the notices go out in the order they were scheduled."""
+        task = asyncio.ensure_future(self._broadcast(active, method, *args, **kwargs))
         active._pending_sends.add(task)
         task.add_done_callback(active._pending_sends.discard)
 
@@ -576,16 +580,27 @@ class SessionTurnMixin(SessionTurnHost):
                 except Exception as exc:
                     logger.warning(f"Subscriber on_user_message failed: {exc}")
 
-    async def _hand_over_marked_messages(self, active: ActiveSession, turn_id: str) -> list[str]:
+    def _hand_over_marked_messages(self, active: ActiveSession, turn_id: str) -> list[str]:
         """Give the running turn the queued messages marked "send now"; their prompts, for its next request.
 
         They become user messages of the turn where the agent reads them, after the tool results before.
+        Synchronous, so the request takes them in the same step: nothing can stop the turn in between.
         """
-        messages: list[TurnMessage] = [*self._session_mgr.take_send_now(active.state.session_id)]
+        session_id = active.state.session_id
+        messages: list[TurnMessage] = [*self._session_mgr.take_send_now(session_id)]
         if not messages:
             return []
         self._queue_changed(active)
-        await self._announce_user_messages(active, messages, turn_id)
+        self._session_mgr.append_events(session_id, [message.to_event(turn_id) for message in messages])
+        for message in messages:
+            self._broadcast_later(
+                active,
+                "on_user_message",
+                message.content,
+                turn_id=turn_id,
+                attachments=message.attachments,
+                trigger=message.trigger,
+            )
         prompts = [augment_prompt(message.content, message.attachments) for message in messages]
         assert active.security is not None
         for prompt in prompts:

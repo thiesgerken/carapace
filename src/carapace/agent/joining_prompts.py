@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -29,12 +29,14 @@ class JoiningPrompts(AbstractCapability[Any]):
     """
 
     stacked: list[str] = field(default_factory=list)
-    hand_over: Callable[[], Awaitable[list[str]]] | None = None
+    hand_over: Callable[[], list[str]] | None = None
 
     async def before_model_request(
         self, ctx: RunContext[Any], request_context: ModelRequestContext
     ) -> ModelRequestContext:
-        prompts = [*self.stacked, *(await self.hand_over() if self.hand_over is not None else [])]
+        # No await between taking the messages and putting them into the request: a Stop in between would lose
+        # them from the history while the transcript and the queue already moved on.
+        prompts = [*self.stacked, *(self.hand_over() if self.hand_over is not None else [])]
         self.stacked = []
         if prompts:
             request = ctx.messages[-1]
