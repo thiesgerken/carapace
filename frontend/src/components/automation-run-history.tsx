@@ -2,11 +2,12 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { ExternalLink, Loader2 } from "lucide-react";
+import { ChartGantt, ExternalLink, Loader2 } from "lucide-react";
 import { useTranslations } from "next-intl";
 import type { AutomationRunListener } from "@/components/app-shell-context";
 import { formatRunCost, RunOutcome } from "@/components/automation-card";
 import { useAppLocale } from "@/components/locale-provider";
+import { turnTimelineHref } from "@/components/message";
 import { listAutomationRuns } from "@/lib/api";
 import { formatAbsoluteTime, formatRelativeTime } from "@/lib/format-time";
 import type { Automation, AutomationRun } from "@/lib/types";
@@ -32,13 +33,21 @@ function appendRuns(loaded: AutomationRun[], page: AutomationRun[]): AutomationR
   return [...loaded, ...page.filter((run) => !known.has(run.id))];
 }
 
-/** "1 min 12 s", "45 s": how long a run took, from its start to its end. */
-function formatDuration(run: AutomationRun, t: ReturnType<typeof useTranslations<"automations.history">>): string | null {
-  if (!run.started_at || !run.ended_at) return null;
-  const seconds = Math.max(0, Math.round((Date.parse(run.ended_at) - Date.parse(run.started_at)) / 1000));
-  if (Number.isNaN(seconds)) return null;
-  if (seconds < 60) return t("seconds", { seconds });
-  return t("minutes", { minutes: Math.floor(seconds / 60), seconds: seconds % 60 });
+/** A queue wait shorter than this is the trigger reaching the session, not waiting behind a turn. */
+const NOTABLE_WAIT_SECONDS = 5;
+
+type HistoryT = ReturnType<typeof useTranslations<"automations.history">>;
+
+/** Seconds from *from* to *to*, or null when either is missing. */
+function secondsBetween(from: string | null, to: string | null): number | null {
+  if (!from || !to) return null;
+  const seconds = Math.round((Date.parse(to) - Date.parse(from)) / 1000);
+  return Number.isNaN(seconds) ? null : Math.max(0, seconds);
+}
+
+/** "1 min 12 s", "45 s". */
+function formatSeconds(seconds: number, t: HistoryT): string {
+  return seconds < 60 ? t("seconds", { seconds }) : t("minutes", { minutes: Math.floor(seconds / 60), seconds: seconds % 60 });
 }
 
 /** The automation's runs, newest first, with its 30-day totals above; run notices upsert rows while the page is open. */
@@ -135,16 +144,34 @@ export function AutomationRunHistory({
             <tbody>
               {pages.runs.map((run) => (
                 <tr key={run.id} className="hover:bg-surface">
-                  <td className="rounded-l-lg px-3 py-2.5 whitespace-nowrap text-muted-foreground" title={formatAbsoluteTime(run.triggered_at, locale)}>
+                  <td
+                    className="rounded-l-lg px-3 py-2.5 whitespace-nowrap text-muted-foreground"
+                    title={[
+                      formatAbsoluteTime(run.triggered_at, locale),
+                      ...(run.started_at ? [tHistory("startedAt", { time: formatAbsoluteTime(run.started_at, locale) })] : []),
+                    ].join("\n")}
+                  >
                     {formatRelativeTime(run.triggered_at, locale, now, t("card.justNow"))}
                   </td>
                   <td className="px-3 py-2.5 text-muted-foreground">{t(`history.kind.${run.trigger_kind}`)}</td>
                   <td className="px-3 py-2.5"><RunOutcome outcome={run.outcome} /></td>
-                  <td className="px-3 py-2.5 whitespace-nowrap text-muted-foreground">{formatDuration(run, tHistory) ?? "–"}</td>
+                  <td className="px-3 py-2.5 whitespace-nowrap text-muted-foreground">
+                    <RunTiming run={run} t={tHistory} />
+                  </td>
                   <td className="px-3 py-2.5 text-right whitespace-nowrap text-muted-foreground">
                     {run.cost ? formatRunCost(run.cost, locale, t) : "–"}
                   </td>
                   <td className="rounded-r-lg px-3 py-2.5 text-right whitespace-nowrap">
+                    {run.turn_id ? (
+                      <Link
+                        href={turnTimelineHref(run.session_id, run.turn_id)}
+                        aria-label={tHistory("turnTimeline")}
+                        title={tHistory("turnTimeline")}
+                        className="mr-3 inline-flex items-center rounded-sm align-middle text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <ChartGantt className="h-3.5 w-3.5" aria-hidden="true" />
+                      </Link>
+                    ) : null}
                     <Link
                       href={`/?session=${encodeURIComponent(run.session_id)}`}
                       className="inline-flex items-center gap-1.5 rounded-sm text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -171,5 +198,19 @@ export function AutomationRunHistory({
         </button>
       ) : null}
     </section>
+  );
+}
+
+/** How long the run took, and below it how long it waited in the session's queue when that was more than a moment. */
+function RunTiming({ run, t }: { run: AutomationRun; t: HistoryT }) {
+  const took = secondsBetween(run.started_at, run.ended_at);
+  const waited = secondsBetween(run.triggered_at, run.started_at);
+  return (
+    <>
+      {took === null ? "–" : formatSeconds(took, t)}
+      {waited !== null && waited >= NOTABLE_WAIT_SECONDS ? (
+        <span className="block text-xs">{t("waited", { duration: formatSeconds(waited, t) })}</span>
+      ) : null}
+    </>
   );
 }

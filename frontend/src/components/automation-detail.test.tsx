@@ -323,3 +323,24 @@ test("the icon field takes one emoji the server accepts, and waits while another
     restore();
   }
 });
+
+test("a run shows how long it waited in the queue and links its turn's timeline", async () => {
+  const restore = installDom();
+  const waited = { ...run("r2", "ok", 60), started_at: "2026-12-06T11:03:00.000Z", ended_at: "2026-12-06T11:04:12.000Z" };
+  const queued = run("r3", "queued", 1);
+  fakeServer({ "": { items: [queued, waited, run("r1", "ok", 120)], next_cursor: null, has_more: false } });
+  try {
+    const view = await renderDetail(automation());
+    const rows = Array.from(view.container.querySelectorAll("tbody tr"));
+    assert.equal(rows[1].children[3].textContent, "1 min 12 swaited 3 min 0 s");
+    // A start a second after the trigger is no wait worth showing.
+    assert.equal(rows[2].children[3].textContent, "1 min 11 s");
+    assert.match(rows[1].children[0].getAttribute("title")!, /\nstarted /);
+    assert.equal(rows[1].querySelector('a[aria-label="The run\'s turn in the debug timeline"]')!.getAttribute("href"), "/?session=session-r2&view=debug&tab=timeline&turn=turn-r2");
+    // A queued run has no turn yet, so only its session.
+    assert.deepEqual(Array.from(rows[0].querySelectorAll("a"), (link) => link.textContent), ["Open session"]);
+    await view.unmount();
+  } finally {
+    restore();
+  }
+});
