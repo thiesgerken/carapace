@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, datetime
-from typing import Annotated, Literal
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from loguru import logger
@@ -11,8 +11,13 @@ from pydantic import BaseModel
 from ..api_keys import Access, Scope
 from ..auth import UserIdentity
 from ..automations import build_automation_run_message
-from ..models.automations import AutomationDefinition, AutomationDefinitionInput, AutomationsFile
-from ..models.session import SessionAutomationRunContext, SessionOwner
+from ..models.automations import (
+    AutomationDefinition,
+    AutomationDefinitionInput,
+    AutomationsFile,
+    AutomationTriggerKind,
+)
+from ..models.session import SessionAutomationRunContext, SessionOwner, TurnTrigger
 from ..user_defaults import apply_automation_model_defaults, effective_user_budget
 from .auth import require
 from .sessions import SessionInfo, archive_session, owner_info, session_info
@@ -71,7 +76,7 @@ async def _run_due_automations_once(*, now: datetime | None = None) -> int:
 async def _run_automation_definition(
     automation: AutomationDefinition,
     *,
-    trigger_kind: Literal["api", "cron", "manual"],
+    trigger_kind: AutomationTriggerKind,
     triggered_at: datetime | None = None,
     payload: str | None = None,
     cron_expression: str | None = None,
@@ -159,7 +164,13 @@ async def _run_automation_definition(
         cron_expression=cron_expression,
         timezone=resolved_trigger_timezone,
     )
-    await server._engine.submit_message(state.session_id, message, opened_by_user=False)
+    trigger = TurnTrigger(
+        automation_id=automation.id,
+        automation_name=automation.name,
+        kind=trigger_kind,
+        triggered_at=effective_triggered_at,
+    )
+    await server._engine.submit_message(state.session_id, message, trigger=trigger)
 
     refreshed = server._engine.session_mgr.load_state(state.session_id)
     if refreshed is None:

@@ -20,7 +20,7 @@ from pydantic_ai.messages import (
 )
 
 import carapace.usage as usage_mod
-from carapace.models.session import SessionFork, SessionOwner
+from carapace.models.session import SessionFork, SessionOwner, TurnTrigger
 from carapace.sandbox.exec_scope import RunningExec
 from carapace.sandbox.state import SessionSandboxSnapshot
 from carapace.session.types import RunningToolCall
@@ -660,6 +660,69 @@ def test_every_subscriber_sees_the_user_message(tmp_path: Path, db_factory):
         assert sub_a.user_messages == ["hi"]
         assert sub_b.user_messages == ["hi"]
         await _drain_background_tasks(active)
+
+    with _patch_sentinel():
+        asyncio.run(_run())
+
+
+_DIGEST_TRIGGER = TurnTrigger(
+    automation_id="digest",
+    automation_name="Daily digest",
+    kind="cron",
+    triggered_at=datetime(2026, 12, 6, 7, tzinfo=UTC),
+)
+
+
+def test_a_triggered_turn_carries_its_trigger_and_the_model_still_gets_the_prompt(tmp_path: Path, db_factory):
+    async def _run() -> None:
+        engine = _make_engine(tmp_path, session_factory=db_factory)
+        sid = engine.session_mgr.create_session(
+            "automation", SessionOwner(kind="automation", id="digest"), user="thies"
+        ).session_id
+        active = engine.get_or_activate(sid)
+        sub = _FakeSubscriber()
+        engine.subscribe(sid, sub)
+        prompts: list[str] = []
+
+        async def _noop_turn(prompt: str, *_a: Any, **_kw: Any) -> tuple[list[Any], str, str, None]:
+            prompts.append(prompt)
+            return [], "ok", "", None
+
+        with patch("carapace.session.engine.run_agent_turn", new=_noop_turn):
+            await engine.submit_message(sid, "This is an invocation of automation `digest`.", trigger=_DIGEST_TRIGGER)
+            await _until(lambda: prompts)
+
+        assert prompts == ["This is an invocation of automation `digest`."]
+        assert sub.user_message_triggers == [_DIGEST_TRIGGER]
+        user_event = engine.session_mgr.load_events(sid)[0]
+        assert user_event["content"] == "This is an invocation of automation `digest`."
+        assert TurnTrigger.model_validate(user_event["trigger"]) == _DIGEST_TRIGGER
+        await _drain_background_tasks(active)
+
+    with _patch_sentinel():
+        asyncio.run(_run())
+
+
+def test_retry_latest_turn_keeps_the_trigger(tmp_path: Path, db_factory):
+    async def _run() -> None:
+        engine = _make_engine(tmp_path, session_factory=db_factory)
+        sid = engine.session_mgr.create_session(
+            "automation", SessionOwner(kind="automation", id="digest"), user="thies"
+        ).session_id
+        engine.get_or_activate(sid)
+        engine.session_mgr.append_events(
+            sid,
+            [
+                {"role": "user", "content": "digest prompt", "trigger": _DIGEST_TRIGGER.model_dump(mode="json")},
+                {"role": "assistant", "content": "ok"},
+            ],
+        )
+        engine.submit_message = AsyncMock()
+        engine._rewrite_session_transcript = lambda *_a, **_k: None
+
+        await engine.retry_latest_turn(sid)
+
+        assert engine.submit_message.await_args.kwargs["trigger"] == _DIGEST_TRIGGER
 
     with _patch_sentinel():
         asyncio.run(_run())

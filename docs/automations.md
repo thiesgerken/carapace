@@ -132,6 +132,10 @@ Each run stores lightweight metadata in `SessionState.latest_automation_run`, in
 
 The web UI uses this to label automation-driven sessions and show the most recent run details.
 
+## Trigger header
+
+The user event that starts a run's turn carries a `trigger`: `automation_id`, `automation_name` (the name when it fired, so a later rename leaves the conversation as it was), `kind` (`cron`, `manual` or `api`) and `triggered_at`. The model still gets the generated run message as the turn's prompt; the conversation shows a header ("Triggered by automation …", linking to the automation) instead of a user bubble with that message. Retrying the turn keeps its trigger. Turns from before the trigger existed have none and still show the run message as a user bubble.
+
 ## Invocation payloads
 
 Manual and API-triggered runs may include an optional free-form payload string. carapace appends that payload to the generated automation-run message so the agent sees both the saved automation prompt and the invocation-specific data.

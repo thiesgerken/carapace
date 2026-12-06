@@ -72,7 +72,7 @@ from carapace.models.credentials import (
     FileCredentialBackendConfig,
 )
 from carapace.models.git import SessionArtifactChange
-from carapace.models.session import SessionBudget, SessionOwner, SessionStatus
+from carapace.models.session import SessionBudget, SessionOwner, SessionStatus, TurnTrigger
 from carapace.models.user import UserConfig
 from carapace.notifications.presence import NotificationPresenceRegistry
 from carapace.notifications.store import NotificationStore
@@ -2516,7 +2516,11 @@ def test_run_automation_creates_fresh_session_and_submits_message(client, auth_h
 
     (session_id, message), kwargs = submit_message.await_args
     assert session_id == payload["session_id"]
-    assert kwargs == {"opened_by_user": False}
+    assert kwargs["trigger"].model_dump(exclude={"triggered_at"}) == {
+        "automation_id": "daily-briefing",
+        "automation_name": "Daily Briefing",
+        "kind": "api",
+    }
     assert "Summarize the day." in message
     assert "triggered via the API" in message
     assert '{"source":"calendar","items":3}' in message
@@ -2598,7 +2602,11 @@ def test_run_automation_uses_existing_persistent_session(client, auth_headers, m
 
     (session_id, message), kwargs = submit_message.await_args
     assert session_id == state.session_id
-    assert kwargs == {"opened_by_user": False}
+    assert kwargs["trigger"].model_dump(exclude={"triggered_at"}) == {
+        "automation_id": "team-planning",
+        "automation_name": "Team Planning",
+        "kind": "api",
+    }
     assert "Continue planning." in message
 
 
@@ -2733,7 +2741,8 @@ async def test_run_due_automations_once_dispatches_cron_automations(monkeypatch)
 
     assert dispatched == 1
     (session_id, message), kwargs = submit_message.await_args
-    assert kwargs == {"opened_by_user": False}
+    assert kwargs["trigger"].kind == "cron"
+    assert kwargs["trigger"].triggered_at == start + timedelta(minutes=1)
     assert session_id
     assert "triggered automatically" in message
     assert "* * * * *" in message
@@ -2772,7 +2781,12 @@ async def test_run_due_automations_once_uses_fired_trigger_timezone(monkeypatch)
 
     assert dispatched.automation_id == "timezone-ambiguous"
     (_session_id, message), kwargs = submit_message.await_args
-    assert kwargs == {"opened_by_user": False}
+    assert kwargs["trigger"] == TurnTrigger(
+        automation_id="timezone-ambiguous",
+        automation_name="Timezone Ambiguous",
+        kind="cron",
+        triggered_at=datetime(2026, 5, 9, 10, 1, tzinfo=UTC),
+    )
     assert "2026-05-09T12:01:00+02:00" in message
 
 

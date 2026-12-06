@@ -5,7 +5,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
-from .models.session import SessionBudget
+from .models.session import SessionBudget, TurnTrigger
 from .models.tooling import ExecStreams, SentFileInfo
 from .security.context import ApprovalSource, ApprovalVerdict
 from .spans import SpanNotice
@@ -294,6 +294,7 @@ class UserMessageNotification(BaseModel):
     type: Literal["user_message"] = "user_message"
     content: str
     attachments: list[Attachment] = []
+    trigger: TurnTrigger | None = None
 
 
 ServerEnvelope = (
