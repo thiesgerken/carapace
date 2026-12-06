@@ -47,7 +47,7 @@ const messages = {
       preferences: {
         label: "Send notifications for",
         escalation_pending: "Escalations that need approval",
-        session_foreground: "Sessions the agent brings to the foreground, with its reason",
+        session_foreground: "Sessions that come forward to ask for you, with the reason",
         attended_turn_completed: "Attended sessions when a turn finishes",
         unattended_turn_completed: "Unattended automations that finish successfully",
         unattended_turn_failed: "Unattended automations that fail",
