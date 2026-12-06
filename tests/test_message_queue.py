@@ -352,3 +352,115 @@ async def test_a_turn_with_a_message_of_the_user_among_runs_is_theirs(tmp_path: 
         assert events[outcomes[1]["event_index"]]["content"] == "mail 2"
         # The session's latest run is the turn's last run, though the user's message came after it.
         assert active.state.latest_automation_run is not None and active.state.latest_automation_run.data == "mail-2"
+
+
+async def _flushed_turn(engine: SessionEngine, active: ActiveSession, turns: _Turns) -> asyncio.Task[Any]:
+    """Run a first turn with "second" queued behind it, and return the task of the turn its answer starts."""
+    sid = active.state.session_id
+    await engine.send_message(sid, _text("first"))
+    await _until(lambda: turns.prompts)
+    await engine.send_message(sid, _text("second"))
+    first = active.agent_task
+    assert first is not None
+    turns.release.set()
+    await _until(lambda: active.agent_task is not first and active.agent_task is not None)
+    assert active.agent_task is not None
+    return active.agent_task
+
+
+def _second_turn_events(engine: SessionEngine, sid: str) -> list[tuple[str, str]]:
+    events = engine.session_mgr.load_events(sid)
+    second = next(i for i, e in enumerate(events) if e.get("content") == "second")
+    return [(e["role"], e.get("turn_id", "")) for e in events[second:]]
+
+
+@pytest.mark.anyio
+async def test_a_stop_racing_the_flush_keeps_the_flushed_message_in_transcript_and_history(
+    tmp_path: Path, db_factory
+) -> None:
+    """A Stop meant for the turn that just answered lands on the turn the queue started, before it got far."""
+    async with _session(tmp_path, db_factory) as (engine, active, turns):
+        sid = active.state.session_id
+        preparing = asyncio.Event()
+        ensure_skill_catalog = engine._ensure_skill_catalog
+
+        async def _slow_catalog(active_: ActiveSession) -> None:
+            if turns.prompts:  # the flushed turn: hold it before it gets to its prompt
+                preparing.set()
+                await asyncio.Event().wait()
+            await ensure_skill_catalog(active_)
+
+        engine._ensure_skill_catalog = _slow_catalog
+        await _flushed_turn(engine, active, turns)
+        await preparing.wait()
+
+        await engine.submit_cancel(sid)
+
+        [(_, turn_id), *rest] = _second_turn_events(engine, sid)
+        assert rest[-1] == ("error", turn_id)
+        assert any(
+            "second" in str(getattr(p, "content", "")) for m in engine.session_mgr.load_history(sid) for p in m.parts
+        )
+        assert turns.prompts == [["first"]]
+
+
+@pytest.mark.anyio
+async def test_a_flushed_turn_cancelled_before_it_ran_is_closed_like_a_stopped_one(tmp_path: Path, db_factory) -> None:
+    async with _session(tmp_path, db_factory) as (engine, active, turns):
+        sid = active.state.session_id
+        await engine.send_message(sid, _text("first"))
+        await _until(lambda: turns.prompts)
+        await engine.send_message(sid, _text("second"))
+        first = active.agent_task
+        assert first is not None
+        # Runs right after the flush claimed the next turn, before that turn's first step.
+        first.add_done_callback(lambda _: active.agent_task.cancel() if active.agent_task is not None else None)
+
+        turns.release.set()
+        await _until(lambda: any(e["role"] == "error" for e in engine.session_mgr.load_events(sid)))
+
+        [(_, turn_id), *rest] = _second_turn_events(engine, sid)
+        assert rest == [("error", turn_id)]
+        assert any(
+            "second" in str(getattr(p, "content", "")) for m in engine.session_mgr.load_history(sid) for p in m.parts
+        )
+        assert turns.prompts == [["first"]]
+
+
+@pytest.mark.parametrize(
+    ("joins", "starts"),
+    [
+        (None, False),  # nothing joined: the stalled queue stays
+        ("run", False),  # a run alone never restarts it
+        ("message", True),  # the user's own message takes it along
+    ],
+)
+@pytest.mark.anyio
+async def test_a_compaction_restarts_a_stalled_queue_only_for_the_user(
+    tmp_path: Path, db_factory, joins: str | None, starts: bool
+) -> None:
+    async with _session(tmp_path, db_factory) as (engine, active, turns):
+        sid = active.state.session_id
+        engine.session_mgr.enqueue(sid, _text("left by a failed turn"))
+
+        with engine._rewriting_history(active):
+            if joins == "run":
+                await engine.submit_run(sid, _run("mail 1"))
+            elif joins == "message":
+                await engine.send_message(sid, _text("and this"))
+
+        await asyncio.sleep(0.05)
+        expected = [["left by a failed turn", "and this"]] if starts else []
+        assert turns.prompts == expected
+
+
+@pytest.mark.anyio
+async def test_a_run_queued_during_a_compaction_of_an_idle_session_starts_after_it(tmp_path: Path, db_factory) -> None:
+    async with _session(tmp_path, db_factory) as (engine, active, turns):
+        sid = active.state.session_id
+        with pytest.raises(RuntimeError), engine._rewriting_history(active):
+            await engine.submit_run(sid, _run("mail 1"))
+            raise RuntimeError("the compaction failed")
+
+        await _until(lambda: turns.prompts)
+        assert turns.prompts == [["mail 1"]]
