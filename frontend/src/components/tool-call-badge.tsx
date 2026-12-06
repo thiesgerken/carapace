@@ -119,6 +119,7 @@ const OMIT_ARG_LABEL: Record<string, ReadonlySet<string>> = {
   read: new Set(["path"]),
   read_skill: new Set(["skill_name"]),
   read_tool_output: new Set(["tool_call_id"]),
+  send_file: new Set(["path"]),
   show_artifact: new Set(["slug"]),
 };
 

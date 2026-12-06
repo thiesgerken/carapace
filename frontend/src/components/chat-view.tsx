@@ -977,8 +977,8 @@ export function projectHistoryToMessages(history: HistoryMessage[]): ChatMessage
       continue;
     }
 
-    // A move shows as the agent's tool row, or not at all: the user made it, or it follows a request that shows.
-    if (entry.role === "visibility") {
+    if (entry.role === "visibility" && entry.visibility && entry.actor) {
+      messages.push({ kind: "visibility", visibility: entry.visibility, actor: entry.actor, reason: entry.reason, cause: entry.cause, timestamp: entry.timestamp });
       continue;
     }
 
@@ -1788,6 +1788,12 @@ export function ChatView({
           break;
         case "queue":
           setQueue(msg.messages);
+          break;
+        case "visibility_changed":
+          setMessages((prev) => [
+            ...prev,
+            { kind: "visibility", visibility: msg.visibility, actor: msg.actor, reason: msg.reason, cause: msg.cause, timestamp: msg.timestamp },
+          ]);
           break;
         case "user_message":
           resetRollbackRef.current = null;

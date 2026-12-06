@@ -810,6 +810,14 @@ export type ChatMessage =
       children: ChatMessage[];
     }
   | {
+      kind: "visibility";
+      visibility: SessionVisibility;
+      actor: VisibilityActor;
+      reason?: string | null;
+      cause?: VisibilityCause | null;
+      timestamp?: string;
+    }
+  | {
       kind: "provider_compaction";
       provider?: string;
       summary?: string;

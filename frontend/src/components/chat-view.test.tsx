@@ -101,13 +101,20 @@ test("a triggered turn keeps its trigger after reload; an older one without stay
   );
 });
 
-test("a move leaves no line of its own in the transcript", () => {
+test("a move to the background survives a reload as its event line", () => {
   const messages = projectHistoryToMessages([
     { role: "user", content: "Sort my inbox", event_index: 0 },
     { role: "visibility", content: "", visibility: "background", actor: "user", reason: null, timestamp: "2026-12-06T07:00:00Z", event_index: 1 },
   ]);
 
-  assert.deepEqual(messages.map((message) => message.kind), ["user"]);
+  assert.deepEqual(messages.at(-1), {
+    kind: "visibility",
+    visibility: "background",
+    actor: "user",
+    reason: null,
+    cause: undefined,
+    timestamp: "2026-12-06T07:00:00Z",
+  });
 });
 
 test("a failed turn's persisted error renders as a turn-terminal error after reload", () => {

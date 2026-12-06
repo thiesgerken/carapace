@@ -464,3 +464,21 @@ test("move_session reads as the move it made, with the agent's reason, and a fai
     restore();
   }
 });
+
+test("send_file names the file it sent, without a key", async () => {
+  const restore = installDom();
+  try {
+    const view = await renderReact(
+      <NextIntlClientProvider locale="en" messages={messages}>
+        <ToolCallBadge tool="send_file" args={{ path: "/workspace/report.pdf" }} detail="" result="Sent report.pdf" exitCode={0} />
+      </NextIntlClientProvider>,
+    );
+    const text = view.container.textContent ?? "";
+    assert.ok(text.includes(messages.toolCallBadge.labels.sentFile));
+    assert.ok(text.includes("/workspace/report.pdf"));
+    assert.ok(!text.includes("path="));
+    await view.unmount();
+  } finally {
+    restore();
+  }
+});

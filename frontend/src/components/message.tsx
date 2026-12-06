@@ -469,6 +469,45 @@ export function TriggerHeader({ trigger }: { trigger: TurnTrigger }) {
 }
 
 /** A move between foreground and background: who moved the session and, towards the foreground, why. */
+function VisibilityLine({ message }: { message: Extract<ChatMessage, { kind: "visibility" }> }) {
+  const t = useTranslations("message.visibility");
+  const tCause = useTranslations("visibilityCause");
+  const { locale } = useAppLocale();
+  const label = t(`${message.visibility}.${message.actor}`);
+  const why = message.reason ?? (message.cause ? tCause(message.cause) : null);
+  const time = message.timestamp ? formatAbsoluteTime(message.timestamp, locale) : null;
+  // A divider on one line at any width: the reason gives way first (the label only after it), the time never.
+  return (
+    <div className="flex w-full items-center gap-3 text-xs text-muted-foreground">
+      <span className="h-px min-w-6 flex-1 bg-border" aria-hidden="true" />
+      <span
+        className="flex min-w-0 items-center gap-x-1.5 overflow-hidden whitespace-nowrap"
+        title={[label, why, time].filter(Boolean).join(" · ")}
+      >
+        {message.visibility === "background" ? (
+          <SendToBack className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        ) : (
+          <BringToFront className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        )}
+        <span className="min-w-0 truncate">{label}</span>
+        {why ? (
+          <>
+            <span className="shrink-0" aria-hidden="true">·</span>
+            <span className="min-w-0 shrink-[1000] truncate">{why}</span>
+          </>
+        ) : null}
+        {message.timestamp && time ? (
+          <>
+            <span className="shrink-0" aria-hidden="true">·</span>
+            <time className="shrink-0" dateTime={message.timestamp}>{time}</time>
+          </>
+        ) : null}
+      </span>
+      <span className="h-px min-w-6 flex-1 bg-border" aria-hidden="true" />
+    </div>
+  );
+}
+
 function FinalStatusNotice({ status }: { status: "success" | "warning" }) {
   const t = useTranslations("message");
   const isWarning = status === "warning";
@@ -933,6 +972,9 @@ export function Message({
           }
         />
       );
+
+    case "visibility":
+      return <VisibilityLine message={message} />;
 
     case "provider_compaction":
       return <ProviderCompactionMarker message={message} />;
