@@ -30,7 +30,7 @@ from carapace.session.types import ActiveSession, SessionSubscriber
 from carapace.skill_usage import SkillUsageStore
 from carapace.spans import SpanNotice
 from carapace.usage import LlmContextStatus, LlmRequestState, LlmSource
-from carapace.ws_models import ApprovalRequest, FinalStatus, ToolCallStream, TurnUsage, VisibilityChanged
+from carapace.ws_models import ApprovalRequest, FinalStatus, QueuedMessage, ToolCallStream, TurnUsage, VisibilityChanged
 
 
 def _patch_sentinel():
@@ -70,6 +70,10 @@ class _FakeSubscriber(SessionSubscriber):
         self.tool_call_stream: list[ToolCallStream] = []
         self.tool_calls: list[tuple[str, str | None]] = []
         self.user_message_triggers: list[TurnTrigger | None] = []
+        self.queue_updates: list[list[str]] = []
+
+    async def on_queue(self, messages: list[QueuedMessage]) -> None:
+        self.queue_updates.append([m.content for m in messages])
 
     async def on_user_message(
         self, content: str, *, turn_id: str, attachments: list | None = None, trigger: TurnTrigger | None = None

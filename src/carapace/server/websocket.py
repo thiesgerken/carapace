@@ -24,6 +24,8 @@ from ..ws_models import (
     LlmActivity,
     LlmActivityUpdate,
     LlmContextUpdate,
+    QueuedMessage,
+    QueueUpdate,
     ServerEnvelope,
     SessionTitleUpdate,
     SpanUpdate,
@@ -78,6 +80,9 @@ class WebSocketSubscriber:
             await _send(self._ws, msg)
         except Exception as exc:
             logger.warning(f"WebSocket send failed: {exc}")
+
+    async def on_queue(self, messages: list[QueuedMessage]) -> None:
+        await self._safe_send(QueueUpdate(messages=messages))
 
     async def on_user_message(
         self,
@@ -349,6 +354,10 @@ async def chat_ws(
                 budget=active.state.budget,
             ),
         )
+
+    queue = server._engine.session_mgr.load_queue(session_id)
+    with contextlib.suppress(Exception):
+        await _send(websocket, QueueUpdate(messages=queue))
 
     # The steps the running turn is in, so a client that joins mid-turn names them on their tool cards.
     if agent_running and (trace := active.turn_trace) is not None:

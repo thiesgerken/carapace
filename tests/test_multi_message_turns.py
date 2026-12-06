@@ -32,8 +32,7 @@ from carapace.session.transcript import (
     turn_start_indexes,
 )
 from carapace.session.turns import BACKGROUND_NOTE
-from carapace.session.types import TurnMessage
-from carapace.ws_models import Attachment
+from carapace.ws_models import Attachment, TurnMessage
 from tests.session_helpers import _FakeSubscriber, _make_engine, _patch_sentinel, _without_timestamps
 from tests.test_agent_loop import _make_deps
 from tests.test_compaction_engine import _compact
