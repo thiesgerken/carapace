@@ -280,8 +280,8 @@ whose `prompt` attr holds the first 60 characters of the user's prompt.
 | `error` | its block raised; attr `error` holds the exception type |
 | `interrupted` | it was cancelled, or still open when the turn ended |
 
-The root span ends `ok` when the turn completed, `error` when it failed (including budget stops and
-unusable models) and `interrupted` when the user stopped it.
+The root span ends `ok` when the turn completed, `error` when it failed (including budget stops,
+unusable models and an unattended agent's `task_failed`) and `interrupted` when the user stopped it.
 
 Code times a block with the `span()` context manager:
 

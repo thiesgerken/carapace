@@ -40,7 +40,7 @@ from ..codex_auth import CODEX_RECONNECT_MESSAGE, CodexNotConnectedError
 from ..llm import DisabledModelError, ProviderCompaction
 from ..models.config import Config
 from ..models.tooling import ToolCallCallback, ToolResult
-from ..notifications.router import NotificationRouter, build_turn_outcome_notification_id
+from ..notifications.router import NotificationRouter, TurnOutcomeKind, build_turn_outcome_notification_id
 from ..sandbox.manager import SandboxManager
 from ..security.context import (
     ApprovalSource,
@@ -49,7 +49,7 @@ from ..security.context import (
     format_denial_message,
     normalize_optional_message,
 )
-from ..spans import SpanNotice, SpanStatus, TurnTrace, attach, span
+from ..spans import SpanNotice, TurnTrace, attach, span
 from ..usage import (
     BudgetGauge,
     SessionBudgetExceededError,
@@ -60,7 +60,7 @@ from .attachments import augment_prompt
 from .manager import SessionManager
 from .open_approvals import closing_events_for_open_approvals
 from .transcript import awaits_tool_result, completed_event_turns, is_turn_terminal_event, turn_start_indexes
-from .types import ActiveSession, RunningToolCall, TurnExecutionResult
+from .types import TURN_FAILED, TURN_INTERRUPTED, ActiveSession, RunningToolCall, TurnEnd, TurnExecutionResult
 
 _TURN_CANCELLED_TOOL_MESSAGE = "Tool call was canceled because the turn ended before it completed."
 TURN_INTERRUPTED_MESSAGE = "The previous turn was interrupted before completion."
@@ -226,7 +226,7 @@ class SessionTurnMixin(SessionTurnHost):
 
     async def _run_turn(
         self, active: ActiveSession, messages: list[TurnMessage], *, turn_id: str, turn_event_start: int
-    ) -> SpanStatus:
+    ) -> TurnEnd:
         """Execute a single agent turn on *messages*, whose user events start at *turn_event_start*, timed as the
         root span of its timeline; returns how it ended."""
         session_id = active.state.session_id
@@ -235,23 +235,21 @@ class SessionTurnMixin(SessionTurnHost):
         active.turn_trace = trace
         active.asked_for_attention = False
         self._session_changed(session_id)
-        status: SpanStatus = "error"
+        end = TURN_FAILED
         try:
             with attach(trace, root.span_id):
-                status = await self._run_turn_steps(
-                    active, messages, turn_id=turn_id, turn_event_start=turn_event_start
-                )
+                end = await self._run_turn_steps(active, messages, turn_id=turn_id, turn_event_start=turn_event_start)
         except asyncio.CancelledError:
-            status = "interrupted"
+            end = TURN_INTERRUPTED
             raise
         finally:
-            trace.end(root, status)
+            trace.end(root, end.status)
             self._session_mgr.save_turn_spans(session_id, turn_id, trace.close())
             active.turn_trace = None
             # Every turn ends in a reply: the answer, or the error or interruption that stopped it.
             self._record_reply(session_id)
             self._session_changed(session_id)
-        return status
+        return end
 
     def _broadcast_span(self, active: ActiveSession, notice: SpanNotice) -> None:
         # Scheduled, not awaited: a span boundary must not wait on slow subscribers.
@@ -268,8 +266,8 @@ class SessionTurnMixin(SessionTurnHost):
 
     async def _run_turn_steps(
         self, active: ActiveSession, messages: list[TurnMessage], *, turn_id: str, turn_event_start: int
-    ) -> SpanStatus:
-        """Run the turn and finalize it; returns how it ended as the root span's status."""
+    ) -> TurnEnd:
+        """Run the turn and finalize it; returns how it ended."""
         session_id = active.state.session_id
         log_prompt = _truncate_for_log(messages[0].content)
         agent_prompts = self._agent_prompts(active, messages)
@@ -432,7 +430,8 @@ class SessionTurnMixin(SessionTurnHost):
                     turn_event_start=turn_event_start,
                     opened_by_user=any(message.trigger is None for message in messages),
                 )
-            return "ok"
+            # An agent that reports its task failed answered, but the turn failed all the same.
+            return TurnEnd("error" if turn_result.final_status == "warning" else "ok", answered=True)
 
         except asyncio.CancelledError:
             logger.info(f"Agent turn cancelled for session {session_id}")
@@ -447,7 +446,7 @@ class SessionTurnMixin(SessionTurnHost):
                 save_progress=True,
             )
             await self._broadcast(active, "on_cancelled", turn_id=turn_id)
-            return "interrupted"
+            return TURN_INTERRUPTED
         except SessionBudgetExceededError as exc:
             logger.info(f"Session budget blocked LLM call for {session_id}: {exc}")
             await self._finalize_failed_turn(
@@ -461,7 +460,7 @@ class SessionTurnMixin(SessionTurnHost):
                 save_progress=True,
             )
             await self._broadcast(active, "on_error", str(exc), turn_id=turn_id)
-            return "error"
+            return TURN_FAILED
         except (DisabledModelError, CodexNotConnectedError) as exc:
             logger.info(f"Turn blocked by unusable model for {session_id}: {exc}")
             await self._finalize_failed_turn(
@@ -474,7 +473,7 @@ class SessionTurnMixin(SessionTurnHost):
                 terminal_message=str(exc),
             )
             await self._broadcast(active, "on_error", str(exc), turn_id=turn_id)
-            return "error"
+            return TURN_FAILED
         except CredentialsRefreshError as exc:
             logger.warning(f"ChatGPT subscription refresh failed for {session_id} (owner {active.owner}): {exc}")
             await self._finalize_failed_turn(
@@ -487,7 +486,7 @@ class SessionTurnMixin(SessionTurnHost):
                 terminal_message=CODEX_RECONNECT_MESSAGE,
             )
             await self._broadcast(active, "on_error", CODEX_RECONNECT_MESSAGE, turn_id=turn_id)
-            return "error"
+            return TURN_FAILED
         except UsageLimitExceeded as exc:
             sentinel_evals = active.security.sentinel_eval_count if active.security else 0
             logger.error(
@@ -506,7 +505,7 @@ class SessionTurnMixin(SessionTurnHost):
                 terminal_message=request_limit_message or "The previous turn failed before completion.",
             )
             await self._broadcast(active, "on_error", request_limit_message or str(exc), turn_id=turn_id)
-            return "error"
+            return TURN_FAILED
         except Exception as exc:
             logger.exception(f"Agent error session={session_id} prompt={log_prompt}")
             summary = _error_summary(exc)
@@ -525,7 +524,7 @@ class SessionTurnMixin(SessionTurnHost):
                 error_traceback=error_traceback,
             )
             await self._broadcast(active, "on_error", terminal_message, turn_id=turn_id, traceback=error_traceback)
-            return "error"
+            return TURN_FAILED
         finally:
             active.running_tool_calls.clear()
             active.agent_task = None
@@ -825,13 +824,19 @@ class SessionTurnMixin(SessionTurnHost):
 
         # An attended turn that ends without an answer has nothing to tell the user. A background session tells
         # nobody: its agent brings it forward when it needs the user, and that move notifies. One push per call
-        # for attention: a turn whose agent already asked for it ends quietly.
+        # for attention: a turn whose agent already asked for it ends quietly, unless it failed.
+        notification_kind: TurnOutcomeKind
+        if not active.state.attributes.unattended:
+            notification_kind, title = "attended_turn_completed", "Session Update"
+        elif final_status == "warning":
+            notification_kind, title = "unattended_turn_failed", "Automation Failed"
+        else:
+            notification_kind, title = "unattended_turn_completed", "Automation Completed"
         no_answer = not output.strip() and not active.state.attributes.unattended
-        quiet = active.state.visibility == "background" or active.asked_for_attention
+        quiet = active.state.visibility == "background" or (
+            active.asked_for_attention and notification_kind != "unattended_turn_failed"
+        )
         if self._notification_router is not None and not no_answer and not quiet:
-            notification_kind = (
-                "unattended_turn_completed" if active.state.attributes.unattended else "attended_turn_completed"
-            )
             delivered = await self._notification_router.dispatch_turn_outcome(
                 session_id=session_id,
                 assistant_event_index=assistant_event_index,
@@ -839,7 +844,7 @@ class SessionTurnMixin(SessionTurnHost):
                 # or not: its reader wants the answer, past the prompt and the tool calls.
                 event_index=turn_event_start if opened_by_user else assistant_event_index,
                 kind=notification_kind,
-                title="Automation Completed" if active.state.attributes.unattended else "Session Update",
+                title=title,
                 body=_truncate_for_log(output, 160),
             )
             if delivered.delivered_subscription_ids:
