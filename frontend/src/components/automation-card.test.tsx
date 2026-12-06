@@ -101,7 +101,7 @@ test("the card's switch stays quiet when on: a neutral track, the accent only on
   try {
     const view = await renderCard(automation());
     const track = view.container.querySelector('[role="switch"] > span')!;
-    assert.ok(track.className.includes("bg-muted-foreground/25"));
+    assert.ok(track.className.includes("bg-muted-foreground/30"));
     assert.ok(track.firstElementChild!.className.includes("bg-primary"));
     await view.unmount();
   } finally {

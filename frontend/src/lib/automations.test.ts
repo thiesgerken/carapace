@@ -37,4 +37,7 @@ test("the trigger in words follows the locale's clock, as the app's own times do
   assert.equal(cronText("0 7 * * *", "en"), "At 7:00 AM");
   assert.equal(cronText("30 18 * * 1-5", "en"), "At 6:30 PM, Monday through Friday");
   assert.equal(cronText("0 7 * * *", "de"), "Um 07:00");
+  // Only an hour's own padding goes: a range keeps both ends, minutes and seconds keep theirs.
+  assert.equal(cronText("0 9-17 * * *", "en"), "Every hour, between 9:00 AM and 5:00 PM");
+  assert.equal(cronText("30 5 10 * * *", "en"), "At 10:05:30 AM");
 });

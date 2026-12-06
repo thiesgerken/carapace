@@ -112,7 +112,7 @@ export function cronText(expression: string, locale: string): string {
     text = cronstrue.toString(expression, options);
   }
   // cronstrue pads the hour on a 12-hour clock too ("07:00 AM"), where Intl writes "7:00 AM".
-  return twentyFourHours ? text : text.replace(/\b0(\d:\d\d)/g, "$1");
+  return twentyFourHours ? text : text.replace(/(?<![\d:])0(\d:\d\d)/g, "$1");
 }
 
 /** The fields edited as a draft: the rest saves at once, so a half-typed prompt or cron expression never goes live. */

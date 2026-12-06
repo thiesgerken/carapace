@@ -27,14 +27,15 @@ export function SwitchTrack({
       className={cn(
         "relative inline-flex shrink-0 items-center rounded-full transition-colors",
         small ? "h-5 w-9" : "h-7 w-12",
-        !checked ? "bg-muted-foreground/30" : warning ? "bg-warning" : quiet ? "bg-muted-foreground/25" : "bg-primary",
+        // A quiet switch keeps the off track when on, its knob tells the two apart; a warning still shows as one.
+        !checked || (quiet && !warning) ? "bg-muted-foreground/30" : warning ? "bg-warning" : "bg-primary",
         className,
       )}
     >
       <span
         className={cn(
           "inline-block rounded-full shadow-sm transition-transform",
-          checked && quiet ? "bg-primary" : "bg-background dark:bg-foreground",
+          checked && quiet && !warning ? "bg-primary" : "bg-background dark:bg-foreground",
           small ? "h-4 w-4" : "h-5 w-5",
           small ? (checked ? "translate-x-[1.125rem]" : "translate-x-0.5") : checked ? "translate-x-6" : "translate-x-1",
         )}
