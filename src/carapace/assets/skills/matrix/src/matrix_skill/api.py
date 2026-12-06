@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import difflib
 import json
 import os
 import subprocess
@@ -127,6 +128,13 @@ class Homeserver:
         return Sync.model_validate(self._call("GET", "sync", params=params))
 
     def state(self, room_id: str) -> list[Event]:
+        """The room's state, after checking it is a joined room: every command looks a room up through here."""
+        joined = self._call("GET", "joined_rooms")["joined_rooms"]
+        if room_id not in joined:
+            # Agents retype long opaque IDs and slip a character; the homeserver would only say "not in room".
+            close = difflib.get_close_matches(room_id, joined, n=1, cutoff=0.9)
+            hint = f": did you mean '{close[0]}'?" if close else ": `matrix-rx rooms` lists them"
+            raise MatrixError(f"{room_id} is not a joined room{hint}")
         return [Event.model_validate(event) for event in self._call("GET", f"rooms/{_q(room_id)}/state")]
 
     def messages(self, room_id: str, *, limit: int, before: str | None) -> list[Event]:
