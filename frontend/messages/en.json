@@ -1065,7 +1065,6 @@
         "sendMessageTooltip": "Send message (Enter)",
         "queueInterruptStopTooltip": "Enter to queue · ⌥Enter to interrupt · Click to stop",
         "stopGenerationTooltip": "Stop generation",
-        "queued": "Queued: {message}",
         "startVoiceInput": "Start voice input",
         "stopVoiceInput": "Stop voice input",
         "attachFile": "Attach file",
@@ -1095,6 +1094,18 @@
             "remaining": "Remaining: {value}",
             "exhausted": "Budget exhausted.",
             "equivalentCostHint": "List price, includes subscription usage that is not billed per token."
+        },
+        "queue": {
+            "label": "Queued messages",
+            "title": "{count, plural, one {# message waits} other {# messages wait}} for the agent",
+            "recall": "Recall into the composer",
+            "recallDialog": {
+                "title": "The composer is not empty",
+                "description": "Put the recalled message in place of what you are writing, or after it?",
+                "replace": "Replace",
+                "append": "Append",
+                "cancel": "Cancel"
+            }
         }
     },
     "approval": {
@@ -1598,7 +1609,8 @@
             "uncompactHint": "Rebuild the full history and drop all compaction (/uncompact).",
             "cancel": "Cancel",
             "run": "Compact"
-        }
+        },
+        "recallTooLate": "Too late to recall: the agent already has that message."
     },
     "message": {
         "traceback": "Traceback",

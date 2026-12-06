@@ -249,6 +249,18 @@ test("Retry on a one-message turn starts from its only user message, as before",
   assert.equal(latestCompletedTurnStartMessageIndex(messages.slice(0, 1)), 1);
 });
 
+test("the compaction rail counts the turns it folds, not their user messages", () => {
+  const folded = { folded_into: "n1" };
+  const [rail] = projectHistoryToMessages([
+    { role: "user", content: "mail one", event_index: 0, turn_id: "t1", compaction: folded },
+    { role: "user", content: "mail two", event_index: 1, turn_id: "t1", compaction: folded },
+    { role: "assistant", content: "Filed.", event_index: 2, turn_id: "t1", compaction: folded },
+    { role: "user", content: "thanks", event_index: 3, turn_id: "t2", compaction: folded },
+    { role: "assistant", content: "Sure.", event_index: 4, turn_id: "t2", compaction: folded },
+  ]);
+  assert.equal(rail.kind === "compaction_summary" ? rail.turnCount : null, 2);
+});
+
 test("a failed turn's error carries its turn id, like a successful turn's last bubble", () => {
   const [, error] = projectHistoryToMessages([
     { role: "user", content: "go on", event_index: 0, turn_id: "9c1e0a7f" },
