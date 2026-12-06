@@ -34,6 +34,23 @@ from ..ws_models import (
 from .escalation_waiters import EscalationWaiters
 
 
+@dataclass(frozen=True, slots=True)
+class TurnEnd:
+    """How a turn ended.
+
+    *status* is how the turn is shown and counted (its root span, the failure marker). *answered* says whether
+    the agent gave its reply, which lets the session go on with its queue: a ``task_failed`` verdict is answered
+    yet failed, while a turn that raised or was stopped is neither answered nor ok.
+    """
+
+    status: SpanStatus
+    answered: bool
+
+
+TURN_FAILED = TurnEnd("error", answered=False)
+TURN_INTERRUPTED = TurnEnd("interrupted", answered=False)
+
+
 @runtime_checkable
 class SessionSubscriber(Protocol):
     """Channel callback surface for session events."""
@@ -155,7 +172,7 @@ class ActiveSession:
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     security: SessionSecurity | None = None
     sentinel: Sentinel | None = None
-    agent_task: asyncio.Task[SpanStatus] | None = None
+    agent_task: asyncio.Task[TurnEnd] | None = None
     # A compaction or uncompaction rewriting the history: no turn may start on the history it replaces.
     rewriting_history: bool = False
     subscribers: list[SessionSubscriber] = field(default_factory=list)

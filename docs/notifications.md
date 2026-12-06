@@ -34,6 +34,8 @@ One push per call for attention:
 - carapace's move for a request the user has to answer pushes only when nothing else announces it. An escalation (domain, credential, git push) has its own `escalation_pending`, so its move adds none; a plain tool approval has no push of its own, so its move sends `session_foreground`.
 - A turn that sent `session_foreground` ends without `attended_turn_completed` or `unattended_turn_completed`: the agent already asked. `unattended_turn_failed` is unaffected.
 
+An unattended turn fails when it raises or when its agent ends it with `task_failed`; either sends `unattended_turn_failed`, the error or the agent's problem as its body.
+
 ## Subscription model
 
 Push subscriptions are stored in the `notification_subscriptions` database table, one row per subscription, unique per user and endpoint.

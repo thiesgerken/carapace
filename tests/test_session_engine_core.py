@@ -969,7 +969,7 @@ def test_escalation_callback_dispatches_and_clears_notification(tmp_path: Path, 
         asyncio.run(_run())
 
 
-def test_finalize_successful_turn_dispatches_attended_notification(tmp_path: Path, db_factory):
+def test_finalize_answered_turn_dispatches_attended_notification(tmp_path: Path, db_factory):
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
         engine._notification_router = AsyncMock()
@@ -980,7 +980,7 @@ def test_finalize_successful_turn_dispatches_attended_notification(tmp_path: Pat
         active = engine.get_or_activate(sid)
         engine.session_mgr.append_events(sid, [{"role": "user", "content": "hello"}])
 
-        await engine._finalize_successful_turn(
+        await engine._finalize_answered_turn(
             active, sid, [], "done", "thinking", turn_id="t1", turn_event_start=0, opened_by_user=True
         )
 
@@ -999,6 +999,45 @@ def test_finalize_successful_turn_dispatches_attended_notification(tmp_path: Pat
         asyncio.run(_run())
 
 
+def test_an_unattended_turn_the_agent_reports_failed_sends_the_failure_push(tmp_path: Path, db_factory):
+    async def _run() -> None:
+        engine = _make_engine(tmp_path, session_factory=db_factory)
+        engine._notification_router = AsyncMock()
+        engine._notification_router.dispatch_turn_outcome = AsyncMock(
+            return_value=type("Delivery", (), {"delivered_subscription_ids": {"sub-1"}})()
+        )
+        sid = engine.session_mgr.create_session("user", user="thies", unattended=True).session_id
+        active = engine.get_or_activate(sid)
+        # Unlike a completed turn, a failed one pushes even after its agent asked for attention.
+        active.asked_for_attention = True
+        engine.session_mgr.append_events(sid, [{"role": "user", "content": "run"}])
+
+        await engine._finalize_answered_turn(
+            active,
+            sid,
+            [],
+            "The mailbox was unreachable.",
+            "",
+            final_status="warning",
+            turn_id="t1",
+            turn_event_start=0,
+            opened_by_user=False,
+        )
+
+        engine._notification_router.dispatch_turn_outcome.assert_awaited_once_with(
+            session_id=sid,
+            assistant_event_index=1,
+            event_index=1,
+            kind="unattended_turn_failed",
+            title="Automation Failed",
+            body="The mailbox was unreachable.",
+        )
+        await _drain_background_tasks(active)
+
+    with _patch_sentinel():
+        asyncio.run(_run())
+
+
 def test_a_turn_in_a_background_session_sends_no_outcome_notification(tmp_path: Path, db_factory):
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
@@ -1010,7 +1049,7 @@ def test_a_turn_in_a_background_session_sends_no_outcome_notification(tmp_path: 
             active = engine.get_or_activate(sid)
             engine.session_mgr.append_events(sid, [{"role": "user", "content": "sort my mail"}])
 
-            await engine._finalize_successful_turn(
+            await engine._finalize_answered_turn(
                 active, sid, [], "done", "", turn_id="t1", turn_event_start=0, opened_by_user=False
             )
             await engine._finalize_failed_turn(
@@ -1136,7 +1175,7 @@ def test_a_turn_that_asked_for_attention_ends_without_a_second_push(tmp_path: Pa
         engine.session_mgr.append_events(sid, [{"role": "user", "content": "sort my mail"}])
         active.asked_for_attention = True
 
-        await engine._finalize_successful_turn(
+        await engine._finalize_answered_turn(
             active, sid, [], "done", "", turn_id="t1", turn_event_start=0, opened_by_user=True
         )
 
@@ -1161,7 +1200,7 @@ def test_finalize_successful_automation_turn_links_attended_notification_to_the_
             [{"role": "user", "content": "This is an invocation of automation"}, {"role": "tool_call", "tool": "exec"}],
         )
 
-        await engine._finalize_successful_turn(
+        await engine._finalize_answered_turn(
             active, sid, [], "digest", "", turn_id="t1", turn_event_start=0, opened_by_user=False
         )
 
@@ -1173,7 +1212,7 @@ def test_finalize_successful_automation_turn_links_attended_notification_to_the_
         asyncio.run(_run())
 
 
-def test_finalize_successful_turn_without_answer_sends_no_notification(tmp_path: Path, db_factory):
+def test_finalize_answered_turn_without_answer_sends_no_notification(tmp_path: Path, db_factory):
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
         engine._notification_router = AsyncMock()
@@ -1181,7 +1220,7 @@ def test_finalize_successful_turn_without_answer_sends_no_notification(tmp_path:
         active = engine.get_or_activate(sid)
         engine.session_mgr.append_events(sid, [{"role": "user", "content": "hello"}])
 
-        await engine._finalize_successful_turn(
+        await engine._finalize_answered_turn(
             active, sid, [], "", "", turn_id="t1", turn_event_start=0, opened_by_user=True
         )
 

@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from carapace.models.session import SessionStatus
 from carapace.session.engine import SessionEngine
 from carapace.spans import Span, SpanStatus
-from carapace.ws_models import TurnMessage
+from carapace.ws_models import FinalStatus, TurnMessage
 from tests.session_helpers import _drain_background_tasks, _make_engine, _patch_sentinel
 
 
@@ -206,6 +206,29 @@ def test_a_turn_that_raises_is_failed_until_read_and_a_later_ok_turn_keeps_it_cl
         assert seen[-1] == SessionStatus()
 
         with patch("carapace.session.engine.run_agent_turn", new=_ok):
+            await _run_turn(engine, sid)
+        assert seen[-1] == SessionStatus(unread=True)
+
+    with _patch_sentinel():
+        asyncio.run(_run())
+
+
+def test_a_turn_the_agent_reports_failed_is_failed_and_a_reported_success_is_not(tmp_path: Path, db_factory) -> None:
+    async def _run() -> None:
+        engine, seen = _recording_engine(tmp_path, db_factory)
+        sid = engine.session_mgr.create_session("user", user="thies", unattended=True).session_id
+
+        async def _task_failed(*_a: Any, **_kw: Any) -> tuple[list[Any], str, str, FinalStatus]:
+            return [], "The mailbox was unreachable.", "", "warning"
+
+        async def _task_done(*_a: Any, **_kw: Any) -> tuple[list[Any], str, str, FinalStatus]:
+            return [], "Sorted 3 mails.", "", "success"
+
+        with patch("carapace.session.engine.run_agent_turn", new=_task_failed):
+            await _run_turn(engine, sid)
+        assert seen[-1] == SessionStatus(unread=True, failed=True)
+
+        with patch("carapace.session.engine.run_agent_turn", new=_task_done):
             await _run_turn(engine, sid)
         assert seen[-1] == SessionStatus(unread=True)
 

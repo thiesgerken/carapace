@@ -53,7 +53,7 @@ from ..sandbox.manager import SandboxManager
 from ..security.context import RewindEntry, SessionSecurity, copy_sentinel_state
 from ..security.sentinel import Sentinel
 from ..skill_usage import SkillUsageStore
-from ..spans import SpanStatus, attach_sandbox_call
+from ..spans import attach_sandbox_call
 from ..usage import (
     LlmRequestLog,
     LlmRequestState,
@@ -97,7 +97,7 @@ from .transcript import (
     turn_start_indexes,
 )
 from .turns import SessionTurnMixin
-from .types import ActiveSession, SessionSubscriber
+from .types import ActiveSession, SessionSubscriber, TurnEnd
 from .usage_budget import SessionUsageBudgetMixin
 
 
@@ -668,20 +668,21 @@ class SessionEngine(
         messages: list[TurnMessage],
         turn_id: str,
         first_event: int,
-        task: asyncio.Task[SpanStatus],
+        task: asyncio.Task[TurnEnd],
     ) -> None:
-        # Only a turn that answered flushes here; the user's Stop flushes in submit_cancel. Any other end leaves
-        # the queue alone: a failed turn, so a session that keeps failing does not run into the same failure
-        # again by itself, and a cancel at shutdown or on delete, so the queue waits across the restart.
+        # Only a turn that answered flushes here, a task_failed verdict included; the user's Stop flushes in
+        # submit_cancel. Any other end leaves the queue alone: a turn that raised, so a session that keeps failing
+        # does not run into the same failure again by itself, and a cancel at shutdown or on delete, so the queue
+        # waits across the restart.
         if task.cancelled():
             self._close_cancelled_turn(active, messages, turn_id, first_event)
-            outcome = None
+            answered = False
         elif (exc := task.exception()) is not None:
             logger.opt(exception=exc).error(f"Turn task of session {active.state.session_id} failed")
-            outcome = None
+            answered = False
         else:
-            outcome = task.result()
-        if outcome == "ok":
+            answered = task.result().answered
+        if answered:
             self._flush_queue(active)
         elif self._session_mgr.clear_send_now(active.state.session_id):
             # "Send now" only means something to a running turn: what stays queued waits unmarked.

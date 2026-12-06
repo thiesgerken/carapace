@@ -18,7 +18,7 @@ from carapace.session import SessionEngine
 from carapace.session.errors import SessionConflictError
 from carapace.session.manager import SessionManager
 from carapace.session.types import ActiveSession
-from carapace.ws_models import Attachment, MessageQueued, MessageStarted, TurnMessage
+from carapace.ws_models import Attachment, FinalStatus, MessageQueued, MessageStarted, TurnMessage
 from tests.session_helpers import _drain_background_tasks, _FakeSubscriber, _make_engine, _patch_sentinel
 from tests.test_autonomy_limit import _finish_turn
 
@@ -30,14 +30,17 @@ class _Turns:
         self.prompts: list[list[str]] = []
         self.release = asyncio.Event()
         self.fail = False
+        self.final_status: FinalStatus | None = None
 
-    async def run(self, prompts: list[str], *_args: Any, **_kwargs: Any) -> tuple[list[Any], str, str, None]:
+    async def run(
+        self, prompts: list[str], *_args: Any, **_kwargs: Any
+    ) -> tuple[list[Any], str, str, FinalStatus | None]:
         self.prompts.append(prompts)
         await self.release.wait()
         self.release.clear()
         if self.fail:
             raise RuntimeError("provider down")
-        return [], "ok", "", None
+        return [], "ok", "", self.final_status
 
 
 @asynccontextmanager
@@ -326,6 +329,24 @@ async def test_a_run_never_restarts_a_queue_a_failed_turn_stalled(tmp_path: Path
         assert not engine.is_agent_running(sid)
         assert _queued(engine, active) == ["second", "mail 1"]
         assert len(turns.prompts) == 1
+
+
+@pytest.mark.anyio
+async def test_a_turn_the_agent_reports_failed_still_hands_over_to_the_queue(tmp_path: Path, db_factory) -> None:
+    async with _session(tmp_path, db_factory) as (engine, active, turns):
+        sid = active.state.session_id
+        await engine.send_message(sid, _text("first"))
+        await _until(lambda: turns.prompts)
+        await engine.send_message(sid, _text("second"))
+        await engine.submit_run(sid, _run("mail 1"))
+        turns.final_status = "warning"
+
+        turns.release.set()
+        await _until(lambda: len(turns.prompts) == 2)
+
+        assert turns.prompts[1] == ["second", "mail 1"]
+        assert _queued(engine, active) == []
+        assert engine.session_mgr.failed_sessions([sid]) == {sid}
 
 
 @pytest.mark.anyio
