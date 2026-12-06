@@ -3,6 +3,7 @@ import test from "node:test";
 import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime";
 import { NextIntlClientProvider } from "next-intl";
 
+import german from "../../messages/de.json";
 import english from "../../messages/en.json";
 import { click, installDom, renderReact, runInAct, setInputValue } from "../../test/react-test-utils";
 import type { BackgroundSessions } from "@/hooks/use-background-sessions";
@@ -31,6 +32,9 @@ const session: SessionInfo = {
   status: { needs_you: false, running: false, unread: false, failed: false },
 };
 
+const menuItem = (row: Element, label: string) =>
+  Array.from(row.querySelectorAll('[role="menuitem"]')).find((item) => item.textContent === label)!;
+
 const noBackground: BackgroundSessions = {
   summaries: [],
   reveal: new Map(),
@@ -42,12 +46,13 @@ const noBackground: BackgroundSessions = {
   refresh: () => {},
 };
 
-test("a session that belongs to an automation shows the automation's name on its meta line", async () => {
+test("a session that belongs to an automation shows the automation's name on its meta line, as a link to it", async () => {
   const restore = installDom();
   const originalFetch = globalThis.fetch;
   globalThis.fetch = (async () => new Response(JSON.stringify({ configured: false }))) as typeof fetch;
   try {
     const owned: SessionInfo = { ...session, owner: { kind: "automation", id: "digest", name: "Daily digest", icon: null } };
+    const calls: string[] = [];
     const view = await renderReact(
       <PathnameContext.Provider value="/">
         <LocaleProvider>
@@ -58,12 +63,13 @@ test("a session that belongs to an automation shows the automation's name on its
               isAdmin={false}
               sessions={[owned]}
               activeSessionId={null}
-              onSelect={() => {}}
+              onSelect={(id) => void calls.push(`select ${id}`)}
               onNew={() => {}}
-              onNavigate={() => {}}
+              onNavigate={() => void calls.push("navigate")}
               onUpdateAttributes={async () => owned}
               background={noBackground}
               onMoveSession={async () => session}
+              onOpenAutomation={(id) => void calls.push(`open ${id}`)}
               onSetArchived={async () => {}}
               archivingSessionIds={[]}
               onDelete={async () => {}}
@@ -76,8 +82,10 @@ test("a session that belongs to an automation shows the automation's name on its
     );
     const row = view.container.querySelector('[role="button"][aria-pressed]')!;
     assert.equal(row.children[1].textContent, "just nowDaily digest");
-    // Inside the row the badge is no button of its own: a click on it opens the session.
-    assert.equal(row.children[1].querySelector("button"), null);
+    // The badge opens its automation, and its click stays out of the row.
+    const badge = row.children[1].querySelector<HTMLButtonElement>('button[aria-label="Open automation Daily digest"]')!;
+    await click(badge);
+    assert.deepEqual(calls, ["navigate", "open digest"]);
     await view.unmount();
   } finally {
     globalThis.fetch = originalFetch;
@@ -110,6 +118,7 @@ test("a session row is a title and one meta line, with its actions behind a ⋯ 
               }}
               background={noBackground}
               onMoveSession={async () => session}
+              onOpenAutomation={() => {}}
               onSetArchived={async (id, archived) => void calls.push(`archived ${id} ${archived}`)}
               archivingSessionIds={[]}
               onDelete={async () => {}}
@@ -165,6 +174,7 @@ test("the header's magnifier opens the search row focused; Escape or its X close
               onUpdateAttributes={async () => session}
               background={noBackground}
               onMoveSession={async () => session}
+              onOpenAutomation={() => {}}
               onSetArchived={async () => {}}
               archivingSessionIds={[]}
               onDelete={async () => {}}
@@ -242,6 +252,7 @@ test("a row shows one icon for its most pressing state: needs you, then running,
               onUpdateAttributes={async () => session}
               background={noBackground}
               onMoveSession={async () => session}
+              onOpenAutomation={() => {}}
               onSetArchived={async () => {}}
               archivingSessionIds={[]}
               onDelete={async () => {}}
@@ -308,6 +319,7 @@ test("automation groups sit above the chats, background sessions hide behind hin
                 calls.push(`move ${id} ${visibility}`);
                 return chat;
               }}
+              onOpenAutomation={(id) => void calls.push(`open ${id}`)}
               onSetArchived={async () => {}}
               archivingSessionIds={[]}
               onDelete={async () => {}}
@@ -333,7 +345,8 @@ test("automation groups sit above the chats, background sessions hide behind hin
     await click(button("+9 background sessions"));
     await click(button("Show all"));
     const inboxRow = view.container.querySelectorAll('[role="button"][aria-pressed]')[0];
-    await click(inboxRow.querySelector('button[aria-label="Move to background"]')!);
+    await click(inboxRow.querySelector('button[aria-haspopup="menu"]')!);
+    await click(menuItem(inboxRow, "Move to background"));
     assert.deepEqual(calls, ["more automation:mail", "all automation:mail,chats", "move inbox background"]);
 
     await view.rerender(render(true));
@@ -342,8 +355,11 @@ test("automation groups sit above the chats, background sessions hide behind hin
     assert.ok(revealedRow.querySelector('[title="Background session"]'));
     assert.ok(button("Hide background sessions"));
     assert.ok(button("8 more"));
-    await click(revealedRow.querySelector('button[aria-label="Bring to foreground"]')!);
+    await click(revealedRow.querySelector('button[aria-haspopup="menu"]')!);
+    await click(menuItem(revealedRow, "Bring to foreground"));
     assert.equal(calls.at(-1), "move older foreground");
+    await click(view.container.querySelector('button[aria-label="Open automation Mail triage"]')!);
+    assert.equal(calls.at(-1), "open mail");
 
     // Archived rows offer no move: their section ignores foreground and background.
     const archived: SessionInfo = { ...chat, session_id: "archived", title: "Old plan", attributes: { ...chat.attributes, archived: true } };
@@ -364,6 +380,7 @@ test("automation groups sit above the chats, background sessions hide behind hin
               onUpdateAttributes={async () => archived}
               background={noBackground}
               onMoveSession={async () => archived}
+              onOpenAutomation={() => {}}
               onSetArchived={async () => {}}
               archivingSessionIds={[]}
               onDelete={async () => {}}
@@ -376,7 +393,8 @@ test("automation groups sit above the chats, background sessions hide behind hin
     );
     const archivedRow = view.container.querySelector('[role="button"][aria-pressed]')!;
     assert.ok(archivedRow.textContent!.includes("Old plan"));
-    assert.equal(archivedRow.querySelector('button[aria-label="Move to background"]'), null);
+    await click(archivedRow.querySelector('button[aria-haspopup="menu"]')!);
+    assert.deepEqual(Array.from(archivedRow.querySelectorAll('[role="menuitem"]'), (item) => item.textContent), ["Pin", "Favorite", "Unarchive", "Delete"]);
     await view.unmount();
   } finally {
     globalThis.fetch = originalFetch;
@@ -406,6 +424,7 @@ test("a session whose latest turn failed shows the failure marker until it is re
               onUpdateAttributes={async () => failed}
               background={noBackground}
               onMoveSession={async () => failed}
+              onOpenAutomation={() => {}}
               onSetArchived={async () => {}}
               archivingSessionIds={[]}
               onDelete={async () => {}}
@@ -449,6 +468,7 @@ test("a session brought forward shows why under the title: the agent's reason or
               onUpdateAttributes={async () => failed}
               background={noBackground}
               onMoveSession={async () => failed}
+              onOpenAutomation={() => {}}
               onSetArchived={async () => {}}
               archivingSessionIds={[]}
               onDelete={async () => {}}
@@ -480,6 +500,7 @@ test("a session brought forward shows why under the title: the agent's reason or
               onUpdateAttributes={async () => approval}
               background={noBackground}
               onMoveSession={async () => approval}
+              onOpenAutomation={() => {}}
               onSetArchived={async () => {}}
               archivingSessionIds={[]}
               onDelete={async () => {}}
@@ -491,6 +512,85 @@ test("a session brought forward shows why under the title: the agent's reason or
       </PathnameContext.Provider>,
     );
     assert.ok(view.container.querySelector('[role="button"][aria-pressed]')!.textContent!.includes(english.visibilityCause.needs_approval));
+    await view.unmount();
+  } finally {
+    globalThis.fetch = originalFetch;
+    restore();
+  }
+});
+
+test("the background footer says how many sessions are hidden or shown and offers only actions that change something", async () => {
+  const restore = installDom();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(JSON.stringify({ configured: false }))) as typeof fetch;
+  try {
+    const mail = { kind: "automation" as const, id: "mail", name: "Mail triage", icon: null };
+    const chat: SessionInfo = { ...session, session_id: "chat", attributes: { ...session.attributes, pinned: false } };
+    const inbox: SessionInfo = { ...chat, session_id: "inbox", title: "Inbox watch", owner: mail };
+    const page = (owner: SessionInfo["owner"], ...ids: string[]) =>
+      ids.map((id): SessionInfo => ({ ...chat, session_id: id, title: id, owner, visibility: "background" }));
+    const render = (summaries: BackgroundSessions["summaries"], reveal: BackgroundSessions["reveal"], messages = english) => (
+      <PathnameContext.Provider value="/">
+        <LocaleProvider>
+          <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
+            <Sidebar
+              server=""
+              token="demo"
+              isAdmin={false}
+              sessions={[inbox, chat]}
+              activeSessionId={null}
+              onSelect={() => {}}
+              onNew={() => {}}
+              onNavigate={() => {}}
+              onUpdateAttributes={async () => chat}
+              background={{ ...noBackground, summaries, reveal }}
+              onMoveSession={async () => chat}
+              onOpenAutomation={() => {}}
+              onSetArchived={async () => {}}
+              archivingSessionIds={[]}
+              onDelete={async () => {}}
+              onDisconnect={() => {}}
+              githubUrl="https://github.com/thiesgerken/carapace"
+            />
+          </NextIntlClientProvider>
+        </LocaleProvider>
+      </PathnameContext.Provider>
+    );
+    const summaries = [
+      { owner: mail, count: 3, running: false, failed: false },
+      { owner: null, count: 1, running: false, failed: false },
+    ];
+    const view = await renderReact(render(summaries, new Map()));
+    const footer = () => {
+      const buttons = Array.from(view.container.querySelectorAll("button"), (button) => button.textContent);
+      const text = view.container.textContent!;
+      return {
+        claim: /\d+( of \d+)? background sessions? (hidden|shown)|\d+ Hintergrund-Sessions? (aus|ein)geblendet/.exec(text)?.[0],
+        actions: buttons.filter((label) => ["Show all", "Hide all", "Alle zeigen", "Alle ausblenden"].includes(label!)),
+      };
+    };
+
+    assert.deepEqual(footer(), { claim: "4 background sessions hidden", actions: ["Show all"] });
+
+    // One group partly revealed, the chats not at all.
+    await view.rerender(render(summaries, new Map([["automation:mail", page(mail, "a")]])));
+    assert.deepEqual(footer(), { claim: "3 of 4 background sessions hidden", actions: ["Show all", "Hide all"] });
+
+    // Every group revealed, but the mail group has a page left to load: its "more" link loads it, not "Show all".
+    await view.rerender(render(summaries, new Map([["automation:mail", page(mail, "a")], ["chats", page(null, "c")]])));
+    assert.deepEqual(footer(), { claim: "2 of 4 background sessions hidden", actions: ["Hide all"] });
+
+    await view.rerender(render(summaries, new Map([["automation:mail", page(mail, "a", "b", "d")], ["chats", page(null, "c")]])));
+    assert.deepEqual(footer(), { claim: "4 background sessions shown", actions: ["Hide all"] });
+    // Nothing hidden: the open eye, not the crossed-out one.
+    const footerLine = Array.from(view.container.querySelectorAll("span")).find((span) => span.textContent === "4 background sessions shown")!.parentElement!;
+    assert.deepEqual(Array.from(footerLine.querySelectorAll("svg"), (icon) => icon.getAttribute("class")?.includes("lucide-eye-off")), [false]);
+
+    const one = [{ owner: mail, count: 1, running: false, failed: false }];
+    await view.rerender(render(one, new Map([["automation:mail", page(mail, "a")]]), german));
+    assert.deepEqual(footer(), { claim: "1 Hintergrund-Session eingeblendet", actions: ["Alle ausblenden"] });
+    await view.rerender(render(one, new Map(), german));
+    assert.deepEqual(footer(), { claim: "1 Hintergrund-Session ausgeblendet", actions: ["Alle zeigen"] });
     await view.unmount();
   } finally {
     globalThis.fetch = originalFetch;
