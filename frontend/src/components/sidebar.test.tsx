@@ -5,6 +5,7 @@ import { NextIntlClientProvider } from "next-intl";
 
 import english from "../../messages/en.json";
 import { click, installDom, renderReact, runInAct, setInputValue } from "../../test/react-test-utils";
+import type { BackgroundSessions } from "@/hooks/use-background-sessions";
 import type { SessionInfo } from "@/lib/types";
 import { LocaleProvider } from "./locale-provider";
 import { Sidebar } from "./sidebar";
@@ -14,6 +15,7 @@ const session: SessionInfo = {
   session_id: "demo-1",
   origin: "user",
   owner: null,
+  visibility: "foreground",
   created_at: "2026-11-26T08:00:00Z",
   last_active: lastActive,
   knowledge_last_committed_at: lastActive,
@@ -25,6 +27,17 @@ const session: SessionInfo = {
   message_count: 3,
   sandbox: { exists: true, status: "running", storage_present: true, last_measured_used_bytes: 77 * 1024 * 1024 },
   status: { needs_you: false, running: false, unread: false },
+};
+
+const noBackground: BackgroundSessions = {
+  summaries: [],
+  reveal: new Map(),
+  showMore: () => {},
+  hide: () => {},
+  showAll: () => {},
+  hideAll: () => {},
+  noteSession: () => {},
+  refresh: () => {},
 };
 
 test("a session that belongs to an automation shows the automation's name on its meta line", async () => {
@@ -47,6 +60,8 @@ test("a session that belongs to an automation shows the automation's name on its
               onNew={() => {}}
               onNavigate={() => {}}
               onUpdateAttributes={async () => owned}
+              background={noBackground}
+              onMoveSession={async () => session}
               onSetArchived={async () => {}}
               archivingSessionIds={[]}
               onDelete={async () => {}}
@@ -91,6 +106,8 @@ test("a session row is a title and one meta line, with its actions behind a ⋯ 
                 calls.push(`update ${id} ${JSON.stringify(attributes)}`);
                 return session;
               }}
+              background={noBackground}
+              onMoveSession={async () => session}
               onSetArchived={async (id, archived) => void calls.push(`archived ${id} ${archived}`)}
               archivingSessionIds={[]}
               onDelete={async () => {}}
@@ -144,6 +161,8 @@ test("the header's magnifier opens the search row focused; Escape or its X close
               onNew={() => {}}
               onNavigate={() => {}}
               onUpdateAttributes={async () => session}
+              background={noBackground}
+              onMoveSession={async () => session}
               onSetArchived={async () => {}}
               archivingSessionIds={[]}
               onDelete={async () => {}}
@@ -219,6 +238,8 @@ test("a row shows one icon for its most pressing state: needs you, then running,
               onNew={() => {}}
               onNavigate={() => {}}
               onUpdateAttributes={async () => session}
+              background={noBackground}
+              onMoveSession={async () => session}
               onSetArchived={async () => {}}
               archivingSessionIds={[]}
               onDelete={async () => {}}
@@ -232,6 +253,95 @@ test("a row shows one icon for its most pressing state: needs you, then running,
     const titleLines = Array.from(view.container.querySelectorAll('[role="button"][aria-pressed]'))
       .map((row) => row.children[0].textContent);
     assert.deepEqual(titleLines, ["waitingNeeds you", "busyRunning", "answeredNew reply", "quiet"]);
+    await view.unmount();
+  } finally {
+    globalThis.fetch = originalFetch;
+    restore();
+  }
+});
+
+test("automation groups sit above the chats, background sessions hide behind hints that reveal them greyed", async () => {
+  const restore = installDom();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(JSON.stringify({ configured: false }))) as typeof fetch;
+  try {
+    const mail = { kind: "automation" as const, id: "mail", name: "Mail triage" };
+    const chat: SessionInfo = { ...session, session_id: "chat", title: "Plan the garden", attributes: { ...session.attributes, pinned: false } };
+    const inbox: SessionInfo = { ...chat, session_id: "inbox", title: "Inbox watch", owner: mail };
+    const older: SessionInfo = {
+      ...inbox,
+      session_id: "older",
+      title: "Order printer toner",
+      visibility: "background",
+      last_active: new Date(Date.now() - 3_600_000).toISOString(),
+    };
+    const calls: string[] = [];
+    const background = (revealed: boolean): BackgroundSessions => ({
+      ...noBackground,
+      summaries: [
+        { owner: mail, count: 9, running: true, failed: false },
+        { owner: null, count: 2, running: false, failed: false },
+      ],
+      reveal: revealed ? new Map([["automation:mail", [older]]]) : new Map(),
+      showMore: (key) => void calls.push(`more ${key}`),
+      hide: (key) => void calls.push(`hide ${key}`),
+      showAll: (keys) => void calls.push(`all ${keys.join(",")}`),
+    });
+    const render = (revealed: boolean) => (
+      <PathnameContext.Provider value="/">
+        <LocaleProvider>
+          <NextIntlClientProvider locale="en" messages={english} timeZone="UTC">
+            <Sidebar
+              server=""
+              token="demo"
+              isAdmin={false}
+              sessions={[inbox, chat]}
+              activeSessionId={null}
+              onSelect={(id) => void calls.push(`select ${id}`)}
+              onNew={() => {}}
+              onNavigate={() => {}}
+              onUpdateAttributes={async () => chat}
+              background={background(revealed)}
+              onMoveSession={async (id, visibility) => {
+                calls.push(`move ${id} ${visibility}`);
+                return chat;
+              }}
+              onSetArchived={async () => {}}
+              archivingSessionIds={[]}
+              onDelete={async () => {}}
+              onDisconnect={() => {}}
+              githubUrl="https://github.com/thiesgerken/carapace"
+            />
+          </NextIntlClientProvider>
+        </LocaleProvider>
+      </PathnameContext.Provider>
+    );
+    const view = await renderReact(render(false));
+    const text = view.container.textContent!;
+    // The group heading is the badge, so its row has none; the chats follow in their date group.
+    assert.ok(text.indexOf("Mail triage") < text.indexOf("Inbox watch"));
+    assert.ok(text.indexOf("Inbox watch") < text.indexOf("Today"));
+    assert.ok(text.includes("+9 background sessions"));
+    assert.ok(text.includes("running"));
+    assert.ok(text.includes("+2 background chats"));
+    assert.ok(text.includes("11 background sessions hidden"));
+    assert.equal(view.container.querySelectorAll('[role="button"][aria-pressed]')[0].textContent!.includes("Mail triage"), false);
+
+    const button = (label: string) => Array.from(view.container.querySelectorAll("button")).find((entry) => entry.textContent === label)!;
+    await click(button("+9 background sessions"));
+    await click(button("Show all"));
+    const inboxRow = view.container.querySelectorAll('[role="button"][aria-pressed]')[0];
+    await click(inboxRow.querySelector('button[aria-label="Move to background"]')!);
+    assert.deepEqual(calls, ["more automation:mail", "all automation:mail,chats", "move inbox background"]);
+
+    await view.rerender(render(true));
+    const revealedRow = Array.from(view.container.querySelectorAll('[role="button"][aria-pressed]')).find((row) => row.textContent!.includes("Order printer toner"))!;
+    assert.ok(revealedRow.querySelector(".text-muted-foreground")!.textContent!.includes("Order printer toner"));
+    assert.ok(revealedRow.querySelector('[title="Background session"]'));
+    assert.ok(button("Hide background sessions"));
+    assert.ok(button("8 more"));
+    await click(revealedRow.querySelector('button[aria-label="Bring to foreground"]')!);
+    assert.equal(calls.at(-1), "move older foreground");
     await view.unmount();
   } finally {
     globalThis.fetch = originalFetch;

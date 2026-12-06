@@ -1642,6 +1642,18 @@
         },
         "trigger": {
             "label": "Triggered by automation"
+        },
+        "visibility": {
+            "background": {
+                "user": "You moved this session to the background",
+                "agent": "The agent moved this session to the background",
+                "system": "Moved to the background"
+            },
+            "foreground": {
+                "user": "You brought this session to the foreground",
+                "agent": "The agent brought this session to the foreground",
+                "system": "Brought to the foreground"
+            }
         }
     },
     "turnMeta": {
@@ -1818,6 +1830,20 @@
             "warningUnlimited": "{count} sandboxes in use. Archive old sessions.",
             "warnAt": "Warning from {warnAt} sandboxes",
             "limitReached": "{count}/{max} sandboxes. New sessions can't start a sandbox until you delete old ones."
+        },
+        "background": {
+            "hintSessions": "+{count, plural, one {# background session} other {# background sessions}}",
+            "hintChats": "+{count, plural, one {# background chat} other {# background chats}}",
+            "running": "running",
+            "failed": "failed",
+            "hide": "Hide background sessions",
+            "more": "{count} more",
+            "hidden": "{count, plural, one {# background session hidden} other {# background sessions hidden}}",
+            "showAll": "Show all",
+            "hideAll": "Hide all",
+            "moveToBackground": "Move to background",
+            "bringToForeground": "Bring to foreground",
+            "backgroundSession": "Background session"
         }
     },
     "git": {

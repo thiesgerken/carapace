@@ -1642,6 +1642,18 @@
         },
         "trigger": {
             "label": "Ausgelöst von Automation"
+        },
+        "visibility": {
+            "background": {
+                "user": "Du hast diese Session in den Hintergrund verschoben",
+                "agent": "Der Agent hat diese Session in den Hintergrund verschoben",
+                "system": "In den Hintergrund verschoben"
+            },
+            "foreground": {
+                "user": "Du hast diese Session in den Vordergrund geholt",
+                "agent": "Der Agent hat diese Session in den Vordergrund geholt",
+                "system": "In den Vordergrund geholt"
+            }
         }
     },
     "turnMeta": {
@@ -1818,6 +1830,20 @@
             "warningUnlimited": "{count} Sandboxen belegt. Archiviere alte Sessions.",
             "warnAt": "Warnung ab {warnAt} Sandboxen",
             "limitReached": "{count}/{max} Sandboxen. Neue Sessions können keine Sandbox starten, bis du alte löschst."
+        },
+        "background": {
+            "hintSessions": "+{count, plural, one {# Hintergrund-Session} other {# Hintergrund-Sessions}}",
+            "hintChats": "+{count, plural, one {# Hintergrund-Chat} other {# Hintergrund-Chats}}",
+            "running": "läuft",
+            "failed": "fehlgeschlagen",
+            "hide": "Hintergrund-Sessions ausblenden",
+            "more": "{count} weitere",
+            "hidden": "{count, plural, one {# Hintergrund-Session ausgeblendet} other {# Hintergrund-Sessions ausgeblendet}}",
+            "showAll": "Alle zeigen",
+            "hideAll": "Alle ausblenden",
+            "moveToBackground": "In den Hintergrund",
+            "bringToForeground": "In den Vordergrund holen",
+            "backgroundSession": "Hintergrund-Session"
         }
     },
     "git": {
