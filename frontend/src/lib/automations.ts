@@ -1,6 +1,7 @@
 import cronstrue from "cronstrue";
 import "cronstrue/locales/de";
 
+import { uses24HourClock } from "./format-time";
 import type { Automation, AutomationCronTrigger, AutomationDefinition } from "./types";
 
 export const CRON_EXAMPLE_EXPRESSIONS = [
@@ -97,14 +98,21 @@ export function toKebabCaseId(value: string): string {
     .replace(/^-+|-+$/g, "");
 }
 
-/** *expression* in words ("At 07:00"), in *locale* where cronstrue has it; throws on an invalid expression. */
+/**
+ * *expression* in words ("At 07:00", "At 7:00 AM"), in *locale* where cronstrue has it and on the locale's clock, so
+ * it reads like the times the app formats itself. Throws on an invalid expression.
+ */
 export function cronText(expression: string, locale: string): string {
-  const options = { throwExceptionOnParseError: true, use24HourTimeFormat: true };
+  const twentyFourHours = uses24HourClock(locale);
+  const options = { throwExceptionOnParseError: true, use24HourTimeFormat: twentyFourHours };
+  let text: string;
   try {
-    return cronstrue.toString(expression, { ...options, locale });
+    text = cronstrue.toString(expression, { ...options, locale });
   } catch {
-    return cronstrue.toString(expression, options);
+    text = cronstrue.toString(expression, options);
   }
+  // cronstrue pads the hour on a 12-hour clock too ("07:00 AM"), where Intl writes "7:00 AM".
+  return twentyFourHours ? text : text.replace(/\b0(\d:\d\d)/g, "$1");
 }
 
 /** The fields edited as a draft: the rest saves at once, so a half-typed prompt or cron expression never goes live. */

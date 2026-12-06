@@ -49,9 +49,15 @@ function dayNumber(time: number): number {
 export function formatUpcomingTime(iso: string, locale: string, now: number): string {
   const parsed = Date.parse(iso);
   if (Number.isNaN(parsed)) return "";
-  const time = new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" }).format(parsed);
+  const time = new Intl.DateTimeFormat(locale, { timeStyle: "short" }).format(parsed);
   const days = dayNumber(parsed) - dayNumber(now);
   if (days <= 1) return `${new Intl.RelativeTimeFormat(locale, { numeric: "auto" }).format(Math.max(days, 0), "day")} ${time}`;
   if (days < 7) return `${new Intl.DateTimeFormat(locale, { weekday: "short" }).format(parsed)} ${time}`;
   return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(parsed);
+}
+
+/** Whether *locale* writes times on a 24-hour clock ("07:00") rather than with AM/PM. */
+export function uses24HourClock(locale: string): boolean {
+  const { hourCycle } = new Intl.DateTimeFormat(locale, { hour: "numeric" }).resolvedOptions();
+  return hourCycle === "h23" || hourCycle === "h24";
 }
