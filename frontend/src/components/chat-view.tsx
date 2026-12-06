@@ -115,7 +115,7 @@ interface ChatViewProps {
   onOpenJobSettings?: (jobId: string) => void;
   onUpdateSessionAttributes?: (sessionId: string, attributes: SessionAttributesPatch) => Promise<SessionInfo>;
   /** Archiving goes through the shell's undo window, see `AppShell.onSetSessionArchived`. */
-  onSetSessionArchived?: (sessionId: string, archived: boolean) => Promise<void>;
+  onSetSessionArchived: (sessionId: string, archived: boolean) => Promise<void>;
   onDeleteSession?: () => Promise<void>;
   /** Sent once the session is connected and its history loaded, e.g. typed into the home composer. */
   initialMessage?: string;
@@ -1112,6 +1112,25 @@ export function isUnattendedInputLocked(
   return submittedUserMessageCount > (baseline ?? 0);
 }
 
+/**
+ * The server refuses messages to an archived session, so a send into one brings it back first.
+ * Resolves to whether the message went out: a failed unarchive shows why and sends nothing.
+ */
+export async function sendAfterUnarchive(
+  unarchive: () => Promise<void>,
+  send: () => void,
+  showError: (error: unknown) => void,
+): Promise<boolean> {
+  try {
+    await unarchive();
+  } catch (error) {
+    showError(error);
+    return false;
+  }
+  send();
+  return true;
+}
+
 export function ChatView({
   server,
   token,
@@ -1894,7 +1913,18 @@ export function ChatView({
     [server, sessionId],
   );
 
-  function handleSend(content: string, attachments: Attachment[] = []) {
+  function handleSend(content: string, attachments: Attachment[] = []): void | Promise<boolean> {
+    if (sessionArchived) {
+      return sendAfterUnarchive(
+        () => onSetSessionArchived(sessionId, false),
+        () => queueOrSubmit(content, attachments),
+        showActionError,
+      );
+    }
+    queueOrSubmit(content, attachments);
+  }
+
+  function queueOrSubmit(content: string, attachments: Attachment[]) {
     resetRollbackRef.current = null;
     if (waiting) {
       queueRef.current = content;
@@ -2159,7 +2189,7 @@ export function ChatView({
   }
 
   async function handleToggleArchived() {
-    if (!session || updatingSessionAttribute || deletingSession || !onSetSessionArchived) return;
+    if (!session || updatingSessionAttribute || deletingSession) return;
 
     if (!session.attributes.archived) {
       // Settles only after the undo window, so it doesn't hold the menu's spinner.
@@ -2415,10 +2445,6 @@ export function ChatView({
   const sessionPinned = session?.attributes.pinned ?? false;
   const sessionFavorite = session?.attributes.favorite ?? false;
   const sessionCanArchive = canArchiveSession(session);
-  const inputDisabled = sessionArchived || unattendedInputLocked;
-  const inputDisabledPlaceholder = sessionArchived
-    ? t("inputDisabled.archived")
-    : t("inputDisabled.unattended");
   const canCommitKnowledge = !!session && !sessionPrivate && !sessionArchived && hasKnowledgeContent && hasKnowledgeChanges;
     const showsStartSandbox = shouldShowStartSandbox(sandbox);
     const sandboxActionDisabled = waiting
@@ -3028,11 +3054,12 @@ export function ChatView({
             onCancel={handleCancel}
             onInterrupt={handleInterrupt}
             connected={connected}
-            disabled={inputDisabled}
-            disabledPlaceholder={inputDisabledPlaceholder}
+            disabled={unattendedInputLocked}
+            disabledPlaceholder={t("inputDisabled.unattended")}
             agentName={agentName}
             waiting={waiting}
             queuedMessage={queuedMessage}
+            notice={sessionArchived ? { icon: Archive, message: t("archivedNotice") } : null}
             commands={SHORTHANDS}
             availableModelEntries={availableModelEntries}
             usage={usage}

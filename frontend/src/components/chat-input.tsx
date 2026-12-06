@@ -2,7 +2,7 @@
 
 import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ArrowUp, Clock, Loader2, Mic, MicOff, Paperclip, Square, X } from "lucide-react";
+import { ArrowUp, Clock, Loader2, Mic, MicOff, Paperclip, Square, X, type LucideIcon } from "lucide-react";
 import { cn, formatBytes } from "@/lib/utils";
 import { getChatDraft, saveChatDraft } from "@/lib/storage";
 import type { AvailableModelInfo, SlashCommand, UploadedFile } from "@/lib/api";
@@ -104,7 +104,11 @@ const MODEL_TARGETS = new Set(["all", "agent", "sentinel", "title", "compaction"
 
 interface ChatInputProps {
   sessionId: string;
-  onSend: (content: string, attachments?: Attachment[]) => void;
+  /**
+   * A send that has to wait for something first returns a promise of whether the message went out:
+   * until then the composer keeps it and shows a spinner, and on false it stays for another try.
+   */
+  onSend: (content: string, attachments?: Attachment[]) => void | Promise<boolean>;
   onCancel?: () => void;
   onInterrupt?: (content: string) => void;
   connected: boolean;
@@ -113,6 +117,8 @@ interface ChatInputProps {
   agentName: string;
   waiting?: boolean;
   queuedMessage?: string | null;
+  /** A hint above the input, in the queued message's place. */
+  notice?: { icon: LucideIcon; message: string } | null;
   commands?: SlashCommand[];
   availableModelEntries?: AvailableModelInfo[];
   usage?: TurnUsage | null;
@@ -143,6 +149,7 @@ export function ChatInput({
   agentName,
   waiting,
   queuedMessage,
+  notice,
   commands = [],
   availableModelEntries = [],
   usage,
@@ -159,6 +166,7 @@ export function ChatInput({
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
+  const [sending, setSending] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const updateValue = useCallback((nextValue: string) => {
     setValue(nextValue);
@@ -171,7 +179,7 @@ export function ChatInput({
     if (textareaRef.current) resizeTextarea(textareaRef.current);
   }, []);
   // Uploading no longer requires a running sandbox: the backend starts it on demand.
-  const canUpload = !!uploadFile && !disabled;
+  const canUpload = !!uploadFile && !disabled && !sending;
 
   const addFiles = useCallback(
     (files: FileList | File[]) => {
@@ -449,15 +457,28 @@ export function ChatInput({
 
   const submit = useCallback(() => {
     const trimmed = value.trim();
-    if (disabled || !connected || uploading) return;
+    if (disabled || sending || !connected || uploading) return;
     if (!trimmed && completedAttachments.length === 0) return;
     if (waiting && queuedMessage) return;
-    onSend(trimmed, completedAttachments);
-    clearInput();
-    setAttachments([]);
+    const clearComposer = () => {
+      clearInput();
+      setAttachments([]);
+    };
+    const sent = onSend(trimmed, completedAttachments);
+    if (sent === undefined) {
+      clearComposer();
+      return;
+    }
+    setSending(true);
+    void sent
+      .then((wentOut) => {
+        if (wentOut) clearComposer();
+      })
+      .finally(() => setSending(false));
   }, [
     value,
     disabled,
+    sending,
     connected,
     uploading,
     completedAttachments,
@@ -544,6 +565,12 @@ export function ChatInput({
     <div className="relative bg-background px-4 py-3">
       {/* The messages fade out under the composer instead of ending at a rule. */}
       <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-full h-6 bg-gradient-to-t from-background to-transparent" />
+      {notice && (
+        <div className="mx-auto max-w-3xl mb-2 flex items-start gap-1.5 text-xs text-muted-foreground">
+          <notice.icon className="mt-0.5 h-3 w-3 shrink-0" />
+          <span>{notice.message}</span>
+        </div>
+      )}
       {queuedMessage && (
         <div className="mx-auto max-w-3xl mb-2 flex items-center gap-1.5 text-xs text-muted-foreground">
           <Clock className="h-3 w-3" />
@@ -683,6 +710,7 @@ export function ChatInput({
             placeholder={disabled ? disabledPlaceholderText : t("placeholder", { name: agentName })}
             rows={1}
             disabled={disabled}
+            readOnly={sending}
             className={cn(
               // Padded to the 32px of the row's buttons, so a single line sits centred next to them.
               "flex-1 resize-none bg-transparent py-1 text-base sm:py-1.5 sm:text-sm outline-none",
@@ -739,6 +767,8 @@ export function ChatInput({
           >
             {waiting ? (
               <Square className="h-4 w-4" />
+            ) : sending ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
             ) : (
               <ArrowUp className="h-4 w-4" />
             )}

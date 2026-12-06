@@ -13,6 +13,7 @@ import {
   isUnattendedInputLocked,
   nextUnattendedInputLockBaseline,
   projectHistoryToMessages,
+  sendAfterUnarchive,
 } from "./chat-view";
 import { turnTimelineHref } from "./message";
 import type { ChatMessage, HistoryMessage } from "@/lib/types";
@@ -235,4 +236,32 @@ test("a reconnect in the middle of a reply keeps what the model has written so f
   assert.equal(caughtUp[1].kind === "tool_call" && caughtUp[1].result, "# weather");
   // Last, so the next token appends to it rather than starting a new reply with only the tail.
   assert.deepEqual(caughtUp.at(-1), { kind: "streaming", content: "The weather skill gives you" });
+});
+
+test("a send into an archived session unarchives it before the message goes out", async () => {
+  const calls: string[] = [];
+  const wentOut = await sendAfterUnarchive(
+    async () => {
+      await Promise.resolve();
+      calls.push("unarchive");
+    },
+    () => calls.push("send"),
+    () => calls.push("error"),
+  );
+  assert.equal(wentOut, true);
+  assert.deepEqual(calls, ["unarchive", "send"]);
+});
+
+test("a failed unarchive shows why and sends nothing", async () => {
+  const calls: unknown[] = [];
+  const failure = new Error("Failed to update the session");
+  const wentOut = await sendAfterUnarchive(
+    async () => {
+      throw failure;
+    },
+    () => calls.push("send"),
+    (error) => calls.push(error),
+  );
+  assert.equal(wentOut, false);
+  assert.deepEqual(calls, [failure]);
 });
