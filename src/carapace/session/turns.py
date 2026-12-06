@@ -59,10 +59,11 @@ from ..ws_models import ApprovalRequest, ApprovalResponse, FinalStatus, TurnMess
 from .attachments import augment_prompt
 from .manager import SessionManager
 from .open_approvals import closing_events_for_open_approvals
-from .transcript import awaits_tool_result, completed_event_turns, turn_start_indexes
+from .transcript import awaits_tool_result, completed_event_turns, is_turn_terminal_event, turn_start_indexes
 from .types import ActiveSession, RunningToolCall, TurnExecutionResult
 
 _TURN_CANCELLED_TOOL_MESSAGE = "Tool call was canceled because the turn ended before it completed."
+TURN_INTERRUPTED_MESSAGE = "The previous turn was interrupted before completion."
 
 
 def _error_summary(exc: Exception) -> str:
@@ -223,8 +224,11 @@ class SessionTurnMixin(SessionTurnHost):
     storage, sandbox, and broadcast concerns back to the engine host.
     """
 
-    async def _run_turn(self, active: ActiveSession, messages: list[TurnMessage], *, turn_id: str) -> SpanStatus:
-        """Execute a single agent turn on *messages*, timed as the root span of its timeline; returns how it ended."""
+    async def _run_turn(
+        self, active: ActiveSession, messages: list[TurnMessage], *, turn_id: str, turn_event_start: int
+    ) -> SpanStatus:
+        """Execute a single agent turn on *messages*, whose user events start at *turn_event_start*, timed as the
+        root span of its timeline; returns how it ended."""
         session_id = active.state.session_id
         trace = TurnTrace(turn_id, on_change=partial(self._broadcast_span, active))
         root = trace.start("turn", "turn", parent_id=None, attrs={"prompt": _truncate_for_log(messages[0].content, 60)})
@@ -234,7 +238,9 @@ class SessionTurnMixin(SessionTurnHost):
         status: SpanStatus = "error"
         try:
             with attach(trace, root.span_id):
-                status = await self._run_turn_steps(active, messages, turn_id=turn_id)
+                status = await self._run_turn_steps(
+                    active, messages, turn_id=turn_id, turn_event_start=turn_event_start
+                )
         except asyncio.CancelledError:
             status = "interrupted"
             raise
@@ -253,27 +259,24 @@ class SessionTurnMixin(SessionTurnHost):
 
     def _broadcast_later(self, active: ActiveSession, method: str, *args: Any, **kwargs: Any) -> None:
         """Broadcast from where nothing may wait; the notices go out in the order they were scheduled."""
-        task = asyncio.ensure_future(self._broadcast(active, method, *args, **kwargs))
+        self._schedule(active, self._broadcast(active, method, *args, **kwargs))
+
+    def _schedule(self, active: ActiveSession, work: Awaitable[None]) -> None:
+        task = asyncio.ensure_future(work)
         active._pending_sends.add(task)
         task.add_done_callback(active._pending_sends.discard)
 
-    async def _run_turn_steps(self, active: ActiveSession, messages: list[TurnMessage], *, turn_id: str) -> SpanStatus:
+    async def _run_turn_steps(
+        self, active: ActiveSession, messages: list[TurnMessage], *, turn_id: str, turn_event_start: int
+    ) -> SpanStatus:
         """Run the turn and finalize it; returns how it ended as the root span's status."""
         session_id = active.state.session_id
         log_prompt = _truncate_for_log(messages[0].content)
-        # The user's bubbles show only the messages' text; the agent prompts (and history.yaml)
-        # get a hidden preamble describing any uploaded files.
-        agent_prompts = [augment_prompt(message.content, message.attachments) for message in messages]
-        if any(message.trigger is not None for message in messages) and active.state.visibility == "background":
-            # On every such turn, at the end of its last starting message: a once-only note would not survive
-            # compaction, and in the system prompt it would break the cached prefix.
-            agent_prompts[-1] += BACKGROUND_NOTE
+        agent_prompts = self._agent_prompts(active, messages)
         latest_messages: list[ModelMessage] | None = None
         # Mark where this turn's LLM-request records begin so the turn's generation stats (tok/s,
         # TTFT, provider token totals) can be aggregated over just this turn's requests.
         turn_record_start = len(active.llm_request_log.records)
-        # Likewise for events: a failed turn closes only the tool calls it left open itself.
-        turn_event_start = len(self._session_mgr.load_events(session_id))
 
         def _set_latest_messages(snapshot: list[Any]) -> None:
             nonlocal latest_messages
@@ -440,7 +443,7 @@ class SessionTurnMixin(SessionTurnHost):
                 turn_id=turn_id,
                 turn_event_start=turn_event_start,
                 latest_messages=latest_messages,
-                terminal_message="The previous turn was interrupted before completion.",
+                terminal_message=TURN_INTERRUPTED_MESSAGE,
                 save_progress=True,
             )
             await self._broadcast(active, "on_cancelled", turn_id=turn_id)
@@ -557,7 +560,6 @@ class SessionTurnMixin(SessionTurnHost):
             compact_history=compact_history,
             hand_over_messages=partial(self._hand_over_marked_messages, active, turn_id),
         )
-        await self._announce_user_messages(active, messages, turn_id)
 
         message_history = await self.history_for_agent_model(active, self._session_mgr.load_history(session_id))
         logger.info(
@@ -567,18 +569,53 @@ class SessionTurnMixin(SessionTurnHost):
         )
         return deps, message_history
 
-    async def _announce_user_messages(self, active: ActiveSession, messages: list[TurnMessage], turn_id: str) -> None:
-        # Persist/broadcast the original text + attachment metadata (not the hidden preamble),
-        # so the UI bubble stays clean and reload rebuilds chips from events.
-        self._session_mgr.append_events(active.state.session_id, [message.to_event(turn_id) for message in messages])
+    def _record_user_messages(self, active: ActiveSession, messages: list[TurnMessage], turn_id: str) -> int:
+        """Write the messages' user events and schedule their notices, with no await: a message that left the
+        queue is in the transcript from that moment, whatever stops its turn. Returns the first event's index."""
+        # The original text and attachment metadata, not the hidden preamble: the bubble stays clean and a
+        # reload rebuilds the chips from the events.
+        first = self._session_mgr.append_events(
+            active.state.session_id, [message.to_event(turn_id) for message in messages]
+        )
         for message in messages:
-            for sub in list(active.subscribers):
-                try:
-                    await sub.on_user_message(
-                        message.content, turn_id=turn_id, attachments=message.attachments, trigger=message.trigger
-                    )
-                except Exception as exc:
-                    logger.warning(f"Subscriber on_user_message failed: {exc}")
+            self._broadcast_later(
+                active,
+                "on_user_message",
+                message.content,
+                turn_id=turn_id,
+                attachments=message.attachments,
+                trigger=message.trigger,
+            )
+        return first
+
+    def _agent_prompts(self, active: ActiveSession, messages: list[TurnMessage]) -> list[str]:
+        """What the agent gets for a turn's starting messages."""
+        # The user's bubbles show only the messages' text; the agent prompts (and history.yaml)
+        # get a hidden preamble describing any uploaded files.
+        prompts = [augment_prompt(message.content, message.attachments) for message in messages]
+        if any(message.trigger is not None for message in messages) and active.state.visibility == "background":
+            # On every such turn, at the end of its last starting message: a once-only note would not survive
+            # compaction, and in the system prompt it would break the cached prefix.
+            prompts[-1] += BACKGROUND_NOTE
+        return prompts
+
+    def _close_cancelled_turn(self, active: ActiveSession, messages: list[TurnMessage], turn_id: str) -> None:
+        """Close a turn cancelled before it could close itself (before it ran), as a stopped one, so its messages
+        reach the history too."""
+        session_id = active.state.session_id
+        events = self._session_mgr.load_events(session_id)
+        if any(event.get("turn_id") == turn_id and is_turn_terminal_event(event) for event in events):
+            return
+        self._save_user_messages_on_failure(
+            session_id,
+            self._agent_prompts(active, messages),
+            turn_id=turn_id,
+            turn_event_start=len(events),
+            terminal_message=TURN_INTERRUPTED_MESSAGE,
+            pending_tool_message=_TURN_CANCELLED_TOOL_MESSAGE,
+        )
+        self._broadcast_later(active, "on_cancelled", turn_id=turn_id)
+        self._session_changed(session_id)
 
     def _hand_over_marked_messages(self, active: ActiveSession, turn_id: str) -> list[str]:
         """Give the running turn the queued messages marked "send now"; their prompts, for its next request.
@@ -591,16 +628,7 @@ class SessionTurnMixin(SessionTurnHost):
         if not messages:
             return []
         self._queue_changed(active)
-        self._session_mgr.append_events(session_id, [message.to_event(turn_id) for message in messages])
-        for message in messages:
-            self._broadcast_later(
-                active,
-                "on_user_message",
-                message.content,
-                turn_id=turn_id,
-                attachments=message.attachments,
-                trigger=message.trigger,
-            )
+        self._record_user_messages(active, messages, turn_id)
         prompts = [augment_prompt(message.content, message.attachments) for message in messages]
         assert active.security is not None
         for prompt in prompts:

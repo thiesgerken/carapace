@@ -10,6 +10,7 @@ from pydantic_ai.messages import (
     ModelRequest,
     ModelResponse,
     RetryFeedbackPart,
+    RetryInfo,
     TextPart,
     ThinkingPart,
     ToolCallPart,
@@ -202,10 +203,14 @@ def rebuild_model_history_from_events(events: list[dict[str, Any]]) -> list[Mode
                 if isinstance(attachments, list) and attachments:
                     content = augment_prompt(content, [Attachment.model_validate(a) for a in attachments])
                 prompt = UserPromptPart(content=content)
-                if index not in turn_starts and messages and isinstance(last := messages[-1], ModelRequest):
+                if index in turn_starts:
+                    messages.append(ModelRequest(parts=[prompt]))
+                elif messages and isinstance(last := messages[-1], ModelRequest):
                     messages[-1] = replace(last, parts=[*last.parts, prompt])
                 else:
-                    messages.append(ModelRequest(parts=[prompt]))
+                    # Handed over after a reply without usable output: pydantic-ai answered that reply with
+                    # feedback the events don't record. Restore it, so the message stays inside its turn.
+                    messages.append(ModelRequest(parts=[_no_output_feedback(), prompt]))
         elif role in {"assistant", "error"}:
             # A failed turn's error is part of the model history too (as the turn's final response),
             # so the model knows on the next turn that the previous one did not complete.
@@ -239,6 +244,11 @@ def rebuild_model_history_from_events(events: list[dict[str, Any]]) -> list[Mode
                 )
             )
     return messages
+
+
+def _no_output_feedback() -> RetryFeedbackPart:
+    # What pydantic-ai tells an unattended agent whose reply has no output tool call.
+    return RetryFeedbackPart(content="Please include your response in a tool call.", retry=RetryInfo(cause="no_output"))
 
 
 def normalize_unattended_output_history(messages: list[ModelMessage]) -> list[ModelMessage]:

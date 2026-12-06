@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import secrets
-from collections.abc import Awaitable, Callable, Generator
+from collections.abc import Awaitable, Callable, Generator, Sequence
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
@@ -114,6 +114,11 @@ def current_llm_request_state() -> LlmRequestState | None:
 # Pushes are English, like the other notification texts; the web UI translates the cause itself.
 _CAUSE_TEXT: dict[VisibilityCause, str] = {"needs_approval": "Needs approval"}
 _SYSTEM_FORWARD = VisibilityMove(actor="system", reason=None, cause="needs_approval")
+
+
+def _from_the_user(messages: Sequence[TurnMessage]) -> bool:
+    """Whether *messages* hold one of the user's own, not only automation runs."""
+    return any(message.trigger is None for message in messages)
 
 
 def _awaits_user(active: ActiveSession) -> bool:
@@ -652,12 +657,17 @@ class SessionEngine(
             return
         if messages := self._take_queue(active):
             self._claim_turn(active, messages)
+            if _from_the_user(messages):
+                self._schedule(active, self.clear_pending_notifications(active.state.session_id))
 
-    def _turn_ended(self, active: ActiveSession, task: asyncio.Task[SpanStatus]) -> None:
+    def _turn_ended(
+        self, active: ActiveSession, messages: list[TurnMessage], turn_id: str, task: asyncio.Task[SpanStatus]
+    ) -> None:
         # Only a turn that answered flushes here; the user's Stop flushes in submit_cancel. Any other end leaves
         # the queue alone: a failed turn, so a session that keeps failing does not run into the same failure
         # again by itself, and a cancel at shutdown or on delete, so the queue waits across the restart.
         if task.cancelled():
+            self._close_cancelled_turn(active, messages, turn_id)
             outcome = None
         elif (exc := task.exception()) is not None:
             logger.opt(exception=exc).error(f"Turn task of session {active.state.session_id} failed")
@@ -673,7 +683,9 @@ class SessionEngine(
     async def _start_turn(self, active: ActiveSession, messages: list[TurnMessage]) -> str:
         """Start an agent turn on *messages* and return its id."""
         turn_id = self._claim_turn(active, messages)
-        await self.clear_pending_notifications(active.state.session_id)
+        # The user is around: their turn replaces the previous turn's pending pushes. A run alone says nothing.
+        if _from_the_user(messages):
+            await self.clear_pending_notifications(active.state.session_id)
         return turn_id
 
     def _claim_turn(self, active: ActiveSession, messages: list[TurnMessage]) -> str:
@@ -690,10 +702,13 @@ class SessionEngine(
             self._session_mgr.save_state(active.state)
 
         turn_id = secrets.token_hex(4)
+        # Before the task can be cancelled: whatever stops it, the messages are in the transcript.
+        first_event = self._record_user_messages(active, messages, turn_id)
         task = asyncio.create_task(
-            self._run_turn(active, messages, turn_id=turn_id), name=f"agent-turn-{active.state.session_id}"
+            self._run_turn(active, messages, turn_id=turn_id, turn_event_start=first_event),
+            name=f"agent-turn-{active.state.session_id}",
         )
-        task.add_done_callback(partial(self._turn_ended, active))
+        task.add_done_callback(partial(self._turn_ended, active, messages, turn_id))
         active.agent_task = task
         return turn_id
 
@@ -997,13 +1012,18 @@ class SessionEngine(
     def _rewriting_history(self, active: ActiveSession) -> Generator[None]:
         """Claim the session while its history is rewritten, so no turn, retry or reset starts on the old one."""
         self._assert_idle_and_unarchived(active)
+        waiting = {message.id for message in self._session_mgr.load_queue(active.state.session_id)}
         active.rewriting_history = True
         try:
             yield
         finally:
             active.rewriting_history = False
-            # What was sent meanwhile waited for the new history.
-            self._flush_queue(active)
+            # What was sent meanwhile waited for the new history. A queue a failed turn stalled before only
+            # starts again when one of the user's own messages joined it, as an idle send takes it along; runs
+            # alone never restart it.
+            joined = [m for m in self._session_mgr.load_queue(active.state.session_id) if m.id not in waiting]
+            if not waiting or _from_the_user(joined):
+                self._flush_queue(active)
 
     def _completed_event_turns(self, events: list[dict[str, Any]]) -> list[CompletedEventTurn]:
         return completed_event_turns(events)
