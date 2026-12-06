@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from .models.session import (
     SessionAutomationRunContext,
@@ -84,6 +84,8 @@ class QueuedMessage(TurnMessage):
     """A user message or run that waits in its session's queue for the agent."""
 
     id: str
+    # Kept with the row for the turn that takes it, not sent to clients: the trigger is what they show.
+    run_context: SessionAutomationRunContext | None = Field(default=None, exclude=True)
     # Marked to be handed to the running turn at its next model call (#840).
     send_now: bool = False
     created_at: datetime

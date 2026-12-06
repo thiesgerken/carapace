@@ -79,7 +79,7 @@ async def send_message(
         )
 
 
-@router.delete("/sessions/{session_id}/queue/{queued_message_id}")
+@router.delete("/sessions/{session_id}/queue/{queued_message_id}", response_model_exclude={"run_context"})
 async def recall_queued_message(session_id: str, queued_message_id: str, user: _Writer) -> TurnMessage:
     """Take a message back out of the queue and answer it; ``409`` when a turn (or another client) took it first."""
     owned_session_state(session_id, user)

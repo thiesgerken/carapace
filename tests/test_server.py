@@ -6999,3 +6999,20 @@ def test_admin_sandboxes_show_the_live_disk_usage_or_else_the_last_measured_one(
         (300_000_000, None, 2**30),
         (200_000_000, "2026-12-01T09:00:00Z", 2**30),
     ]
+
+
+def test_a_queued_run_outlives_its_deleted_automation(client, auth_headers):
+    state = srv._engine.session_mgr.create_session("user", user="thies", unattended=False)
+    automation = {"id": "mail", "name": "Mail router", "prompt": "Sort it.", "unattended": False, "triggers": []}
+    client.post(
+        "/api/automations", headers=auth_headers, json={**automation, "persistent_session_id": state.session_id}
+    )
+    srv._engine.get_or_activate(state.session_id).rewriting_history = True
+    client.post("/api/automations/mail/run", headers=auth_headers)
+
+    assert client.delete("/api/automations/mail", headers=auth_headers).status_code == 204
+
+    # The mail already arrived: its run waits for the next turn, with the trigger as it fired.
+    [queued] = srv._engine.session_mgr.load_queue(state.session_id)
+    assert queued.trigger is not None and queued.trigger.automation_name == "Mail router"
+    assert "Sort it." in queued.content

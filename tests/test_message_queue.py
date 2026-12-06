@@ -277,6 +277,8 @@ async def test_runs_at_a_busy_session_wait_and_are_answered_together(tmp_path: P
 
         assert all(isinstance(a, MessageQueued) for a in answers)
         assert active.state.latest_automation_run is None
+        # Clients see the trigger; the run context stays with the row.
+        assert all("run_context" not in m.model_dump() for m in engine.session_mgr.load_queue(sid))
         turns.release.set()
         await _until(lambda: len(turns.prompts) == 2)
         assert turns.prompts[1] == ["mail 1", "mail 2"]

@@ -118,6 +118,14 @@ Restrictions enforced by validation:
 
 Use this when you want recurring work to accumulate in one long-lived session thread. It can be a chat you started yourself: its origin stays `user`.
 
+#### Queued runs
+
+A run that finds its persistent session busy (a turn runs, or the history is being compacted) waits in the session's [message queue](sessions.md#message-queue) like a message the user sent, with its trigger: the queue list marks it as the automation's, and the user can recall it like their own messages. Runs that pile up, and messages of the user queued alongside them, are answered together in the next turn, one trigger header per run. A turn with at least one message of the user counts as the user's for notifications.
+
+A run never restarts a stalled queue: when the session is idle but its queue still waits after a failed turn, the run only joins the queue, and the user's next send or Retry takes everything along. A session that keeps failing therefore cannot be driven into a loop of failing turns by incoming runs; the failure marker shows the stall. With an empty queue, a run at an idle session starts its turn right away.
+
+A queued run keeps the trigger and the run context it fired with, so it is answered even if its automation is deleted in the meantime. A recalled run leaves no trace: there are no run records yet.
+
 ## Owner
 
 An automation owns the sessions its runs create and its persistent session. The sidebar row and the chat header show the owner's name as a badge; the header badge opens the automation. The session API returns it as `owner: {kind, id, name}`, `null` for the user's own chats.
@@ -126,7 +134,7 @@ The owner is written in two places only: when a run creates a session, and when 
 
 ## Run context in the session
 
-Each run stores lightweight metadata in `SessionState.latest_automation_run`, including:
+The turn that answers a run stores its metadata in `SessionState.latest_automation_run`; a turn that answers several stores the last one's. It includes:
 
 - `automation_id`
 - `trigger_kind`: `api`, `cron`, or `manual`
@@ -199,7 +207,7 @@ Cron-triggered runs use `trigger_kind="cron"`. Manual API-triggered runs use `tr
 
 - Automations target normal carapace sessions, so sandbox lifecycle, credential approval rules, knowledge commits, and notifications still apply.
 - Unattended automation sessions can emit `unattended_turn_completed` and `unattended_turn_failed` notifications.
-- If a target session is already busy when an automation tries to run, the run is rejected.
+- A run that finds its persistent session busy waits in the session's queue (see [Queued runs](#queued-runs)); scheduled runs are no longer skipped for it.
 - Automation sessions stay out of long-term memory unless `memory_enabled` is set, so a recurring automation does not flood the weekly digests with near-identical runs.
 - Fresh sessions created by an automation only see the memory block when the automation sets `memory_context`, for example a daily digest automation that should know the user and the recent history. It costs input tokens on every run and exposes recent personal context to the automation. A `persistent_session_id` session is your own chat and keeps its block either way. The two flags are separate on purpose: an automation that reads memory is not extracted back into it unless it also sets `memory_enabled`, so its own summaries of memory don't feed the next digests.
 
