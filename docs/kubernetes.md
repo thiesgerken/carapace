@@ -302,7 +302,7 @@ The per-session PVC size is configurable via `sandbox.sessionPvc.size` in the He
 
 ## Database
 
-Relational state (users, sessions, jobs, auth sessions, sandbox tokens, notification
+Relational state (users, sessions, automations, auth sessions, sandbox tokens, notification
 subscriptions) lives in a SQL database; schema migrations run automatically on server
 startup. The chart deploys a bundled in-cluster PostgreSQL by default (`postgres.enabled`),
 with an external-URL (`database.url`) or SQLite-on-the-data-PVC option. See the

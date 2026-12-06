@@ -8,7 +8,10 @@ function session(id: string, overrides: Partial<SessionInfo> = {}): SessionInfo 
   return {
     session_id: id,
     origin: "user",
-    job_id: null,
+    owner: null,
+    visibility: "foreground",
+    foreground_reason: null,
+    foreground_cause: null,
     created_at: "2026-12-01T08:00:00Z",
     last_active: "2026-12-01T08:00:00Z",
     title: id,
@@ -17,7 +20,7 @@ function session(id: string, overrides: Partial<SessionInfo> = {}): SessionInfo 
     activated_rules: [],
     disabled_rules: [],
     message_count: 2,
-    status: { needs_you: false, running: false, unread: false },
+    status: { needs_you: false, running: false, unread: false, failed: false },
     ...overrides,
   };
 }
@@ -27,7 +30,7 @@ const noPending = new Map<string, SessionInfo["sandbox"]>();
 test("a pushed session replaces its row, or comes first when the list didn't have it yet", () => {
   const older = session("older");
   const listed = session("listed");
-  const replied = session("listed", { last_active: "2026-12-02T08:00:00Z", status: { needs_you: false, running: false, unread: true } });
+  const replied = session("listed", { last_active: "2026-12-02T08:00:00Z", status: { needs_you: false, running: false, unread: true, failed: false } });
 
   const updated = upsertSession([older, listed], replied, noPending, false);
   assert.deepEqual(updated.map((entry) => [entry.session_id, entry.status.unread]), [["listed", true], ["older", false]]);

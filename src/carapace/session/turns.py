@@ -39,6 +39,7 @@ from ..agent.history_compaction import HistoryCompactor
 from ..codex_auth import CODEX_RECONNECT_MESSAGE, CodexNotConnectedError
 from ..llm import DisabledModelError, ProviderCompaction
 from ..models.config import Config
+from ..models.session import TurnTrigger
 from ..models.tooling import ToolCallCallback, ToolResult
 from ..notifications.router import NotificationRouter, build_turn_outcome_notification_id
 from ..sandbox.manager import SandboxManager
@@ -102,6 +103,13 @@ def _engine_module() -> Any:
     return module
 
 
+# Ends the message of a triggered turn in a background session, so the agent does not talk into the void.
+BACKGROUND_NOTE = (
+    "\n\n[This session runs in the background: the user sees nothing you write here. If they need to see or"
+    " answer something, bring the session forward with move_session and a short reason.]"
+)
+
+
 class SessionTurnHost(Protocol):
     """Minimal engine surface required by SessionTurnMixin.
 
@@ -115,6 +123,10 @@ class SessionTurnHost(Protocol):
     _notification_router: NotificationRouter | None
 
     def _session_changed(self, session_id: str) -> None: ...
+
+    async def request_opened(self, active: ActiveSession) -> None: ...
+
+    async def requests_closed(self, active: ActiveSession) -> None: ...
 
     def _record_reply(self, session_id: str) -> None: ...
 
@@ -208,20 +220,22 @@ class SessionTurnMixin(SessionTurnHost):
         user_input: str,
         *,
         turn_id: str,
-        opened_by_user: bool = True,
+        trigger: TurnTrigger | None = None,
         attachments: list[Attachment] | None = None,
     ) -> None:
-        """Execute a single agent turn, timed as the root span of its timeline."""
+        """Execute a single agent turn, timed as the root span of its timeline. A *trigger* marks a turn an
+        automation started."""
         session_id = active.state.session_id
         trace = TurnTrace(turn_id, on_change=partial(self._broadcast_span, active))
         root = trace.start("turn", "turn", parent_id=None, attrs={"prompt": _truncate_for_log(user_input, 60)})
         active.turn_trace = trace
+        active.asked_for_attention = False
         self._session_changed(session_id)
         status: SpanStatus = "error"
         try:
             with attach(trace, root.span_id):
                 status = await self._run_turn_steps(
-                    active, user_input, turn_id=turn_id, opened_by_user=opened_by_user, attachments=attachments
+                    active, user_input, turn_id=turn_id, trigger=trigger, attachments=attachments
                 )
         except asyncio.CancelledError:
             status = "interrupted"
@@ -246,7 +260,7 @@ class SessionTurnMixin(SessionTurnHost):
         user_input: str,
         *,
         turn_id: str,
-        opened_by_user: bool,
+        trigger: TurnTrigger | None,
         attachments: list[Attachment] | None,
     ) -> SpanStatus:
         """Run the turn and finalize it; returns how it ended as the root span's status."""
@@ -255,6 +269,10 @@ class SessionTurnMixin(SessionTurnHost):
         # The user's bubble shows only *user_input*; the agent prompt (and history.yaml)
         # gets a hidden preamble describing any uploaded files.
         agent_input = augment_prompt(user_input, attachments)
+        if trigger is not None and active.state.visibility == "background":
+            # On every such turn, at the end of the turn's own message: a once-only note would not survive
+            # compaction, and in the system prompt it would break the cached prefix.
+            agent_input += BACKGROUND_NOTE
         latest_messages: list[ModelMessage] | None = None
         # Mark where this turn's LLM-request records begin so the turn's generation stats (tok/s,
         # TTFT, provider token totals) can be aggregated over just this turn's requests.
@@ -379,6 +397,7 @@ class SessionTurnMixin(SessionTurnHost):
                         session_id,
                         user_input,
                         turn_id=turn_id,
+                        trigger=trigger,
                         attachments=attachments,
                         tool_call_callback=_tool_call_cb,
                         tool_result_callback=_tool_result_cb,
@@ -415,7 +434,7 @@ class SessionTurnMixin(SessionTurnHost):
                     turn_record_start=turn_record_start,
                     turn_id=turn_id,
                     turn_event_start=turn_event_start,
-                    opened_by_user=opened_by_user,
+                    opened_by_user=trigger is None,
                 )
             return "ok"
 
@@ -526,6 +545,7 @@ class SessionTurnMixin(SessionTurnHost):
         user_input: str,
         *,
         turn_id: str,
+        trigger: TurnTrigger | None,
         attachments: list[Attachment] | None = None,
         tool_call_callback: ToolCallCallback,
         tool_result_callback: Callable[[ToolResult], None],
@@ -551,10 +571,12 @@ class SessionTurnMixin(SessionTurnHost):
         event: dict[str, Any] = {"role": "user", "content": user_input, "turn_id": turn_id}
         if attachments:
             event["attachments"] = [att.model_dump() for att in attachments]
+        if trigger is not None:
+            event["trigger"] = trigger.model_dump(mode="json")
         self._session_mgr.append_events(session_id, [event])
         for sub in list(active.subscribers):
             try:
-                await sub.on_user_message(user_input, attachments=attachments)
+                await sub.on_user_message(user_input, attachments=attachments, trigger=trigger)
             except Exception as exc:
                 logger.warning(f"Subscriber on_user_message failed: {exc}")
 
@@ -586,6 +608,7 @@ class SessionTurnMixin(SessionTurnHost):
         active.pending_approval_requests.append(req.model_dump())
         self._session_changed(session_id)
         await self._broadcast(active, "on_approval_request", req)
+        await self.request_opened(active)
 
     def _append_approval_response_events(
         self,
@@ -633,6 +656,7 @@ class SessionTurnMixin(SessionTurnHost):
         self._append_approval_response_events(session_id, results, responses)
         active.pending_approval_requests.clear()
         self._session_changed(session_id)
+        await self.requests_closed(active)
         return results
 
     async def _refresh_sandbox_snapshot_after_turn(self, session_id: str) -> None:
@@ -722,6 +746,7 @@ class SessionTurnMixin(SessionTurnHost):
         opened_by_user: bool,
     ) -> None:
         self._close_turn_approvals(active, session_id)
+        await self.requests_closed(active)
         self._session_mgr.save_history(session_id, messages)
         self._session_mgr.save_state(active.state)
         self._save_turn_progress(session_id, active)
@@ -745,20 +770,23 @@ class SessionTurnMixin(SessionTurnHost):
         self._session_mgr.append_events(session_id, [assistant_event])
         assistant_event_index = len(self._session_mgr.load_events(session_id)) - 1
 
-        # An attended turn that ends without an answer has nothing to tell the user.
+        # An attended turn that ends without an answer has nothing to tell the user. A background session tells
+        # nobody: its agent brings it forward when it needs the user, and that move notifies. One push per call
+        # for attention: a turn whose agent already asked for it ends quietly.
         no_answer = not output.strip() and not active.state.attributes.unattended
-        if self._notification_router is not None and not no_answer:
+        quiet = active.state.visibility == "background" or active.asked_for_attention
+        if self._notification_router is not None and not no_answer and not quiet:
             notification_kind = (
                 "unattended_turn_completed" if active.state.attributes.unattended else "attended_turn_completed"
             )
             delivered = await self._notification_router.dispatch_turn_outcome(
                 session_id=session_id,
                 assistant_event_index=assistant_event_index,
-                # A user wants their own message as context. A job's prompt is boilerplate, attended
+                # A user wants their own message as context. An automation's prompt is boilerplate, attended
                 # or not: its reader wants the answer, past the prompt and the tool calls.
                 event_index=turn_event_start if opened_by_user else assistant_event_index,
                 kind=notification_kind,
-                title="Job Completed" if active.state.attributes.unattended else "Session Update",
+                title="Automation Completed" if active.state.attributes.unattended else "Session Update",
                 body=_truncate_for_log(output, 160),
             )
             if delivered.delivered_subscription_ids:
@@ -801,6 +829,7 @@ class SessionTurnMixin(SessionTurnHost):
         error_traceback: str | None = None,
     ) -> None:
         self._close_turn_approvals(active, session_id)
+        await self.requests_closed(active)
         active.llm_request_thinking.clear()
         if save_progress:
             self._save_turn_progress(session_id, active)
@@ -827,15 +856,21 @@ class SessionTurnMixin(SessionTurnHost):
                     tool_id=event.get("tool_id"),
                 ),
             )
-        if self._notification_router is not None and terminal_message and active.state.attributes.unattended:
+        # A failed run in the background sends nothing: the failure marker on its hints shows it instead.
+        if (
+            self._notification_router is not None
+            and terminal_message
+            and active.state.attributes.unattended
+            and active.state.visibility == "foreground"
+        ):
             terminal_event_index = len(self._session_mgr.load_events(session_id)) - 1
             delivered = await self._notification_router.dispatch_turn_outcome(
                 session_id=session_id,
                 assistant_event_index=terminal_event_index,
-                # The error the job ended with, past its prompt and tool calls.
+                # The error the automation ended with, past its prompt and tool calls.
                 event_index=terminal_event_index,
                 kind="unattended_turn_failed",
-                title="Job Failed",
+                title="Automation Failed",
                 body=_truncate_for_log(terminal_message, 160),
             )
             if delivered.delivered_subscription_ids:

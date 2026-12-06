@@ -25,7 +25,7 @@ _LAST_USED_COALESCE_SECONDS = 60
 
 class Scope(StrEnum):
     sessions = "sessions"
-    jobs = "jobs"
+    automations = "automations"
     preferences = "preferences"
     notifications = "notifications"
     history = "history"

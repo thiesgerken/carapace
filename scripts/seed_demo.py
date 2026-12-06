@@ -41,6 +41,7 @@ from pydantic_ai.usage import RequestUsage, RunUsage
 from sqlalchemy.engine import make_url
 
 from carapace.auth import AuthStore
+from carapace.automations import AutomationsStore
 from carapace.bootstrap import ensure_knowledge_dir
 from carapace.config import build_config, resolve_user_knowledge_dir
 from carapace.database.engine import SessionFactory, create_engine_and_factory, resolve_database_url, run_migrations
@@ -61,7 +62,17 @@ from carapace.memory.models import (
 from carapace.memory.periods import month_key_for_week, week_key
 from carapace.memory.prompts import SESSION_EXTRACT
 from carapace.memory.store import MemoryStore
-from carapace.models.session import SessionAttributes, SessionBudget, SessionState
+from carapace.models.automations import AutomationCronTrigger, AutomationDefinition
+from carapace.models.session import (
+    SessionAttributes,
+    SessionBudget,
+    SessionOrigin,
+    SessionOwner,
+    SessionState,
+    SessionVisibility,
+    TurnTrigger,
+    VisibilityMove,
+)
 from carapace.models.tooling import CapturedStream, ExecStreams
 from carapace.models.user import MemoryBudget, UserConfig, UserDefaultModelsConfig, UserMemoryConfig
 from carapace.sandbox.runtime import ExecResult
@@ -110,11 +121,17 @@ class Transcript:
         self.at += timedelta(seconds=seconds)
         return self.at.isoformat()
 
-    def user(self, content: str, *, turn_id: str | None = None) -> None:
+    def user(self, content: str, *, turn_id: str | None = None, trigger: TurnTrigger | None = None) -> None:
         event: dict[str, Any] = {"role": "user", "content": content, "timestamp": self._stamp(20)}
         if turn_id is not None:
             event["turn_id"] = turn_id
+        if trigger is not None:
+            event["trigger"] = trigger.model_dump(mode="json")
         self.events.append(event)
+
+    def move(self, visibility: SessionVisibility, move: VisibilityMove) -> None:
+        event = {"role": "visibility", "visibility": visibility, "actor": move.actor, "timestamp": self._stamp(2)}
+        self.events.append(event | {"reason": move.reason, "cause": move.cause})
 
     def thinking(self, content: str, duration_ms: int) -> None:
         self.events.append(
@@ -279,6 +296,9 @@ class DemoSession:
     session_id: str
     title: str
     transcript: Transcript
+    origin: SessionOrigin = "user"
+    owner: SessionOwner | None = None
+    visibility: SessionVisibility = "foreground"
     attributes: SessionAttributes = field(default_factory=SessionAttributes)
     budget: SessionBudget = field(default_factory=SessionBudget)
     usage: UsageTracker = field(default_factory=UsageTracker)
@@ -286,6 +306,23 @@ class DemoSession:
     llm_contexts: list[LlmContext] = field(default_factory=list)
     llm_requests: list[LlmRequestRecord] = field(default_factory=list)
     turn_spans: dict[str, list[Span]] = field(default_factory=dict)
+    # A reply the user has not looked at yet; with a failed latest turn it shows the failure marker.
+    unread: bool = False
+    latest_move: VisibilityMove | None = None
+
+
+def _failed_turn(ended: datetime) -> dict[str, list[Span]]:
+    """The root span of a turn that stopped on an error, which is what makes the session's status failed."""
+    span = Span(
+        span_id="failed-root",
+        parent_id=None,
+        kind="turn",
+        name="turn",
+        started_at=ended - timedelta(seconds=30),
+        ended_at=ended,
+        status="error",
+    )
+    return {"failed-turn": [span]}
 
 
 def _usage(input_tokens: int, output_tokens: int) -> UsageTracker:
@@ -566,6 +603,119 @@ def _pending_approval(start: datetime) -> Transcript:
             "explanation": "Deleting backups on the NAS is irreversible. The user should confirm.",
         }
     )
+    return t
+
+
+DIGEST_SESSION = "demo-daily-digest"
+DIGEST_AUTOMATION = AutomationDefinition(
+    id="daily-digest",
+    name="Daily digest",
+    user=DEMO_USER,
+    prompt="Write my morning digest: weather, today's calendar and parcels.",
+    triggers=[AutomationCronTrigger(expression="0 7 * * *")],
+    unattended=False,
+    persistent_session_id=DIGEST_SESSION,
+)
+
+
+def _daily_digest(start: datetime) -> Transcript:
+    t = Transcript(start)
+    t.user("Give me a short morning digest every day: weather, today's calendar and parcels.")
+    t.assistant("Will do. The Daily digest automation now runs in this session every morning at 07:00.")
+    # The run comes an hour later; the user event's own stamp adds the last 20 seconds.
+    triggered_at = t.at + timedelta(hours=1)
+    t.at = triggered_at - timedelta(seconds=20)
+    t.user(
+        "This is an invocation of automation `daily-digest` (Daily digest).\n\n"
+        f"Automation instructions: {DIGEST_AUTOMATION.prompt}\n\n"
+        f"The automation was triggered automatically at {triggered_at.isoformat()} due to cron rule `0 7 * * *`"
+        " on the automation.",
+        trigger=TurnTrigger(
+            automation_id=DIGEST_AUTOMATION.id,
+            automation_name=DIGEST_AUTOMATION.name,
+            kind="cron",
+            triggered_at=triggered_at,
+        ),
+    )
+    t.run("calendar list --today", "11:30  Brunch with Sam, Café Lumen\n", duration_ms=640)
+    t.assistant(
+        "Good morning.\n\n- **Weather:** 4 °C, light rain until 11:00, dry in the afternoon.\n"
+        "- **Today:** Brunch with Sam at 11:30, Café Lumen.\n- **Parcels:** The bike lights arrive Tuesday."
+    )
+    return t
+
+
+MAIL_TRIAGE_AUTOMATION = AutomationDefinition(
+    id="mail-triage",
+    name="Mail triage",
+    user=DEMO_USER,
+    prompt="Sort my new mail into folders and tell me about anything that needs me.",
+    triggers=[AutomationCronTrigger(expression="*/30 * * * *")],
+    start_in_background=True,
+)
+# Hours ago and what each run found; the newest needs the user, so it is in the foreground. A run without a
+# summary failed.
+_MAIL_TRIAGE_RUNS = (
+    (1, "📬 Invoice Needs Approval", "Filed 6 mails. **Needs you:** the plumber's invoice (€214) waits for approval."),
+    (5, "📬 Mail Sorted", "Filed 4 newsletters and 2 shipping notices. Nothing needs you."),
+    (11, "📬 Mail Triage", None),
+    (19, "📬 Mail Sorted", "Filed 5 mails, among them the train tickets for Friday. Nothing needs you."),
+    (28, "📬 Mail Sorted", "Filed 2 newsletters. Nothing needs you."),
+    (40, "📬 Mail Sorted", "Filed the bank statement and 3 newsletters. Nothing needs you."),
+    (55, "📬 Mail Sorted", "Filed 7 mails. Nothing needs you."),
+    (70, "📬 Mail Sorted", "Filed 1 newsletter. Nothing needs you."),
+)
+
+
+_MAIL_FORWARD_REASON = "The plumber's invoice (€214) needs your approval"
+
+
+def _mail_triage_runs(now: datetime) -> list[DemoSession]:
+    runs = []
+    for index, (hours_ago, title, summary) in enumerate(_MAIL_TRIAGE_RUNS):
+        t = Transcript(now - timedelta(hours=hours_ago))
+        triggered_at = t.at + timedelta(seconds=20)
+        t.user(
+            "This is an invocation of automation `mail-triage` (Mail triage).\n\n"
+            f"Automation instructions: {MAIL_TRIAGE_AUTOMATION.prompt}\n\n"
+            f"The automation was triggered automatically at {triggered_at.isoformat()} due to cron rule"
+            " `*/30 * * * *` on the automation.",
+            trigger=TurnTrigger(
+                automation_id=MAIL_TRIAGE_AUTOMATION.id,
+                automation_name=MAIL_TRIAGE_AUTOMATION.name,
+                kind="cron",
+                triggered_at=triggered_at,
+            ),
+        )
+        if summary is None:
+            t.error("The turn stopped on an unexpected error: IMAP login failed: the mailbox is locked")
+        else:
+            t.assistant(summary)
+        # The newest run started in the background like the others; its agent brought it forward.
+        forward = VisibilityMove(actor="agent", reason=_MAIL_FORWARD_REASON, cause=None) if index == 0 else None
+        if forward is not None:
+            t.move("foreground", forward)
+        runs.append(
+            DemoSession(
+                f"demo-mail-triage-{index + 1}",
+                title,
+                t,
+                origin="automation",
+                owner=SessionOwner(kind="automation", id=MAIL_TRIAGE_AUTOMATION.id),
+                visibility="foreground" if index == 0 else "background",
+                latest_move=forward,
+                attributes=SessionAttributes(unattended=True),
+                turn_spans=_failed_turn(t.at) if summary is None else {},
+                unread=summary is None,
+            )
+        )
+    return runs
+
+
+def _quiet_chat(start: datetime, question: str, answer: str) -> Transcript:
+    t = Transcript(start)
+    t.user(question)
+    t.assistant(answer)
     return t
 
 
@@ -1184,6 +1334,13 @@ def demo_sessions(now: datetime) -> list[DemoSession]:
             _pending_approval(now - timedelta(minutes=50)),
         ),
         DemoSession(
+            DIGEST_SESSION,
+            "☀️ Morning Digest",
+            _daily_digest(now - timedelta(hours=3)),
+            owner=SessionOwner(kind="automation", id=DIGEST_AUTOMATION.id),
+            usage=_usage(5_400, 380),
+        ),
+        DemoSession(
             "demo-budget-stop",
             "💸 Triage Open Issues",
             _budget_stop(now - timedelta(minutes=30), budget_usage, budget_stop_budget),
@@ -1193,8 +1350,10 @@ def demo_sessions(now: datetime) -> list[DemoSession]:
         DemoSession(
             "demo-unexpected-error",
             "🔌 LED Controller Pinout",
-            _unexpected_error(now - timedelta(minutes=20)),
+            led := _unexpected_error(now - timedelta(minutes=20)),
             usage=_usage(3_200, 410),
+            turn_spans=_failed_turn(led.at),
+            unread=True,
         ),
         DemoSession(
             "demo-autonomy-limit",
@@ -1215,6 +1374,27 @@ def demo_sessions(now: datetime) -> list[DemoSession]:
             _subscription(now - timedelta(minutes=5)),
             budget=SessionBudget(cost_usd=Decimal("0.50"), equivalent_cost_usd=Decimal("2.00")),
             usage=_subscription_usage(),
+        ),
+        *_mail_triage_runs(now),
+        DemoSession(
+            "demo-phone-plans",
+            "📱 Comparing Phone Plans",
+            _quiet_chat(
+                now - timedelta(days=2, hours=4),
+                "Which of my two phone plan offers is cheaper over two years?",
+                "The second one: €312 against €348 over 24 months, mostly because its first six months are free.",
+            ),
+            visibility="background",
+        ),
+        DemoSession(
+            "demo-repotting",
+            "🌱 Repotting The Monstera",
+            _quiet_chat(
+                now - timedelta(days=4, hours=7),
+                "When should I repot my Monstera, and how much bigger should the pot be?",
+                "In spring, when roots come out of the drainage holes. Go 3 to 5 cm wider than the current pot.",
+            ),
+            visibility="background",
         ),
     ]
 
@@ -1358,7 +1538,10 @@ def seed(data_dir: Path, now: datetime, *, dev_stack: bool = False) -> None:
         session_mgr.save_state(
             SessionState(
                 session_id=session_id,
-                origin="user",
+                origin=demo.origin,
+                owner=demo.owner,
+                visibility=demo.visibility,
+                latest_move=demo.latest_move,
                 title=demo.title,
                 attributes=demo.attributes,
                 budget=demo.budget,
@@ -1375,7 +1558,11 @@ def seed(data_dir: Path, now: datetime, *, dev_stack: bool = False) -> None:
         session_mgr.save_llm_request_log(session_id, LlmRequestLog(records=demo.llm_requests))
         for turn_id, spans in demo.turn_spans.items():
             session_mgr.save_turn_spans(session_id, turn_id, spans)
+        if demo.unread:
+            session_mgr.record_reply(session_id, read=False)
         print(f"{session_id}  {demo.title}")
+    for automation in (DIGEST_AUTOMATION, MAIL_TRIAGE_AUTOMATION):
+        AutomationsStore(session_factory).create_automation(automation)
     artifact_session = next(demo for demo in sessions if demo.session_id == ARTIFACT_SESSION)
     _seed_artifacts(data_dir, datetime.fromisoformat(artifact_session.transcript.events[0]["timestamp"]))
     _seed_memory(session_factory, sessions, now)

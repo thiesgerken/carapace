@@ -13,11 +13,13 @@ import {
   getSession,
   listSessions,
   logout,
+  moveSession,
   sessionEventsUrl,
   updateSession,
   type AuthUserInfo,
 } from "@/lib/api";
 import { type NewSessionOptions } from "@/components/new-session-button";
+import { useBackgroundSessions, type BackgroundSessions } from "@/hooks/use-background-sessions";
 import { overlayArchiving, useDelayedArchive, type DelayedArchive } from "@/hooks/use-delayed-archive";
 import { useWebSocket, useWebSocketTicket } from "@/hooks/use-websocket";
 import {
@@ -30,7 +32,7 @@ import {
   saveConnection,
   saveShowArchivedSessionsPreference,
 } from "@/lib/storage";
-import type { SandboxUsage, SessionInfo, SessionUpserted } from "@/lib/types";
+import type { SandboxUsage, SessionInfo, SessionUpserted, SessionVisibility } from "@/lib/types";
 import { useTranslations } from "next-intl";
 
 const SESSION_PAGE_SIZE = 50;
@@ -121,7 +123,7 @@ export interface AppShell {
   onSelectSession: (id: string) => void;
   /** Resolves to the created session, or null when creating it failed. */
   onNewSession: (options?: NewSessionOptions) => Promise<SessionInfo | null>;
-  onOpenJobSettings: (jobId: string) => void;
+  onOpenAutomationSettings: (automationId: string) => void;
   onShowArchivedSessionsChange: (showArchivedSessions: boolean) => void;
   onUpdateSessionAttributes: (
     id: string,
@@ -140,6 +142,9 @@ export interface AppShell {
   onForkSession: (session: SessionInfo) => void;
   onLoadMore: () => void;
   onSessionUpdate: (session: SessionInfo) => void;
+  /** The background summaries and revealed pages next to the foreground list in `sessions`. */
+  background: BackgroundSessions;
+  onMoveSession: (id: string, visibility: SessionVisibility) => Promise<SessionInfo>;
   onTitleUpdate: (sessionId: string, title: string) => void;
   onBudgetUpdate: (sessionId: string, budget: SessionInfo["budget"]) => void;
   onSandboxUpdate: (sessionId: string, sandbox: SessionInfo["sandbox"]) => void;
@@ -202,6 +207,11 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
   const loadingMoreSessionsRef = useRef(false);
   const failedLoadMoreCursorRef = useRef<string | null>(null);
   const pendingSandboxUpdatesRef = useRef(new Map<string, SessionInfo["sandbox"]>());
+  // The rows as they were before a push, which decides whether the background summaries may have changed.
+  const sessionsRef = useRef(sessions);
+  useEffect(() => {
+    sessionsRef.current = sessions;
+  }, [sessions]);
 
   const { connected, server, token } = connection;
   const isAdmin = currentUser?.roles.includes("admin") ?? false;
@@ -429,14 +439,21 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
   // Status changes of every session (a reply, a turn starting, an approval) arrive here. Every open of
   // the socket reloads the list: whatever was pushed before it opened, or while it was down, is lost.
   const sessionEventsTicket = useWebSocketTicket(server, token, connected);
+  const background = useBackgroundSessions(server, token, connected);
+  const { noteSession: noteBackgroundSession, refresh: refreshBackground, hideAll: hideAllBackground } = background;
   const onSessionUpserted = useCallback((event: SessionUpserted) => {
+    const previous = sessionsRef.current.find((entry) => entry.session_id === event.session.session_id);
+    noteBackgroundSession(event.session, previous);
     setSessions((current) =>
       upsertSession(current, event.session, pendingSandboxUpdatesRef.current, showArchivedSessions),
     );
-  }, [showArchivedSessions]);
+  }, [noteBackgroundSession, showArchivedSessions]);
+  // Pushes missed while the socket was down may have changed revealed rows too: they start over hidden.
   const reloadSessions = useCallback(() => {
     void loadInitialSessions(server, token, showArchivedSessions);
-  }, [loadInitialSessions, server, showArchivedSessions, token]);
+    hideAllBackground();
+    refreshBackground();
+  }, [hideAllBackground, loadInitialSessions, refreshBackground, server, showArchivedSessions, token]);
   useWebSocket<SessionUpserted>(
     connected && sessionEventsTicket ? sessionEventsUrl(server, sessionEventsTicket) : null,
     onSessionUpserted,
@@ -593,6 +610,14 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
     await onUpdateSessionAttributes(id, { archived: false });
   }, [onUpdateSessionAttributes, pendingArchiveId, scheduleArchive, undoArchive, untilArchiveSent]);
 
+  const onMoveSession = useCallback(async (id: string, visibility: SessionVisibility) => {
+    const previous = sessionsRef.current.find((entry) => entry.session_id === id);
+    const moved = await moveSession(server, token, id, visibility);
+    noteBackgroundSession(moved, previous);
+    setSessions((current) => mergeSessions(current, [moved], pendingSandboxUpdatesRef.current));
+    return moved;
+  }, [noteBackgroundSession, server, token]);
+
   const onSessionUpdate = useCallback((session: SessionInfo) => {
     setSessions((prev) => {
       const next = prev.map((entry) =>
@@ -635,8 +660,8 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
     router.push(`/?session=${id}`);
   }, [router]);
 
-  const onOpenJobSettings = useCallback((jobId: string) => {
-    router.push(`/jobs?job=${encodeURIComponent(jobId)}`);
+  const onOpenAutomationSettings = useCallback((automationId: string) => {
+    router.push(`/automations?automation=${encodeURIComponent(automationId)}`);
   }, [router]);
 
   const value = useMemo<AppShell>(() => ({
@@ -659,7 +684,7 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
     onDisconnect,
     onSelectSession,
     onNewSession,
-    onOpenJobSettings,
+    onOpenAutomationSettings,
     onShowArchivedSessionsChange,
     onUpdateSessionAttributes,
     onSetSessionArchived,
@@ -671,10 +696,14 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
     onForkSession,
     onLoadMore,
     onSessionUpdate,
+    background,
+    onMoveSession,
     onTitleUpdate,
     onBudgetUpdate,
     onSandboxUpdate,
   }), [
+    background,
+    onMoveSession,
     activeSession,
     activeSessionId,
     connected,
@@ -689,7 +718,7 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
     onForkSession,
     onLoadMore,
     onNewSession,
-    onOpenJobSettings,
+    onOpenAutomationSettings,
     onBudgetUpdate,
     onSandboxUpdate,
     onSelectSession,

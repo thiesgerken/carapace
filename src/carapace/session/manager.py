@@ -14,7 +14,7 @@ import yaml
 from loguru import logger
 from pydantic import BaseModel, field_validator
 from pydantic_ai import ModelMessage
-from sqlalchemy import ColumnElement, and_, case, delete, exists, func, or_, select, update
+from sqlalchemy import ColumnElement, Select, and_, case, delete, exists, func, or_, select, tuple_, update
 
 from ..database.engine import SessionFactory, affected_rows
 from ..database.models import (
@@ -30,7 +30,14 @@ from ..database.models import (
     SessionUsageRow,
 )
 from ..models.compaction import SessionCompaction
-from ..models.session import SessionAttributes, SessionBudget, SessionOrigin, SessionState
+from ..models.session import (
+    SessionAttributes,
+    SessionBudget,
+    SessionOrigin,
+    SessionOwner,
+    SessionState,
+    SessionVisibility,
+)
 from ..sandbox.state import SessionSandboxSnapshot
 from ..spans import Span
 from ..usage import LlmContext, LlmRequestLog, LlmRequestState, LlmSource, UsageTracker
@@ -123,21 +130,58 @@ def _snippet_around(text: str, query: str) -> str | None:
 def _state_columns(state: SessionState) -> dict[str, Any]:
     return {
         "origin": state.origin,
-        "job_id": state.job_id,
+        "owner_kind": state.owner.kind if state.owner is not None else None,
+        "owner_id": state.owner.id if state.owner is not None else None,
         "title": state.title,
         "created_at": state.created_at,
         "last_active": state.last_active,
         "archived": state.attributes.archived,
         "pinned": state.attributes.pinned,
         "favorite": state.attributes.favorite,
+        "visibility": state.visibility,
         "state": state,
     }
+
+
+def _background_of(user: str) -> ColumnElement[bool]:
+    return and_(SessionRow.user == user, SessionRow.archived.is_(False), SessionRow.visibility == "background")
+
+
+def _owned_by(owner: SessionOwner | None) -> ColumnElement[bool]:
+    """Sessions of *owner*; None: those without one."""
+    if owner is None:
+        return SessionRow.owner_kind.is_(None)
+    return and_(SessionRow.owner_kind == owner.kind, SessionRow.owner_id == owner.id)
+
+
+def _owner_from_columns(kind: str | None, owner_id: str | None) -> SessionOwner | None:
+    return None if kind is None or owner_id is None else SessionOwner.model_validate({"kind": kind, "id": owner_id})
 
 
 def _unread() -> ColumnElement[bool]:
     return and_(
         SessionRow.last_reply_at.is_not(None),
         or_(SessionRow.last_read_at.is_(None), SessionRow.last_read_at < SessionRow.last_reply_at),
+    )
+
+
+def _failed_rows(sessions: ColumnElement[bool]) -> Select[str]:
+    """The ids of *sessions* whose latest finished turn (root span) ended in an error and that are unread."""
+    latest = (
+        select(SessionSpanRow.session_id, func.max(SessionSpanRow.started_at).label("started_at"))
+        .join(SessionRow, SessionRow.session_id == SessionSpanRow.session_id)
+        .where(sessions, SessionSpanRow.parent_id.is_(None))
+        .group_by(SessionSpanRow.session_id)
+        .subquery()
+    )
+    return (
+        select(SessionRow.session_id)
+        .join(SessionSpanRow, SessionSpanRow.session_id == SessionRow.session_id)
+        .join(
+            latest,
+            and_(SessionSpanRow.session_id == latest.c.session_id, SessionSpanRow.started_at == latest.c.started_at),
+        )
+        .where(SessionSpanRow.parent_id.is_(None), SessionSpanRow.status == "error", _unread())
     )
 
 
@@ -167,10 +211,11 @@ class SessionManager:
     def create_session(
         self,
         origin: SessionOrigin,
-        job_id: str | None = None,
+        owner: SessionOwner | None = None,
         budget: SessionBudget | None = None,
         *,
         user: str,
+        visibility: SessionVisibility = "foreground",
         private: bool = False,
         unattended: bool = False,
         ask_mode: bool = False,
@@ -181,7 +226,8 @@ class SessionManager:
         state = SessionState(
             session_id=session_id,
             origin=origin,
-            job_id=job_id,
+            owner=owner,
+            visibility=visibility,
             attributes=SessionAttributes(
                 private=private,
                 unattended=unattended,
@@ -239,7 +285,8 @@ class SessionManager:
     def list_session_states_page(
         self, *, user: str, include_archived: bool, offset: int, limit: int
     ) -> tuple[list[SessionState], bool]:
-        """One page of the user's sessions, pinned first, then most recently active.
+        """One page of the user's foreground sessions, pinned first, then most recently active; archived ones
+        come whatever their visibility.
 
         Archived sessions come after all active ones because the UI lists them in a
         separate trailing section; interleaving them would make that section fill in
@@ -247,7 +294,10 @@ class SessionManager:
         follow. ``offset`` counts rows, so a rare state-less placeholder row still
         advances the cursor.
         """
-        stmt = select(SessionRow.state).where(SessionRow.user == user)
+        foreground = SessionRow.visibility == "foreground"
+        stmt = select(SessionRow.state).where(
+            SessionRow.user == user, or_(SessionRow.archived, foreground) if include_archived else foreground
+        )
         if not include_archived:
             stmt = stmt.where(SessionRow.archived.is_(False))
         stmt = (
@@ -260,6 +310,63 @@ class SessionManager:
         with self._session_factory() as db:
             rows = list(db.scalars(stmt).all())
         return [state for state in rows[:limit] if state is not None], len(rows) > limit
+
+    def list_owner_page(
+        self,
+        *,
+        user: str,
+        owner: SessionOwner | None,
+        visibility: SessionVisibility | None,
+        include_archived: bool,
+        after: tuple[datetime, str] | None,
+        limit: int,
+    ) -> tuple[list[SessionState], tuple[datetime, str] | None]:
+        """One page of *owner*'s sessions (None: the chats without owner), newest first: of one *visibility* or of
+        both, archived ones only with *include_archived*.
+
+        Keyset-paged on (last_active, session_id), since sessions arriving at the top between two pages would shift
+        an offset. Returns the page's states and the key to continue *after*, None on the last page.
+        """
+        stmt = select(SessionRow.state).where(SessionRow.user == user, _owned_by(owner))
+        if visibility is not None:
+            stmt = stmt.where(SessionRow.visibility == visibility)
+        if not include_archived:
+            stmt = stmt.where(SessionRow.archived.is_(False))
+        if after is not None:
+            stmt = stmt.where(tuple_(SessionRow.last_active, SessionRow.session_id) < tuple_(*after))
+        stmt = stmt.order_by(SessionRow.last_active.desc(), SessionRow.session_id.desc()).limit(limit + 1)
+        with self._session_factory() as db:
+            states = [state for state in db.scalars(stmt).all() if state is not None]
+        page = states[:limit]
+        return page, (page[-1].last_active, page[-1].session_id) if len(states) > limit else None
+
+    def background_groups(self, *, user: str) -> list[tuple[SessionOwner | None, int]]:
+        """Each owner with unarchived background sessions (None: the chats without owner) and how many it has,
+        by the latest background activity, newest first."""
+        stmt = (
+            select(SessionRow.owner_kind, SessionRow.owner_id, func.count())
+            .where(_background_of(user))
+            .group_by(SessionRow.owner_kind, SessionRow.owner_id)
+            .order_by(func.max(SessionRow.last_active).desc())
+        )
+        with self._session_factory() as db:
+            return [(_owner_from_columns(kind, owner_id), count) for kind, owner_id, count in db.execute(stmt).all()]
+
+    def background_owners(self, *, user: str, session_ids: Iterable[str]) -> list[SessionOwner | None]:
+        """The owners of those of *session_ids* that are the user's unarchived background sessions."""
+        stmt = select(SessionRow.owner_kind, SessionRow.owner_id).where(
+            _background_of(user), SessionRow.session_id.in_(list(session_ids))
+        )
+        with self._session_factory() as db:
+            return [_owner_from_columns(kind, owner_id) for kind, owner_id in db.execute(stmt).all()]
+
+    def failed_background_owners(self, *, user: str) -> list[SessionOwner | None]:
+        """The owners of the user's unarchived background sessions whose latest turn failed unseen."""
+        stmt = (
+            _failed_rows(_background_of(user)).with_only_columns(SessionRow.owner_kind, SessionRow.owner_id).distinct()
+        )
+        with self._session_factory() as db:
+            return [_owner_from_columns(kind, owner_id) for kind, owner_id in db.execute(stmt).all()]
 
     def search_sessions(self, *, user: str, query: str, fulltext: bool, limit: int) -> list[SessionSearchMatch]:
         """The user's sessions (active and archived) whose title, or with *fulltext* a chat message, contains *query*.
@@ -304,9 +411,9 @@ class SessionManager:
                 snippets[session_id] = snippet
         return snippets
 
-    def job_sessions(self, job_id: str) -> list[str]:
-        """The sessions of *job_id*'s runs, newest first."""
-        stmt = select(SessionRow.session_id).where(SessionRow.job_id == job_id).order_by(SessionRow.last_active.desc())
+    def owned_sessions(self, owner: SessionOwner) -> list[str]:
+        """The sessions *owner* owns, newest first."""
+        stmt = select(SessionRow.session_id).where(_owned_by(owner)).order_by(SessionRow.last_active.desc())
         with self._session_factory() as db:
             return list(db.scalars(stmt).all())
 
@@ -364,6 +471,17 @@ class SessionManager:
                 .values(last_read_at=datetime.now(tz=UTC))
             )
         return affected_rows(result) > 0
+
+    def failed_sessions(self, session_ids: Iterable[str]) -> set[str]:
+        """Sessions whose latest turn failed and that the user has not looked at since.
+
+        Derived from what is stored anyway: the root span of every finished turn keeps how it ended, and
+        reading the session moves ``last_read_at`` past the reply that every turn ends in. A user who
+        cancels a turn interrupted it; only an error counts.
+        """
+        stmt = _failed_rows(SessionRow.session_id.in_(list(session_ids)))
+        with self._session_factory() as db:
+            return set(db.scalars(stmt).all())
 
     def unread_sessions(self, session_ids: Iterable[str]) -> set[str]:
         stmt = select(SessionRow.session_id).where(SessionRow.session_id.in_(list(session_ids)), _unread())
@@ -554,14 +672,16 @@ class SessionManager:
             data=data,
         )
 
-    def append_events(self, session_id: str, events: list[dict[str, Any]]) -> None:
+    def append_events(self, session_id: str, events: list[dict[str, Any]]) -> int:
+        """Append *events* and return the index of the first of them."""
         ts = datetime.now(tz=UTC)
         with self._events_lock, self._session_factory.begin() as db:
-            seq = self._next_seq(db, session_id)
+            first = seq = self._next_seq(db, session_id)
             for event in events:
                 db.add(self._event_row(session_id, seq, _timestamped_event(event, now=ts)))
                 seq += 1
         self._notify_change()
+        return first
 
     def _rewrite_events(self, session_id: str, events: list[dict[str, Any]]) -> None:
         with self._session_factory.begin() as db:

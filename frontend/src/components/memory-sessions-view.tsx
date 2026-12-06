@@ -25,7 +25,7 @@ import {
 import type { MemorySessionListResponse, MemorySessionRow, MemoryTaskSelection, SessionOrigin } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-const SESSION_ORIGINS: SessionOrigin[] = ["user", "job"];
+const SESSION_ORIGINS: SessionOrigin[] = ["user", "automation"];
 const DEFAULT_FORM: SessionFilterForm = { week: "", state: "", outdatedReason: "", taskStatus: "", model: "", origin: "" };
 const NO_PICK: SessionPick = { kind: "ids", ids: [] };
 const COLUMNS = 8;

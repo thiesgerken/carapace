@@ -20,17 +20,22 @@ from pydantic_ai.messages import (
 )
 
 import carapace.usage as usage_mod
-from carapace.models.session import SessionFork
+from carapace.models.session import SessionFork, SessionOwner, TurnTrigger, VisibilityMove
+from carapace.notifications.router import NotificationDeliveryResult
 from carapace.sandbox.exec_scope import RunningExec
 from carapace.sandbox.state import SessionSandboxSnapshot
-from carapace.session.types import RunningToolCall
+from carapace.session import SessionEngine
+from carapace.session.turns import BACKGROUND_NOTE
+from carapace.session.types import ActiveSession, RunningToolCall
 from carapace.usage import InputShapeRatios, LlmRequestLog, LlmRequestRecord, LlmRequestState, ModelUsage
+from carapace.ws_models import ApprovalRequest
 from tests.session_helpers import (
     _drain_background_tasks,
     _FakeSubscriber,
     _make_engine,
     _patch_sentinel,
     _until,
+    _without_timestamp,
     _without_timestamps,
 )
 
@@ -156,8 +161,8 @@ def test_fork_session_copies_transcript_and_security_context(tmp_path: Path, db_
         engine = _make_engine(tmp_path, session_factory=db_factory)
 
     source = engine.session_mgr.create_session(
-        "job",
-        "nightly",
+        "automation",
+        SessionOwner(kind="automation", id="nightly"),
         user="thies",
         private=True,
     )
@@ -204,8 +209,8 @@ def test_fork_session_copies_transcript_and_security_context(tmp_path: Path, db_
     forked = engine.fork_session(sid, event_index=2)
 
     assert forked.session_id != sid
-    # The user forks, so a job run's fork is the user's session.
-    assert (forked.origin, forked.job_id) == ("user", None)
+    # The user forks, so an automation run's fork is the user's session.
+    assert (forked.origin, forked.owner) == ("user", None)
     assert forked.title == "Original title (Copy)"
     assert forked.attributes.private is True
     assert forked.attributes.archived is False
@@ -494,6 +499,51 @@ def test_fork_session_normalizes_unattended_history_with_thinking_parts(tmp_path
     assert response_part.content == "completed"
 
 
+def test_a_fork_of_a_background_session_starts_in_the_foreground(tmp_path: Path, db_factory) -> None:
+    with _patch_sentinel():
+        engine = _make_engine(tmp_path, session_factory=db_factory)
+    source = engine.session_mgr.create_session("user", user="thies", visibility="background")
+    engine.session_mgr.append_events(
+        source.session_id, [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "hello"}]
+    )
+    engine.session_mgr.save_history(
+        source.session_id,
+        [ModelRequest(parts=[UserPromptPart(content="hi")]), ModelResponse(parts=[TextPart(content="hello")])],
+    )
+
+    forked = engine.fork_session(source.session_id, event_index=1)
+
+    assert forked.visibility == "foreground"
+    assert engine.session_mgr.load_state(forked.session_id).visibility == "foreground"
+
+
+def test_a_move_leaves_an_event_line_and_tells_the_open_chat(tmp_path: Path, db_factory) -> None:
+    async def _run() -> None:
+        with _patch_sentinel():
+            engine = _make_engine(tmp_path, session_factory=db_factory)
+
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
+        engine.session_mgr.append_events(sid, [{"role": "user", "content": "hi"}])
+        engine.get_or_activate(sid)
+        subscriber = _FakeSubscriber()
+        engine.subscribe(sid, subscriber)
+
+        await engine.set_visibility(sid, "background", actor="user")
+        await engine.set_visibility(sid, "background", actor="user")  # already there: nothing happens
+
+        events = engine.session_mgr.load_events(sid)
+        assert [_without_timestamp(event) for event in events[1:]] == [
+            {"role": "visibility", "visibility": "background", "actor": "user", "reason": None, "cause": None}
+        ]
+        assert [(c.visibility, c.actor, c.event_index) for c in subscriber.visibility_changes] == [
+            ("background", "user", 1)
+        ]
+        assert engine.session_mgr.load_state(sid).visibility == "background"
+        assert engine.get_or_activate(sid).state.visibility == "background"
+
+    asyncio.run(_run())
+
+
 def test_handle_token_chunk_broadcasts(tmp_path: Path, db_factory) -> None:
     async def _run() -> None:
         with _patch_sentinel():
@@ -665,6 +715,191 @@ def test_every_subscriber_sees_the_user_message(tmp_path: Path, db_factory):
         asyncio.run(_run())
 
 
+_DIGEST_TRIGGER = TurnTrigger(
+    automation_id="digest",
+    automation_name="Daily digest",
+    kind="cron",
+    triggered_at=datetime(2026, 12, 6, 7, tzinfo=UTC),
+)
+
+
+def test_a_triggered_turn_carries_its_trigger_and_the_model_still_gets_the_prompt(tmp_path: Path, db_factory):
+    async def _run() -> None:
+        engine = _make_engine(tmp_path, session_factory=db_factory)
+        sid = engine.session_mgr.create_session(
+            "automation", SessionOwner(kind="automation", id="digest"), user="thies"
+        ).session_id
+        active = engine.get_or_activate(sid)
+        sub = _FakeSubscriber()
+        engine.subscribe(sid, sub)
+        prompts: list[str] = []
+
+        async def _noop_turn(prompt: str, *_a: Any, **_kw: Any) -> tuple[list[Any], str, str, None]:
+            prompts.append(prompt)
+            return [], "ok", "", None
+
+        with patch("carapace.session.engine.run_agent_turn", new=_noop_turn):
+            await engine.submit_message(sid, "This is an invocation of automation `digest`.", trigger=_DIGEST_TRIGGER)
+            await _until(lambda: prompts)
+
+        assert prompts == ["This is an invocation of automation `digest`."]
+        assert sub.user_message_triggers == [_DIGEST_TRIGGER]
+        user_event = engine.session_mgr.load_events(sid)[0]
+        assert user_event["content"] == "This is an invocation of automation `digest`."
+        assert TurnTrigger.model_validate(user_event["trigger"]) == _DIGEST_TRIGGER
+        await _drain_background_tasks(active)
+
+    with _patch_sentinel():
+        asyncio.run(_run())
+
+
+@pytest.mark.parametrize("visibility", ["foreground", "background"])
+def test_a_triggered_turn_in_the_background_tells_the_agent_so(tmp_path: Path, db_factory, visibility: str):
+    async def _run() -> None:
+        engine = _make_engine(tmp_path, session_factory=db_factory)
+        sid = engine.session_mgr.create_session("automation", user="thies", visibility=visibility).session_id
+        active = engine.get_or_activate(sid)
+        prompts: list[str] = []
+
+        async def _noop_turn(prompt: str, *_a: Any, **_kw: Any) -> tuple[list[Any], str, str, None]:
+            prompts.append(prompt)
+            return [], "ok", "", None
+
+        with patch("carapace.session.engine.run_agent_turn", new=_noop_turn):
+            await engine.submit_message(sid, "Sort my mail.", trigger=_DIGEST_TRIGGER)
+            await _until(lambda: prompts)
+            await engine.submit_message(sid, "And now?")
+            await _until(lambda: len(prompts) == 2)
+
+        note = BACKGROUND_NOTE if visibility == "background" else ""
+        # Only triggered turns get it, and the user's bubble never does.
+        assert prompts == [f"Sort my mail.{note}", "And now?"]
+        assert engine.session_mgr.load_events(sid)[0]["content"] == "Sort my mail."
+        await _drain_background_tasks(active)
+
+    with _patch_sentinel():
+        asyncio.run(_run())
+
+
+_SYSTEM_FORWARD = VisibilityMove(actor="system", reason=None, cause="needs_approval")
+
+
+def _engine_with_background_session(tmp_path: Path, db_factory) -> tuple[SessionEngine, ActiveSession]:
+    with _patch_sentinel():
+        engine = _make_engine(tmp_path, session_factory=db_factory)
+    sid = engine.session_mgr.create_session("user", user="thies", visibility="background").session_id
+    return engine, engine.get_or_activate(sid)
+
+
+def test_a_waiting_request_brings_a_background_session_forward_and_back(tmp_path: Path, db_factory) -> None:
+    async def _run() -> None:
+        engine, active = _engine_with_background_session(tmp_path, db_factory)
+
+        active.pending_escalations.append({"request_id": "r1", "kind": "domain_access", "domain": "example.com"})
+        await engine.request_opened(active)
+        assert (active.state.visibility, active.state.latest_move) == ("foreground", _SYSTEM_FORWARD)
+
+        active.pending_escalations.clear()
+        await engine.requests_closed(active)
+        assert (active.state.visibility, active.state.latest_move) == (
+            "background",
+            VisibilityMove(actor="system", reason=None, cause=None),
+        )
+        events = engine.session_mgr.load_events(active.state.session_id)
+        visibility_events = [e for e in events if e["role"] == "visibility"]
+        assert [(e["visibility"], e["actor"], e["cause"]) for e in visibility_events] == [
+            ("foreground", "system", "needs_approval"),
+            ("background", "system", None),
+        ]
+
+    asyncio.run(_run())
+
+
+def test_the_agent_calling_for_the_user_takes_over_a_system_forward(tmp_path: Path, db_factory) -> None:
+    async def _run() -> None:
+        engine, active = _engine_with_background_session(tmp_path, db_factory)
+        sid = active.state.session_id
+        active.pending_approval_requests.append({"tool_call_id": "c1"})
+        await engine.request_opened(active)
+
+        # Already in the foreground, but the agent's reason is a call for the user of its own.
+        await engine.set_visibility(sid, "foreground", actor="agent", reason="Your invoice needs a look")
+        active.pending_approval_requests.clear()
+        await engine.requests_closed(active)
+
+        assert (active.state.visibility, active.state.latest_move) == (
+            "foreground",
+            VisibilityMove(actor="agent", reason="Your invoice needs a look", cause=None),
+        )
+        assert engine.session_mgr.load_events(sid)[-1]["reason"] == "Your invoice needs a look"
+
+    asyncio.run(_run())
+
+
+def test_a_session_the_user_sent_back_stays_back_while_its_requests_are_answered(tmp_path: Path, db_factory) -> None:
+    async def _run() -> None:
+        engine, active = _engine_with_background_session(tmp_path, db_factory)
+        sid = active.state.session_id
+        active.pending_approval_requests.extend([{"tool_call_id": "c1"}, {"tool_call_id": "c2"}])
+        await engine.request_opened(active)
+
+        await engine.set_visibility(sid, "background", actor="user")
+        active.pending_approval_requests.pop()
+        await engine.requests_closed(active)
+        active.pending_approval_requests.clear()
+        await engine.requests_closed(active)
+
+        assert (active.state.visibility, active.state.latest_move) == (
+            "background",
+            VisibilityMove(actor="user", reason=None, cause=None),
+        )
+
+    asyncio.run(_run())
+
+
+def test_a_restart_sends_back_what_its_lost_requests_brought_forward(tmp_path: Path, db_factory) -> None:
+    async def _run() -> None:
+        engine, active = _engine_with_background_session(tmp_path, db_factory)
+        sid = active.state.session_id
+        await engine._send_approval_request(
+            active, sid, ApprovalRequest(tool_call_id="c1", tool="exec", args={}, explanation="pause")
+        )
+        assert engine.session_mgr.load_state(sid).visibility == "foreground"
+
+        with _patch_sentinel():
+            restarted = _make_engine(tmp_path, session_factory=db_factory)
+        restarted.close_orphaned_approval_requests()
+
+        assert restarted.session_mgr.load_state(sid).visibility == "background"
+
+    asyncio.run(_run())
+
+
+def test_retry_latest_turn_keeps_the_trigger(tmp_path: Path, db_factory):
+    async def _run() -> None:
+        engine = _make_engine(tmp_path, session_factory=db_factory)
+        sid = engine.session_mgr.create_session(
+            "automation", SessionOwner(kind="automation", id="digest"), user="thies"
+        ).session_id
+        engine.get_or_activate(sid)
+        engine.session_mgr.append_events(
+            sid,
+            [
+                {"role": "user", "content": "digest prompt", "trigger": _DIGEST_TRIGGER.model_dump(mode="json")},
+                {"role": "assistant", "content": "ok"},
+            ],
+        )
+        engine.submit_message = AsyncMock()
+        engine._rewrite_session_transcript = lambda *_a, **_k: None
+
+        await engine.retry_latest_turn(sid)
+
+        assert engine.submit_message.await_args.kwargs["trigger"] == _DIGEST_TRIGGER
+
+    with _patch_sentinel():
+        asyncio.run(_run())
+
+
 def test_submit_message_clears_pending_turn_notifications(tmp_path: Path, db_factory):
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
@@ -762,7 +997,155 @@ def test_finalize_successful_turn_dispatches_attended_notification(tmp_path: Pat
         asyncio.run(_run())
 
 
-def test_finalize_successful_job_turn_links_attended_notification_to_the_answer(tmp_path: Path, db_factory):
+def test_a_turn_in_a_background_session_sends_no_outcome_notification(tmp_path: Path, db_factory):
+    async def _run() -> None:
+        engine = _make_engine(tmp_path, session_factory=db_factory)
+        engine._notification_router = AsyncMock()
+        for unattended in (False, True):
+            sid = engine.session_mgr.create_session(
+                "user", user="thies", visibility="background", unattended=unattended
+            ).session_id
+            active = engine.get_or_activate(sid)
+            engine.session_mgr.append_events(sid, [{"role": "user", "content": "sort my mail"}])
+
+            await engine._finalize_successful_turn(
+                active, sid, [], "done", "", turn_id="t1", turn_event_start=0, opened_by_user=False
+            )
+            await engine._finalize_failed_turn(
+                active, sid, "sort my mail", turn_id="t2", turn_event_start=0, terminal_message="IMAP login failed"
+            )
+            await _drain_background_tasks(active)
+
+        engine._notification_router.dispatch_turn_outcome.assert_not_awaited()
+
+    with _patch_sentinel():
+        asyncio.run(_run())
+
+
+def _foreground_router(subscriptions: set[str] | None = None) -> AsyncMock:
+    """A router whose came-forward push reaches *subscriptions* (default: one), and whose clears reach them too."""
+    reached = {"sub-1"} if subscriptions is None else subscriptions
+    delivery = NotificationDeliveryResult(attempted_subscription_ids=reached, delivered_subscription_ids=reached)
+    router = AsyncMock()
+    router.dispatch_foreground = AsyncMock(return_value=delivery)
+    router.clear_notifications = AsyncMock(return_value=delivery)
+    return router
+
+
+def test_a_call_for_attention_pushes_once_unless_another_push_announces_it(tmp_path: Path, db_factory):
+    async def _run() -> None:
+        engine = _make_engine(tmp_path, session_factory=db_factory)
+        engine._notification_router = router = _foreground_router()
+        state = engine.session_mgr.create_session("user", user="thies", visibility="background")
+        state.title = "Mail triage"
+        engine.session_mgr.save_state(state)
+        sid = state.session_id
+        active = engine.get_or_activate(sid)
+        last_event = lambda: len(engine.session_mgr.load_events(sid)) - 1  # noqa: E731
+
+        # The user's own moves push nothing.
+        await engine.set_visibility(sid, "foreground", actor="user")
+        await engine.set_visibility(sid, "background", actor="user")
+        router.dispatch_foreground.assert_not_awaited()
+
+        # An escalation announces itself with its own push: carapace's move for it adds none.
+        active.pending_escalations.append({"request_id": "r1", "kind": "domain_access"})
+        await engine.set_visibility(sid, "foreground", actor="system", cause="needs_approval")
+        router.dispatch_foreground.assert_not_awaited()
+        active.pending_escalations.clear()
+        await engine.set_visibility(sid, "background", actor="system")
+
+        # A plain tool approval has no push of its own, so carapace's move announces it.
+        await engine.set_visibility(sid, "foreground", actor="system", cause="needs_approval")
+        approval_move = last_event()
+        router.dispatch_foreground.assert_awaited_once_with(
+            session_id=sid, event_index=last_event(), title="Mail triage", reason="Needs approval"
+        )
+
+        # The agent asking in a session that is already in the foreground pushes too.
+        router.dispatch_foreground.reset_mock()
+        await engine.set_visibility(
+            sid, "foreground", actor="agent", reason="The plumber's invoice needs your approval"
+        )
+        router.dispatch_foreground.assert_awaited_once_with(
+            session_id=sid,
+            event_index=last_event(),
+            title="Mail triage",
+            reason="The plumber's invoice needs your approval",
+        )
+        assert active.pending_notifications == {
+            f"fg:{sid}:{approval_move}": {"sub-1"},
+            f"fg:{sid}:{last_event()}": {"sub-1"},
+        }
+        assert active.asked_for_attention
+        await _drain_background_tasks(active)
+
+    with _patch_sentinel():
+        asyncio.run(_run())
+
+
+def test_a_call_for_attention_no_device_wants_leaves_the_completion_push(tmp_path: Path, db_factory):
+    async def _run() -> None:
+        engine = _make_engine(tmp_path, session_factory=db_factory)
+        # Every device switched session_foreground off: nothing was attempted.
+        engine._notification_router = _foreground_router(set())
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
+        active = engine.get_or_activate(sid)
+
+        await engine.set_visibility(sid, "foreground", actor="agent", reason="Which garage should I book?")
+
+        assert not active.asked_for_attention
+        await _drain_background_tasks(active)
+
+    with _patch_sentinel():
+        asyncio.run(_run())
+
+
+def test_the_approval_push_is_cleared_when_carapace_sends_the_session_back(tmp_path: Path, db_factory):
+    async def _run() -> None:
+        engine = _make_engine(tmp_path, session_factory=db_factory)
+        engine._notification_router = router = _foreground_router()
+        sid = engine.session_mgr.create_session("user", user="thies", visibility="background").session_id
+        active = engine.get_or_activate(sid)
+
+        await engine.set_visibility(sid, "foreground", actor="system", cause="needs_approval")
+        notif_id = f"fg:{sid}:{len(engine.session_mgr.load_events(sid)) - 1}"
+        assert active.pending_notifications == {notif_id: {"sub-1"}}
+
+        await engine.set_visibility(sid, "background", actor="system")
+
+        router.clear_notifications.assert_awaited_once_with(
+            session_id=sid, notif_id=notif_id, subscription_ids={"sub-1"}
+        )
+        assert active.pending_notifications == {}
+        assert active.approval_notification is None
+        await _drain_background_tasks(active)
+
+    with _patch_sentinel():
+        asyncio.run(_run())
+
+
+def test_a_turn_that_asked_for_attention_ends_without_a_second_push(tmp_path: Path, db_factory):
+    async def _run() -> None:
+        engine = _make_engine(tmp_path, session_factory=db_factory)
+        engine._notification_router = AsyncMock()
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
+        active = engine.get_or_activate(sid)
+        engine.session_mgr.append_events(sid, [{"role": "user", "content": "sort my mail"}])
+        active.asked_for_attention = True
+
+        await engine._finalize_successful_turn(
+            active, sid, [], "done", "", turn_id="t1", turn_event_start=0, opened_by_user=True
+        )
+
+        engine._notification_router.dispatch_turn_outcome.assert_not_awaited()
+        await _drain_background_tasks(active)
+
+    with _patch_sentinel():
+        asyncio.run(_run())
+
+
+def test_finalize_successful_automation_turn_links_attended_notification_to_the_answer(tmp_path: Path, db_factory):
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
         engine._notification_router = AsyncMock()
@@ -772,7 +1155,8 @@ def test_finalize_successful_job_turn_links_attended_notification_to_the_answer(
         sid = engine.session_mgr.create_session("user", user="thies").session_id
         active = engine.get_or_activate(sid)
         engine.session_mgr.append_events(
-            sid, [{"role": "user", "content": "This is an invocation of job"}, {"role": "tool_call", "tool": "exec"}]
+            sid,
+            [{"role": "user", "content": "This is an invocation of automation"}, {"role": "tool_call", "tool": "exec"}],
         )
 
         await engine._finalize_successful_turn(
@@ -862,7 +1246,7 @@ def test_finalize_failed_turn_dispatches_unattended_failure_notification(tmp_pat
             assistant_event_index=1,
             event_index=1,
             kind="unattended_turn_failed",
-            title="Job Failed",
+            title="Automation Failed",
             body="The previous turn failed before completion.",
         )
         assert active.pending_notifications == {f"done:{sid}:1:unattended_turn_failed": {"sub-1"}}

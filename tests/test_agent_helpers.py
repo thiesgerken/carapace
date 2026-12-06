@@ -4,7 +4,7 @@ import json
 from collections.abc import Callable
 from datetime import UTC, date, datetime
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import httpx2
 import pytest
@@ -53,6 +53,7 @@ def test_build_system_prompt_minimal(tmp_path: Path):
         load_session_events=list,
         save_session_state=lambda: None,
         record_skill_use=lambda _skill: None,
+        move_session=AsyncMock(),
     )
     prompt = build_system_prompt(deps)
     today = date.today()
@@ -86,6 +87,7 @@ def test_build_system_prompt_with_agents_md(tmp_path: Path):
         load_session_events=list,
         save_session_state=lambda: None,
         record_skill_use=lambda _skill: None,
+        move_session=AsyncMock(),
     )
     prompt = build_system_prompt(deps)
     assert "Agent Instructions" in prompt
@@ -112,6 +114,7 @@ def test_build_system_prompt_unattended_mentions_task_outputs(tmp_path: Path):
         load_session_events=list,
         save_session_state=lambda: None,
         record_skill_use=lambda _skill: None,
+        move_session=AsyncMock(),
     )
 
     prompt = build_system_prompt(deps)
@@ -141,6 +144,7 @@ def test_build_system_prompt_puts_the_memory_block_between_fixed_instructions_an
         load_session_events=list,
         save_session_state=lambda: None,
         record_skill_use=lambda _skill: None,
+        move_session=AsyncMock(),
     )
 
     prompt = build_system_prompt(deps)
@@ -167,6 +171,7 @@ def test_build_system_prompt_ask_mode_mentions_read_only_limits(tmp_path: Path):
         load_session_events=list,
         save_session_state=lambda: None,
         record_skill_use=lambda _skill: None,
+        move_session=AsyncMock(),
     )
 
     prompt = build_system_prompt(deps)
@@ -199,6 +204,7 @@ def test_build_system_prompt_leads_with_the_shared_prefix_and_ends_volatile(tmp_
         load_session_events=list,
         save_session_state=lambda: None,
         record_skill_use=lambda _skill: None,
+        move_session=AsyncMock(),
     )
 
     prompt = build_system_prompt(deps)
@@ -247,6 +253,7 @@ def _capture_agent_request(
         load_session_events=list,
         save_session_state=lambda: None,
         record_skill_use=lambda _skill: None,
+        move_session=AsyncMock(),
     )
     with pytest.raises(ModelHTTPError):
         create_agent(deps).run_sync("hi", deps=deps)

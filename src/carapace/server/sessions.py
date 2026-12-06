@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import base64
 import contextlib
+import json
 from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Any, Literal, Self, get_args
@@ -16,11 +18,14 @@ from ..auth import UserIdentity
 from ..models.compaction import CompactionPreview
 from ..models.session import (
     SessionAttributes,
+    SessionAutomationRunContext,
     SessionBudget,
-    SessionJobRunContext,
     SessionOrigin,
+    SessionOwner,
     SessionState,
     SessionStatus,
+    SessionVisibility,
+    VisibilityCause,
 )
 from ..sandbox.state import SessionSandboxSnapshot
 from ..session.model_selection import ModelType
@@ -129,10 +134,19 @@ class SessionForkRequest(BaseModel):
         return self
 
 
+class SessionOwnerInfo(SessionOwner):
+    name: str
+
+
 class SessionInfo(BaseModel):
     session_id: str
     origin: SessionOrigin
-    job_id: str | None = None
+    owner: SessionOwnerInfo | None = None
+    visibility: SessionVisibility
+    # Why the agent (its own words) or carapace (a code to translate) brought the session forward; both null once it
+    # went back, and for the user's own moves.
+    foreground_reason: str | None = None
+    foreground_cause: VisibilityCause | None = None
     created_at: str
     last_active: str
     title: str | None = None
@@ -142,7 +156,7 @@ class SessionInfo(BaseModel):
     compaction_model_name: str | None = None
     attributes: SessionAttributes
     budget: SessionBudget
-    latest_job_run: SessionJobRunContext | None = None
+    latest_automation_run: SessionAutomationRunContext | None = None
     knowledge_last_committed_at: str | None = None
     knowledge_last_archive_path: str | None = None
     knowledge_last_commit_trigger: str | None = None
@@ -159,6 +173,7 @@ class SessionInfo(BaseModel):
         state: SessionState,
         *,
         status: SessionStatus,
+        owner: SessionOwnerInfo | None = None,
         message_count: int = 0,
         total_cost: CostSplit | None = None,
         sandbox: SessionSandboxSnapshot | None = None,
@@ -166,7 +181,10 @@ class SessionInfo(BaseModel):
         return cls(
             session_id=state.session_id,
             origin=state.origin,
-            job_id=state.job_id,
+            owner=owner,
+            visibility=state.visibility,
+            foreground_reason=state.latest_move.reason if state.latest_move is not None else None,
+            foreground_cause=state.latest_move.cause if state.latest_move is not None else None,
             created_at=state.created_at.isoformat(),
             last_active=state.last_active.isoformat(),
             title=state.title,
@@ -176,7 +194,9 @@ class SessionInfo(BaseModel):
             compaction_model_name=state.compaction_model_name,
             attributes=state.attributes,
             budget=state.budget,
-            latest_job_run=state.latest_job_run.model_copy(deep=True) if state.latest_job_run is not None else None,
+            latest_automation_run=state.latest_automation_run.model_copy(deep=True)
+            if state.latest_automation_run is not None
+            else None,
             knowledge_last_committed_at=(
                 state.knowledge_last_committed_at.isoformat() if state.knowledge_last_committed_at else None
             ),
@@ -238,10 +258,18 @@ def _session_info_from_state(state: SessionState, *, include_message_count: bool
     return SessionInfo.from_state(
         state,
         status=status,
+        owner=owner_info(state.owner) if state.owner is not None else None,
         message_count=message_count,
         total_cost=_session_total_cost(state.session_id),
         sandbox=sandbox,
     )
+
+
+def owner_info(owner: SessionOwner) -> SessionOwnerInfo:
+    automation = server._automations_store.get_automation(owner.id)
+    if automation is None:
+        raise RuntimeError(f"Session owner {owner.kind} {owner.id} does not exist")
+    return SessionOwnerInfo(kind=owner.kind, id=owner.id, name=automation.name)
 
 
 def session_info(state: SessionState) -> SessionInfo:
@@ -314,6 +342,62 @@ async def create_session(
     return SessionInfo.from_state(state, status=SessionStatus())
 
 
+def _owner_page(
+    *,
+    owner: SessionOwner | None,
+    visibility: SessionVisibility | None,
+    include_archived: bool,
+    include_message_count: bool,
+    limit: int,
+    cursor: str | None,
+    user: UserIdentity,
+) -> SessionListPage:
+    states, after = server._engine.session_mgr.list_owner_page(
+        user=user.username,
+        owner=owner,
+        visibility=visibility,
+        include_archived=include_archived,
+        after=_parse_keyset_cursor(cursor),
+        limit=limit,
+    )
+    statuses = server._engine.session_statuses([state.session_id for state in states])
+    return SessionListPage(
+        items=[
+            _session_info_from_state(
+                state, include_message_count=include_message_count, status=statuses[state.session_id]
+            )
+            for state in states
+        ],
+        next_cursor=_keyset_cursor(after) if after is not None else None,
+        has_more=after is not None,
+    )
+
+
+def _keyset_cursor(after: tuple[datetime, str]) -> str:
+    last_active, session_id = after
+    return base64.urlsafe_b64encode(json.dumps([last_active.isoformat(), session_id]).encode()).decode()
+
+
+def _parse_keyset_cursor(cursor: str | None) -> tuple[datetime, str] | None:
+    if cursor is None:
+        return None
+    try:
+        last_active, session_id = json.loads(base64.urlsafe_b64decode(cursor))
+        return datetime.fromisoformat(last_active), str(session_id)
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=400, detail="Invalid session cursor") from exc
+
+
+def _parse_owner(raw: str) -> SessionOwner | None:
+    """`none` for the chats without owner, `automation:<id>` for an automation's sessions."""
+    if raw == "none":
+        return None
+    kind, _, owner_id = raw.partition(":")
+    if kind != "automation" or not owner_id:
+        raise HTTPException(status_code=400, detail="owner must be 'none' or 'automation:<id>'")
+    return SessionOwner(kind=kind, id=owner_id)
+
+
 @router.get("/sessions", response_model=SessionListPage)
 async def list_sessions(
     user: Annotated[UserIdentity, Depends(require(Scope.sessions, Access.read))],
@@ -321,7 +405,28 @@ async def list_sessions(
     include_archived: bool = False,
     limit: int = Query(default=50, ge=1, le=200),
     cursor: str | None = None,
+    visibility: SessionVisibility | None = None,
+    owner: str | None = None,
 ) -> SessionListPage:
+    """A page at a time: the foreground sessions (and with *include_archived* the archived ones after them); with
+    `owner`, that owner's sessions in both visibilities (an automation's runs, the chats it may be given); with
+    `owner` and `visibility=background`, the background sessions a sidebar group hides."""
+    if owner is not None:
+        if visibility == "foreground" or (visibility == "background" and include_archived):
+            raise HTTPException(
+                status_code=400, detail="An owner's page is of both visibilities or of the unarchived background"
+            )
+        return _owner_page(
+            owner=_parse_owner(owner),
+            visibility=visibility,
+            include_archived=include_archived,
+            include_message_count=include_message_count,
+            limit=limit,
+            cursor=cursor,
+            user=user,
+        )
+    if visibility == "background":
+        raise HTTPException(status_code=400, detail="A background page needs an owner")
     return await _list_session_page(
         include_message_count=include_message_count,
         include_archived=include_archived,
@@ -350,6 +455,35 @@ def search_sessions(
             snippet=match.snippet,
         )
         for match in matches
+    ]
+
+
+class BackgroundGroupSummary(BaseModel):
+    """An owner's unarchived background sessions; `owner` null stands for the chats without owner."""
+
+    owner: SessionOwnerInfo | None
+    count: int
+    running: bool
+    # One of them has a latest turn that failed and the user has not looked at since.
+    failed: bool
+
+
+@router.get("/sessions/background-summary", response_model=list[BackgroundGroupSummary])
+async def background_summary(
+    user: Annotated[UserIdentity, Depends(require(Scope.sessions, Access.read))],
+) -> list[BackgroundGroupSummary]:
+    """Every owner with background sessions, newest background activity first."""
+    session_mgr = server._engine.session_mgr
+    running = session_mgr.background_owners(user=user.username, session_ids=server._engine.running_session_ids())
+    failed = session_mgr.failed_background_owners(user=user.username)
+    return [
+        BackgroundGroupSummary(
+            owner=owner_info(owner) if owner is not None else None,
+            count=count,
+            running=owner in running,
+            failed=owner in failed,
+        )
+        for owner, count in session_mgr.background_groups(user=user.username)
     ]
 
 

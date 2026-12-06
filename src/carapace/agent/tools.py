@@ -7,7 +7,7 @@ import secrets
 import signal
 from datetime import date
 from pathlib import PurePosixPath
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from loguru import logger
 from pydantic import Field
@@ -757,6 +757,27 @@ def create_agent(deps: Deps) -> Agent[Deps, str | TaskDone | TaskFailed | Deferr
         return _emit_tool_result(
             ctx, "show_artifact", json.dumps({"slug": slug, "title": artifact_title(index) or slug})
         )
+
+    @agent.tool
+    async def move_session(
+        ctx: RunContext[Deps], visibility: Literal["foreground", "background"], reason: str | None = None
+    ) -> str:
+        """Move this session into the user's foreground or into the background.
+
+        The foreground is the user's session list. A background session is out of their sight: they see
+        nothing it does until it comes forward. Bring the session forward when you need the user (a question,
+        a decision, something they must see), with a short ``reason`` saying why; their list shows it under the
+        session. Send the session to the background when the user is done with it or asks you to.
+        """
+        _record(ctx, "move_session", {"visibility": visibility, "reason": reason})
+
+        reason = reason.strip() if reason else None
+        if visibility == "foreground" and not reason:
+            return _emit_tool_result(
+                ctx, "move_session", "Error: say in `reason` why the user should look at this session.", exit_code=1
+            )
+        await ctx.deps.move_session(visibility, reason if visibility == "foreground" else None)
+        return _emit_tool_result(ctx, "move_session", f"The session is in the {visibility} now.")
 
     @agent.tool
     async def write(ctx: RunContext[Deps], path: str, content: str) -> str:

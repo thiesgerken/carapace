@@ -79,7 +79,8 @@ export default function ChatPage() {
         onSessionUpdate={shell.onSessionUpdate}
         onSandboxUpdate={onActiveSandboxUpdate}
         onForkSession={shell.onForkSession}
-        onOpenJobSettings={shell.onOpenJobSettings}
+        onOpenAutomationSettings={shell.onOpenAutomationSettings}
+        onMoveSession={shell.onMoveSession}
         onUpdateSessionAttributes={shell.onUpdateSessionAttributes}
         onSetSessionArchived={shell.onSetSessionArchived}
         onDeleteSession={onActiveDelete}

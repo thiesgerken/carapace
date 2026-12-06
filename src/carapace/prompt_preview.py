@@ -37,7 +37,7 @@ from .memory.periods import month_key_for_week, period_dates, week_key
 from .memory.prompt_block import MemoryBlock
 from .memory.prompts import MONTH_DIGEST, SESSION_EXTRACT, WEEK_DIGEST, PromptTemplate, system_prompt
 from .models.config import Config
-from .models.session import MemorySnapshot, SessionState
+from .models.session import MemorySnapshot, SessionState, SessionVisibility
 from .models.skills import SkillInfo
 from .models.user import UserConfig
 from .prompt_prefix import shared_prompt_prefix
@@ -117,6 +117,10 @@ async def preview_prompt(role: PromptRole, inputs: PreviewInputs) -> PromptPrevi
 # --- roles ---
 
 
+async def _never_moves(_visibility: SessionVisibility, _reason: str | None) -> None:
+    """The preview only records the request: no tool runs."""
+
+
 async def _agent(inputs: PreviewInputs) -> PromptPreview:
     state = _fresh_session(inputs)
     model = state.agent_model_name or inputs.config.agent.model
@@ -141,6 +145,7 @@ async def _agent(inputs: PreviewInputs) -> PromptPreview:
         load_session_events=list,
         save_session_state=lambda: None,
         record_skill_use=lambda _skill: None,
+        move_session=_never_moves,
     )
     request = await _record(create_agent(deps), deps=deps)
     sections = [

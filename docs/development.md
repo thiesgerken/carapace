@@ -114,10 +114,13 @@ UI PRs show the pages they change: before and after, light and dark, plus phone 
 | `demo-internal-host` | Checking The Document Server | a domain the proxy refused as an internal destination, with the reason |
 | `demo-change-request` | Fixing The Pancake Ingredients | a push the sentinel denied for bundling an extra change (its `exec` with stdout, stderr and exit 1), then the narrowed push, allowed with a comment for the agent |
 | `demo-pending-approval` | Cleaning Up NAS Backups | a pending escalation of an up-front request (a credential and a domain) |
+| `demo-daily-digest` | Morning Digest | the persistent session of the seeded `daily-digest` automation: the user's own turn, then a run with its trigger header |
 | `demo-budget-stop` | Triage Open Issues | a budget stop with the error box |
-| `demo-unexpected-error` | LED Controller Pinout | a turn that stopped on an unexpected error: the failed call and the error box with its traceback |
+| `demo-unexpected-error` | LED Controller Pinout | a turn that stopped on an unexpected error: the failed call and the error box with its traceback; unread, so its row shows the failure marker |
 | `demo-autonomy-limit` | Checking Outdated Dependencies | an autonomy-limit approval card |
 | `demo-sales-dashboard` | Q3 Sales Dashboard | artifact references: a first reference, an artifact update, and a deleted artifact; its commits are in the demo user's knowledge repo |
+| `demo-mail-triage-1` … `-8` | Invoice Needs Approval, Mail Sorted | runs of the seeded `mail-triage` automation (`start_in_background`): the newest brought forward by its agent with a reason (the sidebar's reason line, the move's event line), seven in the background over the last three days, so a revealed group shows "more"; `-3` failed and is unread, so it shows the failure marker |
+| `demo-phone-plans`, `demo-repotting` | Comparing Phone Plans, Repotting The Monstera | background chats without owner |
 | `demo-subscription` | Refactoring Date Parsing | a Codex (subscription) agent with a paid sentinel, actual and equivalent cost limits, an `exec` note about a killed leftover process |
 
 A session opens at `/?session=<ID>`.

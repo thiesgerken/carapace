@@ -16,13 +16,13 @@ from pydantic_ai.messages import ModelMessage
 from pydantic_ai.models import Model
 
 from ..agent.autonomy import AutonomyStreak
-from ..models.session import SessionBudget, SessionState
+from ..models.session import SessionBudget, SessionState, TurnTrigger
 from ..models.tooling import ToolResult
 from ..security.context import ApprovalSource, ApprovalVerdict, SessionSecurity
 from ..security.sentinel import Sentinel
 from ..spans import SpanNotice, TurnTrace
 from ..usage import LlmContextStatus, LlmRequestLog, LlmRequestState, LlmSource, UsageTracker
-from ..ws_models import ApprovalRequest, ApprovalResponse, FinalStatus, ToolCallStream, TurnUsage
+from ..ws_models import ApprovalRequest, ApprovalResponse, FinalStatus, ToolCallStream, TurnUsage, VisibilityChanged
 from .escalation_waiters import EscalationWaiters
 
 
@@ -30,7 +30,9 @@ from .escalation_waiters import EscalationWaiters
 class SessionSubscriber(Protocol):
     """Channel callback surface for session events."""
 
-    async def on_user_message(self, content: str, *, attachments: list[Any] | None = None) -> None: ...
+    async def on_user_message(
+        self, content: str, *, attachments: list[Any] | None = None, trigger: TurnTrigger | None = None
+    ) -> None: ...
     async def on_tool_call(
         self,
         tool: str,
@@ -77,6 +79,7 @@ class SessionSubscriber(Protocol):
         self, request_id: str, ref: str, explanation: str, changed_files: list[str]
     ) -> None: ...
     async def on_title_update(self, title: str, usage: TurnUsage | None = None) -> None: ...
+    async def on_visibility_changed(self, change: VisibilityChanged) -> None: ...
     async def on_domain_info(
         self,
         domain: str,
@@ -166,6 +169,10 @@ class ActiveSession:
     pending_approval_requests: list[dict[str, Any]] = field(default_factory=list)
     pending_escalations: list[dict[str, Any]] = field(default_factory=list)
     pending_notifications: dict[str, set[str]] = field(default_factory=dict)
+    # The running turn brought the session forward with a push; its completion then pushes nothing more.
+    asked_for_attention: bool = False
+    # The push of carapace's move forward for a request, cleared once carapace moves the session back.
+    approval_notification: str | None = None
     # Each agent tool call of the running turn that has not returned yet, by the model's tool_call_id.
     # Parallel calls run at once, so a result or an exec's boundary decision finds its own call's card
     # only through this.

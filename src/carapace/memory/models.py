@@ -96,8 +96,8 @@ class Ineligible(StrEnum):
     """Why a session never gets an extraction task (checked for automatic and manual spawns)."""
 
     private = "private"
-    # A job session whose job did not opt in with memory_enabled.
-    job_excluded = "job_excluded"
+    # An automation session whose automation did not opt in with memory_enabled.
+    automation_excluded = "automation_excluded"
     agent_running = "agent_running"
     # Legacy sessions without session_events rows: no timestamps, so no period.
     no_transcript = "no_transcript"

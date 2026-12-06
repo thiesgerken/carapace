@@ -11,6 +11,7 @@ from pydantic_ai.providers.openai_codex import OpenAICodexProvider
 from pydantic_ai.providers.openrouter import OpenRouterProvider
 
 from carapace.llm import make_model_factory, model_settings_for_config, normalize_provider_prefix
+from carapace.models.automations import AutomationCronTrigger, AutomationDefinition, AutomationsFile
 from carapace.models.config import (
     AgentConfig,
     AvailableModelEntry,
@@ -18,7 +19,6 @@ from carapace.models.config import (
     SandboxConfig,
     agent_available_model_entries,
 )
-from carapace.models.jobs import JobCronTrigger, JobDefinition, JobsFile
 from carapace.models.session import SessionBudget, SessionState
 from carapace.models.user import UserConfig
 from carapace.notifications.models import (
@@ -82,30 +82,30 @@ def test_notifications_config_allows_missing_vapid_fields() -> None:
     assert config.vapid_subject is None
 
 
-def test_job_cron_trigger_accepts_valid_expression_and_timezone() -> None:
-    trigger = JobCronTrigger.model_validate({"expression": "0 9 * * *", "timezone": "Europe/Berlin"})
+def test_automation_cron_trigger_accepts_valid_expression_and_timezone() -> None:
+    trigger = AutomationCronTrigger.model_validate({"expression": "0 9 * * *", "timezone": "Europe/Berlin"})
     assert trigger.expression == "0 9 * * *"
     assert trigger.timezone == "Europe/Berlin"
 
 
-def test_job_cron_trigger_rejects_empty_expression() -> None:
+def test_automation_cron_trigger_rejects_empty_expression() -> None:
     with pytest.raises(ValidationError, match="must not be empty"):
-        JobCronTrigger.model_validate({"expression": "   "})
+        AutomationCronTrigger.model_validate({"expression": "   "})
 
 
-def test_job_cron_trigger_rejects_invalid_expression() -> None:
+def test_automation_cron_trigger_rejects_invalid_expression() -> None:
     with pytest.raises(ValidationError, match="invalid cron expression"):
-        JobCronTrigger.model_validate({"expression": "not-a-cron"})
+        AutomationCronTrigger.model_validate({"expression": "not-a-cron"})
 
 
-def test_job_cron_trigger_rejects_invalid_timezone() -> None:
+def test_automation_cron_trigger_rejects_invalid_timezone() -> None:
     with pytest.raises(ValidationError, match="IANA time zone"):
-        JobCronTrigger.model_validate({"expression": "0 9 * * *", "timezone": "Mars/Phobos"})
+        AutomationCronTrigger.model_validate({"expression": "0 9 * * *", "timezone": "Mars/Phobos"})
 
 
-def test_job_definition_rejects_persistent_session_for_unattended_job() -> None:
+def test_automation_definition_rejects_persistent_session_for_unattended_automation() -> None:
     with pytest.raises(ValidationError, match="unattended must be false"):
-        JobDefinition.model_validate(
+        AutomationDefinition.model_validate(
             {
                 "id": "morning-briefing",
                 "user": "thies",
@@ -117,8 +117,8 @@ def test_job_definition_rejects_persistent_session_for_unattended_job() -> None:
         )
 
 
-def test_job_definition_accepts_attended_persistent_session() -> None:
-    job = JobDefinition.model_validate(
+def test_automation_definition_accepts_attended_persistent_session() -> None:
+    automation = AutomationDefinition.model_validate(
         {
             "id": "team-planning",
             "user": "thies",
@@ -128,12 +128,12 @@ def test_job_definition_accepts_attended_persistent_session() -> None:
             "persistent_session_id": "2026-05-09-10-00-deadbeef",
         }
     )
-    assert job.persistent_session_id == "2026-05-09-10-00-deadbeef"
+    assert automation.persistent_session_id == "2026-05-09-10-00-deadbeef"
 
 
-def test_job_definition_rejects_model_overrides_for_persistent_session() -> None:
+def test_automation_definition_rejects_model_overrides_for_persistent_session() -> None:
     with pytest.raises(ValidationError, match="model overrides cannot be used"):
-        JobDefinition.model_validate(
+        AutomationDefinition.model_validate(
             {
                 "id": "team-planning",
                 "user": "thies",
@@ -146,9 +146,9 @@ def test_job_definition_rejects_model_overrides_for_persistent_session() -> None
         )
 
 
-def test_job_definition_rejects_session_mode_overrides_for_persistent_session() -> None:
+def test_automation_definition_rejects_session_mode_overrides_for_persistent_session() -> None:
     with pytest.raises(ValidationError, match="session mode overrides cannot be used"):
-        JobDefinition.model_validate(
+        AutomationDefinition.model_validate(
             {
                 "id": "team-planning",
                 "user": "thies",
@@ -161,9 +161,9 @@ def test_job_definition_rejects_session_mode_overrides_for_persistent_session() 
         )
 
 
-def test_job_definition_rejects_conflicting_session_modes() -> None:
+def test_automation_definition_rejects_conflicting_session_modes() -> None:
     with pytest.raises(ValidationError, match="ask_mode and yolo_mode are mutually exclusive"):
-        JobDefinition.model_validate(
+        AutomationDefinition.model_validate(
             {
                 "id": "daily-briefing",
                 "user": "thies",
@@ -175,8 +175,8 @@ def test_job_definition_rejects_conflicting_session_modes() -> None:
         )
 
 
-def test_job_definition_normalizes_optional_model_overrides() -> None:
-    job = JobDefinition.model_validate(
+def test_automation_definition_normalizes_optional_model_overrides() -> None:
+    automation = AutomationDefinition.model_validate(
         {
             "id": "daily-briefing",
             "name": "Daily Briefing",
@@ -188,16 +188,16 @@ def test_job_definition_normalizes_optional_model_overrides() -> None:
         }
     )
 
-    assert job.agent_model_name == "openai:gpt-5.4"
-    assert job.sentinel_model_name is None
-    assert job.title_model_name == "openai:gpt-5.4-mini"
+    assert automation.agent_model_name == "openai:gpt-5.4"
+    assert automation.sentinel_model_name is None
+    assert automation.title_model_name == "openai:gpt-5.4-mini"
 
 
-def test_jobs_file_rejects_duplicate_job_ids() -> None:
-    with pytest.raises(ValidationError, match="duplicate job id"):
-        JobsFile.model_validate(
+def test_automations_file_rejects_duplicate_automation_ids() -> None:
+    with pytest.raises(ValidationError, match="duplicate automation id"):
+        AutomationsFile.model_validate(
             {
-                "jobs": [
+                "automations": [
                     {"id": "daily", "user": "thies", "name": "Daily", "prompt": "First."},
                     {"id": "daily", "user": "thies", "name": "Daily Again", "prompt": "Second."},
                 ]
@@ -663,7 +663,7 @@ def test_agent_config_mixed_available_models():
 
 def test_session_state_defaults():
     state = SessionState.now(origin="user", session_id="abc123")
-    assert (state.origin, state.job_id) == ("user", None)
+    assert (state.origin, state.owner) == ("user", None)
     assert state.attributes.private is False
     assert state.knowledge_last_committed_at is None
 
@@ -710,9 +710,3 @@ def test_model_construction_without_provider_key(monkeypatch):
 
     model = infer_model_with_retry_transport("anthropic:claude-sonnet-4-6")
     assert model.model_name == "claude-sonnet-4-6"
-
-
-@pytest.mark.parametrize(("origin", "job_id"), [("job", None), ("user", "nightly")])
-def test_a_session_has_a_job_id_exactly_when_a_job_started_it(origin: str, job_id: str | None) -> None:
-    with pytest.raises(ValidationError, match="job_id"):
-        SessionState.now(origin=origin, job_id=job_id, session_id="s1")  # type: ignore[arg-type]

@@ -39,7 +39,7 @@ carapace is a self-hosted AI agent with a web UI for operators who want an assis
 - 👥 Multi-user. Bootstrap an admin user, then manage users and roles under Admin, and per-user models, Git, and credential backends from Settings. Invite your family!
 - 📊 Diagrams in chat. ` ```mermaid ` blocks render as diagrams in the web UI (source toggle, copy, SVG download), and a bundled `mermaid` skill teaches the agent when and how to draw them.
 - 🧠 Long-term memory you can inspect. Archived sessions are distilled into per-session extractions and weekly and monthly digests of what was on your mind and what was learned about you, each with full provenance (model, prompt version, input, cost). LLM work runs as tasks in a budgeted queue that you control, and the results are mirrored as Markdown into your knowledge repo.
-- ⏰ Built-in jobs and scheduling. Saved jobs can run on demand or by cron, either in fresh unattended sessions or in reused attended sessions.
+- ⏰ Built-in automations and scheduling. Saved automations can run on demand or by cron, either in fresh unattended sessions or in reused attended sessions.
 - 🌐 Bring your own LLM — tested with Gemini, LMStudio and llama.cpp. The agent loop is handled by [Pydantic AI](https://github.com/pydantic/pydantic-ai), which supports lots of LLM backends.
 
 ## Bundled skills
@@ -208,7 +208,7 @@ See [docs/architecture.md](docs/architecture.md) for the diagrams and fuller arc
 | [docs/sharing-skills.md](docs/sharing-skills.md)               | Consuming and publishing skills across repos, pinning, and Renovate        |
 | [docs/builder.md](docs/builder.md)                             | The skill builder: API, binary cache, GC, and deployment                   |
 | [docs/credentials.md](docs/credentials.md)                     | Vault-backed credentials, `ccred`, and the approval flow                   |
-| [docs/jobs.md](docs/jobs.md)                                   | Saved jobs, cron scheduling, persistent-session jobs, and job API          |
+| [docs/automations.md](docs/automations.md)                                   | Saved automations, cron scheduling, persistent-session automations, and automation API          |
 | [docs/notifications.md](docs/notifications.md)                 | Web Push delivery, presence tracking, suppression, and notification APIs   |
 | [docs/persistent-context.md](docs/persistent-context.md)       | Persistent context, workspace files, and archived session snapshots        |
 | [docs/memory.md](docs/memory.md)                               | Long-term memory: extractions, digests, tasks, budget, mirror, Memory UI   |

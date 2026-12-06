@@ -1,6 +1,6 @@
 # Sessions
 
-Sessions are the core abstraction in carapace. A session is a conversation context with its own security state, decoupled from any client: the web UI, the HTTP API and jobs create and drive sessions, but don't own them.
+Sessions are the core abstraction in carapace. A session is a conversation context with its own security state, decoupled from any client: the web UI, the HTTP API and automations create and drive sessions, but don't own them.
 
 ## Session model
 
@@ -9,8 +9,9 @@ Each session has a `SessionState` (`models/session.py`), stored in the `state` c
 ```python
 class SessionState(BaseModel):
     session_id: str
-    origin: SessionOrigin       # "user" (web UI or API) | "job"
-    job_id: str | None          # the job a job session runs for; set exactly for those
+    origin: SessionOrigin       # "user" (web UI or API) | "automation"
+    owner: SessionOwner | None  # what the session belongs to now ({kind: "automation", id}); see automations.md
+    visibility: SessionVisibility  # "foreground" | "background"; see Foreground and background
     title: str | None           # auto-generated after first messages
     agent_model_name: str | None
     sentinel_model_name: str | None
@@ -21,7 +22,7 @@ class SessionState(BaseModel):
     budget: SessionBudget
     created_at: datetime
     last_active: datetime
-    latest_job_run: SessionJobRunContext | None
+    latest_automation_run: SessionAutomationRunContext | None
     knowledge_last_committed_at: datetime | None
     knowledge_last_archive_path: str | None
     knowledge_last_export_hash: str | None
@@ -46,7 +47,7 @@ Sessions are stored in carapace's database (`database/models.py`), one table per
 
 | Table                  | Contents                                                                                                  |
 | ---------------------- | --------------------------------------------------------------------------------------------------------- |
-| `sessions`             | Session metadata (`SessionState`, plus queryable columns such as owner, origin, job id, title, archived; a check constraint keeps `job_id` set exactly for job sessions), read tracking (see [Session status](#session-status)) and the latest sandbox snapshot |
+| `sessions`             | Session metadata (`SessionState`, plus queryable columns such as user, origin, owner (kind and id), title, archived; a check constraint keeps the owner's kind and id set together), read tracking (see [Session status](#session-status)) and the latest sandbox snapshot |
 | `session_history`      | Raw Pydantic AI message history used as model conversation state                                          |
 | `session_events`       | User-facing session transcript and event stream (messages, tool calls/results, approvals)                 |
 | `session_usage`        | Token usage breakdown by model                                                                            |
@@ -85,7 +86,8 @@ carapace can optionally commit session histories into the Git-backed knowledge r
 - The canonical committed artifact is `conversation.json`
 - Session snapshots are written under `<knowledge_dir>/sessions/YYYY/MM/<session_id>/conversation.json` by default
 - The payload is built from the normalized session event log, so it includes user messages, assistant replies, tool calls, tool results, approvals, and event timestamps
-- The payload carries a `schema_version` (currently 2) next to `session`, `archive` and `history`. Readers outside carapace gate on it, so a breaking change to the payload's shape (a renamed, removed or re-typed field) bumps it. Version 1 had `session.channel_type` and `session.channel_ref` where version 2 has `session.origin` (`user` or `job`) and `session.job_id` (the job's id, `null` for a user session)
+- The payload carries a `schema_version` (currently 4) next to `session`, `archive` and `history`. Readers outside carapace gate on it, so a breaking change to the payload's shape (a renamed, removed or re-typed field) bumps it. Version 1 had `session.channel_type` and `session.channel_ref` where version 2 has `session.origin` (`user` or `job`) and `session.job_id` (the job's id, `null` for a user session). Version 3 renames jobs to automations: `session.origin` is `user` or `automation`, and `session.automation_id` replaces `session.job_id`. Version 4 replaces `session.automation_id` with `session.owner` (`{"kind": "automation", "id": ...}` or `null`): what the session belongs to when it was committed, which is not always where it came from
+- The user event of an automation run's turn has a `trigger` (`automation_id`, `automation_name`, `kind`, `triggered_at`; see [automations.md](automations.md#trigger-header)). It is an added field, so the schema version stays; older runs have none
 - A snapshot is only rewritten when its session is committed again, so the repo keeps older versions next to the current one. Autosave skips sessions without activity since their last commit; a manual commit rewrites a snapshot of an older version even if the session itself is unchanged
 - A forked session's snapshot has `session.forked_from` (`session_id`, `event_count`): its first `event_count` history entries are copies of the source's, with the source's timestamps. Readers that index archives (e.g. search) skip them so each turn appears once, under the session it was written in. Other snapshots don't have the key.
 - Sessions themselves live primarily in the database (see [Session persistence](#session-persistence))
@@ -138,15 +140,40 @@ The web UI also exposes turn-level controls on completed assistant turns:
 
 Retry and reset are WebSocket actions; fork is a REST action.
 
+### Foreground and background
+
+A session is in the **foreground**, the user's normal field of view, or in the **background**: alive and reachable, but out of the way. New sessions start in the foreground, except those of an automation with `start_in_background`. It is independent of archived: archiving and restoring leave it alone, and archived sessions are listed in the archived section whatever their visibility. Reading, answering or writing to a session never moves it, and neither does pinning.
+
+The user moves a session with `POST /api/sessions/{id}/visibility` and `{"visibility": "foreground" | "background"}`; the answer is the updated `SessionInfo`. It works while a turn runs and on archived sessions. A move to where the session already is changes nothing, unless it comes forward with a reason or a cause: that is a call for the user's attention even in the foreground, so it is recorded and has its event line. Every move appends an event to the conversation, never to the model history, saying who moved the session:
+
+```json
+{"role": "visibility", "visibility": "background", "actor": "user", "reason": null, "cause": null, "timestamp": "…"}
+```
+
+`actor` is `user`, `agent` or `system`. A move to the foreground by the agent carries its `reason`, in its own words; one by carapace carries a `cause` instead, a code the client translates (`needs_approval`). Both are null for the user's moves and every move to the background (`GET …/history` leaves null fields out). An open chat gets the move over its WebSocket as `{"type": "visibility_changed", "visibility", "actor", "reason", "cause", "timestamp", "event_index"}`, and the session list's socket pushes the row (`session_upserted`) as for any other change. A move forward with a reason or a cause is a call for the user's attention and sends a push (`session_foreground`, see [notifications](notifications.md)), unless another push announces it already.
+
+The **agent** moves its own session with the `move_session` tool: towards the foreground only with a short reason, which the session list shows under the session (`SessionInfo.foreground_reason`, or `foreground_cause` for carapace's moves; null again once it goes back). Calling it in a session that already is in the foreground still records the reason. The tool is the agent's only way to get the user's attention, and it exists in every session with the same definition, so the tool list never differs between sessions. The agent also sends a session to the background when the user is done with it.
+
+A turn an automation starts in a background session tells the agent so: the message the model gets ends with a note that the user sees nothing of this session until the agent brings it forward. The note is part of that turn's own message, on every such turn, never part of the system prompt, so the cached prefix stays intact and compaction cannot fold it away. The user's bubble and the event keep the plain prompt.
+
+**carapace** moves a session when a request in it waits on the user. A tool approval (the autonomy pause), a sentinel escalation (domain, git push) or a credential request in an attended background session brings it forward with the cause `needs_approval`, when the request appears. Once no request waits any more (answered, or closed with the turn), carapace sends it back, unless the latest move is no longer its own: a session the user or the agent moved in between stays where they put it, also when the user sent it back while several requests wait and then answers them. A server restart closes the requests that died with the previous process and sends back the sessions they brought forward. Unattended sessions never wait on the user (their escalations are denied), so they never come forward this way.
+
+The latest move (actor, and the reason or cause of a move forward) is kept in the session state (`latest_move`), not read from the events: retrying and resetting a turn rewrite the event log, move events included.
+
+The visibility is a column of `sessions` next to `archived` and `pinned`, since the list filters on it. `GET /api/sessions` lists foreground sessions only (see [Clients](#web-frontend-websocket)); the background is read per owner, a page at a time, and summed up by `GET /api/sessions/background-summary`.
+
+In the web UI's sidebar, every automation with a foreground session forms a group above the chats, headed by its badge, which its rows then leave out. The chats stay in their date groups, and pinned sessions stay on top whatever their owner. Background sessions take no rows of their own. Each automation group ends in a quiet hint with how many of its sessions are in the background and whether one is running or failed (no unread: the background is no second inbox). One more hint stands for all background chats without owner, and the last line counts every background session with "Show all". A click on a hint reveals its sessions in place, greyed out, five at a time with "N more"; their rows show unread, running and failed like any row. An automation without a foreground session has no group and counts only in the last line until "Show all" lists it. Every row and the chat header offer "Move to background" or "Bring to foreground", and the conversation shows each move as a line. `useBackgroundSessions` (`frontend/src/hooks/use-background-sessions.ts`) loads the summaries and the revealed pages. It follows `session_upserted` and refetches the summaries at most once a second, after a push of a background session or of one the loaded list did not have in the foreground.
+
 ### Session status
 
-Every `SessionInfo` the API returns carries a `status` with three independent flags. The web UI's sidebar shows one icon per row for the first one set:
+Every `SessionInfo` the API returns carries a `status` with four independent flags. The web UI's sidebar shows one icon per row for the first one set:
 
 - `needs_you`: the running turn waits on the user's answer to an approval or escalation (warning triangle)
 - `running`: a turn is running (spinner)
+- `failed`: the latest turn failed and the user has not looked at the session since (red circle). It clears once the session is read or its next turn succeeds. A turn the user cancelled is interrupted, not failed
 - `unread`: the agent replied after the user last looked at the session (dot)
 
-Every turn ends in a reply: its answer, or the error or interruption that stopped it. A reply is unread unless the session is actively handled (see [presence](notifications.md#presence-model)) when it lands, whoever started the turn. A presence heartbeat that marks the session active marks it read. Both timestamps (`last_reply_at`, `last_read_at`) are columns of the `sessions` table, written apart from the session state, so marking a session read never races a turn saving its state. Running and needs-you come from the engine's in-memory state, so `GET /api/sessions` lays the live status over its cached page.
+Every turn ends in a reply: its answer, or the error or interruption that stopped it. A reply is unread unless the session is actively handled (see [presence](notifications.md#presence-model)) when it lands, whoever started the turn. A presence heartbeat that marks the session active marks it read. Both timestamps (`last_reply_at`, `last_read_at`) are columns of the `sessions` table, written apart from the session state, so marking a session read never races a turn saving its state. Failed needs no column of its own: the root span of a turn's timeline keeps how the turn ended, so a session is failed when its latest root span ended in an error and it is unread. Running and needs-you come from the engine's in-memory state, so `GET /api/sessions` lays the live status over its cached page.
 
 Status changes reach the web UI over `/api/sessions/events`, a WebSocket per user (same authentication as `/api/chat/{session_id}`). On a turn's start and end, an approval or escalation being raised or answered, and a session being marked read, it pushes the session's row: `{"type": "session_upserted", "session": SessionInfo}`. That is metadata only, never messages. The socket only pushes; a client reloads the list on every reconnect, so events it missed while disconnected don't matter. The push hub is in-process, like the engine state behind it.
 
@@ -192,7 +219,7 @@ Sentinel approvals and unreviewed tool calls never reset it. Once the limit stop
 On reaching the limit:
 
 - **Attended sessions** pause. Every call over the limit asks for approval with "Autonomy limit reached (N tool calls without you)", through the normal approval cards in the web UI. Allowing at least one card of a batch resets the streak, and the allowed calls run as if the limit had not been hit: "continue" is no verdict on the call itself, so it is not recorded as a user decision in the sentinel's action log. A denied card tells the model "Autonomy limit reached. Stop calling tools and report what you have." If the user allowed none of the autonomy cards of a batch, the next tool call ends the turn with a budget stop (`/budget autonomy N`), whatever else the user decided in that batch.
-- **Unattended sessions** (`attributes.unattended`, the default for jobs) have no one to ask: every call of the batch that crosses the limit is denied with the same wrap-up instruction, so a job still ends with a report. The next tool call ends the turn with a budget stop. Jobs with `persistent_session_id` are attended and pause instead.
+- **Unattended sessions** (`attributes.unattended`, the default for automations) have no one to ask: every call of the batch that crosses the limit is denied with the same wrap-up instruction, so an automation still ends with a report. The next tool call ends the turn with a budget stop. Automations with `persistent_session_id` are attended and pause instead.
 
 There is no timeout on the pause, and a pending autonomy approval is closed like any other approval when the server restarts. The streak lives in memory on the active session; a restart resets it. The chat input shows it as the "Autonomy" gauge.
 
@@ -200,11 +227,11 @@ The platform default is 100 (`default_session_budget.autonomous_tool_calls`), ov
 
 As a stopgap for model loops the per-tool-call streak doesn't see (e.g. calls that fail argument validation and never reach a tool), one agent run may make at most three times the autonomy limit in model requests. Hitting it ends the turn with an error like any other budget stop. Without an autonomy limit there is no request limit either: the user turned loop protection off.
 
-## Jobs and job-linked sessions
+## Automations and automation-linked sessions
 
-Jobs are a built-in feature. They can create fresh job sessions or reuse a persistent attended session, and the resulting session records the latest job run metadata in `latest_job_run`.
+Automations are a built-in feature. They can create fresh automation sessions or reuse a persistent attended session, and the resulting session records the latest automation run metadata in `latest_automation_run`.
 
-See [jobs.md](jobs.md) for the job definition format, scheduler behavior, and REST API.
+See [automations.md](automations.md) for the automation definition format, scheduler behavior, and REST API.
 
 ## Notifications and presence
 
@@ -234,11 +261,13 @@ The interactive client. A Next.js web app connects to the carapace server via We
 | Endpoint                              | Method   | Description                                                                    |
 | ------------------------------------- | -------- | ------------------------------------------------------------------------------ |
 | `/api/sessions`                       | `POST`   | Create a new session                                                           |
-| `/api/sessions`                       | `GET`    | List sessions (`include_archived`, `include_message_count`, `limit`, `cursor`) |
+| `/api/sessions`                       | `GET`    | List sessions (`include_archived`, `include_message_count`, `limit`, `cursor`, `visibility`, `owner`) |
+| `/api/sessions/background-summary`    | `GET`    | Background sessions per owner: count, whether one is running and whether one failed unseen |
 | `/api/sessions/search`                | `GET`    | Search titles, or with `fulltext=true` also chat messages (`q`, `fulltext`)    |
 | `/api/sessions/{id}`                  | `GET`    | Get session details                                                            |
 | `/api/sessions/{id}`                  | `PATCH`  | Update session attributes, model overrides, and budget limits                  |
 | `/api/sessions/{id}/fork`             | `POST`   | Fork a session from a chosen event boundary                                    |
+| `/api/sessions/{id}/visibility`       | `POST`   | Move the session to the foreground or the background                           |
 | `/api/sessions/{id}`                  | `DELETE` | Delete session + cleanup sandbox                                               |
 | `/api/sessions/{id}/knowledge/commit` | `POST`   | Commit the session snapshot into the knowledge repo                            |
 | `/api/sessions/{id}/history`          | `GET`    | Get chat history (optional `limit` param)                                      |
@@ -248,7 +277,13 @@ The interactive client. A Next.js web app connects to the carapace server via We
 | `/api/sessions/{id}/sandbox/down`     | `POST`   | Stop or scale down the sandbox                                                 |
 | `/api/sessions/{id}/sandbox/wipe`     | `POST`   | Destroy sandbox workspace state and start fresh later                          |
 
-`GET /api/sessions` pages in a fixed order: active sessions before archived ones, pinned first within each, then most recently active.
+`GET /api/sessions` pages in a fixed order: active sessions before archived ones, pinned first within each, then most recently active. Active means unarchived and in the foreground; archived sessions come whatever their visibility.
+
+With `visibility=background&owner=…` the same endpoint returns one owner's unarchived background sessions instead: `owner=automation:<id>` for an automation's, `owner=none` for the chats without owner. They come newest first, without pinned-first, so revealed rows sit where they belong. The cursor is opaque and continues after the last row of the previous page (by `last_active` and session id), so sessions arriving at the top in between don't repeat rows. `owner` is required there (`400` otherwise), and so is leaving out `include_archived`.
+
+With `owner=…` alone the endpoint returns that owner's sessions in both visibilities, the same way paged and ordered, archived ones only with `include_archived`. The automation page loads its run history this way (archived runs included) and offers the chats without owner, together with the automation's own sessions, as its persistent session: from the server, not from the sidebar's foreground list. `visibility=foreground` with an `owner` is a `400`.
+
+`GET /api/sessions/background-summary` returns one entry per owner with unarchived background sessions, newest background activity first: `{"owner": {"kind", "id", "name"} | null, "count", "running", "failed"}`, `null` standing for all chats without owner. `running` is live, like a row's status. `failed` says that one of them has a failed latest turn the user has not looked at since, the same [failure marker](#session-status) a row shows.
 
 `GET /api/sessions/search` returns at most 50 of the user's sessions, active and archived alike, most recently active first. It matches `q` as a case-insensitive substring of the title; `fulltext=true` also matches the text of user and assistant messages (no tool calls or tool output) and returns a snippet around the first matching message. It scans the event rows without a full-text index. A blank `q` is a 422.
 
@@ -270,7 +305,7 @@ The interactive client. A Next.js web app connects to the carapace server via We
 | --------------- | -------------- | --------------------------------------------------------- |
 | `/api/models`   | `GET`          | Return the configured model catalog                       |
 | `/api/meta`     | `GET`          | Return server metadata such as version                    |
-| `/api/jobs`     | `GET` / `POST` | List or create jobs                                       |
+| `/api/automations`     | `GET` / `POST` | List or create automations                                       |
 
 **WebSocket protocol** (`/api/chat/{session_id}`):
 

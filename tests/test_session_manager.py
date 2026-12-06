@@ -12,7 +12,7 @@ from sqlalchemy import update
 from sqlalchemy.exc import IntegrityError
 
 from carapace.database.models import SessionRow
-from carapace.models.session import SessionAttributes, SessionBudget
+from carapace.models.session import SessionAttributes, SessionBudget, SessionOwner
 from carapace.sandbox.state import SessionSandboxSnapshot
 from carapace.security.context import (
     SessionSecurity,
@@ -29,7 +29,7 @@ def test_create_session(tmp_path: Path, db_factory):
     mgr = SessionManager(db_factory, tmp_path)
     state = mgr.create_session("user", user="thies")
     assert len(state.session_id) == 25  # 2026-03-08-10-22-abcd1234
-    assert (state.origin, state.job_id) == ("user", None)
+    assert (state.origin, state.owner) == ("user", None)
     assert state.attributes == SessionAttributes()
 
 
@@ -333,13 +333,15 @@ def test_search_sessions_orders_by_last_active_and_escapes_wildcards(tmp_path: P
     assert list(_search(mgr, "100%")) == [newer, older]
 
 
-def test_the_database_refuses_a_job_session_without_its_job(tmp_path: Path, db_factory) -> None:
+def test_the_database_refuses_an_owner_without_its_id(tmp_path: Path, db_factory) -> None:
     mgr = SessionManager(db_factory, tmp_path)
-    sid = mgr.create_session("job", "nightly", user="thies").session_id
-    assert mgr.job_sessions("nightly") == [sid]
+    nightly = SessionOwner(kind="automation", id="nightly")
+    sid = mgr.create_session("automation", nightly, user="thies").session_id
+    mgr.create_session("automation", user="thies")
+    assert mgr.owned_sessions(nightly) == [sid]
 
     with pytest.raises(IntegrityError), db_factory.begin() as db:
-        db.execute(update(SessionRow).where(SessionRow.session_id == sid).values(job_id=None))
+        db.execute(update(SessionRow).where(SessionRow.session_id == sid).values(owner_id=None))
 
 
 def test_owning_a_session_without_saved_state_is_a_caller_bug(tmp_path: Path, db_factory) -> None:

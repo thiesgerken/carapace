@@ -15,6 +15,7 @@ from pydantic import BaseModel, StringConstraints
 from ..api_keys import Access, Scope
 from ..auth import UserIdentity
 from ..models.compaction import CompactionReport, UncompactionReport
+from ..models.session import SessionVisibility
 from ..session.compaction_engine import CompactionError
 from ..session.errors import SessionConflictError, UnknownTargetError
 from ..ws_models import Attachment, EscalationDecision
@@ -121,6 +122,18 @@ async def reset_to_turn(session_id: str, body: ResetRequest, user: _Writer) -> R
     with _refusals_as_http():
         await server._engine.reset_to_turn(session_id, body.event_index)
     return Response(status_code=204)
+
+
+class VisibilityRequest(BaseModel):
+    visibility: SessionVisibility
+
+
+@router.post("/sessions/{session_id}/visibility")
+async def move_session(session_id: str, body: VisibilityRequest, user: _Writer) -> SessionInfo:
+    """Bring the session to the foreground or send it to the background, with an event line in the conversation."""
+    owned_session_state(session_id, user)
+    await server._engine.set_visibility(session_id, body.visibility, actor="user")
+    return session_info(owned_session_state(session_id, user))
 
 
 @router.post("/sessions/{session_id}/title/generate")

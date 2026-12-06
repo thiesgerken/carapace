@@ -27,10 +27,10 @@ _before = table(
 
 def _old_state(session_id: str, channel_type: str, channel_ref: str | None) -> dict:
     state = SessionState.now(origin="user", session_id=session_id).model_dump(mode="json")
-    return {key: value for key, value in state.items() if key not in ("origin", "job_id")} | {
-        "channel_type": channel_type,
-        "channel_ref": channel_ref,
+    kept = {
+        key: value for key, value in state.items() if key not in ("origin", "automation_id", "latest_automation_run")
     }
+    return kept | {"channel_type": channel_type, "channel_ref": channel_ref, "latest_job_run": None}
 
 
 def _insert(conn, session_id: str, channel_type: str, channel_ref: str | None, *, with_state: bool = True) -> None:
@@ -69,8 +69,7 @@ def test_job_sessions_keep_their_job_and_every_other_session_becomes_the_users(t
             "placeholder": ("user", None),
         }
         for origin, job_id, state in (row for sid, row in rows.items() if sid != "placeholder"):
-            loaded = SessionState.model_validate(state)
-            assert (loaded.origin, loaded.job_id) == (origin, job_id)
+            assert (state["origin"], state["job_id"]) == (origin, job_id)
             assert "channel_type" not in state and "channel_ref" not in state
 
         command.downgrade(cfg, "0023")
