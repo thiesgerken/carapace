@@ -91,6 +91,7 @@ function AppChrome({ children }: { children: ReactNode }) {
           onUpdateAttributes={shell.onUpdateSessionAttributes}
           background={shell.background}
           onMoveSession={shell.onMoveSession}
+          onOpenAutomation={shell.onOpenAutomationSettings}
           onSetArchived={shell.onSetSessionArchived}
           archivingSessionIds={shell.archivingSessionIds}
           onDelete={shell.onDeleteSession}
