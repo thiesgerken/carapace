@@ -61,7 +61,7 @@ from carapace.memory.models import (
 from carapace.memory.periods import month_key_for_week, week_key
 from carapace.memory.prompts import SESSION_EXTRACT
 from carapace.memory.store import MemoryStore
-from carapace.models.session import SessionAttributes, SessionBudget, SessionState
+from carapace.models.session import SessionAttributes, SessionBudget, SessionState, TurnTrigger
 from carapace.models.tooling import CapturedStream, ExecStreams
 from carapace.models.user import MemoryBudget, UserConfig, UserDefaultModelsConfig, UserMemoryConfig
 from carapace.sandbox.runtime import ExecResult
@@ -110,10 +110,12 @@ class Transcript:
         self.at += timedelta(seconds=seconds)
         return self.at.isoformat()
 
-    def user(self, content: str, *, turn_id: str | None = None) -> None:
+    def user(self, content: str, *, turn_id: str | None = None, trigger: TurnTrigger | None = None) -> None:
         event: dict[str, Any] = {"role": "user", "content": content, "timestamp": self._stamp(20)}
         if turn_id is not None:
             event["turn_id"] = turn_id
+        if trigger is not None:
+            event["trigger"] = trigger.model_dump(mode="json")
         self.events.append(event)
 
     def thinking(self, content: str, duration_ms: int) -> None:
@@ -565,6 +567,28 @@ def _pending_approval(start: datetime) -> Transcript:
             "domains": ["nas.example.com"],
             "explanation": "Deleting backups on the NAS is irreversible. The user should confirm.",
         }
+    )
+    return t
+
+
+def _daily_digest(start: datetime) -> Transcript:
+    t = Transcript(start)
+    t.user("Give me a short morning digest every day: weather, today's calendar and parcels.")
+    t.assistant("Will do. The Daily digest automation now runs in this session every morning at 07:00.")
+    triggered_at = t.at + timedelta(hours=1)
+    t.user(
+        "This is an invocation of automation `daily-digest` (Daily digest).\n\n"
+        "Automation instructions: Write my morning digest: weather, today's calendar and parcels.\n\n"
+        f"The automation was triggered automatically at {triggered_at.isoformat()} due to cron rule `0 7 * * *`"
+        " on the automation.",
+        trigger=TurnTrigger(
+            automation_id="daily-digest", automation_name="Daily digest", kind="cron", triggered_at=triggered_at
+        ),
+    )
+    t.run("calendar list --today", "11:30  Brunch with Sam, Café Lumen\n", duration_ms=640)
+    t.assistant(
+        "Good morning.\n\n- **Weather:** 4 °C, light rain until 11:00, dry in the afternoon.\n"
+        "- **Today:** Brunch with Sam at 11:30, Café Lumen.\n- **Parcels:** The bike lights arrive Tuesday."
     )
     return t
 
@@ -1182,6 +1206,12 @@ def demo_sessions(now: datetime) -> list[DemoSession]:
             "demo-pending-approval",
             "🗄️ Cleaning Up NAS Backups",
             _pending_approval(now - timedelta(minutes=50)),
+        ),
+        DemoSession(
+            "demo-daily-digest",
+            "☀️ Morning Digest",
+            _daily_digest(now - timedelta(hours=3)),
+            usage=_usage(5_400, 380),
         ),
         DemoSession(
             "demo-budget-stop",
