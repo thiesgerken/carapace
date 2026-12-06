@@ -12,6 +12,7 @@ import {
   getPresenceClientId,
   getShowArchivedSessionsPreference,
   getServer,
+  getSessionEmojiStyle,
   getToken,
   hasConnection,
   saveChatDraft,
@@ -20,7 +21,9 @@ import {
   saveInspectorTab,
   saveNotificationDeviceName,
   saveNotificationSubscriptionId,
+  saveSessionEmojiStyle,
   saveShowArchivedSessionsPreference,
+  subscribeSessionEmojiStyle,
 } from "./storage";
 
 type StorageLike = {
@@ -220,4 +223,25 @@ test("the inspector helpers survive a storage that throws", () => {
   saveInspectorTab("content");
   assert.equal(getInspectorOpen(), false);
   assert.equal(getInspectorTab(), "session");
+});
+
+test("the session emoji style is coloured until the browser saves monochrome, and a save tells this tab's subscribers", () => {
+  // A window that can dispatch: the same tab learns of a save through its own event.
+  setWindow(Object.assign(new EventTarget(), { localStorage: globalThis.localStorage }));
+  const seen: string[] = [];
+  const unsubscribe = subscribeSessionEmojiStyle(() => seen.push(getSessionEmojiStyle()));
+
+  assert.equal(getSessionEmojiStyle(), "color");
+  saveSessionEmojiStyle("mono");
+  assert.equal(getSessionEmojiStyle(), "mono");
+  saveSessionEmojiStyle("color");
+  unsubscribe();
+  saveSessionEmojiStyle("mono");
+
+  assert.deepEqual(seen, ["mono", "color"]);
+});
+
+test("an unknown stored session emoji style reads as coloured", () => {
+  globalThis.localStorage.setItem("carapace_session_emoji_style", "sepia");
+  assert.equal(getSessionEmojiStyle(), "color");
 });

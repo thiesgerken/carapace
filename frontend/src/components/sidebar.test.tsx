@@ -7,6 +7,7 @@ import german from "../../messages/de.json";
 import english from "../../messages/en.json";
 import { click, installDom, renderReact, runInAct, setInputValue } from "../../test/react-test-utils";
 import type { BackgroundSessions } from "@/hooks/use-background-sessions";
+import { saveSessionEmojiStyle } from "@/lib/storage";
 import type { SessionInfo } from "@/lib/types";
 import { LocaleProvider } from "./locale-provider";
 import { Sidebar } from "./sidebar";
@@ -148,6 +149,58 @@ test("a title's leading emoji stands in its own column, and a row without one ke
     assert.equal(titles[0].getAttribute("title"), "🧾 Sort the tax papers");
     await view.unmount();
   } finally {
+    globalThis.fetch = originalFetch;
+    restore();
+  }
+});
+
+test("monochrome session emoji draw with the automation icon's font, coloured ones as images", async () => {
+  const restore = installDom();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(JSON.stringify({ configured: false }))) as typeof fetch;
+  try {
+    const titled: SessionInfo[] = [{ ...session, session_id: "taxes", title: "❤️ Sort the tax papers" }];
+    const view = await renderReact(
+      <PathnameContext.Provider value="/">
+        <LocaleProvider>
+          <NextIntlClientProvider locale="en" messages={english} timeZone="UTC">
+            <Sidebar
+              server=""
+              token="demo"
+              isAdmin={false}
+              sessions={titled}
+              activeSessionId={null}
+              onSelect={() => {}}
+              onNew={() => {}}
+              onNavigate={() => {}}
+              onUpdateAttributes={async () => session}
+              background={noBackground}
+              onMoveSession={async () => session}
+              onOpenAutomation={() => {}}
+              onSetArchived={async () => {}}
+              archivingSessionIds={[]}
+              onDelete={async () => {}}
+              onDisconnect={() => {}}
+              githubUrl="https://github.com/thiesgerken/carapace"
+            />
+          </NextIntlClientProvider>
+        </LocaleProvider>
+      </PathnameContext.Provider>,
+    );
+    const slot = () => view.container.querySelector('[role="button"][aria-pressed]')!.children[0].children[0];
+    assert.equal(slot().querySelector("img")?.getAttribute("alt"), "❤️", "coloured by default");
+
+    await runInAct(() => saveSessionEmojiStyle("mono"));
+    const mono = slot().querySelector<HTMLElement>("span[style]")!;
+    assert.equal(slot().querySelector("img"), null);
+    assert.match(mono.getAttribute("style") ?? "", /Noto Emoji/);
+    assert.equal(mono.textContent, "❤", "without its variation selector, which would ask for the colour font");
+
+    await runInAct(() => saveSessionEmojiStyle("color"));
+    assert.ok(slot().querySelector("img"));
+    await view.unmount();
+  } finally {
+    localStorage.removeItem("carapace_session_emoji_style");
     globalThis.fetch = originalFetch;
     restore();
   }

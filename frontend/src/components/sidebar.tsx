@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { BellRing, Bot, CircleAlert, Eye, EyeOff, Loader2, Lock, Pin, Search, Star, TriangleAlert, X } from "lucide-react";
 import { useTranslations } from "next-intl";
+import { AutomationIcon } from "@/components/automation-icon";
 import { EmojiText } from "@/components/emoji-text";
 import { OwnerBadge } from "@/components/owner-badge";
 import { useAppLocale } from "@/components/locale-provider";
@@ -16,6 +17,7 @@ import { agentIcon } from "@/hooks/use-brand";
 import { overlayArchiving } from "@/hooks/use-delayed-archive";
 import type { BackgroundSessions } from "@/hooks/use-background-sessions";
 import { useSessionSearch, type SessionSearchMode } from "@/hooks/use-session-search";
+import { useSessionEmojiStyle } from "@/hooks/use-session-emoji-style";
 import type { AuthUserInfo } from "@/lib/api";
 import {
   dateGroups,
@@ -221,6 +223,7 @@ export function Sidebar({
   const t = useTranslations();
   const tSidebar = useTranslations("sidebar");
   const tCause = useTranslations("visibilityCause");
+  const emojiStyle = useSessionEmojiStyle();
   const { locale } = useAppLocale();
   const scrollRootRef = useRef<HTMLDivElement | null>(null);
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
@@ -510,7 +513,11 @@ export function Sidebar({
           {/* The title's leading emoji stands in a column of its own; rows without one keep the slot, so text edges align.
               It is centred on the title and meta lines (20 + 2 + 16 px), not on a snippet or reason line below them. */}
           <span className={cn("flex h-[38px] w-7 shrink-0 items-center justify-center self-start text-[23px] leading-none", revealed && "opacity-60")} aria-hidden="true">
-            {title.emoji ? <EmojiText text={title.emoji} /> : null}
+            {title.emoji === null ? null : emojiStyle === "mono" ? (
+              <AutomationIcon icon={title.emoji} size={24} />
+            ) : (
+              <EmojiText text={title.emoji} />
+            )}
           </span>
           <div className="min-w-0 flex-1">
             <div className="flex min-w-0 items-center gap-2.5 overflow-hidden">
