@@ -120,10 +120,10 @@ test("a title's leading emoji stands in its own column, and a row without one ke
               isAdmin={false}
               sessions={titled}
               activeSessionId={null}
-              onSelect={(id) => void calls.push(`select ${id}`)}
+              onSelect={() => {}}
               onNew={() => {}}
               onNavigate={() => {}}
-              onUpdateAttributes={async () => owned}
+              onUpdateAttributes={async () => session}
               background={noBackground}
               onMoveSession={async () => session}
               onOpenAutomation={() => {}}
