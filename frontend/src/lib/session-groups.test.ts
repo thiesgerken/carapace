@@ -108,6 +108,17 @@ test("a revealed group merges its loaded background pages into its rows by activ
   assert.deepEqual([loading.groups[0].hint?.revealed, loading.groups[0].hint?.more], [true, 7]);
 });
 
+test("a session in both the foreground list and a loaded page shows once, as foreground", () => {
+  const layout = layoutSidebar(
+    [session("moved", daysAgo(0, 9), { owner: mail })],
+    [summary(mail, 2)],
+    new Map([["automation:mail", [session("moved", daysAgo(0, 9), { owner: mail }), session("bg", daysAgo(1), { owner: mail })]]]),
+    NOW,
+  );
+
+  assert.deepEqual(outline(layout), { "automation:mail": ["moved", "~bg"] });
+});
+
 test("revealed chats without owner land in their date groups", () => {
   const layout = layoutSidebar(
     [session("chat", daysAgo(0, 9))],

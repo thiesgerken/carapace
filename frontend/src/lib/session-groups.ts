@@ -101,7 +101,10 @@ export function layoutSidebar<T extends GroupableSession>(
   const counted = summaries.filter((summary) => summary.count > 0);
   const hints = new Map(counted.map((summary) => [backgroundKey(summary.owner), hintOf(summary, reveal)]));
   const byOwner = Map.groupBy(live, (session) => backgroundKey(session.owner));
-  const revealedRows = (key: string): SessionRow<T>[] => (reveal.get(key) ?? []).map((session) => ({ session, background: true }));
+  // The two lists can disagree for a moment after a move; the foreground list is the fresher source for a shown session.
+  const inForeground = new Set(foreground.map((session) => session.session_id));
+  const revealedRows = (key: string): SessionRow<T>[] =>
+    (reveal.get(key) ?? []).filter((session) => !inForeground.has(session.session_id)).map((session) => ({ session, background: true }));
   const foregroundRows = (sessions: T[]): SessionRow<T>[] =>
     sessions.filter((session) => !session.attributes.pinned).map((session) => ({ session, background: false }));
 
