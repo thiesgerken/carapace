@@ -418,3 +418,78 @@ test("on phones an exec row hides its verb behind the description, for sighted u
     restore();
   }
 });
+
+test("move_session reads as the move it made, with the agent's reason, and a failed one as not made", async () => {
+  const restore = installDom();
+  try {
+    const row = async (props: Partial<Parameters<typeof ToolCallBadge>[0]>) => {
+      const view = await renderReact(
+        <NextIntlClientProvider locale="en" messages={messages}>
+          <ToolCallBadge tool="move_session" args={{}} detail="" {...props} />
+        </NextIntlClientProvider>,
+      );
+      const text = view.container.textContent ?? "";
+      const icon = view.container.querySelector("svg.lucide-bring-to-front, svg.lucide-send-to-back")?.getAttribute("class") ?? "";
+      return { view, text, icon };
+    };
+    const labels = messages.toolCallBadge.labels;
+
+    const forward = await row({
+      args: { visibility: "foreground", reason: "Today's journal entry is missing." },
+      result: "The session is in the foreground now.",
+      exitCode: 0,
+    });
+    assert.ok(forward.text.includes(labels.movedForeground));
+    assert.ok(forward.text.includes("Today's journal entry is missing."));
+    assert.ok(!forward.text.includes("reason=") && !forward.text.includes("visibility="), "no key=value dump");
+    assert.match(forward.icon, /bring-to-front/);
+    const detail = Array.from(forward.view.container.querySelectorAll("span")).find((span) => span.textContent === "Today's journal entry is missing.")!;
+    assert.match(detail.className, /whitespace-pre/, "one line, cut with an ellipsis");
+    assert.equal(detail.getAttribute("title"), "Today's journal entry is missing.");
+    await forward.view.unmount();
+
+    // The server drops a reason given with a move back, so the row shows none.
+    const back = await row({ args: { visibility: "background", reason: "Done here" }, result: "The session is in the background now.", exitCode: 0 });
+    assert.ok(back.text.includes(labels.movedBackground));
+    assert.ok(!back.text.includes("Done here"));
+    assert.match(back.icon, /send-to-back/);
+    await back.view.unmount();
+
+    // While the arguments stream, the direction is unknown: the row claims neither.
+    const writing = await row({ args: { visibility: "fore" }, argsStreaming: true, loading: true });
+    assert.ok(writing.text.includes(labels.moveSessionAction));
+    assert.equal(writing.icon, "");
+    await writing.view.unmount();
+
+    const failed = await row({
+      args: { visibility: "foreground" },
+      result: "Error: say in `reason` why the user should look at this session.",
+      exitCode: 1,
+    });
+    assert.ok(failed.text.includes(labels.movedForegroundAction), "a failed move keeps the action's wording");
+    assert.ok(!failed.text.includes(labels.movedForeground), "not worded as done");
+    await click(failed.view.container.querySelector("button")!);
+    assert.ok(failed.view.container.querySelector(".border-destructive\\/30"), "its result shows as failed");
+    await failed.view.unmount();
+  } finally {
+    restore();
+  }
+});
+
+test("send_file names the file it sent, without a key", async () => {
+  const restore = installDom();
+  try {
+    const view = await renderReact(
+      <NextIntlClientProvider locale="en" messages={messages}>
+        <ToolCallBadge tool="send_file" args={{ path: "/workspace/report.pdf" }} detail="" result="Sent report.pdf" exitCode={0} />
+      </NextIntlClientProvider>,
+    );
+    const text = view.container.textContent ?? "";
+    assert.ok(text.includes(messages.toolCallBadge.labels.sentFile));
+    assert.ok(text.includes("/workspace/report.pdf"));
+    assert.ok(!text.includes("path="));
+    await view.unmount();
+  } finally {
+    restore();
+  }
+});

@@ -3,7 +3,7 @@
 import { AlertTriangle, Archive, Brain, BringToFront, Check, ChevronRight, Clock, Copy, GitBranch, Info, Paperclip, Play, RotateCcw, SendToBack, Undo2 } from "lucide-react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 
 import type { ChatMessage, EscalationDecision, LlmActivity, TurnTrigger } from "@/lib/types";
 import { formatAbsoluteTime } from "@/lib/format-time";
@@ -444,27 +444,42 @@ function MessageActions({
   );
 }
 
+/**
+ * A quiet line across the transcript: rules on both sides, its parts centred. On a phone the parts wrap centred and
+ * the rules give way; from `sm` up the parts stay on one line, and a truncating part gives way instead.
+ */
+function TranscriptDivider({ title, children }: { title?: string; children: ReactNode }) {
+  return (
+    <div className="flex w-full items-center gap-3 text-xs text-muted-foreground">
+      <span className="h-px flex-1 bg-border sm:min-w-6" aria-hidden="true" />
+      <span
+        className="flex min-w-0 flex-wrap items-center justify-center gap-x-1.5 sm:flex-nowrap sm:overflow-hidden sm:whitespace-nowrap"
+        title={title}
+      >
+        {children}
+      </span>
+      <span className="h-px flex-1 bg-border sm:min-w-6" aria-hidden="true" />
+    </div>
+  );
+}
+
 /** Stands in for the user bubble of a turn an automation started: the prompt is the automation's, not the user's. */
 export function TriggerHeader({ trigger }: { trigger: TurnTrigger }) {
   const t = useTranslations("message.trigger");
   const tKind = useTranslations("chatView.automationRun.trigger");
   const { locale } = useAppLocale();
   return (
-    <div className="flex w-full items-center gap-3 text-xs text-muted-foreground">
-      <span className="h-px flex-1 bg-border" aria-hidden="true" />
-      <span className="flex min-w-0 flex-wrap items-center justify-center gap-x-1.5">
-        <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-        <span>{t("label")}</span>
-        <Link href={`/automations?automation=${encodeURIComponent(trigger.automation_id)}`} className="text-primary hover:underline">
-          {trigger.automation_name}
-        </Link>
-        <span aria-hidden="true">·</span>
-        <span>{tKind(trigger.kind)}</span>
-        <span aria-hidden="true">·</span>
-        <time dateTime={trigger.triggered_at}>{formatAbsoluteTime(trigger.triggered_at, locale)}</time>
-      </span>
-      <span className="h-px flex-1 bg-border" aria-hidden="true" />
-    </div>
+    <TranscriptDivider>
+      <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+      <span>{t("label")}</span>
+      <Link href={`/automations?automation=${encodeURIComponent(trigger.automation_id)}`} className="text-primary hover:underline">
+        {trigger.automation_name}
+      </Link>
+      <span aria-hidden="true">·</span>
+      <span>{tKind(trigger.kind)}</span>
+      <span aria-hidden="true">·</span>
+      <time dateTime={trigger.triggered_at}>{formatAbsoluteTime(trigger.triggered_at, locale)}</time>
+    </TranscriptDivider>
   );
 }
 
@@ -473,32 +488,34 @@ function VisibilityLine({ message }: { message: Extract<ChatMessage, { kind: "vi
   const t = useTranslations("message.visibility");
   const tCause = useTranslations("visibilityCause");
   const { locale } = useAppLocale();
+  const label = t(`${message.visibility}.${message.actor}`);
   const why = message.reason ?? (message.cause ? tCause(message.cause) : null);
+  const time = message.timestamp ? formatAbsoluteTime(message.timestamp, locale) : null;
+  // Two parts: who moved it and why, then the time. On a phone the time wraps below; from `sm` up the reason gives
+  // way first (the label only after it) and the time never does.
   return (
-    <div className="flex w-full items-center gap-3 text-xs text-muted-foreground">
-      <span className="h-px flex-1 bg-border" aria-hidden="true" />
-      <span className="flex min-w-0 flex-wrap items-center justify-center gap-x-1.5">
+    <TranscriptDivider title={[label, why, time].filter(Boolean).join(" · ")}>
+      <span className="flex min-w-0 max-w-full items-center gap-x-1.5 whitespace-nowrap">
         {message.visibility === "background" ? (
           <SendToBack className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
         ) : (
           <BringToFront className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
         )}
-        <span>{t(`${message.visibility}.${message.actor}`)}</span>
+        <span className="min-w-0 truncate">{label}</span>
+        {/* Its separator inside, so a reason squeezed to nothing leaves no lone dot; shrinking is weighted by
+            width, so the large factor makes the reason give way (nearly) all before the label loses a pixel. */}
         {why ? (
-          <>
-            <span aria-hidden="true">·</span>
-            <span className="text-foreground">{why}</span>
-          </>
+          <span className="min-w-0 shrink-[100000] truncate">
+            <span aria-hidden="true">· </span>
+            {why}
+          </span>
         ) : null}
-        {message.timestamp ? (
-          <>
-            <span aria-hidden="true">·</span>
-            <time dateTime={message.timestamp}>{formatAbsoluteTime(message.timestamp, locale)}</time>
-          </>
-        ) : null}
+        {time ? <span className="shrink-0" aria-hidden="true">·</span> : null}
       </span>
-      <span className="h-px flex-1 bg-border" aria-hidden="true" />
-    </div>
+      {message.timestamp && time ? (
+        <time className="shrink-0" dateTime={message.timestamp}>{time}</time>
+      ) : null}
+    </TranscriptDivider>
   );
 }
 
