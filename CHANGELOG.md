@@ -1,6 +1,24 @@
 # CHANGELOG
 
 
+## v0.227.1 (2026-12-06)
+
+### 🐛 Fix a bug
+
+- fix: no move for an archived session in the header menu, an open eye when nothing is hidden
+- fix: show a sidebar row's open menu, whose own root carries data-open
+- fix: let the background footer count what is hidden, not every background session
+
+### 🚸 Improve user experience / usability
+
+- ux: list an automation's only session among the chats instead of in a group
+- ux: open the automation from its badge in the sidebar
+- ux: move a session to the background from its menus, with layer icons
+
+### 📝 Add or update documentation
+
+- docs: describe the sidebar's move menu entries, footer counts and lone automation sessions
+
 ## v0.227.0 (2026-12-06)
 
 ### ✨ Introduce new features
