@@ -54,6 +54,7 @@ interface SidebarProps {
   /** The background summaries and revealed pages; `sessions` carries the foreground list. */
   background: BackgroundSessions;
   onMoveSession: (sessionId: string, visibility: SessionVisibility) => Promise<SessionInfo>;
+  onOpenAutomation: (automationId: string) => void;
   /** Archiving waits for an undo first, see `AppShell.onSetSessionArchived`. */
   onSetArchived: (sessionId: string, archived: boolean) => Promise<void>;
   /** Search hits come from the server, which doesn't know about these yet; `sessions` already shows them archived. */
@@ -205,6 +206,7 @@ export function Sidebar({
   onUpdateAttributes,
   background,
   onMoveSession,
+  onOpenAutomation,
   onSetArchived,
   archivingSessionIds,
   onDelete,
@@ -348,6 +350,11 @@ export function Sidebar({
     );
   }
 
+  function openAutomation(automationId: string): void {
+    onNavigate();
+    onOpenAutomation(automationId);
+  }
+
   function toggleHint(hint: BackgroundHint): void {
     if (hint.revealed) background.hide(hint.key);
     else background.showMore(hint.key);
@@ -370,7 +377,7 @@ export function Sidebar({
     return (
       <div key={group.key}>
         <div className="flex px-3 pb-1 text-xs font-medium text-muted-foreground">
-          {group.heading.kind === "automation" ? <OwnerBadge owner={group.heading.owner} /> : dateLabel(group.heading)}
+          {group.heading.kind === "automation" ? <OwnerBadge owner={group.heading.owner} onOpen={openAutomation} /> : dateLabel(group.heading)}
         </div>
         <div className="space-y-0.5">
           {group.rows.map((row) => renderSessionRow(row.session, { background: row.background, inAutomation }))}
@@ -525,7 +532,7 @@ export function Sidebar({
         ) : null}
         <div className="mt-0.5 flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap text-xs text-muted-foreground">
           <span className="shrink-0">{formatTime(session.last_active)}</span>
-          {session.owner && !inAutomation ? <OwnerBadge owner={session.owner} /> : null}
+          {session.owner && !inAutomation ? <OwnerBadge owner={session.owner} onOpen={openAutomation} /> : null}
           {session.attributes.private ? (
             <span className="inline-flex items-center" title={privateLabel}>
               <Lock className="mt-px h-3 w-3 shrink-0" />

@@ -46,12 +46,13 @@ const noBackground: BackgroundSessions = {
   refresh: () => {},
 };
 
-test("a session that belongs to an automation shows the automation's name on its meta line", async () => {
+test("a session that belongs to an automation shows the automation's name on its meta line, as a link to it", async () => {
   const restore = installDom();
   const originalFetch = globalThis.fetch;
   globalThis.fetch = (async () => new Response(JSON.stringify({ configured: false }))) as typeof fetch;
   try {
     const owned: SessionInfo = { ...session, owner: { kind: "automation", id: "digest", name: "Daily digest" } };
+    const calls: string[] = [];
     const view = await renderReact(
       <PathnameContext.Provider value="/">
         <LocaleProvider>
@@ -62,12 +63,13 @@ test("a session that belongs to an automation shows the automation's name on its
               isAdmin={false}
               sessions={[owned]}
               activeSessionId={null}
-              onSelect={() => {}}
+              onSelect={(id) => void calls.push(`select ${id}`)}
               onNew={() => {}}
-              onNavigate={() => {}}
+              onNavigate={() => void calls.push("navigate")}
               onUpdateAttributes={async () => owned}
               background={noBackground}
               onMoveSession={async () => session}
+              onOpenAutomation={(id) => void calls.push(`open ${id}`)}
               onSetArchived={async () => {}}
               archivingSessionIds={[]}
               onDelete={async () => {}}
@@ -80,8 +82,10 @@ test("a session that belongs to an automation shows the automation's name on its
     );
     const row = view.container.querySelector('[role="button"][aria-pressed]')!;
     assert.equal(row.children[1].textContent, "just nowDaily digest");
-    // Inside the row the badge is no button of its own: a click on it opens the session.
-    assert.equal(row.children[1].querySelector("button"), null);
+    // The badge opens its automation, and its click stays out of the row.
+    const badge = row.children[1].querySelector<HTMLButtonElement>('button[aria-label="Open automation Daily digest"]')!;
+    await click(badge);
+    assert.deepEqual(calls, ["navigate", "open digest"]);
     await view.unmount();
   } finally {
     globalThis.fetch = originalFetch;
@@ -114,6 +118,7 @@ test("a session row is a title and one meta line, with its actions behind a ⋯ 
               }}
               background={noBackground}
               onMoveSession={async () => session}
+              onOpenAutomation={() => {}}
               onSetArchived={async (id, archived) => void calls.push(`archived ${id} ${archived}`)}
               archivingSessionIds={[]}
               onDelete={async () => {}}
@@ -169,6 +174,7 @@ test("the header's magnifier opens the search row focused; Escape or its X close
               onUpdateAttributes={async () => session}
               background={noBackground}
               onMoveSession={async () => session}
+              onOpenAutomation={() => {}}
               onSetArchived={async () => {}}
               archivingSessionIds={[]}
               onDelete={async () => {}}
@@ -246,6 +252,7 @@ test("a row shows one icon for its most pressing state: needs you, then running,
               onUpdateAttributes={async () => session}
               background={noBackground}
               onMoveSession={async () => session}
+              onOpenAutomation={() => {}}
               onSetArchived={async () => {}}
               archivingSessionIds={[]}
               onDelete={async () => {}}
@@ -312,6 +319,7 @@ test("automation groups sit above the chats, background sessions hide behind hin
                 calls.push(`move ${id} ${visibility}`);
                 return chat;
               }}
+              onOpenAutomation={(id) => void calls.push(`open ${id}`)}
               onSetArchived={async () => {}}
               archivingSessionIds={[]}
               onDelete={async () => {}}
@@ -350,6 +358,8 @@ test("automation groups sit above the chats, background sessions hide behind hin
     await click(revealedRow.querySelector('button[aria-haspopup="menu"]')!);
     await click(menuItem(revealedRow, "Bring to foreground"));
     assert.equal(calls.at(-1), "move older foreground");
+    await click(view.container.querySelector('button[aria-label="Open automation Mail triage"]')!);
+    assert.equal(calls.at(-1), "open mail");
 
     // Archived rows offer no move: their section ignores foreground and background.
     const archived: SessionInfo = { ...chat, session_id: "archived", title: "Old plan", attributes: { ...chat.attributes, archived: true } };
@@ -370,6 +380,7 @@ test("automation groups sit above the chats, background sessions hide behind hin
               onUpdateAttributes={async () => archived}
               background={noBackground}
               onMoveSession={async () => archived}
+              onOpenAutomation={() => {}}
               onSetArchived={async () => {}}
               archivingSessionIds={[]}
               onDelete={async () => {}}
@@ -413,6 +424,7 @@ test("a session whose latest turn failed shows the failure marker until it is re
               onUpdateAttributes={async () => failed}
               background={noBackground}
               onMoveSession={async () => failed}
+              onOpenAutomation={() => {}}
               onSetArchived={async () => {}}
               archivingSessionIds={[]}
               onDelete={async () => {}}
@@ -456,6 +468,7 @@ test("a session brought forward shows why under the title: the agent's reason or
               onUpdateAttributes={async () => failed}
               background={noBackground}
               onMoveSession={async () => failed}
+              onOpenAutomation={() => {}}
               onSetArchived={async () => {}}
               archivingSessionIds={[]}
               onDelete={async () => {}}
@@ -487,6 +500,7 @@ test("a session brought forward shows why under the title: the agent's reason or
               onUpdateAttributes={async () => approval}
               background={noBackground}
               onMoveSession={async () => approval}
+              onOpenAutomation={() => {}}
               onSetArchived={async () => {}}
               archivingSessionIds={[]}
               onDelete={async () => {}}
@@ -531,6 +545,7 @@ test("the background footer says how many sessions are hidden or shown and offer
               onUpdateAttributes={async () => chat}
               background={{ ...noBackground, summaries, reveal }}
               onMoveSession={async () => chat}
+              onOpenAutomation={() => {}}
               onSetArchived={async () => {}}
               archivingSessionIds={[]}
               onDelete={async () => {}}

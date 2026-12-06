@@ -1681,6 +1681,7 @@
         "ttft": "{value} TTFT"
     },
     "automations": {
+        "openOwner": "Open automation {name}",
         "settingsSections": "Settings sections",
         "savedAutomations": "Saved Automations",
         "loading": "Loading automations...",
