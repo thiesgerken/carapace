@@ -83,7 +83,7 @@ Each message is one JSON object with a `type` field.
 | `session_title`                  | Title changed                                       | `title`, optional `usage`                                                                        |
 | `llm_context`                    | An LLM role's latest context changed status         | `role`, `request_id`, `status` (see [debug-view.md](debug-view.md#api))                          |
 | `span`                           | A span of the running turn started or ended; on connect, its open spans | `turn_id`, `span_id`, `kind`, `name`, `status`, `started_at`, `tool_call_id`, `replayed`; LLM bars included (see [debug-view.md](debug-view.md#websocket)) |
-| `user_message`                   | Echo: user line from this client or another channel | `content`, `attachments`                                                                         |
+| `user_message`                   | Echo: user line from this client or another channel | `content`, `attachments`, `trigger` (set on a turn an automation started, see [automations.md](automations.md#trigger-header)) |
 
 ### `llm_activity`
 

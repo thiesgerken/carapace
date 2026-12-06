@@ -80,6 +80,17 @@ class MemorySnapshot(BaseModel):
     as_of: datetime
 
 
+class TurnTrigger(BaseModel):
+    """What started a turn the user did not write: stored on the turn's user event, which the UI shows as a
+    trigger header instead of a user bubble. The name is the automation's at the time, so a later rename or
+    deletion leaves the conversation as it was."""
+
+    automation_id: str
+    automation_name: str
+    kind: Literal["api", "cron", "manual"]
+    triggered_at: datetime
+
+
 class SessionAutomationRunContext(BaseModel):
     automation_id: str
     trigger_kind: Literal["api", "cron", "manual"]

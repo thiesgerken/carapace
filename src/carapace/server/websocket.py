@@ -7,7 +7,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, Query, WebSocket, WebSocketDisconnect
 from loguru import logger
 
-from ..models.session import SessionBudget
+from ..models.session import SessionBudget, TurnTrigger
 from ..models.tooling import ToolResult, normalize_tool_call_args
 from ..security.context import ApprovalSource, ApprovalVerdict
 from ..spans import SpanNotice
@@ -78,8 +78,12 @@ class WebSocketSubscriber:
         except Exception as exc:
             logger.warning(f"WebSocket send failed: {exc}")
 
-    async def on_user_message(self, content: str, *, attachments: list[Any] | None = None) -> None:
-        await self._safe_send(UserMessageNotification(content=content, attachments=list(attachments or [])))
+    async def on_user_message(
+        self, content: str, *, attachments: list[Any] | None = None, trigger: TurnTrigger | None = None
+    ) -> None:
+        await self._safe_send(
+            UserMessageNotification(content=content, attachments=list(attachments or []), trigger=trigger)
+        )
 
     async def on_tool_call(
         self,

@@ -33,7 +33,7 @@ from ..llm import ModelFactory, SlotLimitedModel
 from ..models.compaction import CompactionReport, SessionCompaction, UncompactionReport
 from ..models.config import Config
 from ..models.credentials import CredentialRegistryProtocol
-from ..models.session import MemorySnapshot, SessionAttributes, SessionFork, SessionState, SessionStatus
+from ..models.session import MemorySnapshot, SessionAttributes, SessionFork, SessionState, SessionStatus, TurnTrigger
 from ..models.skills import SkillInfo
 from ..models.tooling import ToolCallCallback, ToolResult
 from ..notifications.router import NotificationRouter
@@ -548,12 +548,9 @@ class SessionEngine(
         content: str,
         *,
         attachments: list[Attachment] | None = None,
-        opened_by_user: bool = True,
+        trigger: TurnTrigger | None = None,
     ) -> str:
-        """Start an agent turn and return its id.
-
-        An automation's turn is not *opened_by_user*: its prompt is boilerplate.
-        """
+        """Start an agent turn and return its id; *trigger* marks a turn an automation started."""
         active = self._ensure_active(session_id)
         self._assert_idle_and_unarchived(active)
 
@@ -564,9 +561,7 @@ class SessionEngine(
         # Claimed before the first await: a concurrent send must find the session busy.
         turn_id = secrets.token_hex(4)
         active.agent_task = asyncio.create_task(
-            self._run_turn(
-                active, content, turn_id=turn_id, opened_by_user=opened_by_user, attachments=attachments or []
-            ),
+            self._run_turn(active, content, turn_id=turn_id, trigger=trigger, attachments=attachments or []),
             name=f"agent-turn-{session_id}",
         )
         await self.clear_pending_notifications(session_id)
@@ -585,8 +580,9 @@ class SessionEngine(
         target = turns[-1]
         user_event = events[target.start_event_index]
         attachments = [Attachment.model_validate(a) for a in user_event.get("attachments", [])]
+        trigger = TurnTrigger.model_validate(user_event["trigger"]) if "trigger" in user_event else None
         self._rewrite_session_transcript(active, events[: target.start_event_index])
-        return await self.submit_message(session_id, target.user_content, attachments=attachments)
+        return await self.submit_message(session_id, target.user_content, attachments=attachments, trigger=trigger)
 
     async def reset_to_turn(self, session_id: str, event_index: int) -> None:
         """Cut the conversation back to the event at *event_index*, which stays."""

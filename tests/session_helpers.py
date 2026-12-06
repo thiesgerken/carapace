@@ -19,7 +19,7 @@ from carapace.git.store import GitStore
 from carapace.knowledge import KnowledgeRepoHandle
 from carapace.models.config import Config
 from carapace.models.credentials import CredentialRegistryProtocol
-from carapace.models.session import SessionBudget, SessionState
+from carapace.models.session import SessionBudget, SessionState, TurnTrigger
 from carapace.models.tooling import ToolResult
 from carapace.sandbox.manager import SandboxManager
 from carapace.security.context import ApprovalSource, ApprovalVerdict
@@ -68,9 +68,13 @@ class _FakeSubscriber(SessionSubscriber):
         self.status_updates: list[tuple[TurnUsage | None, SessionBudget]] = []
         self.tool_call_stream: list[ToolCallStream] = []
         self.tool_calls: list[tuple[str, str | None]] = []
+        self.user_message_triggers: list[TurnTrigger | None] = []
 
-    async def on_user_message(self, content: str, *, attachments: list | None = None) -> None:
+    async def on_user_message(
+        self, content: str, *, attachments: list | None = None, trigger: TurnTrigger | None = None
+    ) -> None:
         self.user_messages.append(content)
+        self.user_message_triggers.append(trigger)
 
     async def on_tool_call(
         self,

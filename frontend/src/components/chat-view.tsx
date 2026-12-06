@@ -734,6 +734,7 @@ export function projectHistoryToMessages(history: HistoryMessage[]): ChatMessage
         kind: "user",
         content: entry.content,
         attachments: entry.attachments,
+        trigger: entry.trigger,
         compaction: entry.compaction,
         timestamp: entry.timestamp,
         turnIndex: turn,
@@ -1758,7 +1759,7 @@ export function ChatView({
           setWaiting(true);
           setMessages((prev) => [
             ...prev,
-            { kind: "user", content: msg.content, attachments: msg.attachments },
+            { kind: "user", content: msg.content, attachments: msg.attachments, trigger: msg.trigger ?? undefined },
           ]);
           break;
         case "token":

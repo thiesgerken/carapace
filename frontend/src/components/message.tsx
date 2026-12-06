@@ -1,11 +1,12 @@
 "use client";
 
-import { AlertTriangle, Archive, Brain, Check, ChevronRight, Copy, GitBranch, Info, Paperclip, Play, RotateCcw, Undo2 } from "lucide-react";
+import { AlertTriangle, Archive, Brain, Check, ChevronRight, Clock, Copy, GitBranch, Info, Paperclip, Play, RotateCcw, Undo2 } from "lucide-react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useState } from "react";
 
-import type { ChatMessage, EscalationDecision, LlmActivity } from "@/lib/types";
+import type { ChatMessage, EscalationDecision, LlmActivity, TurnTrigger } from "@/lib/types";
+import { formatAbsoluteTime } from "@/lib/format-time";
 import { ToolCallGroup, groupRenderItems } from "./tool-call-group";
 import { useAppLocale } from "@/components/locale-provider";
 import { MarkdownContent } from "./markdown-content";
@@ -443,6 +444,29 @@ function MessageActions({
   );
 }
 
+/** Stands in for the user bubble of a turn an automation started: the prompt is the automation's, not the user's. */
+export function TriggerHeader({ trigger }: { trigger: TurnTrigger }) {
+  const t = useTranslations("message.trigger");
+  const { locale } = useAppLocale();
+  return (
+    <div className="flex w-full items-center gap-3 text-xs text-muted-foreground">
+      <span className="h-px flex-1 bg-border" aria-hidden="true" />
+      <span className="flex min-w-0 flex-wrap items-center justify-center gap-x-1.5">
+        <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        <span>{t("label")}</span>
+        <Link href={`/automations?automation=${encodeURIComponent(trigger.automation_id)}`} className="text-primary hover:underline">
+          {trigger.automation_name}
+        </Link>
+        <span aria-hidden="true">·</span>
+        <span>{t(`kinds.${trigger.kind}`)}</span>
+        <span aria-hidden="true">·</span>
+        <time dateTime={trigger.triggered_at}>{formatAbsoluteTime(trigger.triggered_at, locale)}</time>
+      </span>
+      <span className="h-px flex-1 bg-border" aria-hidden="true" />
+    </div>
+  );
+}
+
 function FinalStatusNotice({ status }: { status: "success" | "warning" }) {
   const t = useTranslations("message");
   const isWarning = status === "warning";
@@ -670,6 +694,26 @@ export function Message({
   const t = useTranslations("message");
   switch (message.kind) {
     case "user":
+      if (message.trigger) {
+        return (
+          <div className="group flex flex-col items-center">
+            <TriggerHeader trigger={message.trigger} />
+            <MessageActions
+              copyText={message.content}
+              canFork={canFork}
+              canRetry={canRetry}
+              canReset={canReset}
+              disabled={actionDisabled}
+              onFork={onFork}
+              onRetry={onRetry}
+              onReset={onReset}
+              timestamp={message.timestamp}
+              turnIndex={message.turnIndex}
+              className="w-full justify-center"
+            />
+          </div>
+        );
+      }
       return (
         <div className="group flex flex-col items-end">
           <div className="flex w-fit max-w-full flex-col items-end md:max-w-[85%]">

@@ -41,6 +41,11 @@ One firing of an automation: exactly one turn, in a fresh session or in the auto
 session.
 _Avoid_: Job run, execution
 
+**Trigger**:
+What started a run: the automation, the kind (`cron`, `manual`, `api`) and the time. A run's turn
+carries it, and the conversation shows it as a trigger header in place of a user message.
+_Avoid_: Invocation
+
 **Compaction**:
 Shrinking a model history or shadow conversation so it fits the model. For a model history the
 transcript keeps the originals; a shadow conversation is overwritten, and the action log remains.
