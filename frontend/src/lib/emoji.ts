@@ -29,6 +29,19 @@ export function resolveBundledEmojiAsset(value: string): string | null {
   return null;
 }
 
+/**
+ * A title's leading emoji and the text after it, for rows that show the emoji in a column of its own. One emoji is
+ * one grapheme as emoji-regex matches it (ZWJ sequences, flags, keycaps, skin tones, variation selectors), and the
+ * whitespace after it goes with it. A title that does not start with one keeps its text whole.
+ */
+export function splitLeadingEmoji(title: string): { emoji: string | null; text: string } {
+  const match = emojiRegex().exec(title);
+  if (match === null || match.index !== 0) {
+    return { emoji: null, text: title };
+  }
+  return { emoji: match[0], text: title.slice(match[0].length).trimStart() };
+}
+
 export function splitEmojiText(value: string): EmojiTextSegment[] {
   if (!value) {
     return [{ kind: "text", value }];
