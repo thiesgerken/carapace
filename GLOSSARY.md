@@ -18,9 +18,15 @@ The conversation as the agent receives it, which may be compacted.
 _Avoid_: Agent history, context
 
 **Turn**:
-One user message and everything the agent does to answer it, up to its final reply, failure or stop.
-Identified by a `turn_id`.
+One or more user messages and everything the agent does to answer them, up to its final reply, failure or stop.
+Identified by a `turn_id`, which every user message of the turn carries.
 _Avoid_: Round, exchange, run
+
+**Queued Message**:
+A user message or run that waits for the agent in its session's queue, because a turn was running (or the
+history was being compacted) when it arrived. It becomes a user message of the next turn, or goes back to
+the composer when recalled.
+_Avoid_: Pending message, draft
 
 **Rewind**:
 Cutting a session back to an earlier turn, discarding the turns after it from transcript and model
@@ -53,8 +59,9 @@ the user).
 _Avoid_: Hidden, muted, snoozed
 
 **Run**:
-One firing of an automation: exactly one turn, in a fresh session or in the automation's persistent
-session.
+One firing of an automation: exactly one user message, answered in the turn it lands in, in a fresh
+session or in the automation's persistent session. Runs that pile up while that session is busy wait
+in its queue and are answered together in one turn.
 _Avoid_: Job run, execution
 
 **Trigger**:

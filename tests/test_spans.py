@@ -22,7 +22,7 @@ from carapace.session.engine import SessionEngine
 from carapace.session.timeline import session_turns, turn_timeline
 from carapace.spans import Span, SpanNotice, ToolSpanCapability, TurnTrace, attach, current_span_ref, span
 from carapace.usage import LlmRequestLogCapability, LlmRequestState
-from carapace.ws_models import ApprovalResponse
+from carapace.ws_models import ApprovalResponse, TurnMessage
 from tests.fake_skill_builds import fake_skill_builds
 from tests.session_helpers import _FakeSubscriber, _make_engine, _patch_sentinel
 from tests.streaming_model import ReplayStreamModel
@@ -151,7 +151,7 @@ def test_turn_flushes_its_spans_and_joins_its_llm_requests(tmp_path: Path, db_fa
             return [*history, *result.new_messages()], result.output, "", None
 
         with patch("carapace.session.engine.run_agent_turn", new=_fake_turn):
-            await engine.submit_message(sid, "  hello\n  world  ")
+            await engine.send_message(sid, TurnMessage(content="  hello\n  world  "))
             active = engine.get_active(sid)
             assert active is not None and active.agent_task is not None
             await active.agent_task
@@ -196,7 +196,7 @@ def test_running_turn_is_read_live_and_a_stop_interrupts_it(tmp_path: Path, db_f
                 await asyncio.sleep(999)
 
         with patch("carapace.session.engine.run_agent_turn", new=_hanging_turn):
-            await engine.submit_message(sid, "wait")
+            await engine.send_message(sid, TurnMessage(content="wait"))
             await started.wait()
             active = engine.get_active(sid)
             assert active is not None and active.turn_trace is not None
@@ -317,7 +317,7 @@ def test_approval_wait_is_a_wait_span(tmp_path: Path, db_factory) -> None:
             return history, "ok", "", None
 
         with patch("carapace.session.engine.run_agent_turn", new=_asking_turn):
-            await engine.submit_message(sid, "go")
+            await engine.send_message(sid, TurnMessage(content="go"))
             active = engine.get_active(sid)
             assert active is not None and active.agent_task is not None
             await active.tool_approval_queue.put(ApprovalResponse(tool_call_id="call-1", approved=True))
@@ -387,7 +387,7 @@ def test_a_stop_records_parallel_requests_as_interrupted_bars(tmp_path: Path, db
                 await asyncio.gather(sentinel.run("a"), sentinel.run("b"))
 
         with patch("carapace.session.engine.run_agent_turn", new=_parallel_turn):
-            await engine.submit_message(sid, "go")
+            await engine.send_message(sid, TurnMessage(content="go"))
             await started.wait()
             await asyncio.sleep(0)
             active = engine.get_active(sid)

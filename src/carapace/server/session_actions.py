@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Response
-from pydantic import BaseModel, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints
 
 from ..api_keys import Access, Scope
 from ..auth import UserIdentity
@@ -18,7 +18,7 @@ from ..models.compaction import CompactionReport, UncompactionReport
 from ..models.session import SessionVisibility
 from ..session.compaction_engine import CompactionError
 from ..session.errors import SessionConflictError, UnknownTargetError
-from ..ws_models import Attachment, EscalationDecision
+from ..ws_models import Attachment, EscalationDecision, MessageQueued, MessageStarted, TurnMessage
 from .auth import owned_session_state, require
 from .sessions import SessionInfo, session_info
 from .state import server_module
@@ -51,6 +51,8 @@ def _refusals_as_http() -> Generator[None]:
 class MessageRequest(BaseModel):
     content: str = ""
     attachments: list[Attachment] = []
+    # Queue the message, then stop the running turn: its end starts the next turn from the queue.
+    interrupt: bool = False
 
 
 class TurnStarted(BaseModel):
@@ -60,16 +62,39 @@ class TurnStarted(BaseModel):
 
 
 @router.post("/sessions/{session_id}/messages", status_code=202)
-async def send_message(session_id: str, body: MessageRequest, user: _Writer) -> TurnStarted:
-    """Start a turn with *body* as the user's message. Text is sent as is: a leading ``/`` is no command."""
+async def send_message(
+    session_id: str, body: MessageRequest, user: _Writer
+) -> Annotated[MessageStarted | MessageQueued, Field(discriminator="outcome")]:
+    """Send the user's message: it starts a turn, together with whatever waits in the queue, when the session is
+    idle, and joins the queue while a turn runs or the history is being compacted. Text is sent as is: a leading
+    ``/`` is no command."""
     owned_session_state(session_id, user)
     content = body.content.strip()
     attachments = uploaded_attachments(body.attachments)
     if not content and not attachments:
         raise HTTPException(status_code=422, detail="A message needs content or an attachment")
     with _refusals_as_http():
-        turn_id = await server._engine.submit_message(session_id, content, attachments=attachments)
-    return TurnStarted(turn_id=turn_id)
+        return await server._engine.send_message(
+            session_id, TurnMessage(content=content, attachments=attachments), interrupt=body.interrupt
+        )
+
+
+@router.delete("/sessions/{session_id}/queue/{queued_message_id}", response_model_exclude={"run_context"})
+async def recall_queued_message(session_id: str, queued_message_id: str, user: _Writer) -> TurnMessage:
+    """Take a message back out of the queue and answer it; ``409`` when a turn (or another client) took it first."""
+    owned_session_state(session_id, user)
+    with _refusals_as_http():
+        return server._engine.recall_queued_message(session_id, queued_message_id)
+
+
+@router.post("/sessions/{session_id}/queue/{queued_message_id}/send-now", status_code=204)
+async def send_queued_message_now(session_id: str, queued_message_id: str, user: _Writer) -> Response:
+    """Hand a queued message to the running turn at its next model call, or start a turn with the whole queue in
+    an idle session; ``409`` when it is no longer queued."""
+    owned_session_state(session_id, user)
+    with _refusals_as_http():
+        await server._engine.send_queued_message_now(session_id, queued_message_id)
+    return Response(status_code=204)
 
 
 @router.post("/sessions/{session_id}/cancel", status_code=204)
@@ -104,7 +129,7 @@ async def answer_approval(
 
 @router.post("/sessions/{session_id}/retry", status_code=202)
 async def retry_latest_turn(session_id: str, user: _Writer) -> TurnStarted:
-    """Drop the latest completed turn and run its prompt again."""
+    """Drop the latest completed turn and run all its user messages again, followed by whatever waits in the queue."""
     owned_session_state(session_id, user)
     with _refusals_as_http():
         turn_id = await server._engine.retry_latest_turn(session_id)

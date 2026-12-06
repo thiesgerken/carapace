@@ -14,6 +14,7 @@ from carapace.builder.skill_updates import no_fetch_credentials
 from carapace.config import build_config
 from carapace.llm import SlotLimitedModel
 from carapace.security.sentinel import Sentinel, SentinelDeps
+from carapace.ws_models import TurnMessage
 from tests.session_helpers import _FakeSubscriber, _make_engine, _patch_sentinel
 
 _PROMPT = [ModelRequest(parts=[UserPromptPart(content="hi")])]
@@ -62,9 +63,9 @@ def test_turns_waiting_outside_model_requests_do_not_block_other_sessions(tmp_pa
         parked = asyncio.Event()
 
         async def _fake_run_agent_turn(
-            user_input: str, deps: Any, _history: list[Any], **_kwargs: Any
+            prompts: list[str], deps: Any, _history: list[Any], **_kwargs: Any
         ) -> tuple[list[Any], str, str, None]:
-            if user_input != "answer me":
+            if prompts != ["answer me"]:
                 # Stand-in for collect_approvals or a long exec: the turn is busy between requests.
                 await parked.wait()
                 return [], "late", "", None
@@ -79,7 +80,7 @@ def test_turns_waiting_outside_model_requests_do_not_block_other_sessions(tmp_pa
                 engine.get_or_activate(sid).agent_model = TestModel(custom_output_text="ok")
                 subscribers[prompt] = _FakeSubscriber()
                 engine.subscribe(sid, subscribers[prompt])
-                await engine.submit_message(sid, prompt)
+                await engine.send_message(sid, TurnMessage(content=prompt))
                 await asyncio.sleep(0.05)
 
             try:

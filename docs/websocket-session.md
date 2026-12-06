@@ -56,7 +56,7 @@ If an agent turn was already in progress, new subscribers keep receiving **broad
 
 ## Client → server
 
-Nothing. The socket only sends: a client that sends anything gets the socket closed with `1003`. Sending a message, cancelling, answering approvals and escalations, retrying and resetting are REST calls (`POST /api/sessions/{id}/messages`, `…/cancel`, `…/approvals/{request_id}`, `…/retry`, `…/reset`; see [Scripting with the HTTP API](auth.md#scripting-with-the-http-api)), and so are what the web UI offers as slash shorthands ([sessions.md](sessions.md#chat-shorthands)). Their effects arrive here like any other: a sent message comes back as `user_message`, then the turn streams.
+Nothing. The socket only sends: a client that sends anything gets the socket closed with `1003`. Sending a message, cancelling, answering approvals and escalations, retrying and resetting are REST calls (`POST /api/sessions/{id}/messages`, `…/cancel`, `…/approvals/{request_id}`, `…/retry`, `…/reset`; see [Scripting with the HTTP API](auth.md#scripting-with-the-http-api)), and so are what the web UI offers as slash shorthands ([sessions.md](sessions.md#chat-shorthands)). Their effects arrive here like any other: a sent message that starts a turn comes back as `user_message`, then the turn streams; one sent while a turn runs shows up in the next `queue` notice, and as `user_message` once a turn takes it.
 
 ## Server → client messages
 
@@ -65,6 +65,7 @@ Each message is one JSON object with a `type` field.
 | `type`                           | When                                                | Main fields                                                                                      |
 | -------------------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
 | `status`                         | On connect and after a session budget change        | `agent_running`, `usage`, `llm_activity`, `budget`                                               |
+| `queue`                          | On connect, right after `status`, and on every change of the session's queue | `messages`: the whole queue in order, each `id`, `content`, `attachments`, `trigger`, `send_now`, `created_at` (see [sessions.md](sessions.md#message-queue)) |
 | `llm_activity`                   | LLM request phase changed, or its output grew       | `activity` or `null`                                                                             |
 | `token`                          | Streaming assistant text                            | `content`                                                                                        |
 | `thinking`                       | Streaming reasoning text                            | `content`                                                                                        |
@@ -83,7 +84,7 @@ Each message is one JSON object with a `type` field.
 | `session_title`                  | Title changed                                       | `title`, optional `usage`                                                                        |
 | `llm_context`                    | An LLM role's latest context changed status         | `role`, `request_id`, `status` (see [debug-view.md](debug-view.md#api))                          |
 | `span`                           | A span of the running turn started or ended; on connect, its open spans | `turn_id`, `span_id`, `kind`, `name`, `status`, `started_at`, `tool_call_id`, `replayed`; LLM bars included (see [debug-view.md](debug-view.md#websocket)) |
-| `user_message`                   | Echo: user line from this client or another channel | `content`, `attachments`, `trigger` (set on a turn an automation started, see [automations.md](automations.md#trigger-header)) |
+| `user_message`                   | Echo: user line from this client or another channel | `content`, `turn_id` (shared by every user message of a turn, see [sessions.md](sessions.md#turns-with-several-user-messages)), `attachments`, `trigger` (set on a message that is an automation's run, see [automations.md](automations.md#trigger-header); a turn can mix runs and the user's messages) |
 
 ### `llm_activity`
 
@@ -216,12 +217,13 @@ Present when something decided about the call. An agent tool call that just runs
 
 ## Typical turn flow (server → client)
 
-1. `user_message`: the user's message, sent to every subscriber (the web UI shows the user's bubble from it).
+1. `user_message`: the user's message, sent to every subscriber (the web UI shows the user's bubble from it). A turn that starts with several messages sends one per message, all with the turn's `turn_id`.
 2. `llm_activity` and optional `thinking` chunks while the model is working.
 3. Many `token` chunks (streaming).
 4. `tool_call_start` / `tool_call_delta` / `tool_call_end` while the model writes a tool call, then interleaved `tool_call` / `tool_result` pairs while tools run.
-5. Possible: `approval_request` or escalation requests — the client answers over REST (`POST /api/sessions/{id}/approvals/{request_id}`); the turn stays blocked until then. If the turn ends first (cancel, failure, restart), the server records a system denial for the request instead (see [sessions.md](sessions.md#unanswered-requests)).
-6. `done` with final text and optional `usage`.
+5. Possible: a mid-turn `user_message` for a queued message marked send now, which the agent got with the tool results before its next model call; it carries the running turn's `turn_id` ([sessions.md](sessions.md#message-queue)).
+6. Possible: `approval_request` or escalation requests — the client answers over REST (`POST /api/sessions/{id}/approvals/{request_id}`); the turn stays blocked until then. If the turn ends first (cancel, failure, restart), the server records a system denial for the request instead (see [sessions.md](sessions.md#unanswered-requests)).
+7. `done` with final text and optional `usage`.
 
 ## Reconnect behaviour
 

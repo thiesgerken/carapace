@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -24,7 +23,7 @@ from carapace.security.context import ApprovalEntry
 from carapace.session.errors import SessionConflictError, UnknownTargetError
 from carapace.session.open_approvals import ORPHANED_APPROVAL_MESSAGE
 from carapace.usage import LlmContext, LlmRequestState, ModelUsage
-from carapace.ws_models import ApprovalRequest, EscalationResponse
+from carapace.ws_models import ApprovalRequest, EscalationResponse, TurnMessage
 from tests.session_helpers import (
     _FakeSubscriber,
     _make_engine,
@@ -146,31 +145,6 @@ def test_unsubscribe_saves_usage_when_last(tmp_path: Path, db_factory):
         assert reloaded.total_input == 42
 
 
-def test_submit_message_refuses_while_a_turn_runs(tmp_path: Path, db_factory):
-
-    async def _run() -> None:
-        engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session("user", user="thies")
-        sid = state.session_id
-
-        sub = _FakeSubscriber()
-        engine.subscribe(sid, sub)
-
-        active = engine.get_active(sid)
-        assert active is not None
-        active.agent_task = asyncio.create_task(asyncio.sleep(999))
-
-        with pytest.raises(SessionConflictError, match="busy"):
-            await engine.submit_message(sid, "should fail")
-
-        active.agent_task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await active.agent_task
-
-    with _patch_sentinel():
-        asyncio.run(_run())
-
-
 def test_submit_cancel_stops_task(tmp_path: Path, db_factory):
     """submit_cancel cancels the running agent task."""
 
@@ -211,7 +185,7 @@ def test_submit_cancel_persists_interruption_marker(tmp_path: Path, db_factory):
             return [], "unreachable", ""
 
         with patch("carapace.session.engine.run_agent_turn", new=_hanging_turn):
-            await engine.submit_message(sid, "hello")
+            await engine.send_message(sid, TurnMessage(content="hello"))
             await started.wait()
             await engine.submit_cancel(sid)
 
@@ -286,7 +260,7 @@ def test_submit_cancel_persists_interrupted_llm_request_log(tmp_path: Path, db_f
             return [], "unreachable", ""
 
         with patch("carapace.session.engine.run_agent_turn", new=_hanging_turn):
-            await engine.submit_message(sid, "hello")
+            await engine.send_message(sid, TurnMessage(content="hello"))
             await started.wait()
             await engine.submit_cancel(sid)
 
@@ -334,7 +308,7 @@ def test_submit_cancel_closes_pending_tool_approval(tmp_path: Path, db_factory):
             return [], "unreachable", ""
 
         with patch("carapace.session.engine.run_agent_turn", new=_turn_awaiting_approval):
-            await engine.submit_message(sid, "hello")
+            await engine.send_message(sid, TurnMessage(content="hello"))
             await _until(lambda: active.pending_approval_requests)
             await engine.submit_cancel(sid)
 
@@ -374,7 +348,7 @@ def test_failed_turn_closes_pending_escalation_and_releases_its_waiter(tmp_path:
             raise RuntimeError("model exploded")
 
         with patch("carapace.session.engine.run_agent_turn", new=_turn_failing_during_escalation):
-            await engine.submit_message(sid, "hello")
+            await engine.send_message(sid, TurnMessage(content="hello"))
             assert active.agent_task is not None
             await active.agent_task
 
@@ -431,7 +405,7 @@ def test_cancel_closes_escalation_whose_waiter_saw_the_cancel_first(tmp_path: Pa
             return [], "unreachable", ""
 
         with patch("carapace.session.engine.run_agent_turn", new=_turn_with_suspending_cleanup):
-            await engine.submit_message(sid, "hello")
+            await engine.send_message(sid, TurnMessage(content="hello"))
             await _until(lambda: active.pending_escalations)
             await engine.submit_cancel(sid)
 
@@ -491,7 +465,7 @@ def test_cancel_releases_every_waiting_escalation(tmp_path: Path, db_factory):
             return [], "unreachable", ""
 
         with patch("carapace.session.engine.run_agent_turn", new=_turn_with_two_escalations):
-            await engine.submit_message(sid, "hello")
+            await engine.send_message(sid, TurnMessage(content="hello"))
             await _until(lambda: len(active.pending_escalations) == 2)
             await engine.submit_cancel(sid)
 
@@ -576,7 +550,7 @@ def test_turn_without_approvals_leaves_events_alone(tmp_path: Path, db_factory):
             return [], "done", "", None
 
         with patch("carapace.session.engine.run_agent_turn", new=_plain_turn):
-            await engine.submit_message(sid, "hello")
+            await engine.send_message(sid, TurnMessage(content="hello"))
             assert active.agent_task is not None
             await active.agent_task
 
@@ -616,19 +590,19 @@ def test_retry_latest_turn_rewinds_and_restarts(tmp_path: Path, db_factory):
         )
 
         async def _fake_run_turn(
-            user_input: str,
+            prompts: list[str],
             _deps: Any,
             message_history: list[Any],
             **_kwargs: Any,
         ) -> tuple[list[Any], str, str, None]:
-            assert user_input == "second"
+            assert prompts == ["second"]
             assert len(message_history) == 2
             assert isinstance(message_history[0], ModelRequest)
             assert isinstance(message_history[1], ModelResponse)
             return (
                 [
                     *message_history,
-                    ModelRequest(parts=[UserPromptPart(content=user_input)]),
+                    ModelRequest(parts=[UserPromptPart(content="second")]),
                     ModelResponse(parts=[TextPart(content="retried answer")]),
                 ],
                 "retried answer",
@@ -680,16 +654,16 @@ def test_retry_latest_turn_after_failure_uses_terminal_marker_history(tmp_path: 
         )
 
         async def _fake_run_turn(
-            user_input: str,
+            prompts: list[str],
             _deps: Any,
             message_history: list[Any],
             **_kwargs: Any,
         ) -> tuple[list[Any], str, str, None]:
-            assert user_input == "hello"
+            assert prompts == ["hello"]
             assert message_history == []
             return (
                 [
-                    ModelRequest(parts=[UserPromptPart(content=user_input)]),
+                    ModelRequest(parts=[UserPromptPart(content="hello")]),
                     ModelResponse(parts=[TextPart(content="recovered")]),
                 ],
                 "recovered",
@@ -869,7 +843,7 @@ def test_failed_turn_keeps_finished_steps_and_continue_builds_on_them(tmp_path: 
 
         for fake, prompt in ((_crashing_turn, "research"), (_continue_turn, "Continue.")):
             with patch("carapace.session.engine.run_agent_turn", new=fake):
-                await engine.submit_message(sid, prompt)
+                await engine.send_message(sid, TurnMessage(content=prompt))
                 active = engine.get_active(sid)
                 assert active is not None and active.agent_task is not None
                 await active.agent_task
@@ -915,7 +889,7 @@ def test_cancelled_turn_keeps_finished_steps(tmp_path: Path, db_factory):
                 on_messages_snapshot(_finished_steps(user_input))
 
         with patch("carapace.session.engine.run_agent_turn", new=_hanging_turn):
-            await engine.submit_message(sid, "research")
+            await engine.send_message(sid, TurnMessage(content="research"))
             await started.wait()
             await engine.submit_cancel(sid)
 

@@ -299,6 +299,7 @@ export interface AutomationRunResult {
   automation_id: string;
   session_id: string;
   created_new_session: boolean;
+  outcome: "started" | "queued";
   session: SessionInfo;
 }
 
@@ -694,6 +695,31 @@ export interface UserMessageNotification {
   content: string;
   attachments?: Attachment[];
   trigger?: TurnTrigger | null;
+  turn_id: string;
+}
+
+/** A message waiting for the agent in the session's queue: the user's own, or an automation run's (`trigger`). */
+export interface QueuedMessage {
+  id: string;
+  content: string;
+  attachments: Attachment[];
+  trigger: TurnTrigger | null;
+  /** Marked to reach the agent at the running turn's next model call. */
+  send_now: boolean;
+  created_at: string;
+}
+
+/** The session's whole queue, in order: on connect and on every change. */
+export interface QueueUpdate {
+  type: "queue";
+  messages: QueuedMessage[];
+}
+
+/** A queued message taken back out of the queue, for the composer. */
+export interface RecalledMessage {
+  content: string;
+  attachments: Attachment[];
+  trigger: TurnTrigger | null;
 }
 
 /** A move between foreground and background, for the event line in the open conversation. */
@@ -728,6 +754,7 @@ export type ServerMessage =
   | SpanUpdate
   | StatusUpdate
   | UserMessageNotification
+  | QueueUpdate
   | VisibilityChanged;
 
 /** The user's answer to an approval or escalation request (sent over REST). */
@@ -744,6 +771,7 @@ export type ChatMessage =
       compaction?: CompactionAnnotation;
       timestamp?: string;
       turnIndex?: number;
+      turnId?: string;
       eventIndex?: number;
     }
   | {
