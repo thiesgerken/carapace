@@ -782,6 +782,10 @@ class SessionEngine(
         self._session_changed(session_id)
         if change.visibility == "foreground" and (change.reason or change.cause):
             await self._notify_came_forward(active, state, change)
+        elif change.actor == "system" and active is not None and active.approval_notification is not None:
+            # The request is answered: its "Needs approval" push would outlive it.
+            await self._clear_pending_notification(active, session_id, active.approval_notification)
+            active.approval_notification = None
 
     async def _notify_came_forward(
         self, active: ActiveSession | None, state: SessionState, change: VisibilityChanged
@@ -801,12 +805,16 @@ class SessionEngine(
             title=state.title or "Session needs you",
             reason=body,
         )
-        if active is not None:
-            # The turn's own completion push would ask a second time.
+        if active is None:
+            return
+        notif_id = build_foreground_notification_id(state.session_id, change.event_index)
+        if delivered.delivered_subscription_ids:
+            active.pending_notifications[notif_id] = delivered.delivered_subscription_ids
+        # The turn's own completion push would ask a second time, unless this one reached no subscription at all.
+        if delivered.attempted_subscription_ids:
             active.asked_for_attention = True
-            if delivered.delivered_subscription_ids:
-                notif_id = build_foreground_notification_id(state.session_id, change.event_index)
-                active.pending_notifications[notif_id] = delivered.delivered_subscription_ids
+        if change.actor == "system":
+            active.approval_notification = notif_id
 
     def _record_move(
         self,

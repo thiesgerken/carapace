@@ -14,7 +14,7 @@ import yaml
 from loguru import logger
 from pydantic import BaseModel, field_validator
 from pydantic_ai import ModelMessage
-from sqlalchemy import ColumnElement, and_, case, delete, exists, func, or_, select, tuple_, update
+from sqlalchemy import ColumnElement, Select, and_, case, delete, exists, func, or_, select, tuple_, update
 
 from ..database.engine import SessionFactory, affected_rows
 from ..database.models import (
@@ -162,6 +162,26 @@ def _unread() -> ColumnElement[bool]:
     return and_(
         SessionRow.last_reply_at.is_not(None),
         or_(SessionRow.last_read_at.is_(None), SessionRow.last_read_at < SessionRow.last_reply_at),
+    )
+
+
+def _failed_rows(sessions: ColumnElement[bool]) -> Select[str]:
+    """The ids of *sessions* whose latest finished turn (root span) ended in an error and that are unread."""
+    latest = (
+        select(SessionSpanRow.session_id, func.max(SessionSpanRow.started_at).label("started_at"))
+        .join(SessionRow, SessionRow.session_id == SessionSpanRow.session_id)
+        .where(sessions, SessionSpanRow.parent_id.is_(None))
+        .group_by(SessionSpanRow.session_id)
+        .subquery()
+    )
+    return (
+        select(SessionRow.session_id)
+        .join(SessionSpanRow, SessionSpanRow.session_id == SessionRow.session_id)
+        .join(
+            latest,
+            and_(SessionSpanRow.session_id == latest.c.session_id, SessionSpanRow.started_at == latest.c.started_at),
+        )
+        .where(SessionSpanRow.parent_id.is_(None), SessionSpanRow.status == "error", _unread())
     )
 
 
@@ -330,9 +350,11 @@ class SessionManager:
 
     def failed_background_owners(self, *, user: str) -> list[SessionOwner | None]:
         """The owners of the user's unarchived background sessions whose latest turn failed unseen."""
+        stmt = (
+            _failed_rows(_background_of(user)).with_only_columns(SessionRow.owner_kind, SessionRow.owner_id).distinct()
+        )
         with self._session_factory() as db:
-            background = list(db.scalars(select(SessionRow.session_id).where(_background_of(user))).all())
-        return self.background_owners(user=user, session_ids=self.failed_sessions(background))
+            return [_owner_from_columns(kind, owner_id) for kind, owner_id in db.execute(stmt).all()]
 
     def search_sessions(self, *, user: str, query: str, fulltext: bool, limit: int) -> list[SessionSearchMatch]:
         """The user's sessions (active and archived) whose title, or with *fulltext* a chat message, contains *query*.
@@ -445,25 +467,7 @@ class SessionManager:
         reading the session moves ``last_read_at`` past the reply that every turn ends in. A user who
         cancels a turn interrupted it; only an error counts.
         """
-        ids = list(session_ids)
-        latest = (
-            select(SessionSpanRow.session_id, func.max(SessionSpanRow.started_at).label("started_at"))
-            .where(SessionSpanRow.session_id.in_(ids), SessionSpanRow.parent_id.is_(None))
-            .group_by(SessionSpanRow.session_id)
-            .subquery()
-        )
-        stmt = (
-            select(SessionSpanRow.session_id)
-            .join(
-                latest,
-                and_(
-                    SessionSpanRow.session_id == latest.c.session_id,
-                    SessionSpanRow.started_at == latest.c.started_at,
-                ),
-            )
-            .join(SessionRow, SessionRow.session_id == SessionSpanRow.session_id)
-            .where(SessionSpanRow.parent_id.is_(None), SessionSpanRow.status == "error", _unread())
-        )
+        stmt = _failed_rows(SessionRow.session_id.in_(list(session_ids)))
         with self._session_factory() as db:
             return set(db.scalars(stmt).all())
 
