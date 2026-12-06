@@ -277,3 +277,20 @@ test("a recall appends to what was typed while it was on its way", async () => {
     await composer.cleanup();
   }
 });
+
+test("a queued run shows whose it is", async () => {
+  const run: QueuedMessage = {
+    ...queued[0],
+    id: "q3",
+    content: "This is an invocation of automation `mail`.",
+    trigger: { automation_id: "mail", automation_name: "Mail router", kind: "api", triggered_at: "2026-12-06T10:01:00Z" },
+  };
+  const composer = await renderComposer("", { queue: [queued[0], run] });
+  try {
+    const rows = [...composer.view.container.querySelectorAll("section li")];
+    assert.equal(rows[0].querySelector(`[title^="Queued run"]`), null);
+    assert.equal(rows[1].querySelector(`[title="Queued run of Mail router"]`)?.textContent, "Mail router");
+  } finally {
+    await composer.cleanup();
+  }
+});

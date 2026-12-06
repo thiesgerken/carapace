@@ -1105,7 +1105,8 @@
                 "replace": "Replace",
                 "append": "Append",
                 "cancel": "Cancel"
-            }
+            },
+            "run": "Queued run of {name}"
         }
     },
     "approval": {
