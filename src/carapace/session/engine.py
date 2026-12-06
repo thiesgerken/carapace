@@ -627,12 +627,15 @@ class SessionEngine(
             self._claim_turn(active, messages)
 
     def _turn_ended(self, active: ActiveSession, task: asyncio.Task[SpanStatus]) -> None:
-        # A failed turn leaves the queue alone, so a session that keeps failing does not run into the same
-        # failure again by itself; the next send or Retry takes the queue along.
-        if not task.cancelled() and (exc := task.exception()) is not None:
+        # Only a turn that answered flushes here; the user's Stop flushes in submit_cancel. Any other end leaves
+        # the queue alone: a failed turn, so a session that keeps failing does not run into the same failure
+        # again by itself, and a cancel at shutdown or on delete, so the queue waits across the restart.
+        if task.cancelled():
+            return
+        if (exc := task.exception()) is not None:
             logger.opt(exception=exc).error(f"Turn task of session {active.state.session_id} failed")
             return
-        if task.cancelled() or task.result() != "error":
+        if task.result() == "ok":
             self._flush_queue(active)
 
     async def submit_message(
@@ -790,9 +793,10 @@ class SessionEngine(
         active.escalation_waiters.release_all()
         with contextlib.suppress(asyncio.CancelledError, Exception):
             await task
-        # The stopped turn's end may already have started the next one from the queue.
         if active.agent_task is task:
             active.agent_task = None
+        # Stop ends this turn, not what was queued for the next.
+        self._flush_queue(active)
 
     async def answer_request(self, session_id: str, request_id: str, *, allowed: bool, message: str | None) -> None:
         """Answer the running turn's open approval or escalation request *request_id*, whichever it is."""

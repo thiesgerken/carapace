@@ -97,7 +97,7 @@ from carapace.session.archive import SessionArchiveResult, SessionArchiveService
 from carapace.skill_usage import SkillUsageStore
 from carapace.spans import Span, TurnTrace
 from carapace.usage import CostSplit, LlmRequestLog, LlmRequestRecord, LlmRequestState
-from carapace.ws_models import ApprovalResponse, EscalationResponse, MessageStarted
+from carapace.ws_models import ApprovalResponse, EscalationResponse, MessageStarted, TurnMessage
 from tests.fake_bitwarden import FakeBitwardenClient, FakeResponse
 from tests.skills_flake import write_skills_flake
 from tests.test_skill_installs import FakeBuilder as FakeInstallBuilder
@@ -4649,6 +4649,18 @@ def test_ws_ticket_allows_cookie_free_websocket(client, auth_headers):
 
     with client.websocket_connect(f"/api/chat/{sid}?ticket={ticket}") as ws:
         _consume_connect(ws)
+
+
+def test_ws_connect_sends_the_queue_after_the_status(client, auth_headers):
+    sid = _create_session(auth_headers)
+    srv._engine.session_mgr.enqueue(sid, TurnMessage(content="waiting"))
+
+    with client.websocket_connect(f"/api/chat/{sid}", headers=auth_headers) as ws:
+        assert ws.receive_json()["type"] == "status"
+        queue = ws.receive_json()
+
+    assert (queue["type"], [m["content"] for m in queue["messages"]]) == ("queue", ["waiting"])
+    srv._engine.session_mgr.take_queue(sid)
 
 
 def test_ws_closes_when_a_client_sends_anything(client, auth_headers):
