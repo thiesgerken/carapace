@@ -54,7 +54,8 @@ export function SessionHeader({
               <div className="truncate text-sm font-semibold text-foreground">
                 {trimmedTitle ? <EmojiText text={trimmedTitle} /> : sessionId}
               </div>
-              {badge ? <div className="min-w-0 max-w-[50%] shrink-0">{badge}</div> : null}
+              {/* Phones keep the room for the title; the sidebar row shows the badge there. */}
+              {badge ? <div className="hidden min-w-0 max-w-[50%] shrink-0 sm:block">{badge}</div> : null}
             </div>
             {/* Hidden on phones, where the header has no room for a second line. */}
             <div className="mt-1 hidden min-w-0 items-center gap-1.5 text-xs text-muted-foreground sm:flex">
