@@ -3105,7 +3105,7 @@ export function ChatView({
             agentName={agentName}
             waiting={waiting}
             queue={queue}
-            onRecall={handleRecall}
+            onRecall={sessionArchived ? undefined : handleRecall}
             notice={
               sessionArchived
                 ? { icon: Archive, message: t("archivedNotice") }

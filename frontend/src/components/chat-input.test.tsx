@@ -7,7 +7,7 @@ import type { ComponentProps } from "react";
 import messages from "../../messages/en.json";
 import { click, installDom, renderReact, runInAct } from "../../test/react-test-utils";
 import { getChatDraft, saveChatDraft } from "@/lib/storage";
-import type { BudgetGauge, TurnUsage } from "@/lib/types";
+import type { BudgetGauge, QueuedMessage, RecalledMessage, TurnUsage } from "@/lib/types";
 
 import { ChatInput, visibleBudgetGauges } from "./chat-input";
 
@@ -110,6 +110,133 @@ test("a send that did not go out leaves the message for another try", async () =
     assert.equal(composer.textarea.readOnly, false);
     assert.equal(getChatDraft("s1"), "hello");
     assert.equal(composer.sendButton.querySelector(".animate-spin"), null);
+  } finally {
+    await composer.cleanup();
+  }
+});
+
+const queued: QueuedMessage[] = [
+  { id: "q1", content: "also check spam", attachments: [], trigger: null, send_now: false, created_at: "2026-12-06T10:00:00Z" },
+  {
+    id: "q2",
+    content: "",
+    attachments: [{ name: "invoice.pdf", path: "/tmp/uploads/invoice.pdf", file_id: "f1", size: 1200, mime: "application/pdf" }],
+    trigger: null,
+    send_now: false,
+    created_at: "2026-12-06T10:00:05Z",
+  },
+];
+
+/** A composer with the queue above it, whose recall answers *recalled* and records the ids it was asked for. */
+async function renderQueue(draft: string, recalled: RecalledMessage | null) {
+  const recalls: string[] = [];
+  const composer = await renderComposer(draft, {
+    queue: queued,
+    onRecall: async (id) => {
+      recalls.push(id);
+      return recalled;
+    },
+  });
+  // jsdom has no <dialog> modality.
+  window.HTMLDialogElement.prototype.showModal = function showModal(this: HTMLDialogElement) {
+    this.open = true;
+  };
+  const recallButtons = [...composer.view.container.querySelectorAll(`button[aria-label="${messages.chatInput.queue.recall}"]`)];
+  const dialogButton = (label: string) =>
+    [...composer.view.container.querySelectorAll("dialog button")].find((button) => button.textContent === label) as HTMLButtonElement;
+  return { ...composer, recalls, recallButtons, dialogButton };
+}
+
+const settle = () => runInAct(() => new Promise((resolve) => setTimeout(resolve, 0)));
+
+test("the queue shows above the composer: a row per message with its preview and attachment chips", async () => {
+  const composer = await renderQueue("", null);
+  try {
+    const rows = [...composer.view.container.querySelectorAll("section li")].map((row) => row.textContent);
+    assert.deepEqual(rows, ["also check spam", "invoice.pdf"]);
+    assert.match(composer.view.container.textContent ?? "", /2 messages wait for the agent/);
+    assert.equal(composer.recallButtons.length, 2);
+  } finally {
+    await composer.cleanup();
+  }
+});
+
+test("recall into an empty composer fills it with the message's text and attachments, without asking", async () => {
+  const composer = await renderQueue("", { content: "also check spam", attachments: queued[1].attachments, trigger: null });
+  try {
+    await click(composer.recallButtons[0]);
+    await settle();
+    assert.deepEqual(composer.recalls, ["q1"]);
+    assert.equal(composer.view.container.querySelector("dialog"), null);
+    assert.equal(composer.textarea.value, "also check spam");
+    const chips = [...composer.view.container.querySelectorAll(`button[title="${messages.chatInput.removeAttachment}"]`)];
+    assert.deepEqual(chips.map((remove) => remove.parentElement?.textContent), ["invoice.pdf1.2 KB"]);
+  } finally {
+    await composer.cleanup();
+  }
+});
+
+test("recall into a composer with a draft asks first, with Append focused, and Append keeps the draft", async () => {
+  const composer = await renderQueue("my draft", { content: "also check spam", attachments: [], trigger: null });
+  try {
+    await click(composer.recallButtons[0]);
+    assert.deepEqual(composer.recalls, [], "nothing leaves the queue before the choice");
+    const append = composer.dialogButton(messages.chatInput.queue.recallDialog.append);
+    assert.ok(document.activeElement === append, "Append has the focus");
+    await click(append);
+    await settle();
+    assert.deepEqual(composer.recalls, ["q1"]);
+    assert.equal(composer.textarea.value, "my draft\n\nalso check spam");
+    assert.equal(composer.view.container.querySelector("dialog"), null);
+  } finally {
+    await composer.cleanup();
+  }
+});
+
+test("Replace puts the recalled message in place of the draft", async () => {
+  const composer = await renderQueue("my draft", { content: "also check spam", attachments: [], trigger: null });
+  try {
+    await click(composer.recallButtons[0]);
+    await click(composer.dialogButton(messages.chatInput.queue.recallDialog.replace));
+    await settle();
+    assert.equal(composer.textarea.value, "also check spam");
+  } finally {
+    await composer.cleanup();
+  }
+});
+
+test("Cancel leaves the draft and the queue alone", async () => {
+  const composer = await renderQueue("my draft", { content: "also check spam", attachments: [], trigger: null });
+  try {
+    await click(composer.recallButtons[0]);
+    await click(composer.dialogButton(messages.chatInput.queue.recallDialog.cancel));
+    await settle();
+    assert.deepEqual(composer.recalls, []);
+    assert.equal(composer.textarea.value, "my draft");
+    assert.equal(composer.view.container.querySelector("dialog"), null);
+  } finally {
+    await composer.cleanup();
+  }
+});
+
+test("a recall that comes too late leaves the composer alone", async () => {
+  const composer = await renderQueue("my draft", null);
+  try {
+    await click(composer.recallButtons[0]);
+    await click(composer.dialogButton(messages.chatInput.queue.recallDialog.append));
+    await settle();
+    assert.deepEqual(composer.recalls, ["q1"]);
+    assert.equal(composer.textarea.value, "my draft");
+  } finally {
+    await composer.cleanup();
+  }
+});
+
+test("without a recall action (an archived session) the queue's recall buttons are off", async () => {
+  const composer = await renderComposer("", { queue: queued });
+  try {
+    const buttons = [...composer.view.container.querySelectorAll(`button[aria-label="${messages.chatInput.queue.recall}"]`)] as HTMLButtonElement[];
+    assert.deepEqual(buttons.map((button) => button.disabled), [true, true]);
   } finally {
     await composer.cleanup();
   }

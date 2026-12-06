@@ -59,45 +59,43 @@ export function QueueList({
 
 export type RecallMode = "replace" | "append";
 
-/** Asks where a recalled message goes when the composer already holds something. Closing it any other way cancels. */
+/** Asks where a recalled message goes when the composer already holds something. Escape cancels. */
 export function RecallDialog({ onChoose }: { onChoose: (mode: RecallMode | null) => void }) {
   const t = useTranslations("chatInput.queue.recallDialog");
   const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const appendRef = useRef<HTMLButtonElement | null>(null);
 
+  // React's autoFocus fires before showModal() opens the dialog, and opening focuses the first button.
   useEffect(() => {
     dialogRef.current?.showModal();
+    appendRef.current?.focus();
   }, []);
-
-  function handleClose() {
-    const choice = dialogRef.current?.returnValue;
-    onChoose(choice === "replace" || choice === "append" ? choice : null);
-  }
 
   return (
     <dialog
       ref={dialogRef}
-      onClose={handleClose}
+      onClose={() => onChoose(null)}
       aria-labelledby="recall-dialog-title"
       className="m-auto w-[min(26rem,calc(100vw-2rem))] rounded-2xl border border-border bg-background p-5 text-foreground shadow-xl backdrop:bg-black/40"
     >
       <h2 id="recall-dialog-title" className="text-sm font-medium">{t("title")}</h2>
       <p className="mt-1.5 text-sm text-muted-foreground">{t("description")}</p>
-      <form method="dialog" className="mt-4 flex justify-end gap-2">
-        <button type="submit" value="cancel" className="rounded-lg px-3 py-1.5 text-sm text-muted-foreground hover:bg-inset">
+      <div className="mt-4 flex justify-end gap-2">
+        <button type="button" onClick={() => onChoose(null)} className="rounded-lg px-3 py-1.5 text-sm text-muted-foreground hover:bg-inset">
           {t("cancel")}
         </button>
-        <button type="submit" value="replace" className="rounded-lg px-3 py-1.5 text-sm hover:bg-inset">
+        <button type="button" onClick={() => onChoose("replace")} className="rounded-lg px-3 py-1.5 text-sm hover:bg-inset">
           {t("replace")}
         </button>
         <button
-          type="submit"
-          value="append"
-          autoFocus
+          type="button"
+          ref={appendRef}
+          onClick={() => onChoose("append")}
           className="rounded-lg bg-primary px-3 py-1.5 text-sm text-primary-foreground hover:bg-primary/90"
         >
           {t("append")}
         </button>
-      </form>
+      </div>
     </dialog>
   );
 }
