@@ -5,7 +5,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
-from .models.session import SessionBudget, SessionVisibility, TurnTrigger, VisibilityActor
+from .models.session import SessionBudget, SessionVisibility, TurnTrigger, VisibilityActor, VisibilityCause
 from .models.tooling import ExecStreams, SentFileInfo
 from .security.context import ApprovalSource, ApprovalVerdict
 from .spans import SpanNotice
@@ -256,6 +256,7 @@ class VisibilityChanged(BaseModel):
     visibility: SessionVisibility
     actor: VisibilityActor
     reason: str | None = None
+    cause: VisibilityCause | None = None
     timestamp: datetime
     event_index: int
 

@@ -131,12 +131,18 @@ SessionVisibility = Literal["foreground", "background"]
 VisibilityActor = Literal["user", "agent", "system"]
 
 
+# Why carapace itself brings a session forward: a code the client translates, unlike the agent's own words.
+VisibilityCause = Literal["needs_approval"]
+
+
 class VisibilityMove(BaseModel):
     """The latest move of a session. Kept in the state: retry and reset rewrite the event log, events included."""
 
     actor: VisibilityActor
-    # Why it came forward, from the agent or carapace; None for the user's moves and every move to the background.
+    # The agent's words on why it brought the session forward; None for every other move.
     reason: str | None
+    # carapace's reason for bringing it forward; None for every other move.
+    cause: VisibilityCause | None
 
 
 class SessionOwner(BaseModel):

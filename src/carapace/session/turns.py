@@ -124,7 +124,9 @@ class SessionTurnHost(Protocol):
 
     def _session_changed(self, session_id: str) -> None: ...
 
-    async def follow_open_requests(self, active: ActiveSession) -> None: ...
+    async def request_opened(self, active: ActiveSession) -> None: ...
+
+    async def requests_closed(self, active: ActiveSession) -> None: ...
 
     def _record_reply(self, session_id: str) -> None: ...
 
@@ -605,7 +607,7 @@ class SessionTurnMixin(SessionTurnHost):
         active.pending_approval_requests.append(req.model_dump())
         self._session_changed(session_id)
         await self._broadcast(active, "on_approval_request", req)
-        await self.follow_open_requests(active)
+        await self.request_opened(active)
 
     def _append_approval_response_events(
         self,
@@ -653,7 +655,7 @@ class SessionTurnMixin(SessionTurnHost):
         self._append_approval_response_events(session_id, results, responses)
         active.pending_approval_requests.clear()
         self._session_changed(session_id)
-        await self.follow_open_requests(active)
+        await self.requests_closed(active)
         return results
 
     async def _refresh_sandbox_snapshot_after_turn(self, session_id: str) -> None:
@@ -743,7 +745,7 @@ class SessionTurnMixin(SessionTurnHost):
         opened_by_user: bool,
     ) -> None:
         self._close_turn_approvals(active, session_id)
-        await self.follow_open_requests(active)
+        await self.requests_closed(active)
         self._session_mgr.save_history(session_id, messages)
         self._session_mgr.save_state(active.state)
         self._save_turn_progress(session_id, active)
@@ -823,7 +825,7 @@ class SessionTurnMixin(SessionTurnHost):
         error_traceback: str | None = None,
     ) -> None:
         self._close_turn_approvals(active, session_id)
-        await self.follow_open_requests(active)
+        await self.requests_closed(active)
         active.llm_request_thinking.clear()
         if save_progress:
             self._save_turn_progress(session_id, active)

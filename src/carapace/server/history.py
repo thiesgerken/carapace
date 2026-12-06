@@ -16,7 +16,7 @@ from pydantic_ai.messages import (
 
 from ..api_keys import Access, Scope
 from ..auth import UserIdentity
-from ..models.session import SessionVisibility, TurnTrigger, VisibilityActor
+from ..models.session import SessionVisibility, TurnTrigger, VisibilityActor, VisibilityCause
 from ..models.tooling import ExecStreams, SentFileInfo, normalize_tool_call_args
 from ..security.context import ApprovalSource, ApprovalVerdict
 from ..session.compaction import tool_return_is_compacted
@@ -100,6 +100,7 @@ class HistoryMessage(BaseModel):
     visibility: SessionVisibility | None = None
     actor: VisibilityActor | None = None
     reason: str | None = None
+    cause: VisibilityCause | None = None
     files: list[SentFileInfo] | None = None
     # On a tool_result: a finished exec's streams, and how long any recorded call took. Results from
     # before these fields have neither.
