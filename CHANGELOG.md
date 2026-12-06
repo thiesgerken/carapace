@@ -1,6 +1,20 @@
 # CHANGELOG
 
 
+## v0.227.2 (2026-12-06)
+
+### 🐛 Fix a bug
+
+- fix: split off only an emoji shown as one, never a title's whole text
+
+### 💄 Add or update the UI and style files
+
+- style: stand a session title's leading emoji in its own column in the sidebar
+
+### ✅ Add, update, or pass tests
+
+- test: drop names the emoji column test copied from its neighbour
+
 ## v0.227.1 (2026-12-06)
 
 ### 🐛 Fix a bug
