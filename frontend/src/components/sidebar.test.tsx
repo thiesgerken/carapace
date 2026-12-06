@@ -582,6 +582,9 @@ test("the background footer says how many sessions are hidden or shown and offer
 
     await view.rerender(render(summaries, new Map([["automation:mail", page(mail, "a", "b", "d")], ["chats", page(null, "c")]])));
     assert.deepEqual(footer(), { claim: "4 background sessions shown", actions: ["Hide all"] });
+    // Nothing hidden: the open eye, not the crossed-out one.
+    const footerLine = Array.from(view.container.querySelectorAll("span")).find((span) => span.textContent === "4 background sessions shown")!.parentElement!;
+    assert.deepEqual(Array.from(footerLine.querySelectorAll("svg"), (icon) => icon.getAttribute("class")?.includes("lucide-eye-off")), [false]);
 
     const one = [{ owner: mail, count: 1, running: false, failed: false }];
     await view.rerender(render(one, new Map([["automation:mail", page(mail, "a")]]), german));

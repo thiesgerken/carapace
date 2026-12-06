@@ -106,7 +106,7 @@ import { hasSessionArtifacts, SessionArtifactsSection, useSessionArtifacts } fro
 import { ChatInput } from "./chat-input";
 import { OwnerBadge } from "./owner-badge";
 import { SessionHeader } from "./session-header";
-import { SessionMenu } from "./session-menu";
+import { SessionMenu, sessionMove } from "./session-menu";
 
 interface ChatViewProps {
   server: string;
@@ -2990,7 +2990,7 @@ export function ChatView({
               onTogglePinned={() => void handleTogglePinned()}
               onToggleFavorite={() => void handleToggleFavorite()}
               onToggleArchived={() => void handleToggleArchived()}
-              move={session && onMoveSession ? { inBackground: session.visibility === "background", onMove: () => void handleToggleVisibility() } : null}
+              move={session && onMoveSession ? sessionMove(session, () => void handleToggleVisibility()) : null}
               onDelete={() => void handleDeleteSession()}
             />
             <button

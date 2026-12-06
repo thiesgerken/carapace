@@ -4,7 +4,7 @@ import { NextIntlClientProvider } from "next-intl";
 
 import english from "../../messages/en.json";
 import { click, dispatchDocumentEvent, installDom, renderReact, runInAct } from "../../test/react-test-utils";
-import { SessionMenu, SessionRowMenu } from "./session-menu";
+import { SessionMenu, SessionRowMenu, sessionMove } from "./session-menu";
 
 function renderMenu(overrides: Partial<Parameters<typeof SessionMenu>[0]> = {}, calls: string[] = []) {
   return renderReact(
@@ -145,4 +145,12 @@ test("a sidebar row's menu offers the attribute actions and delete, and its clic
   } finally {
     restore();
   }
+});
+
+test("the move entry is offered for live sessions in both directions and never for archived ones", () => {
+  const attributes = { private: false, archived: false, pinned: false, favorite: false, unattended: false, ask_mode: false, yolo_mode: false };
+  const onMove = () => {};
+  assert.deepEqual(sessionMove({ visibility: "foreground", attributes }, onMove), { inBackground: false, onMove });
+  assert.deepEqual(sessionMove({ visibility: "background", attributes }, onMove), { inBackground: true, onMove });
+  assert.equal(sessionMove({ visibility: "foreground", attributes: { ...attributes, archived: true } }, onMove), null);
 });

@@ -3,14 +3,14 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { BellRing, Bot, CircleAlert, EyeOff, Loader2, Lock, Pin, Search, Star, TriangleAlert, X } from "lucide-react";
+import { BellRing, Bot, CircleAlert, Eye, EyeOff, Loader2, Lock, Pin, Search, Star, TriangleAlert, X } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { EmojiText } from "@/components/emoji-text";
 import { OwnerBadge } from "@/components/owner-badge";
 import { useAppLocale } from "@/components/locale-provider";
 import { NewSessionButton, type NewSessionOptions } from "@/components/new-session-button";
 import { SandboxUsageBanner } from "@/components/sandbox-usage-banner";
-import { SessionRowMenu } from "@/components/session-menu";
+import { SessionRowMenu, sessionMove } from "@/components/session-menu";
 import { SidebarFooter } from "@/components/sidebar-footer";
 import { agentIcon } from "@/hooks/use-brand";
 import { overlayArchiving } from "@/hooks/use-delayed-archive";
@@ -404,7 +404,11 @@ export function Sidebar({
         {renderHint(layout.chats, true)}
         {summary ? (
           <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 px-3 text-xs text-muted-foreground">
-            <EyeOff className="h-3 w-3 shrink-0" aria-hidden="true" />
+            {layout.hiddenBackground === 0 ? (
+              <Eye className="h-3 w-3 shrink-0" aria-hidden="true" />
+            ) : (
+              <EyeOff className="h-3 w-3 shrink-0" aria-hidden="true" />
+            )}
             <span>{backgroundCountText(summary.count, layout.hiddenBackground)}</span>
             <BackgroundMarkers summary={summary} />
             {layout.backgroundGroups.some((key) => !background.reveal.has(key)) ? (
@@ -557,11 +561,8 @@ export function Sidebar({
           onTogglePinned={() => updateAttributes(session.session_id, { pinned: !session.attributes.pinned })}
           onToggleFavorite={() => updateAttributes(session.session_id, { favorite: !session.attributes.favorite })}
           onToggleArchived={() => runSidebarAttributeUpdate(onSetArchived(session.session_id, !session.attributes.archived).then(refreshSearch))}
-          // Archived rows sit in their own section, where moving them would change nothing the user sees.
-          move={session.attributes.archived ? null : {
-            inBackground,
-            onMove: () => runSidebarAttributeUpdate(onMoveSession(session.session_id, inBackground ? "foreground" : "background").then(refreshSearch)),
-          }}
+          move={sessionMove(session, () =>
+            runSidebarAttributeUpdate(onMoveSession(session.session_id, inBackground ? "foreground" : "background").then(refreshSearch)))}
           onDelete={(event) => {
             if (!shouldConfirmSessionDeletion(session, event)) return;
             void onDelete(session.session_id, { skipUnpushedWarning: event.shiftKey }).then(refreshSearch);

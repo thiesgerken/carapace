@@ -5,10 +5,18 @@ import { useCallback, useRef, useState, type MouseEvent, type ReactNode } from "
 import { Archive, ArchiveRestore, BringToFront, Bug, Copy, Ellipsis, Loader2, Pin, PinOff, SendToBack, Star, StarOff, Trash2 } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useDismiss } from "@/hooks/use-dismiss";
+import type { SessionInfo } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const itemClassName =
   "flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-sm transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent";
+
+type SessionMove = { inBackground: boolean; onMove: () => void };
+
+/** The menus' move entry for *session*: archived sessions sit in their own section, where a move would change nothing. */
+export function sessionMove(session: Pick<SessionInfo, "visibility" | "attributes">, onMove: () => void): SessionMove | null {
+  return session.attributes.archived ? null : { inBackground: session.visibility === "background", onMove };
+}
 
 type SessionAttributeActions = {
   pinned: boolean;
@@ -20,7 +28,7 @@ type SessionAttributeActions = {
   onToggleFavorite: () => void;
   onToggleArchived: () => void;
   /** Moves the session between foreground and background; null where it cannot move, like an archived row. */
-  move: { inBackground: boolean; onMove: () => void } | null;
+  move: SessionMove | null;
 };
 
 /** The session's actions behind a `⋯` button in the chat header. */
