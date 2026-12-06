@@ -444,7 +444,6 @@ function MessageActions({
   );
 }
 
-/** Stands in for the user bubble of a turn an automation started: the prompt is the automation's, not the user's. */
 /**
  * A quiet line across the transcript: rules on both sides, its parts centred. On a phone the parts wrap centred and
  * the rules give way; from `sm` up the parts stay on one line, and a truncating part gives way instead.
@@ -464,6 +463,7 @@ function TranscriptDivider({ title, children }: { title?: string; children: Reac
   );
 }
 
+/** Stands in for the user bubble of a turn an automation started: the prompt is the automation's, not the user's. */
 export function TriggerHeader({ trigger }: { trigger: TurnTrigger }) {
   const t = useTranslations("message.trigger");
   const tKind = useTranslations("chatView.automationRun.trigger");
