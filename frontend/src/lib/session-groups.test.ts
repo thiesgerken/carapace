@@ -49,6 +49,7 @@ test("automation groups come first, by latest foreground activity, then the date
       session("chat-yesterday", daysAgo(1)),
       session("mail-old", daysAgo(2), { owner: mail }),
       session("digest-old", daysAgo(3), { owner: digest }),
+      session("mail-older", daysAgo(5), { owner: mail }),
       session("chat-week", daysAgo(7)),
       session("chat-month", daysAgo(30)),
       session("chat-november", "2026-11-02T10:00:00"),
@@ -62,7 +63,7 @@ test("automation groups come first, by latest foreground activity, then the date
 
   assert.deepEqual(outline(layout), {
     "automation:digest": ["digest-today", "digest-old"],
-    "automation:mail": ["mail-old"],
+    "automation:mail": ["mail-old", "mail-older"],
     today: ["chat-today"],
     yesterday: ["chat-yesterday"],
     last7Days: ["chat-week"],
@@ -84,7 +85,8 @@ test("hints come from the server's summaries; an automation without a foreground
     NOW,
   );
 
-  assert.deepEqual(outline(layout), { "automation:mail": ["mail-fg"], "automation:digest": ["digest-fg"], today: ["chat"] });
+  // Digest's only session is in the foreground, so it sits among the chats.
+  assert.deepEqual(outline(layout), { "automation:mail": ["mail-fg"], today: ["chat"], yesterday: ["digest-fg"] });
   assert.deepEqual(layout.groups[0].hint, { key: "automation:mail", background: { count: 9, running: true, failed: false }, revealed: false, more: 0 });
   assert.equal(layout.groups[1].hint, null);
   assert.equal(layout.groups[2].hint, null);
@@ -195,4 +197,33 @@ test("hidden background sessions count those behind closed hints and the pages a
   // A reveal whose first page is still loading shows nothing yet.
   assert.equal(hiddenWith(new Map([["automation:mail", []]])), 6);
   assert.equal(hiddenWith(new Map([["automation:digest", [...digestPage, ...digestPage, ...digestPage]], ["automation:mail", mailPage], [CHATS_KEY, chatsPage]])), 0);
+});
+
+test("an automation whose only session is an unpinned foreground one gets no group; its row sits among the chats", () => {
+  const layoutOf = (foreground: GroupableSession[], summaries: BackgroundGroupSummary[] = [], reveal: Reveal<GroupableSession> = hidden) =>
+    outline(layoutSidebar([session("chat", daysAgo(1)), ...foreground], summaries, reveal, NOW));
+  const digestToday = session("digest-today", daysAgo(0), { owner: digest });
+
+  assert.deepEqual(layoutOf([digestToday]), { today: ["digest-today"], yesterday: ["chat"] });
+  // A background session, hidden or revealed, is a second session: the group and its hint stay.
+  assert.deepEqual(layoutOf([digestToday], [summary(digest, 1)]), { "automation:digest": ["digest-today"], yesterday: ["chat"] });
+  const digestBackground = session("digest-bg", daysAgo(2), { owner: digest });
+  assert.deepEqual(
+    layoutOf([digestToday], [summary(digest, 1)], new Map([["automation:digest", [digestBackground]]])),
+    { "automation:digest": ["digest-today", "~digest-bg"], yesterday: ["chat"] },
+  );
+  // Only a background session: no group until it is revealed, as for any automation without a foreground session.
+  assert.deepEqual(layoutOf([], [summary(digest, 1)]), { yesterday: ["chat"] });
+  assert.deepEqual(layoutOf([], [summary(digest, 1)], new Map([["automation:digest", [digestBackground]]])), {
+    "automation:digest": ["~digest-bg"],
+    yesterday: ["chat"],
+  });
+  assert.deepEqual(layoutOf([digestToday, session("digest-old", daysAgo(3), { owner: digest })]), {
+    "automation:digest": ["digest-today", "digest-old"],
+    yesterday: ["chat"],
+  });
+  // A pinned one sits on top and gets no group, as before.
+  const pinned = layoutSidebar([session("digest-pinned", daysAgo(0), { owner: digest, attributes: { pinned: true } })], [], hidden, NOW);
+  assert.deepEqual(pinned.pinned.map((entry) => entry.session_id), ["digest-pinned"]);
+  assert.deepEqual(outline(pinned), {});
 });

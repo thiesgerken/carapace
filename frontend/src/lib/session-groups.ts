@@ -70,7 +70,8 @@ type DateHeading = Exclude<GroupHeading, { kind: "automation" }>;
  * What the sidebar shows: automation groups ordered by their latest foreground activity, then the date groups of
  * chats without owner. `foreground` is the loaded session list, `summaries` the server's background summaries and
  * `reveal` the loaded background pages. An automation group is listed when it has a foreground session (pinned ones
- * included, though they sit on top) and something to show, or when it is revealed.
+ * included, though they sit on top) and something to show, or when it is revealed; an automation whose only session
+ * is an unpinned foreground one has no group, its row sits in the date groups.
  */
 export function layoutSidebar<T extends GroupableSession>(
   foreground: readonly T[],
@@ -93,7 +94,14 @@ export function layoutSidebar<T extends GroupableSession>(
   for (const owner of [...live.map((session) => session.owner), ...counted.map((summary) => summary.owner)]) {
     if (owner && !owners.has(backgroundKey(owner))) owners.set(backgroundKey(owner), owner);
   }
-  const automations = [...owners].flatMap(([key, owner]) => {
+  // An automation with one session, in the foreground and not pinned, would be a heading over a single row: that
+  // row sits among the chats instead, with its badge. Background sessions come from the summaries, which do not
+  // change while pages load.
+  const single = (key: string): boolean => {
+    const members = byOwner.get(key) ?? [];
+    return members.length === 1 && !members[0].attributes.pinned && !hints.has(key) && !reveal.has(key);
+  };
+  const automations = [...owners].filter(([key]) => !single(key)).flatMap(([key, owner]) => {
     const members = byOwner.get(key) ?? [];
     const rows = byActivity([...foregroundRows(members), ...revealedRows(key)]);
     const hint = hints.get(key) ?? null;
@@ -101,7 +109,8 @@ export function layoutSidebar<T extends GroupableSession>(
     return listed ? [{ group: { key, heading: { kind: "automation" as const, owner }, rows, hint }, latest: latestActivity(members) }] : [];
   });
 
-  const dates = dateGroups(byActivity([...foregroundRows(byOwner.get(CHATS_KEY) ?? []), ...revealedRows(CHATS_KEY)]), now);
+  const inlined = [...owners.keys()].filter(single).flatMap((key) => byOwner.get(key) ?? []);
+  const dates = dateGroups(byActivity([...foregroundRows([...(byOwner.get(CHATS_KEY) ?? []), ...inlined]), ...revealedRows(CHATS_KEY)]), now);
 
   return {
     pinned: live.filter((session) => session.attributes.pinned),
