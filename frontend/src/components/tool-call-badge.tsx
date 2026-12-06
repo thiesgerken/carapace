@@ -814,7 +814,8 @@ export function ToolCallBadge({
             t,
           )
         : formatArgsSummary(tool, args, t);
-  const shouldClampSummary = argsSummary.length > MULTILINE_SUMMARY_THRESHOLD;
+  // A move's reason is prose next to a worded label: one line, cut, whole in the tooltip.
+  const shouldClampSummary = tool !== "move_session" && argsSummary.length > MULTILINE_SUMMARY_THRESHOLD;
   const writeLang = isWriteTool ? languageFromFilePath(writePath) : "text";
   const writeContentMarkdown = isWriteTool
     ? fencedCodeBlock(writeLang, writeContent)

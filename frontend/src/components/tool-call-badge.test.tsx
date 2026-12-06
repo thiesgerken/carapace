@@ -443,6 +443,9 @@ test("move_session reads as the move it made, with the agent's reason, and a fai
     assert.ok(forward.text.includes("Today's journal entry is missing."));
     assert.ok(!forward.text.includes("reason=") && !forward.text.includes("visibility="), "no key=value dump");
     assert.match(forward.icon, /bring-to-front/);
+    const detail = Array.from(forward.view.container.querySelectorAll("span")).find((span) => span.textContent === "Today's journal entry is missing.")!;
+    assert.match(detail.className, /whitespace-pre/, "one line, cut with an ellipsis");
+    assert.equal(detail.getAttribute("title"), "Today's journal entry is missing.");
     await forward.view.unmount();
 
     // The server drops a reason given with a move back, so the row shows none.
