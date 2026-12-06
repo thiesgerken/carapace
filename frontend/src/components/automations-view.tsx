@@ -85,6 +85,7 @@ function createEmptyAutomation(): AutomationDefinition {
     ask_mode: false,
     yolo_mode: false,
     archive_previous_sessions: false,
+    start_in_background: false,
     persistent_session_id: null,
     agent_model_name: null,
     sentinel_model_name: null,
@@ -824,6 +825,7 @@ export function AutomationsView({
                       updateDraft({
                         persistent_session_id: enabled ? "" : null,
                         archive_previous_sessions: enabled ? false : draft.archive_previous_sessions,
+                        start_in_background: enabled ? false : draft.start_in_background,
                       })}
                   />
                 </div>
@@ -848,6 +850,14 @@ export function AutomationsView({
                       disabled={saving || running}
                       onCheckedChange={(archive_previous_sessions) => updateDraft({ archive_previous_sessions })}
                     />
+
+                    <SwitchRow
+                      checked={draft.start_in_background}
+                      label={t("fields.startInBackground")}
+                      description={t("fields.startInBackgroundHelp")}
+                      disabled={saving || running}
+                      onCheckedChange={(start_in_background) => updateDraft({ start_in_background })}
+                    />
                   </div>
                 ) : null}
 
@@ -864,6 +874,7 @@ export function AutomationsView({
                             persistent_session_id: persistentSessionId,
                             unattended: persistentSessionId.trim() ? false : draft.unattended,
                             archive_previous_sessions: persistentSessionId.trim() ? false : draft.archive_previous_sessions,
+                            start_in_background: persistentSessionId.trim() ? false : draft.start_in_background,
                             private: persistentSessionId.trim() ? false : draft.private,
                             ask_mode: persistentSessionId.trim() ? false : draft.ask_mode,
                             yolo_mode: persistentSessionId.trim() ? false : draft.yolo_mode,

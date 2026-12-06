@@ -57,6 +57,8 @@ class AutomationDefinitionInput(BaseModel):
     ask_mode: bool = False
     yolo_mode: bool = False
     archive_previous_sessions: bool = False
+    # The sessions its runs create start in the background. A session it reuses is never moved.
+    start_in_background: bool = False
     persistent_session_id: str | None = None
     agent_model_name: str | None = None
     sentinel_model_name: str | None = None
@@ -109,6 +111,8 @@ class AutomationDefinitionInput(BaseModel):
             raise ValueError("automation model overrides cannot be used with persistent_session_id")
         if self.archive_previous_sessions:
             raise ValueError("automation archive_previous_sessions cannot be used with persistent_session_id")
+        if self.start_in_background:
+            raise ValueError("automation start_in_background cannot be used with persistent_session_id")
         self.persistent_session_id = persistent_session_id
         return self
 

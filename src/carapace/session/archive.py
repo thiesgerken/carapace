@@ -172,6 +172,7 @@ class SessionArchiveService:
                 "session_id": current_state.session_id,
                 "origin": current_state.origin,
                 "owner": current_state.owner.model_dump(mode="json") if current_state.owner is not None else None,
+                "visibility": current_state.visibility,
                 "title": current_state.title,
                 "attributes": current_state.attributes.model_dump(mode="json"),
                 "created_at": current_state.created_at.isoformat(),

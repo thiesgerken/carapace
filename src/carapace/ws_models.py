@@ -5,7 +5,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
-from .models.session import SessionBudget, TurnTrigger
+from .models.session import SessionBudget, SessionVisibility, TurnTrigger, VisibilityActor
 from .models.tooling import ExecStreams, SentFileInfo
 from .security.context import ApprovalSource, ApprovalVerdict
 from .spans import SpanNotice
@@ -249,6 +249,17 @@ class SessionTitleUpdate(BaseModel):
     usage: TurnUsage | None = None
 
 
+class VisibilityChanged(BaseModel):
+    """Server → Client: the session moved to the foreground or the background; *event_index* is its event line."""
+
+    type: Literal["visibility_changed"] = "visibility_changed"
+    visibility: SessionVisibility
+    actor: VisibilityActor
+    reason: str | None = None
+    timestamp: datetime
+    event_index: int
+
+
 class LlmActivityUpdate(BaseModel):
     """Server → Client: current in-flight LLM activity changed."""
 
@@ -313,6 +324,7 @@ ServerEnvelope = (
     | ErrorMessage
     | Cancelled
     | SessionTitleUpdate
+    | VisibilityChanged
     | LlmActivityUpdate
     | LlmContextUpdate
     | SpanUpdate

@@ -125,6 +125,7 @@ class SessionRow(Base):
     archived: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
     pinned: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
     favorite: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    visibility: Mapped[str] = mapped_column(String(16), default="foreground", index=True)
     # Read tracking, outside the state blob: a presence heartbeat marking a session read must not
     # race a running turn that saves its whole state. Unread while last_reply_at > last_read_at.
     last_reply_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)

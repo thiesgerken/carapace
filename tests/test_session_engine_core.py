@@ -31,6 +31,7 @@ from tests.session_helpers import (
     _make_engine,
     _patch_sentinel,
     _until,
+    _without_timestamp,
     _without_timestamps,
 )
 
@@ -492,6 +493,51 @@ def test_fork_session_normalizes_unattended_history_with_thinking_parts(tmp_path
     response_part = forked_history[1].parts[0]
     assert isinstance(response_part, TextPart)
     assert response_part.content == "completed"
+
+
+def test_a_fork_of_a_background_session_starts_in_the_foreground(tmp_path: Path, db_factory) -> None:
+    with _patch_sentinel():
+        engine = _make_engine(tmp_path, session_factory=db_factory)
+    source = engine.session_mgr.create_session("user", user="thies", visibility="background")
+    engine.session_mgr.append_events(
+        source.session_id, [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "hello"}]
+    )
+    engine.session_mgr.save_history(
+        source.session_id,
+        [ModelRequest(parts=[UserPromptPart(content="hi")]), ModelResponse(parts=[TextPart(content="hello")])],
+    )
+
+    forked = engine.fork_session(source.session_id, event_index=1)
+
+    assert forked.visibility == "foreground"
+    assert engine.session_mgr.load_state(forked.session_id).visibility == "foreground"
+
+
+def test_a_move_leaves_an_event_line_and_tells_the_open_chat(tmp_path: Path, db_factory) -> None:
+    async def _run() -> None:
+        with _patch_sentinel():
+            engine = _make_engine(tmp_path, session_factory=db_factory)
+
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
+        engine.session_mgr.append_events(sid, [{"role": "user", "content": "hi"}])
+        engine.get_or_activate(sid)
+        subscriber = _FakeSubscriber()
+        engine.subscribe(sid, subscriber)
+
+        await engine.set_visibility(sid, "background", actor="user")
+        await engine.set_visibility(sid, "background", actor="user")  # already there: nothing happens
+
+        events = engine.session_mgr.load_events(sid)
+        assert [_without_timestamp(event) for event in events[1:]] == [
+            {"role": "visibility", "visibility": "background", "actor": "user", "reason": None}
+        ]
+        assert [(c.visibility, c.actor, c.event_index) for c in subscriber.visibility_changes] == [
+            ("background", "user", 1)
+        ]
+        assert engine.session_mgr.load_state(sid).visibility == "background"
+        assert engine.get_or_activate(sid).state.visibility == "background"
+
+    asyncio.run(_run())
 
 
 def test_handle_token_chunk_broadcasts(tmp_path: Path, db_factory) -> None:
