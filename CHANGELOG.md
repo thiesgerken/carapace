@@ -1,6 +1,134 @@
 # CHANGELOG
 
 
+## v0.227.0 (2026-12-06)
+
+### ✨ Introduce new features
+
+- feat: queued runs show their automation in the queue list
+- feat: automation runs wait in the session's queue
+- feat: a send-now button on every queued message
+- feat: show the server's message queue above the composer
+- feat: send a queued message to the running turn now
+- feat: server-side message queue
+- feat: group the user messages of one turn in the chat
+- feat: turns with several user messages
+- feat: one push per call for attention, carapace's cause worded by the client
+- feat: push when the agent brings a session forward, keep background turns quiet
+- feat: the agent and carapace move sessions too
+- feat: group the sidebar by automation and hide background sessions behind hints
+- feat: sessions live in the foreground or the background
+- feat: mark a session whose latest turn failed until it is read
+- feat: show a trigger header for turns an automation started
+- feat: automations own their sessions
+- feat: lay out the sidebar's automation groups and background hints
+- feat(ui): the chat acts over REST, the WebSocket only sends
+- feat(api): drive sessions over REST: send, cancel, approve, retry, reset, title, compaction
+
+### 🐛 Fix a bug
+
+- fix: count a turn the agent ends with task_failed as failed
+- fix: user actions, not message kinds, restart a queue and clear pushes
+- fix: the queue's integration review findings
+- fix: hand over atomically, after retry feedback too, and drop stale marks
+- fix: a send that fails keeps its text and the running turn
+- fix: only the user's Stop hands a cancelled turn over to the queue
+- fix: stack a turn's messages before any other hook sees its first request
+- fix: load an automation's next runs once, and never into a newer list
+- fix: load an automation's runs and assignable chats from the server
+- fix: ask for attention only when a push went out, and clear the approval push
+- fix: keep the agent's call for the user, and carapace's reason translatable
+- fix: keep revealed pages consistent across re-reveals and reconnects
+- fix: start a fork in the foreground, and store every state's visibility
+- fix: keep a run's archiving out of the owner's way, and owners within one user
+- fix: show a session in both the foreground list and a reveal page once
+- fix: keep an automation's group when its only foreground session is pinned
+- fix(migration): renumber drop_slash_events to 0026, after the released 0025
+- fix(matrix): suggest the joined room a mistyped room ID is close to
+- fix(migration): remap the current extraction's facts too, drop dead command renderings
+- fix: compaction claims the session; best-effort retitle; stale answers are no error
+- fix(api): typed OpenAPI schema for model entries; catalog removal keeps its siblings
+- fix(api): session actions use the shared owned-session check after the merge of #814
+- fix(api): compaction refuses archived sessions, sends claim the turn before awaiting
+
+### ♻️ Refactor code
+
+- refactor: one trigger kind alias, reused labels, a real demo automation
+- refactor: lay out background hints from server summaries and loaded pages
+- refactor: rename jobs to automations
+- refactor: home composer keeps a failed start's text via onSend's promise
+- refactor(api): remove a catalog by ?ref= instead of a path segment
+- refactor(api): REST names for catalog removal and skill updates, typed /models
+- refactor(server): move the sandbox, internal, meta and git APIs into their own modules
+
+### 💄 Add or update the UI and style files
+
+- style: keep the header's owner badge off phones, where the title needs the room
+- ui: send on an archived session unarchives it
+
+### 🗃️ Perform database related changes
+
+- feat(db): delete persisted slash command events and renumber what follows
+
+### 🔒️ Fix security or privacy issues
+
+- fix(auth): make sessions:approve a right of its own, keep read-only sockets out of presence
+
+### 💬 Add or update text and literals
+
+- chore: word the foreground push setting for both the agent and approvals
+
+### ⚡️ Improve performance
+
+- perf: find a session's latest root span without reading its child spans
+
+### 📝 Add or update documentation
+
+- docs: say which failed turns stall the queue and unmark send now
+- docs: send now, run badges, run outcome and turn ownership across the docs
+- docs: send now after retry feedback, and marks without a running turn
+- docs: queued runs; keep the run context off the wire
+- docs: the queue list and recall in the web UI
+- docs: the message queue's REST and WebSocket side
+- docs: settle the review threads on the automations integration PR
+- docs: describe the sidebar's groups, hints and reveal
+- docs: say what the composer notice is, not where it goes
+
+### ✅ Add, update, or pass tests
+
+- test: wait for a turn's end, done callback included, and drain without spinning
+- test: queued runs answered after deletion; run context on every start
+- test: a scheduled run at a busy session waits
+- test: queue list and recall dialog in the composer
+- test: the compaction rail counts folded turns
+
+### 🚧 Work in progress
+
+- wip: integration review fixes
+- wip: message queue wire contract and frontend
+- wip: server-side message queue
+- chore: start the API restructuring integration branch (#811)
+
+### 🌱 Add or update seed files
+
+- chore: seed a run its agent brought forward with a reason
+- chore: seed two failed sessions to show the failure marker
+- chore: seed a demo session with an automation run
+
+### 🔥 Remove code or files
+
+- refactor(session): remove server-side slash commands
+- test: drop the tab list change detector
+
+### 🎉 Begin a project
+
+- chore: start integration branch for the message queue (#836)
+- chore: start integration branch for automations and session visibility (#827)
+
+### 🚚 Move or rename resources (e.g.: files, paths, routes)
+
+- ui: move jobs and admin out of settings into their own pages
+
 ## v0.226.1 (2026-12-05)
 
 ### 🐛 Fix a bug
