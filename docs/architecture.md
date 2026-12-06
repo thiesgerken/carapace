@@ -396,7 +396,7 @@ This map describes the Python modules under `src/carapace/`. It is meant as a na
 | `server/prompts.py`       | Prompt preview route (`/api/prompts/preview`).                                                                                        |
 | `server/runtime.py`       | Per-user knowledge Git runtime.                                                                                                       |
 | `server/sandbox_api.py`   | `sandbox_app`, the API sandboxes call: knowledge repo git, credentials, `cgate` requests, OAuth access tokens.                         |
-| `server/session_events.py` | Live session list: a WebSocket (`/api/sessions/events`) that sends each status change of a session to its owner. |
+| `server/session_events.py` | Live session list: a WebSocket (`/api/sessions/events`) that sends each status change of a session, and each change of an automation run (`automation_run`), to its owner. |
 | `server/session_sandbox.py` | Sandbox usage, start, stop, wipe, upload and sent-file download routes.                                                             |
 | `server/session_actions.py` | REST actions on a session: send, cancel, answer approvals, retry, reset, title generation, compaction.                              |
 | `server/sessions.py`      | Session CRUD, search, fork, knowledge commit, usage, and artifacts.                                                                   |
