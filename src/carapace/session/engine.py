@@ -86,14 +86,15 @@ from .transcript import (
     completed_model_turn_end_indexes,
     history_for_completed_turn_count,
     is_terminal_history_message,
-    is_turn_prompt_event,
     is_turn_terminal_event,
+    is_user_message_event,
     normalize_unattended_output_history,
     rebuild_model_history_from_events,
     task_output_text,
+    turn_start_indexes,
 )
 from .turns import SessionTurnMixin
-from .types import ActiveSession, SessionSubscriber
+from .types import ActiveSession, SessionSubscriber, TurnMessage
 from .usage_budget import SessionUsageBudgetMixin
 
 
@@ -106,11 +107,6 @@ def current_llm_request_state() -> LlmRequestState | None:
     return _current_llm_request_state()
 
 
-def _user_prompts(events: list[dict[str, Any]]) -> list[str]:
-    """The turn-starting user messages in *events*."""
-    return [event["content"] for event in events if is_turn_prompt_event(event)]
-
-
 # The move carapace makes when a request waits on the user, and only then.
 # Pushes are English, like the other notification texts; the web UI translates the cause itself.
 _CAUSE_TEXT: dict[VisibilityCause, str] = {"needs_approval": "Needs approval"}
@@ -121,11 +117,20 @@ def _awaits_user(active: ActiveSession) -> bool:
     return bool(active.pending_approval_requests or active.pending_escalations)
 
 
+def _turn_message(user_event: dict[str, Any]) -> TurnMessage:
+    return TurnMessage(
+        content=user_event["content"],
+        attachments=[Attachment.model_validate(a) for a in user_event.get("attachments", [])],
+        trigger=TurnTrigger.model_validate(user_event["trigger"]) if "trigger" in user_event else None,
+    )
+
+
 def _rewind_entry(kept_events: list[dict[str, Any]], removed_events: list[dict[str, Any]]) -> RewindEntry:
-    kept_prompts = _user_prompts(kept_events)
+    kept_messages = [event["content"] for event in kept_events if is_user_message_event(event)]
+    turn_starts = turn_start_indexes(kept_events + removed_events)
     return RewindEntry(
-        user_message=kept_prompts[-1] if kept_prompts else None,
-        removed_turns=len(_user_prompts(removed_events)),
+        user_message=kept_messages[-1] if kept_messages else None,
+        removed_turns=sum(index >= len(kept_events) for index in turn_starts),
     )
 
 
@@ -582,7 +587,11 @@ class SessionEngine(
         trigger: TurnTrigger | None = None,
     ) -> str:
         """Start an agent turn and return its id; *trigger* marks a turn an automation started."""
-        active = self._ensure_active(session_id)
+        message = TurnMessage(content=content, attachments=attachments or [], trigger=trigger)
+        return await self._start_turn(self._ensure_active(session_id), [message])
+
+    async def _start_turn(self, active: ActiveSession, messages: list[TurnMessage]) -> str:
+        """Start an agent turn on *messages* and return its id."""
         self._assert_idle_and_unarchived(active)
 
         # Drain leftover approval responses
@@ -591,15 +600,15 @@ class SessionEngine(
 
         # Claimed before the first await: a concurrent send must find the session busy.
         turn_id = secrets.token_hex(4)
+        session_id = active.state.session_id
         active.agent_task = asyncio.create_task(
-            self._run_turn(active, content, turn_id=turn_id, trigger=trigger, attachments=attachments or []),
-            name=f"agent-turn-{session_id}",
+            self._run_turn(active, messages, turn_id=turn_id), name=f"agent-turn-{session_id}"
         )
         await self.clear_pending_notifications(session_id)
         return turn_id
 
     async def retry_latest_turn(self, session_id: str) -> str:
-        """Drop the latest completed turn and run its prompt again; returns the new turn's id."""
+        """Drop the latest completed turn and run all its user messages again, stacked; returns the new turn's id."""
         active = self._ensure_active(session_id)
         self._assert_idle_and_unarchived(active)
 
@@ -609,11 +618,13 @@ class SessionEngine(
             raise SessionConflictError("No completed turn available to retry")
 
         target = turns[-1]
-        user_event = events[target.start_event_index]
-        attachments = [Attachment.model_validate(a) for a in user_event.get("attachments", [])]
-        trigger = TurnTrigger.model_validate(user_event["trigger"]) if "trigger" in user_event else None
+        messages = [
+            _turn_message(event)
+            for event in events[target.start_event_index : target.end_event_index + 1]
+            if is_user_message_event(event)
+        ]
         self._rewrite_session_transcript(active, events[: target.start_event_index])
-        return await self.submit_message(session_id, target.user_content, attachments=attachments, trigger=trigger)
+        return await self._start_turn(active, messages)
 
     async def reset_to_turn(self, session_id: str, event_index: int) -> None:
         """Cut the conversation back to the event at *event_index*, which stays."""
@@ -956,7 +967,7 @@ class SessionEngine(
 
     def _first_user_event_index(self, events: list[dict[str, Any]], *, start: int) -> int | None:
         """Index of the first user event at or after *start* (a turn's prompt)."""
-        return next((index for index in range(start, len(events)) if is_turn_prompt_event(events[index])), None)
+        return next((index for index in range(start, len(events)) if is_user_message_event(events[index])), None)
 
     def _sliced_transcript_for_event_cut(
         self, session_id: str, events: list[dict[str, Any]], cut_index: int

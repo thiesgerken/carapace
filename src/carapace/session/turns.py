@@ -39,7 +39,6 @@ from ..agent.history_compaction import HistoryCompactor
 from ..codex_auth import CODEX_RECONNECT_MESSAGE, CodexNotConnectedError
 from ..llm import DisabledModelError, ProviderCompaction
 from ..models.config import Config
-from ..models.session import TurnTrigger
 from ..models.tooling import ToolCallCallback, ToolResult
 from ..notifications.router import NotificationRouter, build_turn_outcome_notification_id
 from ..sandbox.manager import SandboxManager
@@ -50,12 +49,12 @@ from ..usage import (
     SessionBudgetExceededError,
     aggregate_turn_generation,
 )
-from ..ws_models import ApprovalRequest, ApprovalResponse, Attachment, FinalStatus, TurnUsage
+from ..ws_models import ApprovalRequest, ApprovalResponse, FinalStatus, TurnUsage
 from .attachments import augment_prompt
 from .manager import SessionManager
 from .open_approvals import closing_events_for_open_approvals
-from .transcript import awaits_tool_result, completed_event_turns, is_turn_prompt_event
-from .types import ActiveSession, RunningToolCall, TurnExecutionResult
+from .transcript import awaits_tool_result, completed_event_turns, turn_start_indexes
+from .types import ActiveSession, RunningToolCall, TurnExecutionResult, TurnMessage
 
 _TURN_CANCELLED_TOOL_MESSAGE = "Tool call was canceled because the turn ended before it completed."
 
@@ -103,11 +102,21 @@ def _engine_module() -> Any:
     return module
 
 
-# Ends the message of a triggered turn in a background session, so the agent does not talk into the void.
+# Ends the last starting message of a turn with a run in a background session, so the agent does not talk into
+# the void.
 BACKGROUND_NOTE = (
     "\n\n[This session runs in the background: the user sees nothing you write here. If they need to see or"
     " answer something, bring the session forward with move_session and a short reason.]"
 )
+
+
+def _user_event(message: TurnMessage, turn_id: str) -> dict[str, Any]:
+    event: dict[str, Any] = {"role": "user", "content": message.content, "turn_id": turn_id}
+    if message.attachments:
+        event["attachments"] = [att.model_dump() for att in message.attachments]
+    if message.trigger is not None:
+        event["trigger"] = message.trigger.model_dump(mode="json")
+    return event
 
 
 class SessionTurnHost(Protocol):
@@ -214,29 +223,18 @@ class SessionTurnMixin(SessionTurnHost):
     storage, sandbox, and broadcast concerns back to the engine host.
     """
 
-    async def _run_turn(
-        self,
-        active: ActiveSession,
-        user_input: str,
-        *,
-        turn_id: str,
-        trigger: TurnTrigger | None = None,
-        attachments: list[Attachment] | None = None,
-    ) -> None:
-        """Execute a single agent turn, timed as the root span of its timeline. A *trigger* marks a turn an
-        automation started."""
+    async def _run_turn(self, active: ActiveSession, messages: list[TurnMessage], *, turn_id: str) -> None:
+        """Execute a single agent turn on *messages*, timed as the root span of its timeline."""
         session_id = active.state.session_id
         trace = TurnTrace(turn_id, on_change=partial(self._broadcast_span, active))
-        root = trace.start("turn", "turn", parent_id=None, attrs={"prompt": _truncate_for_log(user_input, 60)})
+        root = trace.start("turn", "turn", parent_id=None, attrs={"prompt": _truncate_for_log(messages[0].content, 60)})
         active.turn_trace = trace
         active.asked_for_attention = False
         self._session_changed(session_id)
         status: SpanStatus = "error"
         try:
             with attach(trace, root.span_id):
-                status = await self._run_turn_steps(
-                    active, user_input, turn_id=turn_id, trigger=trigger, attachments=attachments
-                )
+                status = await self._run_turn_steps(active, messages, turn_id=turn_id)
         except asyncio.CancelledError:
             status = "interrupted"
             raise
@@ -254,25 +252,17 @@ class SessionTurnMixin(SessionTurnHost):
         active._pending_sends.add(task)
         task.add_done_callback(active._pending_sends.discard)
 
-    async def _run_turn_steps(
-        self,
-        active: ActiveSession,
-        user_input: str,
-        *,
-        turn_id: str,
-        trigger: TurnTrigger | None,
-        attachments: list[Attachment] | None,
-    ) -> SpanStatus:
+    async def _run_turn_steps(self, active: ActiveSession, messages: list[TurnMessage], *, turn_id: str) -> SpanStatus:
         """Run the turn and finalize it; returns how it ended as the root span's status."""
         session_id = active.state.session_id
-        attachments = attachments or []
-        # The user's bubble shows only *user_input*; the agent prompt (and history.yaml)
-        # gets a hidden preamble describing any uploaded files.
-        agent_input = augment_prompt(user_input, attachments)
-        if trigger is not None and active.state.visibility == "background":
-            # On every such turn, at the end of the turn's own message: a once-only note would not survive
+        log_prompt = _truncate_for_log(messages[0].content)
+        # The user's bubbles show only the messages' text; the agent prompts (and history.yaml)
+        # get a hidden preamble describing any uploaded files.
+        agent_prompts = [augment_prompt(message.content, message.attachments) for message in messages]
+        if any(message.trigger is not None for message in messages) and active.state.visibility == "background":
+            # On every such turn, at the end of its last starting message: a once-only note would not survive
             # compaction, and in the system prompt it would break the cached prefix.
-            agent_input += BACKGROUND_NOTE
+            agent_prompts[-1] += BACKGROUND_NOTE
         latest_messages: list[ModelMessage] | None = None
         # Mark where this turn's LLM-request records begin so the turn's generation stats (tok/s,
         # TTFT, provider token totals) can be aggregated over just this turn's requests.
@@ -395,10 +385,8 @@ class SessionTurnMixin(SessionTurnHost):
                     deps, message_history = await self._prepare_turn_execution(
                         active,
                         session_id,
-                        user_input,
+                        messages,
                         turn_id=turn_id,
-                        trigger=trigger,
-                        attachments=attachments,
                         tool_call_callback=_tool_call_cb,
                         tool_result_callback=_tool_result_cb,
                         compact_history=_compact_history_cb,
@@ -415,7 +403,7 @@ class SessionTurnMixin(SessionTurnHost):
 
                 turn_result = await self._execute_agent_turn(
                     active,
-                    agent_input,
+                    agent_prompts,
                     deps,
                     message_history,
                     send_approval_request=_send_approval,
@@ -434,7 +422,7 @@ class SessionTurnMixin(SessionTurnHost):
                     turn_record_start=turn_record_start,
                     turn_id=turn_id,
                     turn_event_start=turn_event_start,
-                    opened_by_user=trigger is None,
+                    opened_by_user=any(message.trigger is None for message in messages),
                 )
             return "ok"
 
@@ -443,7 +431,7 @@ class SessionTurnMixin(SessionTurnHost):
             await self._finalize_failed_turn(
                 active,
                 session_id,
-                agent_input,
+                agent_prompts,
                 turn_id=turn_id,
                 turn_event_start=turn_event_start,
                 latest_messages=latest_messages,
@@ -457,7 +445,7 @@ class SessionTurnMixin(SessionTurnHost):
             await self._finalize_failed_turn(
                 active,
                 session_id,
-                agent_input,
+                agent_prompts,
                 turn_id=turn_id,
                 turn_event_start=turn_event_start,
                 latest_messages=latest_messages,
@@ -471,7 +459,7 @@ class SessionTurnMixin(SessionTurnHost):
             await self._finalize_failed_turn(
                 active,
                 session_id,
-                agent_input,
+                agent_prompts,
                 turn_id=turn_id,
                 turn_event_start=turn_event_start,
                 latest_messages=latest_messages,
@@ -484,7 +472,7 @@ class SessionTurnMixin(SessionTurnHost):
             await self._finalize_failed_turn(
                 active,
                 session_id,
-                agent_input,
+                agent_prompts,
                 turn_id=turn_id,
                 turn_event_start=turn_event_start,
                 latest_messages=latest_messages,
@@ -497,13 +485,13 @@ class SessionTurnMixin(SessionTurnHost):
             logger.error(
                 f"Turn usage-limit failure session={session_id} error={exc} "
                 + f"llm_requests={len(active.llm_request_log.records)} "
-                + f"sentinel_evals={sentinel_evals} prompt={_truncate_for_log(user_input)}"
+                + f"sentinel_evals={sentinel_evals} prompt={log_prompt}"
             )
             request_limit_message = self._agent_request_limit_message(active, exc)
             await self._finalize_failed_turn(
                 active,
                 session_id,
-                agent_input,
+                agent_prompts,
                 turn_id=turn_id,
                 turn_event_start=turn_event_start,
                 latest_messages=latest_messages,
@@ -512,14 +500,14 @@ class SessionTurnMixin(SessionTurnHost):
             await self._broadcast(active, "on_error", request_limit_message or str(exc), turn_id=turn_id)
             return "error"
         except Exception as exc:
-            logger.exception(f"Agent error session={session_id} prompt={_truncate_for_log(user_input)}")
+            logger.exception(f"Agent error session={session_id} prompt={log_prompt}")
             summary = _error_summary(exc)
             error_traceback = traceback.format_exc()
             terminal_message = f"The turn stopped on an unexpected error: {summary}"
             await self._finalize_failed_turn(
                 active,
                 session_id,
-                agent_input,
+                agent_prompts,
                 turn_id=turn_id,
                 turn_event_start=turn_event_start,
                 latest_messages=latest_messages,
@@ -542,11 +530,9 @@ class SessionTurnMixin(SessionTurnHost):
         self,
         active: ActiveSession,
         session_id: str,
-        user_input: str,
+        messages: list[TurnMessage],
         *,
         turn_id: str,
-        trigger: TurnTrigger | None,
-        attachments: list[Attachment] | None = None,
         tool_call_callback: ToolCallCallback,
         tool_result_callback: Callable[[ToolResult], None],
         compact_history: HistoryCompactor,
@@ -565,25 +551,23 @@ class SessionTurnMixin(SessionTurnHost):
             tool_result_callback=tool_result_callback,
             compact_history=compact_history,
         )
-        attachments = attachments or []
         # Persist/broadcast the original text + attachment metadata (not the hidden preamble),
         # so the UI bubble stays clean and reload rebuilds chips from events.
-        event: dict[str, Any] = {"role": "user", "content": user_input, "turn_id": turn_id}
-        if attachments:
-            event["attachments"] = [att.model_dump() for att in attachments]
-        if trigger is not None:
-            event["trigger"] = trigger.model_dump(mode="json")
-        self._session_mgr.append_events(session_id, [event])
-        for sub in list(active.subscribers):
-            try:
-                await sub.on_user_message(user_input, attachments=attachments, trigger=trigger)
-            except Exception as exc:
-                logger.warning(f"Subscriber on_user_message failed: {exc}")
+        self._session_mgr.append_events(session_id, [_user_event(message, turn_id) for message in messages])
+        for message in messages:
+            for sub in list(active.subscribers):
+                try:
+                    await sub.on_user_message(
+                        message.content, turn_id=turn_id, attachments=message.attachments, trigger=message.trigger
+                    )
+                except Exception as exc:
+                    logger.warning(f"Subscriber on_user_message failed: {exc}")
 
         message_history = await self.history_for_agent_model(active, self._session_mgr.load_history(session_id))
         logger.info(
             f"Turn start session={session_id} model={active.agent_model_name or self._config.agent.model} "
-            + f"history_messages={len(message_history)} prompt={_truncate_for_log(user_input)}"
+            + f"history_messages={len(message_history)} messages={len(messages)} "
+            + f"prompt={_truncate_for_log(messages[0].content)}"
         )
         return deps, message_history
 
@@ -668,7 +652,7 @@ class SessionTurnMixin(SessionTurnHost):
     async def _execute_agent_turn(
         self,
         active: ActiveSession,
-        user_input: str,
+        agent_prompts: list[str],
         deps: Deps,
         message_history: list[ModelMessage],
         *,
@@ -680,7 +664,7 @@ class SessionTurnMixin(SessionTurnHost):
         with self.llm_request_recording(active):
             self._assert_llm_budget_available(active)
             messages, output, thinking, final_status = await _engine_module().run_agent_turn(
-                user_input,
+                agent_prompts,
                 deps,
                 message_history,
                 send_approval_request=send_approval_request,
@@ -717,7 +701,7 @@ class SessionTurnMixin(SessionTurnHost):
         session_id: str,
         events: list[dict[str, Any]],
     ) -> None:
-        match sum(1 for event in events if is_turn_prompt_event(event)):
+        match len(turn_start_indexes(events)):
             case 1:
                 previous_title = None
             case 3:
@@ -818,7 +802,7 @@ class SessionTurnMixin(SessionTurnHost):
         self,
         active: ActiveSession,
         session_id: str,
-        user_input: str,
+        agent_prompts: list[str],
         *,
         turn_id: str,
         turn_event_start: int,
@@ -834,9 +818,9 @@ class SessionTurnMixin(SessionTurnHost):
         if save_progress:
             self._save_turn_progress(session_id, active)
         await self._clear_llm_request_state(active)
-        closed_tool_results = self._save_user_message_on_failure(
+        closed_tool_results = self._save_user_messages_on_failure(
             session_id,
-            user_input,
+            agent_prompts,
             turn_id=turn_id,
             turn_event_start=turn_event_start,
             latest_messages=latest_messages,
@@ -904,10 +888,10 @@ class SessionTurnMixin(SessionTurnHost):
             logger.info(f"Closing {len(closing)} unanswered approval request(s) in session {session_id}")
             self._session_mgr.append_events(session_id, closing)
 
-    def _save_user_message_on_failure(
+    def _save_user_messages_on_failure(
         self,
         session_id: str,
-        user_input: str,
+        agent_prompts: list[str],
         *,
         turn_id: str,
         turn_event_start: int,
@@ -916,7 +900,7 @@ class SessionTurnMixin(SessionTurnHost):
         pending_tool_message: str,
         error_traceback: str | None = None,
     ) -> list[dict[str, Any]]:
-        """Persist the user message to history even when the agent turn fails.
+        """Persist the turn's user messages to history even when the agent turn fails.
 
         Without this the next turn would load stale history and the agent would
         have no memory of what the user said before the error. Returns the ``tool_result``
@@ -926,7 +910,7 @@ class SessionTurnMixin(SessionTurnHost):
             history = list(latest_messages)
         else:
             history = self._session_mgr.load_history(session_id)
-            history.append(ModelRequest(parts=[UserPromptPart(content=user_input)]))
+            history.append(ModelRequest(parts=[UserPromptPart(content=prompt) for prompt in agent_prompts]))
         history = self._complete_cancelled_model_history(history, pending_tool_message)
         if terminal_message:
             history.append(ModelResponse(parts=[TextPart(content=terminal_message)]))

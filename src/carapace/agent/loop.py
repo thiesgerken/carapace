@@ -15,10 +15,13 @@ from __future__ import annotations
 import json
 from collections.abc import Awaitable, Callable, Generator
 from contextlib import contextmanager
+from dataclasses import dataclass, field, replace
 from typing import Any
 
-from pydantic_ai import DeferredToolRequests, DeferredToolResults, ToolDenied, capture_run_messages
+from pydantic_ai import DeferredToolRequests, DeferredToolResults, RunContext, ToolDenied, capture_run_messages
+from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.messages import (
+    ModelRequest,
     PartDeltaEvent,
     PartStartEvent,
     TextPart,
@@ -26,7 +29,9 @@ from pydantic_ai.messages import (
     ThinkingPart,
     ThinkingPartDelta,
     ToolCallPart,
+    UserPromptPart,
 )
+from pydantic_ai.models import ModelRequestContext
 from pydantic_ai.usage import RunUsage, UsageLimits
 
 from ..security.context import (
@@ -41,8 +46,34 @@ from .tool_stream import ToolCallStreamer
 from .tools import TASK_DONE_TOOL, TASK_FAILED_TOOL, create_agent
 
 
+@dataclass
+class StackedPrompts(AbstractCapability[Any]):
+    """Puts a turn's further starting messages into its first request, one user prompt part each.
+
+    ``Agent.run`` takes a single prompt, and a request appended to the history instead would be merged
+    into a trailing one (an unattended turn's ``task_done`` return). This only ever appends to the
+    newest request, before its first model call, so every earlier request stays as it was sent and
+    the cached prefix holds.
+    """
+
+    prompts: list[str] = field(default_factory=list)
+
+    async def before_model_request(
+        self, ctx: RunContext[Any], request_context: ModelRequestContext
+    ) -> ModelRequestContext:
+        if self.prompts:
+            request = ctx.messages[-1]
+            assert isinstance(request, ModelRequest)
+            stacked = replace(request, parts=[*request.parts, *(UserPromptPart(content=p) for p in self.prompts)])
+            # The run's messages persist; the request context's are what this model call sends.
+            ctx.messages[-1] = stacked
+            request_context.messages[-1] = stacked
+            self.prompts = []
+        return request_context
+
+
 async def run_agent_turn(
-    user_input: str,
+    prompts: list[str],
     deps: Deps,
     message_history: list[Any],
     send_approval_request: Callable[[ApprovalRequest], Awaitable[None]],
@@ -55,13 +86,15 @@ async def run_agent_turn(
     before_llm_call: Callable[[], None] | None = None,
     get_usage_limits: Callable[[], UsageLimits | None] | None = None,
 ) -> tuple[list[Any], str, str, FinalStatus | None]:
-    """Run one full agent turn, handling approval loops.
+    """Run one full agent turn on *prompts*, the user messages it starts with, handling approval loops.
 
     Returns ``(updated_message_history, output_text, thinking_text, final_status)``.
     The caller is responsible for persisting history and delivering the output
     to the user.
     """
-    deps.security.append(UserMessageEntry(content=user_input))
+    for prompt in prompts:
+        deps.security.append(UserMessageEntry(content=prompt))
+    first_prompt, *stacked_prompts = prompts
 
     agent = create_agent(deps)
     current_thinking_parts: list[str] = []
@@ -130,12 +163,12 @@ async def run_agent_turn(
     provider_cost = ProviderCostCapability()
     with _snapshot_on_failure(on_messages_snapshot):
         result = await agent.run(
-            user_input,
+            first_prompt,
             deps=deps,
             message_history=message_history or None,
             event_stream_handler=_stream_handler,
             usage_limits=usage_limits,
-            capabilities=[provider_cost],
+            capabilities=[provider_cost, StackedPrompts(stacked_prompts)],
         )
     last_thinking = "".join(current_thinking_parts)
     _record_usage(deps, result.usage, provider_cost)

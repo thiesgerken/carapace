@@ -28,6 +28,7 @@ from pydantic_ai.messages import (
     CompactionPart,
     ModelMessage,
     ModelRequest,
+    ModelRequestPart,
     ModelResponse,
     NativeToolCallPart,
     TextPart,
@@ -41,7 +42,7 @@ from pydantic_ai.messages import (
 from ..models.compaction import FOLD_MARKER
 from ..security.context import SENTINEL_VERDICT_TOOL
 from ..usage import count_message_tokens, count_text_tokens
-from .transcript import completed_model_turn_end_indexes
+from .transcript import completed_model_turn_end_indexes, is_terminal_history_message, starts_model_turn
 
 # Namespaced key stashed in ``ToolReturnPart.metadata`` to mark + describe a compacted output.
 _META_KEY = "carapace_compaction"
@@ -243,13 +244,11 @@ class FoldPlan:
 
 
 def is_fold_message(msg: ModelMessage) -> bool:
-    return (
-        isinstance(msg, ModelRequest)
-        and len(msg.parts) == 1
-        and isinstance(msg.parts[0], UserPromptPart)
-        and isinstance(msg.parts[0].content, str)
-        and msg.parts[0].content.startswith(FOLD_MARKER)
-    )
+    return isinstance(msg, ModelRequest) and len(msg.parts) == 1 and _is_fold_part(msg.parts[0])
+
+
+def _is_fold_part(part: ModelRequestPart) -> bool:
+    return isinstance(part, UserPromptPart) and isinstance(part.content, str) and part.content.startswith(FOLD_MARKER)
 
 
 def split_lead_folds(messages: list[ModelMessage]) -> tuple[list[ModelMessage], list[ModelMessage]]:
@@ -272,7 +271,7 @@ def slice_compacted_history(
     lead, rest = split_lead_folds(messages)
     ends = completed_model_turn_end_indexes(rest)
     if tail_turns <= 0 or not ends:
-        first_prompt = next((i for i, m in enumerate(rest) if _has_user_prompt(m)), len(rest))
+        first_prompt = next((i for i, m in enumerate(rest) if starts_model_turn(m)), len(rest))
         return lead + rest[:first_prompt] if keep_split_turn else lead
     return lead + rest[: ends[min(tail_turns, len(ends)) - 1] + 1]
 
@@ -395,23 +394,27 @@ def fold_render_text(messages: list[ModelMessage]) -> str:
 
 
 def split_merged_requests(messages: list[ModelMessage]) -> list[ModelMessage]:
-    """Undo pydantic-ai's merge of consecutive requests: tool returns, then one request per prompt.
+    """Undo pydantic-ai's merge of consecutive requests where it joined two turns, or a fold and a turn.
 
     Every run merges consecutive ``ModelRequest``s of its history and persists the result, so an
     output tool's return (the sentinel's verdict, the unattended agent's ``task_done``) absorbs the
-    next prompt, and a fold message absorbs the prompt after it. Turn boundaries and fold detection
+    next prompt, and a fold message absorbs the request after it. Turn boundaries and fold detection
     need them apart again; a fold cut inside a merged request would also keep a tool return whose
-    call was folded away.
+    call was folded away. A turn's own user messages stay in their request: the ones it starts with,
+    and those handed to it with the tool returns they follow.
     """
     out: list[ModelMessage] = []
     for msg in messages:
         if not isinstance(msg, ModelRequest) or len(msg.parts) == 1:
             out.append(msg)
             continue
-        others = [p for p in msg.parts if not isinstance(p, UserPromptPart)]
-        prompts = [p for p in msg.parts if isinstance(p, UserPromptPart)]
-        groups = ([others] if others else []) + [[p] for p in prompts]
-        out += [replace(msg, parts=group) for group in groups]
+        folds = [p for p in msg.parts if _is_fold_part(p)]
+        rest = [p for p in msg.parts if not _is_fold_part(p)]
+        prompts = [p for p in rest if isinstance(p, UserPromptPart)]
+        others = [p for p in rest if not isinstance(p, UserPromptPart)]
+        turn_split = prompts and is_terminal_history_message(replace(msg, parts=others))
+        groups = [folds, *([others, prompts] if turn_split else [rest])]
+        out += [replace(msg, parts=group) for group in groups if group]
     return out
 
 
@@ -477,9 +480,19 @@ def strip_thinking(messages: list[ModelMessage]) -> list[ModelMessage]:
     ]
 
 
-def user_prompt_count(messages: list[ModelMessage]) -> int:
+def model_turn_count(messages: list[ModelMessage]) -> int:
     """How many turns start in *messages* (fold messages are no turns)."""
-    return sum(_has_user_prompt(m) and not is_fold_message(m) for m in messages)
+    return sum(starts_model_turn(m) and not is_fold_message(m) for m in messages)
+
+
+def user_prompt_count(messages: list[ModelMessage]) -> int:
+    """How many user messages *messages* hold, one user event each (fold messages are none)."""
+    return sum(
+        isinstance(p, UserPromptPart) and isinstance(p.content, str) and not _is_fold_part(p)
+        for m in messages
+        if isinstance(m, ModelRequest)
+        for p in m.parts
+    )
 
 
 def provider_compacted(response: ModelResponse) -> bool:
@@ -507,12 +520,6 @@ def fold_summary_text(fold: ModelMessage) -> str:
 
 
 # ---------------------------------------------------------------------------------------- utils
-
-
-def _has_user_prompt(msg: ModelMessage) -> bool:
-    return isinstance(msg, ModelRequest) and any(
-        isinstance(p, UserPromptPart) and isinstance(p.content, str) for p in msg.parts
-    )
 
 
 def _tool_content_text(content: Any) -> str:

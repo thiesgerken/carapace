@@ -98,7 +98,7 @@ async def test_run_agent_turn_decodes_unattended_structured_outputs(
 
     with patch("carapace.agent.loop.create_agent", return_value=fake_agent):
         messages, output_text, thinking, final_status = await run_agent_turn(
-            "finish the task",
+            ["finish the task"],
             deps,
             [],
             _send_approval_request,
@@ -143,7 +143,7 @@ async def test_run_agent_turn_flushes_intermediate_text_before_tool_calls(tmp_pa
 
     with patch("carapace.agent.loop.create_agent", return_value=fake_agent):
         _messages, output_text, _thinking, _status = await run_agent_turn(
-            "read the file",
+            ["read the file"],
             deps,
             [],
             _send_approval_request,
@@ -180,7 +180,7 @@ async def test_attended_turn_may_end_without_an_answer(tmp_path: Path, chunk: st
         raise AssertionError("approval loop should not run")
 
     _messages, output_text, _thinking, final_status = await run_agent_turn(
-        "do it unless X exists", deps, [], _send_approval_request, _collect_approvals
+        ["do it unless X exists"], deps, [], _send_approval_request, _collect_approvals
     )
 
     assert output_text == ""

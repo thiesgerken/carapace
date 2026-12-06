@@ -72,7 +72,7 @@ class _FakeSubscriber(SessionSubscriber):
         self.user_message_triggers: list[TurnTrigger | None] = []
 
     async def on_user_message(
-        self, content: str, *, attachments: list | None = None, trigger: TurnTrigger | None = None
+        self, content: str, *, turn_id: str, attachments: list | None = None, trigger: TurnTrigger | None = None
     ) -> None:
         self.user_messages.append(content)
         self.user_message_triggers.append(trigger)

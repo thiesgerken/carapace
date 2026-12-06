@@ -69,6 +69,17 @@ History and events serve different purposes:
 - The REST history endpoint reads the events as the user-facing transcript source.
 - Retry, reset, fork, and knowledge export align both by completed turns, but they do not collapse them into a single source of truth.
 
+### Turns with several user messages
+
+A turn can hold more than one user message: several it starts with, and (with "send now") messages handed to it between tool calls. Each one is its own user event with the turn's `turn_id` (and, for an automation run, its `trigger`), and its own entry in the sentinel's action log. On the model side the messages a turn starts with are one request with one user prompt part per message, and a handed-over message rides in the request with the tool returns it follows.
+
+Everything that counts or cuts turns (completed turns, retry, reset, fork, the rewind entry's turn count, compaction) finds the boundaries the same way:
+
+- **Events**: a user event starts a turn unless it carries the `turn_id` of the turn already open. A user event without a `turn_id` (written before turns had ids) always starts one. A turn ends at its final assistant event or its error event. Other events, such as foreground/background moves, never move a boundary. Reset and fork still cut at an event index, also inside a turn.
+- **History**: a turn starts at a request with user prompt parts and no tool returns.
+
+Retry cuts before the turn's first user event and starts a new turn with all of its user messages, stacked, with their attachments and triggers. Existing sessions have one user message per turn, so they cut exactly as before. That includes a turn a restart cut off before its end: the next user message has a new `turn_id`, so it starts a turn of its own instead of joining the unfinished one.
+
 ### Failed turns
 
 A turn that ends early (cancelled, blocked by a session budget, unusable model, or an unexpected error) is closed in both the history and the events:
@@ -88,6 +99,7 @@ carapace can optionally commit session histories into the Git-backed knowledge r
 - The payload is built from the normalized session event log, so it includes user messages, assistant replies, tool calls, tool results, approvals, and event timestamps
 - The payload carries a `schema_version` (currently 4) next to `session`, `archive` and `history`. Readers outside carapace gate on it, so a breaking change to the payload's shape (a renamed, removed or re-typed field) bumps it. Version 1 had `session.channel_type` and `session.channel_ref` where version 2 has `session.origin` (`user` or `job`) and `session.job_id` (the job's id, `null` for a user session). Version 3 renames jobs to automations: `session.origin` is `user` or `automation`, and `session.automation_id` replaces `session.job_id`. Version 4 replaces `session.automation_id` with `session.owner` (`{"kind": "automation", "id": ...}` or `null`): what the session belongs to when it was committed, which is not always where it came from
 - The user event of an automation run's turn has a `trigger` (`automation_id`, `automation_name`, `kind`, `triggered_at`; see [automations.md](automations.md#trigger-header)). It is an added field, so the schema version stays; older runs have none
+- A turn with several user messages has one user event per message, all with the turn's `turn_id` ([Turns with several user messages](#turns-with-several-user-messages)). They are added entries of the existing shape, so the schema version stays; a reader that takes every user event as the start of a turn should group them by `turn_id`
 - A snapshot is only rewritten when its session is committed again, so the repo keeps older versions next to the current one. Autosave skips sessions without activity since their last commit; a manual commit rewrites a snapshot of an older version even if the session itself is unchanged
 - A forked session's snapshot has `session.forked_from` (`session_id`, `event_count`): its first `event_count` history entries are copies of the source's, with the source's timestamps. Readers that index archives (e.g. search) skip them so each turn appears once, under the session it was written in. Other snapshots don't have the key.
 - Sessions themselves live primarily in the database (see [Session persistence](#session-persistence))
@@ -133,7 +145,7 @@ Important behavior:
 
 The web UI also exposes turn-level controls on completed assistant turns:
 
-- **Retry latest turn** reruns the latest completed turn from its user prompt boundary
+- **Retry latest turn** reruns the latest completed turn from its first user message, with all of its user messages
 - **Continue** replaces Retry on the error row of a failed or cancelled latest turn. A failed or cancelled turn keeps every step it finished (model responses, tool calls and results) in the history, so instead of rerunning the turn it sends a plain "Continue." message. A tool call the turn left open gets a failed result naming the unexpected error (or the cancellation), so the agent knows not to repeat it blindly. Retry on the turn's user prompt still reruns it from scratch
 - **Reset to turn** rewinds the session to an earlier completed turn boundary
 - **Fork** creates a new session from a chosen event boundary. The copy records its origin in `SessionState.forked_from`: the source session id and how many leading events it inherited. Resetting the copy to before that point lowers the count, since what follows is then the copy's own.

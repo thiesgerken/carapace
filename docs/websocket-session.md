@@ -83,7 +83,7 @@ Each message is one JSON object with a `type` field.
 | `session_title`                  | Title changed                                       | `title`, optional `usage`                                                                        |
 | `llm_context`                    | An LLM role's latest context changed status         | `role`, `request_id`, `status` (see [debug-view.md](debug-view.md#api))                          |
 | `span`                           | A span of the running turn started or ended; on connect, its open spans | `turn_id`, `span_id`, `kind`, `name`, `status`, `started_at`, `tool_call_id`, `replayed`; LLM bars included (see [debug-view.md](debug-view.md#websocket)) |
-| `user_message`                   | Echo: user line from this client or another channel | `content`, `attachments`, `trigger` (set on a turn an automation started, see [automations.md](automations.md#trigger-header)) |
+| `user_message`                   | Echo: user line from this client or another channel | `content`, `turn_id` (shared by every user message of a turn, see [sessions.md](sessions.md#turns-with-several-user-messages)), `attachments`, `trigger` (set on a turn an automation started, see [automations.md](automations.md#trigger-header)) |
 
 ### `llm_activity`
 
@@ -216,7 +216,7 @@ Present when something decided about the call. An agent tool call that just runs
 
 ## Typical turn flow (server → client)
 
-1. `user_message`: the user's message, sent to every subscriber (the web UI shows the user's bubble from it).
+1. `user_message`: the user's message, sent to every subscriber (the web UI shows the user's bubble from it). A turn that starts with several messages sends one per message, all with the turn's `turn_id`.
 2. `llm_activity` and optional `thinking` chunks while the model is working.
 3. Many `token` chunks (streaming).
 4. `tool_call_start` / `tool_call_delta` / `tool_call_end` while the model writes a tool call, then interleaved `tool_call` / `tool_result` pairs while tools run.
