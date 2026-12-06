@@ -20,6 +20,7 @@ from carapace.session.manager import SessionManager
 from carapace.session.types import ActiveSession
 from carapace.ws_models import Attachment, MessageQueued, MessageStarted, TurnMessage
 from tests.session_helpers import _drain_background_tasks, _FakeSubscriber, _make_engine, _patch_sentinel
+from tests.test_autonomy_limit import _finish_turn
 
 
 class _Turns:
@@ -137,8 +138,7 @@ async def test_a_failed_turn_leaves_the_queue_until_the_next_send(tmp_path: Path
         turns.fail = True
 
         turns.release.set()
-        await _until(lambda: not engine.is_agent_running(sid))
-        await asyncio.sleep(0.05)
+        await _finish_turn(active)
 
         assert len(turns.prompts) == 1
         assert _queued(engine, active) == ["second"]
@@ -194,7 +194,7 @@ async def test_retry_takes_the_queue_along_and_a_fork_leaves_it(tmp_path: Path, 
         await engine.send_message(sid, _text("second"))
         turns.fail = True
         turns.release.set()
-        await _until(lambda: not engine.is_agent_running(sid))
+        await _finish_turn(active)
         turns.fail = False
 
         forked = engine.fork_session(sid, event_index=len(engine.session_mgr.load_events(sid)) - 1)
@@ -317,7 +317,7 @@ async def test_a_run_never_restarts_a_queue_a_failed_turn_stalled(tmp_path: Path
         await _until(lambda: turns.prompts)
         await engine.send_message(sid, _text("second"))
         turns.release.set()
-        await _until(lambda: not engine.is_agent_running(sid))
+        await _finish_turn(active)
         turns.fail = False
 
         answer = await engine.submit_run(sid, _run("mail 1"))
@@ -517,6 +517,6 @@ async def test_a_run_starting_a_turn_leaves_pending_pushes_and_a_retry_clears_th
         assert "done:previous" not in cleared
 
         turns.release.set()
-        await _until(lambda: not engine.is_agent_running(sid))
+        await _finish_turn(active)
         await engine.retry_latest_turn(sid)
         assert "done:previous" in cleared

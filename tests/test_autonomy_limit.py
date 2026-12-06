@@ -194,7 +194,16 @@ async def _wait_until(condition: Callable[[], bool]) -> None:
 
 
 async def _finish_turn(active: ActiveSession) -> None:
-    await _wait_until(lambda: active.agent_task is None)
+    """Until the session's turn has ended and its end has done its part (the flush, unmarking), next turns included.
+
+    The turn clears ``agent_task`` before its task is done, so waiting for that field misses what the task's done
+    callback still does; this waits for the task.
+    """
+    while True:
+        await asyncio.sleep(0)  # a turn that just ended may still have its done callback queued
+        if (task := active.agent_task) is None:
+            return
+        await asyncio.wait([task])
 
 
 def _sole_pending_approval(active: ActiveSession) -> dict[str, Any]:
