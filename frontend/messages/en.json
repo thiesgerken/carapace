@@ -1683,10 +1683,8 @@
     "automations": {
         "openOwner": "Open automation {name}",
         "settingsSections": "Settings sections",
-        "savedAutomations": "Saved Automations",
         "loading": "Loading automations...",
         "paused": "Paused",
-        "unattendedTooltip": "Runs without anyone to approve requests",
         "confirmDelete": "Delete automation {name}?",
         "summary": {
             "onDemandOnly": "On-demand only",
@@ -1707,35 +1705,22 @@
         "cron": {
             "invalidExpression": "Invalid cron expression."
         },
-        "triggerKind": {
-            "scheduled": "Scheduled",
-            "manual": "Manual"
-        },
         "errors": {
             "load": "Failed to load automations.",
-            "refresh": "Failed to refresh automations.",
             "save": "Failed to save automation.",
             "delete": "Failed to delete automation.",
-            "run": "Failed to run automation.",
-            "saveBeforeRun": "Save the automation before running it.",
-            "saveChangesBeforeRun": "Save automation changes before running it.",
-            "loadSessions": "Sessions could not be loaded."
+            "run": "Failed to run automation."
         },
         "notices": {
-            "refreshed": "Automations refreshed.",
             "created": "Automation created.",
             "saved": "Automation saved.",
             "deleted": "Automation deleted.",
-            "runStartedNewSession": "Run started in new session {sessionId}.",
-            "runStartedSession": "Run started in session {sessionId}.",
             "runStarted": "Run started.",
             "runQueued": "Run queued: the session is busy and takes it next."
         },
         "actions": {
             "refresh": "Refresh automations",
             "new": "New automation",
-            "clear": "Clear",
-            "clearPersistentSession": "Clear persistent session",
             "delete": "Delete",
             "save": "Save",
             "addTrigger": "Add trigger",
@@ -1749,36 +1734,23 @@
             "createFirst": "Create the first automation"
         },
         "editor": {
-            "newAutomation": "New automation",
-            "editing": "Editing {name}",
-            "automationFallback": "automation"
+            "newAutomation": "New automation"
         },
         "fields": {
             "name": "Name",
             "automationId": "Automation ID",
             "enabled": "Enabled",
-            "enabledHelp": "Paused automations are kept but never run from cron.",
-            "newSession": "Options",
-            "newSessionHelp": "These options only apply to fresh sessions created by this automation.",
-            "unattended": "Run unattended",
-            "unattendedHelp": "Tool calls will not be escalated to you.",
             "persistentSession": "Persistent Session",
-            "persistentSessionToggleHelp": "Reuse an existing session instead of starting a fresh one each run.",
             "persistentSessionDisabled": "Can't be used in unattended mode",
-            "persistentSessionUncheckedHelp": "Enable this option to choose an existing session ID below.",
             "persistentSessionMissingIdHelp": "Enabled, but no session ID selected yet. Choose an existing session below.",
-            "persistentSessionHelp": "Reuse an existing session instead of creating a new one on every run.",
             "persistentSessionActiveHelp": "Active: this session ID overrides the fresh-session options above.",
             "models": "Models",
-            "modelsHelp": "Optional per-automation overrides for fresh sessions created by this automation.",
-            "modelsDisabled": "Persistent sessions keep their own model selection.",
             "modelsLinked": "Models linked",
             "modelsLinkedHelp": "Linked: changing either model updates both.",
             "modelsUnlinked": "Models unlinked",
             "modelsUnlinkedHelp": "Unlinked: agent and sentinel models can be changed independently.",
             "agentModel": "Agent",
             "sentinelModel": "Sentinel",
-            "titleModel": "Title Model",
             "prompt": "Prompt",
             "expression": "Expression",
             "timeZone": "Time Zone",
@@ -1797,19 +1769,10 @@
             "name": "Nightly inbox review",
             "automationId": "nightly-inbox-review",
             "persistentSession": "select session ID",
-            "prompt": "Summarize new tasks, triage urgent items, then propose next actions.",
-            "model": "Leave empty for default"
+            "prompt": "Summarize new tasks, triage urgent items, then propose next actions."
         },
         "sections": {
-            "cronTriggers": "Cron Triggers",
-            "cronTriggersDescription": "Leave empty for on-demand automations.",
-            "noTriggers": "No cron triggers configured.",
-            "runAutomation": "Run Automation",
-            "previousInvocations": "Previous Invocations",
-            "previousInvocationsDescription": "Select an invocation to open its session.",
-            "saveToViewHistory": "Save this automation to view invocation history.",
             "noInvocations": "No runs yet.",
-            "ranAt": "Ran at {timestamp}",
             "loadMoreInvocations": "Load more"
         },
         "outcome": {

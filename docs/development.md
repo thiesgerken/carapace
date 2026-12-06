@@ -120,10 +120,12 @@ UI PRs show the pages they change: before and after, light and dark, plus phone 
 | `demo-autonomy-limit` | Checking Outdated Dependencies | an autonomy-limit approval card |
 | `demo-sales-dashboard` | Q3 Sales Dashboard | artifact references: a first reference, an artifact update, and a deleted artifact; its commits are in the demo user's knowledge repo |
 | `demo-mail-triage-1` … `-8` | Invoice Needs Approval, Mail Sorted | runs of the seeded `mail-triage` automation (`start_in_background`): the newest brought forward by its agent with a reason (the sidebar's reason line, the move's event line), seven in the background over the last three days, so a revealed group shows "more"; `-3` failed and is unread, so it shows the failure marker |
+| `demo-weekly-review` | Weekly Review | the persistent session of the seeded `weekly-review` automation: three answered runs and this week's, still running (a server restart fails it) |
+| `demo-price-watch-1` … `-3`, `demo-backup-check-1` | Price Watch, Road Bike At 1,349 €, Backup Finished | background runs of `price-watch` (the newest failed) and of the paused `backup-check` |
 | `demo-phone-plans`, `demo-repotting` | Comparing Phone Plans, Repotting The Monstera | background chats without owner |
 | `demo-subscription` | Refactoring Date Parsing | a Codex (subscription) agent with a paid sentinel, actual and equivalent cost limits, an `exec` note about a killed leftover process |
 
-A session opens at `/?session=<ID>`.
+A session opens at `/?session=<ID>`. The six seeded automations cover every card state on the Automations page: `daily-digest` with a run waiting queued, `mail-triage` ok, `weekly-review` running, `price-watch` failed, `backup-check` paused and `paper-inbox` never ran. Every run gets a run record and one priced agent request, so the history and the cards show costs.
 
 The demo user also has memory data for the Memory pages and the home page: `memory_low` runs on the subscription model, today's budget window holds a session extraction on Sonnet (`demo-pancake-recipe`) and one on Codex (`demo-subscription`), and `demo-recipe-skill` has a pending extraction task for the run dialog. Today's spend sits close to the memory budget's day limits, so the home page shows the budget notice.
 

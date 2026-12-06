@@ -23,7 +23,7 @@ import {
 } from "lucide-react";
 import { useTranslations } from "next-intl";
 import type { AutomationRunListener } from "@/components/app-shell-context";
-import { automationHref, RunOutcome, useTriggerText } from "@/components/automation-card";
+import { automationHref, RunOutcome } from "@/components/automation-card";
 import { AutomationIcon } from "@/components/automation-icon";
 import { AutomationRunHistory } from "@/components/automation-run-history";
 import { useMinuteClock } from "@/components/automations-overview";
@@ -108,7 +108,6 @@ export function AutomationDetail({
   const router = useRouter();
   const { locale } = useAppLocale();
   const now = useMinuteClock();
-  const triggerText = useTriggerText();
   const isNew = automation === null;
   const [draft, setDraft] = useState<AutomationDefinition>(() => (automation ? definitionOf(automation) : createEmptyAutomation()));
   const [idFromName, setIdFromName] = useState(isNew);
@@ -380,7 +379,7 @@ export function AutomationDetail({
                 placeholder="📬"
                 aria-invalid={!isIconValue(iconInput.trim())}
                 onChange={(event) => setIcon(event.target.value)}
-                className={cn(inputClass, "text-center", !isIconValue(iconInput.trim()) && "border-destructive")}
+                className={cn(inputClass, "text-center text-lg leading-none", !isIconValue(iconInput.trim()) && "border-destructive")}
               />
             </label>
           </div>
@@ -401,9 +400,10 @@ export function AutomationDetail({
           ) : null}
         </Section>
 
-        <Section title={t("detail.sections.trigger")} aside={draft.triggers.length > 0 ? triggerText(draft) : undefined}>
+        <Section title={t("detail.sections.trigger")}>
           <TriggerEditor
             triggers={draft.triggers}
+            defaultTimeZone={detectedTimeZone}
             disabled={busy}
             timeZones={availableTimeZones([detectedTimeZone, ...draft.triggers.map((trigger) => trigger.timezone)])}
             onChange={(triggers) => setDraft((current) => ({ ...current, triggers }))}
@@ -632,12 +632,15 @@ function DetailMenu({ disabled, onDelete }: { disabled: boolean; onDelete: () =>
 
 function TriggerEditor({
   triggers,
+  defaultTimeZone,
   disabled,
   timeZones,
   onChange,
   onAdd,
 }: {
   triggers: AutomationCronTrigger[];
+  /** What a trigger without a time zone shows, as the page always did: the browser's. */
+  defaultTimeZone: string;
   disabled: boolean;
   timeZones: string[];
   onChange: (triggers: AutomationCronTrigger[]) => void;
@@ -677,7 +680,7 @@ function TriggerEditor({
               <label className="flex min-w-0 flex-1 basis-44 flex-col gap-1.5 text-xs text-muted-foreground">
                 {t("fields.timeZone")}
                 <select
-                  value={trigger.timezone ?? ""}
+                  value={trigger.timezone ?? defaultTimeZone}
                   disabled={disabled}
                   onChange={(event) => update(index, { timezone: event.target.value || null })}
                   className={inputClass}

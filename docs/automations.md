@@ -129,7 +129,7 @@ A queued run keeps the trigger and the run context it fired with, so it is answe
 
 ## Owner
 
-An automation owns the sessions its runs create and its persistent session. The sidebar row and the chat header show the owner's name as a badge; the header badge opens the automation. The session API returns it as `owner: {kind, id, name, icon}`, `null` for the user's own chats.
+An automation owns the sessions its runs create and its persistent session. The sidebar row and the chat header show the owner's name as a badge, which opens the automation. The session API returns it as `owner: {kind, id, name, icon}`, `null` for the user's own chats.
 
 The owner is written in two places only: when a run creates a session, and when an automation is saved with a `persistent_session_id`. Saving accepts a session without owner or one this automation already owns, and rejects any other with a `409`. When an automation points at another persistent session, or at none, a chat it leaves loses its owner; one of its own run sessions keeps it. Deleting an automation clears the owner of every session it owned, its runs included. Such sessions become normal chats in the list; their origin stays `automation`, so [memory](memory.md) still treats them as automation sessions.
 
@@ -171,17 +171,16 @@ Manual and API-triggered runs may include an optional free-form payload string. 
 
 ## Web UI
 
-The web app exposes automations on the Automations page (`/automations`, in the account menu):
+The Automations page (`/automations`, in the account menu) is one page with two views:
 
-- create, edit, and delete automations
-- enable or disable scheduled execution
-- run an automation immediately
-- choose cron expressions and time zones
-- switch between fresh-session and persistent-session modes
-- override agent, sentinel, and title models for fresh-session automations
-- include the automation's sessions in long-term memory ("Include in memory")
+- **Overview** (`/automations`): a card per automation with its trigger in words, the next run, the last run's outcome and age, a strip of the latest runs (one bar per run: `success` ok, `destructive` failed, `warning` cancelled, `info` running, muted queued; each bar's tooltip and the strip's accessible name say the outcome) and the cost of the last 30 days. The card's switch enables or pauses the automation and its play button runs it now (`trigger_kind: "manual"`), both at once; anywhere else the card opens the automation. Without automations the page offers one action, creating the first.
+- **An automation** (`/automations?automation=<id>`, a new one at `/automations?new`): its id, the next and last run, and the settings in sections (name and icon, trigger, prompt, session, behaviour, models, memory), with the behaviour options as compact switch rows whose explanation is their tooltip. Below them a run with an [invocation payload](#invocation-payloads), and the [run history](#run-history) with the 30-day totals, newest first, 20 runs a page, each linking its session.
 
-Automation-linked sessions also show recent automation metadata in the chat view.
+Saving: switches, selects and the icon save at once, on top of what the server has. Name, trigger, prompt and the persistent session are a draft behind Save, with an "unsaved changes" hint, so a half-typed prompt or cron expression never runs. A new automation is all draft until its first save creates it. Delete is in the page's `⋯` menu.
+
+The icon is drawn monochrome in the text colour with Noto Emoji (`@fontsource/noto-emoji`, self-hosted): its `@font-face` rules are split by unicode range, so a browser fetches only the chunks of the emoji it shows (3 to 109 KB each, about 510 KB for all). U+FE0F is dropped before drawing, as it makes Chrome pick the colour emoji font. Flags show as Noto's boxed letters, skin tones as the neutral glyph, and an emoji newer than the font in the system's colour glyph.
+
+Both views follow the [run notices](#run-history), so a card's summary and the history change while the page is open; after the socket reconnects they load again. Automation-linked sessions show the automation's badge in the sidebar and the chat header, which opens its page.
 
 ## REST API
 

@@ -180,7 +180,7 @@ export function AutomationCard({
               ? t("paused")
               : summary.next_run_at
                 ? formatUpcomingTime(summary.next_run_at, locale, now)
-                : t("card.onDemand")}
+                : "–"}
           </dd>
         </div>
         <div className="min-w-0">
