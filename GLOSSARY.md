@@ -31,6 +31,38 @@ _Avoid_: Reset, undo
 A new session that starts as a copy of another session up to a chosen turn.
 _Avoid_: Clone, branch
 
+**Automation**:
+A saved prompt that carapace runs for its user: on demand, through the API or on a cron schedule,
+in a fresh session or in the automation's persistent session.
+_Avoid_: Job, cron job, schedule
+
+**Owner**:
+The automation a session belongs to: the sessions its runs created and its persistent session. A session
+has at most one; it is not the user a session belongs to, and it can change, unlike the session's origin.
+_Avoid_: Parent, source
+
+**Foreground**:
+Where a session is in the user's normal field of view: listed in the sidebar. New sessions start there unless their
+automation starts them in the background. Independent of archived, pinned and read.
+_Avoid_: Visible, active, inbox
+
+**Background**:
+Where a session is alive and reachable but out of the way: hidden in its group behind a hint. Only an explicit move
+changes it: by the user, the agent (to get or release the user's attention) or carapace (while a request waits on
+the user).
+_Avoid_: Hidden, muted, snoozed
+
+**Run**:
+One firing of an automation: exactly one turn, in a fresh session or in the automation's persistent
+session.
+_Avoid_: Job run, execution
+
+**Trigger**:
+What makes an automation start a run: a cron schedule, a manual start or an API call. A run's turn
+records which automation and which kind of trigger started it, and when; the conversation shows that
+as the trigger header in place of a user message.
+_Avoid_: Invocation
+
 **Compaction**:
 Shrinking a model history or shadow conversation so it fits the model. For a model history the
 transcript keeps the originals; a shadow conversation is overwritten, and the action log remains.

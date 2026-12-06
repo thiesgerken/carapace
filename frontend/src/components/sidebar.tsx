@@ -3,9 +3,10 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Bot, Loader2, Lock, Pin, Search, Star, TriangleAlert, X } from "lucide-react";
+import { ArrowDownToLine, ArrowUpFromLine, BellRing, Bot, CircleAlert, EyeOff, Loader2, Lock, Pin, Search, Star, TriangleAlert, X } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { EmojiText } from "@/components/emoji-text";
+import { OwnerBadge } from "@/components/owner-badge";
 import { useAppLocale } from "@/components/locale-provider";
 import { NewSessionButton, type NewSessionOptions } from "@/components/new-session-button";
 import { SandboxUsageBanner } from "@/components/sandbox-usage-banner";
@@ -13,9 +14,25 @@ import { SessionRowMenu } from "@/components/session-menu";
 import { SidebarFooter } from "@/components/sidebar-footer";
 import { agentIcon } from "@/hooks/use-brand";
 import { overlayArchiving } from "@/hooks/use-delayed-archive";
+import type { BackgroundSessions } from "@/hooks/use-background-sessions";
 import { useSessionSearch, type SessionSearchMode } from "@/hooks/use-session-search";
 import type { AuthUserInfo } from "@/lib/api";
-import type { SandboxUsage, SessionAttributesPatch, SessionInfo, SessionSearchHit, SessionStatus } from "@/lib/types";
+import {
+  dateGroups,
+  layoutSidebar,
+  type BackgroundHint,
+  type GroupHeading,
+  type SessionGroup,
+} from "@/lib/session-groups";
+import type {
+  BackgroundSummary,
+  SandboxUsage,
+  SessionAttributesPatch,
+  SessionInfo,
+  SessionSearchHit,
+  SessionStatus,
+  SessionVisibility,
+} from "@/lib/types";
 import { canArchiveSession, cn, splitOnMatches } from "@/lib/utils";
 
 interface SidebarProps {
@@ -34,6 +51,9 @@ interface SidebarProps {
   /** Called before every action that navigates, e.g. to close the mobile drawer. */
   onNavigate: () => void;
   onUpdateAttributes: (sessionId: string, attributes: SessionAttributesPatch) => Promise<SessionInfo>;
+  /** The background summaries and revealed pages; `sessions` carries the foreground list. */
+  background: BackgroundSessions;
+  onMoveSession: (sessionId: string, visibility: SessionVisibility) => Promise<SessionInfo>;
   /** Archiving waits for an undo first, see `AppShell.onSetSessionArchived`. */
   onSetArchived: (sessionId: string, archived: boolean) => Promise<void>;
   /** Search hits come from the server, which doesn't know about these yet; `sessions` already shows them archived. */
@@ -46,13 +66,6 @@ interface SidebarProps {
   loadingMore?: boolean;
   onLoadMore?: () => void;
 }
-
-type SessionGroup = {
-  key: string;
-  label: string;
-  sessions: SessionInfo[];
-  sortValue: number;
-};
 
 function shouldConfirmDestructiveAction(event: { shiftKey: boolean }, confirmation: string): boolean {
   return event.shiftKey || window.confirm(confirmation);
@@ -73,7 +86,7 @@ function RowIndicator({ label, className, children }: { label: string; className
   );
 }
 
-/** One icon for the most pressing of the session's states: needs you, then running, then unread. */
+/** One icon for the most pressing of the session's states: needs you, running, failed, then unread. */
 function SessionStatusIndicator({ status }: { status: SessionStatus }) {
   const t = useTranslations("sidebar.status");
   if (status.needs_you) {
@@ -86,6 +99,9 @@ function SessionStatusIndicator({ status }: { status: SessionStatus }) {
       </RowIndicator>
     );
   }
+  if (status.failed) {
+    return <RowIndicator label={t("failed")} className="text-destructive"><CircleAlert /></RowIndicator>;
+  }
   if (status.unread) {
     return (
       <RowIndicator label={t("unread")} className="h-3.5 w-3.5 items-center justify-center">
@@ -94,6 +110,68 @@ function SessionStatusIndicator({ status }: { status: SessionStatus }) {
     );
   }
   return null;
+}
+
+/** Running and failed among hidden sessions; unread is left out on purpose, the background is no second inbox. */
+function BackgroundMarkers({ summary }: { summary: BackgroundSummary }) {
+  const t = useTranslations("sidebar.background");
+  return (
+    <>
+      {summary.running ? (
+        <span className="inline-flex shrink-0 items-center gap-1">
+          <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+          {t("running")}
+        </span>
+      ) : null}
+      {summary.failed ? (
+        <span className="inline-flex shrink-0 items-center gap-1 text-destructive">
+          <TriangleAlert className="h-3 w-3" aria-hidden="true" />
+          {t("failed")}
+        </span>
+      ) : null}
+    </>
+  );
+}
+
+const hintButtonClass =
+  "rounded-sm transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+const hintLinkClass =
+  "rounded-sm text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+
+/** The quiet line after a group that stands for its background sessions; it reveals them in place and hides them again. */
+function BackgroundHintLine({
+  hint,
+  chats,
+  onToggle,
+  onMore,
+}: {
+  hint: BackgroundHint;
+  /** The hint of the chats without owner, which says "chats". */
+  chats: boolean;
+  onToggle: () => void;
+  onMore: () => void;
+}) {
+  const t = useTranslations("sidebar.background");
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 px-3 py-1 text-xs text-muted-foreground">
+      <EyeOff className="h-3 w-3 shrink-0" aria-hidden="true" />
+      <button type="button" onClick={onToggle} aria-expanded={hint.revealed} className={hintButtonClass}>
+        {hint.revealed ? t("hide") : t(chats ? "hintChats" : "hintSessions", { count: hint.background.count })}
+      </button>
+      {hint.revealed ? (
+        hint.more > 0 ? (
+          <>
+            <span aria-hidden="true">·</span>
+            <button type="button" onClick={onMore} className={hintLinkClass}>
+              {t("more", { count: hint.more })}
+            </button>
+          </>
+        ) : null
+      ) : (
+        <BackgroundMarkers summary={hint.background} />
+      )}
+    </div>
+  );
 }
 
 const SEARCH_MODES: readonly SessionSearchMode[] = ["title", "fulltext"];
@@ -125,6 +203,8 @@ export function Sidebar({
   onNew,
   onNavigate,
   onUpdateAttributes,
+  background,
+  onMoveSession,
   onSetArchived,
   archivingSessionIds,
   onDelete,
@@ -137,6 +217,7 @@ export function Sidebar({
 }: SidebarProps) {
   const t = useTranslations();
   const tSidebar = useTranslations("sidebar");
+  const tCause = useTranslations("visibilityCause");
   const { locale } = useAppLocale();
   const scrollRootRef = useRef<HTMLDivElement | null>(null);
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
@@ -163,7 +244,13 @@ export function Sidebar({
     searchToggleRef.current?.focus();
   }
   const searching = searchHits !== null;
-  const activeSessions = sessions.filter((session) => !session.attributes.archived);
+  const layout = layoutSidebar(
+    sessions.filter((session) => !session.attributes.archived && session.visibility === "foreground"),
+    background.summaries,
+    background.reveal,
+    new Date(referenceTime),
+  );
+  const allRevealed = layout.backgroundGroups.every((key) => background.reveal.has(key));
   const archivedSessions = showArchivedSessions
     ? sessions.filter((session) => session.attributes.archived)
     : [];
@@ -189,107 +276,11 @@ export function Sidebar({
     };
   }, []);
 
-  function calendarDayNumber(date: Date): number {
-    return Math.floor(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000);
-  }
-
-  function groupSessionsByAge(sectionSessions: SessionInfo[]): SessionGroup[] {
-    const groupedSessions = {
-      today: [] as SessionInfo[],
-      yesterday: [] as SessionInfo[],
-      last7Days: [] as SessionInfo[],
-      last30Days: [] as SessionInfo[],
-      unknown: [] as SessionInfo[],
-    };
-    const monthGroups = new Map<string, SessionGroup>();
-    const now = new Date(referenceTime);
-    const todayDayNumber = calendarDayNumber(now);
-    const currentYear = now.getFullYear();
-    const monthFormatter = new Intl.DateTimeFormat(locale, { month: "long" });
-    const monthYearFormatter = new Intl.DateTimeFormat(locale, { month: "long", year: "numeric" });
-
-    for (const session of sectionSessions) {
-      const parsed = Date.parse(session.last_active);
-      if (Number.isNaN(parsed)) {
-        groupedSessions.unknown.push(session);
-        continue;
-      }
-
-      const sessionDate = new Date(parsed);
-      const dayDiff = todayDayNumber - calendarDayNumber(sessionDate);
-
-      if (dayDiff <= 0) {
-        groupedSessions.today.push(session);
-        continue;
-      }
-
-      if (dayDiff === 1) {
-        groupedSessions.yesterday.push(session);
-        continue;
-      }
-
-      if (dayDiff <= 7) {
-        groupedSessions.last7Days.push(session);
-        continue;
-      }
-
-      if (dayDiff <= 30) {
-        groupedSessions.last30Days.push(session);
-        continue;
-      }
-
-      const year = sessionDate.getFullYear();
-      const month = sessionDate.getMonth();
-      const key = `${year}-${month}`;
-      const existingGroup = monthGroups.get(key);
-      if (existingGroup) {
-        existingGroup.sessions.push(session);
-        continue;
-      }
-
-      monthGroups.set(key, {
-        key,
-        label: year === currentYear ? monthFormatter.format(sessionDate) : monthYearFormatter.format(sessionDate),
-        sessions: [session],
-        sortValue: year * 12 + month,
-      });
-    }
-
-    const groups: SessionGroup[] = [
-      {
-        key: "today",
-        label: tSidebar("sections.today"),
-        sessions: groupedSessions.today,
-        sortValue: Number.MAX_SAFE_INTEGER,
-      },
-      {
-        key: "yesterday",
-        label: tSidebar("sections.yesterday"),
-        sessions: groupedSessions.yesterday,
-        sortValue: Number.MAX_SAFE_INTEGER - 1,
-      },
-      {
-        key: "last7Days",
-        label: tSidebar("sections.last7Days"),
-        sessions: groupedSessions.last7Days,
-        sortValue: Number.MAX_SAFE_INTEGER - 2,
-      },
-      {
-        key: "last30Days",
-        label: tSidebar("sections.last30Days"),
-        sessions: groupedSessions.last30Days,
-        sortValue: Number.MAX_SAFE_INTEGER - 3,
-      },
-      ...[...monthGroups.values()].sort((left, right) => right.sortValue - left.sortValue),
-      {
-        key: "unknown",
-        label: tSidebar("sections.unknownDate"),
-        sessions: groupedSessions.unknown,
-        sortValue: Number.MIN_SAFE_INTEGER,
-      },
-    ];
-
-    return groups.filter((group) => group.sessions.length > 0);
+  function dateLabel(heading: Exclude<GroupHeading, { kind: "automation" }>): string {
+    if (heading.kind === "period") return tSidebar(`sections.${heading.period}`);
+    const month = new Date(heading.year, heading.month, 1);
+    const withYear = heading.year !== new Date(referenceTime).getFullYear();
+    return new Intl.DateTimeFormat(locale, withYear ? { month: "long", year: "numeric" } : { month: "long" }).format(month);
   }
 
   function formatTime(iso: string): string {
@@ -346,38 +337,90 @@ export function Sidebar({
     };
   }, [hasMore, onLoadMore, searching, sessions.length]);
 
-  function renderSessionSection(sectionSessions: SessionInfo[]) {
+  function renderPinned(pinned: SessionInfo[], hasMore: boolean) {
+    if (pinned.length === 0) return null;
     return (
-      <div className="space-y-0.5">
-        {sectionSessions.map((session) => renderSessionRow(session))}
+      <>
+        <div className="space-y-0.5">{pinned.map((session) => renderSessionRow(session))}</div>
+        {hasMore ? (
+          <div className="mx-3 my-2 h-px bg-gradient-to-r from-transparent via-border to-transparent" aria-hidden="true" />
+        ) : null}
+      </>
+    );
+  }
+
+  function toggleHint(hint: BackgroundHint): void {
+    if (hint.revealed) background.hide(hint.key);
+    else background.showMore(hint.key);
+  }
+
+  function renderHint(hint: BackgroundHint | null, chats: boolean) {
+    if (!hint) return null;
+    return (
+      <BackgroundHintLine
+        hint={hint}
+        chats={chats}
+        onToggle={() => toggleHint(hint)}
+        onMore={() => background.showMore(hint.key)}
+      />
+    );
+  }
+
+  function renderGroup(group: SessionGroup<SessionInfo>) {
+    const inAutomation = group.heading.kind === "automation";
+    return (
+      <div key={group.key}>
+        <div className="flex px-3 pb-1 text-xs font-medium text-muted-foreground">
+          {group.heading.kind === "automation" ? <OwnerBadge owner={group.heading.owner} /> : dateLabel(group.heading)}
+        </div>
+        <div className="space-y-0.5">
+          {group.rows.map((row) => renderSessionRow(row.session, { background: row.background, inAutomation }))}
+        </div>
+        {renderHint(group.hint, false)}
       </div>
     );
   }
 
-  function renderSessionGroups(sectionSessions: SessionInfo[]) {
-    const pinnedSessions = sectionSessions.filter((session) => session.attributes.pinned);
-    const unpinnedSessions = sectionSessions.filter((session) => !session.attributes.pinned);
+  /** Automation groups above the chats' date groups, background sessions behind hints, and the hint for all of them. */
+  function renderSessionList() {
+    const summary = layout.background;
+    return (
+      <>
+        {renderPinned(layout.pinned, layout.groups.length > 0)}
+        {layout.groups.map(renderGroup)}
+        {renderHint(layout.chats, true)}
+        {summary ? (
+          <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 px-3 text-xs text-muted-foreground">
+            <EyeOff className="h-3 w-3 shrink-0" aria-hidden="true" />
+            <span>{tSidebar("background.hidden", { count: summary.count })}</span>
+            <BackgroundMarkers summary={summary} />
+            <span aria-hidden="true">·</span>
+            <button
+              type="button"
+              onClick={() => (allRevealed ? background.hideAll() : background.showAll(layout.backgroundGroups))}
+              className={hintLinkClass}
+            >
+              {allRevealed ? tSidebar("background.hideAll") : tSidebar("background.showAll")}
+            </button>
+          </div>
+        ) : null}
+      </>
+    );
+  }
 
-    return [
-      pinnedSessions.length > 0 ? (
-        <div key="pinned">{renderSessionSection(pinnedSessions)}</div>
-      ) : null,
-      pinnedSessions.length > 0 && unpinnedSessions.length > 0 ? (
-        <div
-          key="pinned-separator"
-          className="mx-3 my-2 h-px bg-gradient-to-r from-transparent via-border to-transparent"
-          aria-hidden="true"
-        />
-      ) : null,
-      ...groupSessionsByAge(unpinnedSessions).map((group) => (
-      <div key={group.key}>
-        <div className="px-3 pb-1 text-xs font-medium text-muted-foreground">
-          {group.label}
-        </div>
-        {renderSessionSection(group.sessions)}
-      </div>
-      )),
-    ];
+  /** The archived section, independent of foreground and background: pinned ones first, then by date. */
+  function renderArchived(archived: SessionInfo[]) {
+    const pinned = archived.filter((session) => session.attributes.pinned);
+    const rows = archived
+      .filter((session) => !session.attributes.pinned)
+      .map((session) => ({ session, background: false }));
+    const groups = dateGroups(rows, new Date(referenceTime));
+    return (
+      <>
+        {renderPinned(pinned, groups.length > 0)}
+        {groups.map(renderGroup)}
+      </>
+    );
   }
 
   function renderSearchResults(hits: SessionSearchHit[]) {
@@ -389,14 +432,23 @@ export function Sidebar({
     }
     return (
       <div className="space-y-0.5">
-        {hits.map((hit) => renderSessionRow(overlayArchiving(hit.session, archivingSessionIds), hit.snippet))}
+        {hits.map((hit) => renderSessionRow(overlayArchiving(hit.session, archivingSessionIds), { snippet: hit.snippet }))}
       </div>
     );
   }
 
-  /** `snippet` is the match excerpt of a fulltext search hit, shown under the title. */
-  function renderSessionRow(session: SessionInfo, snippet?: string | null) {
+  /**
+   * `snippet` is the match excerpt of a fulltext search hit, shown under the title. A revealed `background` row is
+   * greyed out; `inAutomation` leaves out the owner badge, which the group's heading already shows.
+   */
+  function renderSessionRow(
+    session: SessionInfo,
+    { snippet, background: revealed = false, inAutomation = false }: { snippet?: string | null; background?: boolean; inAutomation?: boolean } = {},
+  ) {
     const active = session.session_id === activeSessionId;
+    const inBackground = session.visibility === "background";
+    const moveLabel = inBackground ? tSidebar("background.bringToForeground") : tSidebar("background.moveToBackground");
+    const forwardWhy = session.foreground_reason ?? (session.foreground_cause ? tCause(session.foreground_cause) : null);
     const privateLabel = tSidebar("privateSession");
     const selectSession = (): void => {
       onNavigate();
@@ -421,15 +473,18 @@ export function Sidebar({
         aria-pressed={active}
         className={cn(
           "group relative cursor-pointer rounded-lg px-3 py-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
-          // Room for the ⋯ menu wherever it shows; touch screens have no hover, so there it always shows.
-          "hover:pr-10 focus-visible:pr-10 has-focus-visible:pr-10 has-data-open:pr-10 pointer-coarse:pr-10",
+          // Room for the actions wherever they show; touch screens have no hover, so there they always show.
+          "hover:pr-17 focus-visible:pr-17 has-focus-visible:pr-17 has-data-open:pr-17 pointer-coarse:pr-17",
           // Lifts the open menu over the rows below it, which are positioned too.
           "has-data-open:z-10",
           active ? "bg-primary/10 text-foreground" : "text-foreground/80 hover:bg-muted",
         )}
       >
         <div className="flex min-w-0 items-center gap-2.5 overflow-hidden">
-          <div className="min-w-0 flex-1 truncate text-sm font-medium" title={session.title || session.session_id}>
+          <div
+            className={cn("min-w-0 flex-1 truncate text-sm font-medium", revealed && "text-muted-foreground")}
+            title={session.title || session.session_id}
+          >
             {session.title ? (
               <EmojiText text={session.title} />
             ) : (
@@ -437,6 +492,9 @@ export function Sidebar({
             )}
           </div>
           <SessionStatusIndicator status={session.status} />
+          {inBackground ? (
+            <RowIndicator label={tSidebar("background.backgroundSession")} className="text-muted-foreground"><EyeOff /></RowIndicator>
+          ) : null}
           {session.attributes.unattended ? (
             <RowIndicator label={tSidebar("unattendedSession")} className="text-muted-foreground"><Bot /></RowIndicator>
           ) : null}
@@ -453,7 +511,8 @@ export function Sidebar({
           </div>
         ) : null}
         <div className="mt-0.5 flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap text-xs text-muted-foreground">
-          <span className="min-w-0 truncate">{formatTime(session.last_active)}</span>
+          <span className="shrink-0">{formatTime(session.last_active)}</span>
+          {session.owner && !inAutomation ? <OwnerBadge owner={session.owner} /> : null}
           {session.attributes.private ? (
             <span className="inline-flex items-center" title={privateLabel}>
               <Lock className="mt-px h-3 w-3 shrink-0" />
@@ -461,8 +520,31 @@ export function Sidebar({
             </span>
           ) : null}
         </div>
+        {/* Why the agent or carapace brought the session forward; the server clears it once the session goes back. */}
+        {forwardWhy ? (
+          <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-foreground/80">
+            <BellRing className="h-3 w-3 shrink-0 text-primary" aria-hidden="true" />
+            <span className="truncate" title={forwardWhy}>{forwardWhy}</span>
+          </div>
+        ) : null}
+        <div className="absolute right-1.5 top-1/2 flex -translate-y-1/2 items-center opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 has-focus-visible:opacity-100 has-data-open:opacity-100 pointer-coarse:opacity-100">
+        {/* Archived rows sit in their own section, where moving them would change nothing the user sees. */}
+        {session.attributes.archived ? null : (
+          <button
+            type="button"
+            onClick={(event) => {
+              event.stopPropagation();
+              runSidebarAttributeUpdate(onMoveSession(session.session_id, inBackground ? "foreground" : "background").then(refreshSearch));
+            }}
+            title={moveLabel}
+            aria-label={moveLabel}
+            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&>svg]:h-4 [&>svg]:w-4"
+          >
+            {inBackground ? <ArrowUpFromLine /> : <ArrowDownToLine />}
+          </button>
+        )}
         <SessionRowMenu
-          className="absolute right-1.5 top-1/2 -translate-y-1/2 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 has-focus-visible:opacity-100 data-open:opacity-100 pointer-coarse:opacity-100"
+          className=""
           pinned={session.attributes.pinned}
           favorite={session.attributes.favorite}
           archived={session.attributes.archived}
@@ -476,6 +558,7 @@ export function Sidebar({
             void onDelete(session.session_id, { skipUnpushedWarning: event.shiftKey }).then(refreshSearch);
           }}
         />
+        </div>
       </div>
     );
   }
@@ -580,13 +663,13 @@ export function Sidebar({
           <SandboxUsageBanner usage={sandboxUsage} />
           {searching ? renderSearchResults(searchHits) : (
             <>
-              {renderSessionGroups(activeSessions)}
+              {renderSessionList()}
               {archivedSessions.length > 0 ? (
                 <div className="space-y-4">
                   <div className="px-3 pb-1 text-xs font-medium text-muted-foreground">
                     {tSidebar("sections.archived")}
                   </div>
-                  {renderSessionGroups(archivedSessions)}
+                  {renderArchived(archivedSessions)}
                 </div>
               ) : null}
               {sessions.length === 0 && !loading && (

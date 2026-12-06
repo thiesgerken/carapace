@@ -904,8 +904,11 @@ def _threshold_engine(tmp_path: Path, db_factory, *, threshold: int):
 def _running_turn(engine, sid: str, steps: int, *, reported: int) -> list[ModelMessage]:
     """Two completed turns, then a running turn of *steps* tool steps whose last request reported *reported*."""
     _seed(engine, sid, 2)
-    messages = [*engine.session_mgr.load_history(sid), ModelRequest(parts=[UserPromptPart(content="do the job")])]
-    events: list[dict] = [{"role": "user", "content": "do the job"}]
+    messages = [
+        *engine.session_mgr.load_history(sid),
+        ModelRequest(parts=[UserPromptPart(content="do the automation")]),
+    ]
+    events: list[dict] = [{"role": "user", "content": "do the automation"}]
     for i in range(steps):
         cid = f"step-{i}"
         messages += [
@@ -942,13 +945,13 @@ def test_compaction_during_a_run_folds_steps_of_the_running_turn(tmp_path: Path,
         folded = {
             e.get("tool_id") or e.get("content") for e in engine.session_mgr.load_events(sid) if e.get("compaction")
         }
-        assert {"question 0", "answer 1", "do the job", "step-0"} <= folded
+        assert {"question 0", "answer 1", "do the automation", "step-0"} <= folded
         assert not folded & kept_calls
 
         # The turn ends and is saved; rewinding to its end keeps the fold and the verbatim tail.
-        final = ModelResponse(parts=[TextPart(content="job done")])
+        final = ModelResponse(parts=[TextPart(content="automation done")])
         engine.session_mgr.save_history(sid, [*compacted, final])
-        engine.session_mgr.append_events(sid, [{"role": "assistant", "content": "job done"}])
+        engine.session_mgr.append_events(sid, [{"role": "assistant", "content": "automation done"}])
         events = engine.session_mgr.load_events(sid)
         await engine.reset_to_turn(sid, len(events) - 1)
         assert engine.session_mgr.load_history(sid) == [*compacted, final]
@@ -1128,11 +1131,11 @@ def test_a_cut_inside_a_turn_a_step_fold_split_keeps_the_summary_and_the_unfolde
         compacted = await engine.compact_during_run(active, messages)
         assert compacted is not None
         [node] = engine.session_mgr.load_compaction(sid).nodes
-        engine.session_mgr.save_history(sid, [*compacted, ModelResponse(parts=[TextPart("job done")])])
-        engine.session_mgr.append_events(sid, [{"role": "assistant", "content": "job done"}])
+        engine.session_mgr.save_history(sid, [*compacted, ModelResponse(parts=[TextPart("automation done")])])
+        engine.session_mgr.append_events(sid, [{"role": "assistant", "content": "automation done"}])
         events = engine.session_mgr.load_events(sid)
         narration = next(i for i, e in enumerate(events) if e.get("content") == "almost there")
-        prompt = next(i for i, e in enumerate(events) if e.get("content") == "do the job")
+        prompt = next(i for i, e in enumerate(events) if e.get("content") == "do the automation")
         assert not events[narration].get("compaction") and events[prompt]["compaction"]["folded_into"] == node.id
 
         forked = engine.fork_session(sid, event_index=narration)

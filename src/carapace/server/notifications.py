@@ -26,6 +26,7 @@ class NotificationPreferencesPatch(BaseModel):
     attended_turn_completed: bool | None = None
     unattended_turn_completed: bool | None = None
     unattended_turn_failed: bool | None = None
+    session_foreground: bool | None = None
 
     def apply(self, prefs: NotificationPreferences) -> NotificationPreferences:
         return prefs.model_copy(update=self.model_dump(exclude_none=True))

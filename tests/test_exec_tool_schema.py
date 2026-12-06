@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 from pydantic_ai.models import Model
 
@@ -41,6 +41,7 @@ def test_exec_offers_the_title_before_the_command(tmp_path: Path) -> None:
         load_session_events=list,
         save_session_state=lambda: None,
         record_skill_use=lambda _skill: None,
+        move_session=AsyncMock(),
     )
     tool_def = create_agent(deps)._function_toolset.tools["exec"].tool_def
     schema = tool_def.parameters_json_schema

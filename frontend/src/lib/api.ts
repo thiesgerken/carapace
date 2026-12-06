@@ -1,11 +1,12 @@
 import type {
   Attachment,
+  BackgroundGroupSummary,
   DebugRole,
   HistoryMessage,
   HomeData,
-  JobDefinition,
-  JobRunResult,
-  JobsFile,
+  AutomationDefinition,
+  AutomationRunResult,
+  AutomationsFile,
   LlmContext,
   LlmRequestRecord,
   MemoryDigestLevel,
@@ -42,8 +43,10 @@ import type {
   SessionBudgetSettings,
   SessionInfo,
   SessionListPage,
+  SessionOwner,
   SessionSandboxSnapshot,
   SessionSearchHit,
+  SessionVisibility,
   TurnSummary,
   TurnTimeline,
 } from "./types";
@@ -417,6 +420,57 @@ export async function getServerMeta(
   });
   if (!res.ok)
     throw new Error(`Failed to fetch server metadata: ${res.status}`);
+  return res.json();
+}
+
+/** Moves a session between foreground and background; the server appends the move to its conversation. */
+export async function moveSession(
+  server: string,
+  token: string,
+  sessionId: string,
+  visibility: SessionVisibility,
+): Promise<SessionInfo> {
+  const res = await fetch(`${server}/api/sessions/${sessionId}/visibility`, {
+    method: "POST",
+    headers: headers(token),
+    body: JSON.stringify({ visibility }),
+  });
+  if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to move session"));
+  return res.json();
+}
+
+/** The background sessions per owner (null: chats without owner), newest background activity first. */
+export async function fetchBackgroundSummary(server: string, token: string): Promise<BackgroundGroupSummary[]> {
+  const res = await fetch(`${server}/api/sessions/background-summary`, { headers: headers(token) });
+  if (!res.ok) throw new Error(`Failed to load background summary: ${res.status}`);
+  return res.json();
+}
+
+/**
+ * One page of an owner's sessions (null: chats without owner), most recently active first: in both visibilities, or
+ * with `visibility: "background"` the unarchived background sessions a sidebar hint hides.
+ */
+export async function listOwnerSessions(
+  server: string,
+  token: string,
+  owner: Pick<SessionOwner, "kind" | "id"> | null,
+  options: {
+    limit: number;
+    cursor?: string | null;
+    visibility?: "background";
+    includeArchived?: boolean;
+    includeMessageCount?: boolean;
+  },
+): Promise<SessionListPage> {
+  const params = new URLSearchParams();
+  if (options.visibility) params.set("visibility", options.visibility);
+  params.set("owner", owner ? `${owner.kind}:${owner.id}` : "none");
+  params.set("limit", String(options.limit));
+  if (options.includeMessageCount) params.set("include_message_count", "true");
+  if (options.includeArchived) params.set("include_archived", "true");
+  if (options.cursor) params.set("cursor", options.cursor);
+  const res = await fetch(`${server}/api/sessions?${params.toString()}`, { headers: headers(token) });
+  if (!res.ok) throw new Error(`Failed to list sessions: ${res.status}`);
   return res.json();
 }
 
@@ -1745,73 +1799,73 @@ export async function updatePlatformSettings(
   return decodePlatformSettingsResponse(await res.json());
 }
 
-export async function listJobs(
+export async function listAutomations(
   server: string,
   token: string,
-): Promise<JobsFile> {
-  const res = await fetch(`${server}/api/jobs`, {
+): Promise<AutomationsFile> {
+  const res = await fetch(`${server}/api/automations`, {
     headers: headers(token),
   });
-  if (!res.ok) throw new Error(`Failed to list jobs: ${res.status}`);
+  if (!res.ok) throw new Error(`Failed to list automations: ${res.status}`);
   return res.json();
 }
 
-export async function createJob(
+export async function createAutomation(
   server: string,
   token: string,
-  body: JobDefinition,
-): Promise<JobDefinition> {
-  const res = await fetch(`${server}/api/jobs`, {
+  body: AutomationDefinition,
+): Promise<AutomationDefinition> {
+  const res = await fetch(`${server}/api/automations`, {
     method: "POST",
     headers: headers(token),
     body: JSON.stringify(body),
   });
-  if (!res.ok) throw new Error(`Failed to create job: ${res.status}`);
+  if (!res.ok) throw new Error(`Failed to create automation: ${res.status}`);
   return res.json();
 }
 
-export async function updateJob(
+export async function updateAutomation(
   server: string,
   token: string,
-  jobId: string,
-  body: JobDefinition,
-): Promise<JobDefinition> {
-  const res = await fetch(`${server}/api/jobs/${encodeURIComponent(jobId)}`, {
+  automationId: string,
+  body: AutomationDefinition,
+): Promise<AutomationDefinition> {
+  const res = await fetch(`${server}/api/automations/${encodeURIComponent(automationId)}`, {
     method: "PUT",
     headers: headers(token),
     body: JSON.stringify(body),
   });
-  if (!res.ok) throw new Error(`Failed to update job: ${res.status}`);
+  if (!res.ok) throw new Error(`Failed to update automation: ${res.status}`);
   return res.json();
 }
 
-export async function deleteJob(
+export async function deleteAutomation(
   server: string,
   token: string,
-  jobId: string,
+  automationId: string,
 ): Promise<void> {
-  const res = await fetch(`${server}/api/jobs/${encodeURIComponent(jobId)}`, {
+  const res = await fetch(`${server}/api/automations/${encodeURIComponent(automationId)}`, {
     method: "DELETE",
     headers: headers(token),
   });
-  if (!res.ok) throw new Error(`Failed to delete job: ${res.status}`);
+  if (!res.ok) throw new Error(`Failed to delete automation: ${res.status}`);
 }
 
-export async function runJob(
+export async function runAutomation(
   server: string,
   token: string,
-  jobId: string,
+  automationId: string,
   data?: string,
-): Promise<JobRunResult> {
+): Promise<AutomationRunResult> {
   const res = await fetch(
-    `${server}/api/jobs/${encodeURIComponent(jobId)}/run`,
+    `${server}/api/automations/${encodeURIComponent(automationId)}/run`,
     {
       method: "POST",
       headers: headers(token),
       body: JSON.stringify({ data: data ?? null }),
     },
   );
-  if (!res.ok) throw new Error(`Failed to run job: ${res.status}`);
+  if (!res.ok) throw new Error(`Failed to run automation: ${res.status}`);
   return res.json();
 }
 
@@ -2430,7 +2484,7 @@ export async function listMemorySessions(
   return (await res.json()) as MemorySessionListResponse;
 }
 
-/** Null when the session is not eligible for memory (private, excluded job, or unknown). */
+/** Null when the session is not eligible for memory (private, excluded automation, or unknown). */
 export async function getMemorySession(server: string, sessionId: string): Promise<MemorySessionDetail | null> {
   const res = await fetch(`${server}/api/memory/sessions/${encodeURIComponent(sessionId)}`);
   if (res.status === 404) return null;

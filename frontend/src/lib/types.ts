@@ -5,6 +5,7 @@ export interface NotificationPreferences {
   attended_turn_completed: boolean;
   unattended_turn_completed: boolean;
   unattended_turn_failed: boolean;
+  session_foreground: boolean;
 }
 
 export interface NotificationPreferencesPatch {
@@ -12,6 +13,7 @@ export interface NotificationPreferencesPatch {
   attended_turn_completed?: boolean;
   unattended_turn_completed?: boolean;
   unattended_turn_failed?: boolean;
+  session_foreground?: boolean;
 }
 
 export interface NotificationSubscriptionCreateRequest {
@@ -150,14 +152,35 @@ export interface SessionBudgetSettings {
 /** Limits as `/budget` accepts them ("100k", "2.50"); `null` clears one, an omitted key keeps it. */
 export type SessionBudgetPatch = Partial<Record<keyof SessionBudgetSettings, string | null>>;
 
-/** Who started a session: the user (web UI or API), or a job run. */
-export type SessionOrigin = "user" | "job";
+/** Who started a session: the user (web UI or API), or an automation run. */
+export type SessionOrigin = "user" | "automation";
+
+/** The automation a session belongs to. */
+export interface SessionOwner {
+  kind: "automation";
+  id: string;
+  name: string;
+}
+
+/** Foreground is the user's normal field of view; background sessions are alive but out of the way. */
+export type SessionVisibility = "foreground" | "background";
+
+/** Who moved a session between foreground and background. */
+export type VisibilityActor = "user" | "agent" | "system";
+
+/** Why carapace brought a session forward; the client words it (`visibilityCause` messages). */
+export type VisibilityCause = "needs_approval";
 
 export interface SessionInfo {
   session_id: string;
   origin: SessionOrigin;
-  /** The job a job session runs for; set exactly for those. */
-  job_id: string | null;
+  /** What the session belongs to now, independent of its origin; null for the user's own chats. */
+  owner: SessionOwner | null;
+  visibility: SessionVisibility;
+  /** Why the agent brought the session forward, in its words; null otherwise and once it went back. */
+  foreground_reason: string | null;
+  /** Why carapace brought the session forward; null otherwise and once it went back. */
+  foreground_cause: VisibilityCause | null;
   created_at: string;
   last_active: string;
   title?: string;
@@ -167,7 +190,7 @@ export interface SessionInfo {
   compaction_model_name?: string | null;
   attributes: SessionAttributes;
   budget: SessionBudgetSettings;
-  latest_job_run?: SessionLatestJobRun | null;
+  latest_automation_run?: SessionLatestAutomationRun | null;
   knowledge_last_committed_at?: string | null;
   knowledge_last_archive_path?: string | null;
   knowledge_last_commit_trigger?: string | null;
@@ -181,13 +204,15 @@ export interface SessionInfo {
   status: SessionStatus;
 }
 
-/** Independent flags; the sidebar row shows one icon for the first set: needs you, running, unread. */
+/** Independent flags; the sidebar row shows one icon for the first set: needs you, running, failed, unread. */
 export interface SessionStatus {
   /** A running turn waits on the user's approval. */
   needs_you: boolean;
   running: boolean;
   /** The agent replied after the user last looked at the session. */
   unread: boolean;
+  /** The latest turn failed and the user has not looked at the session since. */
+  failed: boolean;
 }
 
 /** What `/api/sessions/events` pushes: a session's list row as it is now. */
@@ -196,12 +221,24 @@ export interface SessionUpserted {
   session: SessionInfo;
 }
 
-export interface SessionLatestJobRun {
-  job_id: string;
-  trigger_kind: "api" | "cron" | "manual";
+export interface SessionLatestAutomationRun {
+  automation_id: string;
+  trigger_kind: AutomationTriggerKind;
   triggered_at: string;
   data?: string | null;
   cron_expression?: string | null;
+}
+
+/** `GET /api/sessions/background-summary`: what a hint says about hidden sessions. No unread: the background must not become a second inbox. */
+export interface BackgroundSummary {
+  count: number;
+  running: boolean;
+  failed: boolean;
+}
+
+/** The server's summary of one owner's background sessions; `owner` null stands for the chats without owner. */
+export interface BackgroundGroupSummary extends BackgroundSummary {
+  owner: SessionOwner | null;
 }
 
 export interface SessionListPage {
@@ -225,25 +262,27 @@ export interface SessionArchiveCommitResponse {
   reason?: string | null;
 }
 
-// Jobs
+// Automations
 
-export interface JobCronTrigger {
+export interface AutomationCronTrigger {
   type: "cron";
   expression: string;
   timezone?: string | null;
 }
 
-export interface JobDefinition {
+export interface AutomationDefinition {
   id: string;
   name: string;
   enabled: boolean;
-  triggers: JobCronTrigger[];
+  triggers: AutomationCronTrigger[];
   prompt: string;
   private: boolean;
   unattended: boolean;
   ask_mode: boolean;
   yolo_mode: boolean;
   archive_previous_sessions: boolean;
+  /** The sessions its runs create start in the background. */
+  start_in_background: boolean;
   persistent_session_id?: string | null;
   agent_model_name?: string | null;
   sentinel_model_name?: string | null;
@@ -252,12 +291,12 @@ export interface JobDefinition {
   memory_context: boolean;
 }
 
-export interface JobsFile {
-  jobs: JobDefinition[];
+export interface AutomationsFile {
+  automations: AutomationDefinition[];
 }
 
-export interface JobRunResult {
-  job_id: string;
+export interface AutomationRunResult {
+  automation_id: string;
   session_id: string;
   created_new_session: boolean;
   session: SessionInfo;
@@ -302,6 +341,18 @@ export type ApprovalVerdict = "allow" | "deny" | "escalate";
  */
 export type ApprovalSource = "safe-list" | "sentinel" | "user" | "skill" | "bypass" | "autonomy" | "policy" | "unknown";
 
+export type AutomationTriggerKind = "api" | "cron" | "manual";
+
+/** Which automation and which kind of trigger started a turn; the conversation shows it as a header instead of a
+ * user bubble. */
+export interface TurnTrigger {
+  automation_id: string;
+  /** The automation's name when it fired. */
+  automation_name: string;
+  kind: AutomationTriggerKind;
+  triggered_at: string;
+}
+
 export interface HistoryMessage {
   role: string;
   content: string;
@@ -313,6 +364,13 @@ export interface HistoryMessage {
   timestamp?: string;
   /** On the user event that started a turn and the assistant event that ended it; older turns have none. */
   turn_id?: string;
+  /** On the user event of a turn an automation started; older triggered turns have none. */
+  trigger?: TurnTrigger;
+  /** On a `visibility` event: where the session moved, who moved it and, towards the foreground, why. */
+  visibility?: SessionVisibility;
+  actor?: VisibilityActor;
+  reason?: string | null;
+  cause?: VisibilityCause | null;
   usage?: {
     model?: string | null;
     input_tokens?: number;
@@ -635,6 +693,18 @@ export interface UserMessageNotification {
   type: "user_message";
   content: string;
   attachments?: Attachment[];
+  trigger?: TurnTrigger | null;
+}
+
+/** A move between foreground and background, for the event line in the open conversation. */
+export interface VisibilityChanged {
+  type: "visibility_changed";
+  visibility: SessionVisibility;
+  actor: VisibilityActor;
+  reason?: string | null;
+  cause?: VisibilityCause | null;
+  timestamp: string;
+  event_index: number;
 }
 
 export type ServerMessage =
@@ -657,7 +727,8 @@ export type ServerMessage =
   | LlmContextUpdate
   | SpanUpdate
   | StatusUpdate
-  | UserMessageNotification;
+  | UserMessageNotification
+  | VisibilityChanged;
 
 /** The user's answer to an approval or escalation request (sent over REST). */
 export type EscalationDecision = "allow" | "deny";
@@ -669,6 +740,7 @@ export type ChatMessage =
       kind: "user";
       content: string;
       attachments?: Attachment[];
+      trigger?: TurnTrigger;
       compaction?: CompactionAnnotation;
       timestamp?: string;
       turnIndex?: number;
@@ -708,6 +780,14 @@ export type ChatMessage =
       origTokens?: number;
       summaryTokens?: number;
       children: ChatMessage[];
+    }
+  | {
+      kind: "visibility";
+      visibility: SessionVisibility;
+      actor: VisibilityActor;
+      reason?: string | null;
+      cause?: VisibilityCause | null;
+      timestamp?: string;
     }
   | {
       kind: "provider_compaction";
@@ -1047,7 +1127,7 @@ export interface MemoryTaskCountResponse {
 
 export interface MemorySpawnSkip {
   target: string;
-  /** An ineligibility reason (private, job_excluded, agent_running, no_transcript, no_user_message, deleted) or why the target got no task. */
+  /** An ineligibility reason (private, automation_excluded, agent_running, no_transcript, no_user_message, deleted) or why the target got no task. */
   reason: string;
 }
 

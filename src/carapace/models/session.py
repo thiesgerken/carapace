@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from .automations import AutomationTriggerKind
 from .skills import SkillInfo
 
 
@@ -80,9 +81,20 @@ class MemorySnapshot(BaseModel):
     as_of: datetime
 
 
-class SessionJobRunContext(BaseModel):
-    job_id: str
-    trigger_kind: Literal["api", "cron", "manual"]
+class TurnTrigger(BaseModel):
+    """Which automation and which kind of trigger started a turn: stored on the turn's user event, which the UI
+    shows as a trigger header instead of a user bubble. The name is the automation's at the time, so a later rename or
+    deletion leaves the conversation as it was."""
+
+    automation_id: str
+    automation_name: str
+    kind: AutomationTriggerKind
+    triggered_at: datetime
+
+
+class SessionAutomationRunContext(BaseModel):
+    automation_id: str
+    trigger_kind: AutomationTriggerKind
     triggered_at: datetime
     data: str | None = None
     cron_expression: str | None = None
@@ -106,17 +118,48 @@ class SessionStatus(BaseModel):
     running: bool = False
     # The agent replied after the user last looked at the session.
     unread: bool = False
+    # The latest turn failed and the user has not looked at the session since.
+    failed: bool = False
 
 
-# Who started the session: the user (web UI or API), or a job run.
-SessionOrigin = Literal["user", "job"]
+# Who started the session: the user (web UI or API), or an automation run. It never changes, unlike the owner.
+SessionOrigin = Literal["user", "automation"]
+
+
+# Foreground is the user's normal field of view; background sessions are alive and reachable, but out of the way.
+# Independent of archived, pinned and read: only an explicit move changes it.
+SessionVisibility = Literal["foreground", "background"]
+# Who moved a session: the user, the agent (part of #827's agent side) or carapace itself.
+VisibilityActor = Literal["user", "agent", "system"]
+
+
+# Why carapace itself brings a session forward: a code the client translates, unlike the agent's own words.
+VisibilityCause = Literal["needs_approval"]
+
+
+class VisibilityMove(BaseModel):
+    """The latest move of a session. Kept in the state: retry and reset rewrite the event log, events included."""
+
+    actor: VisibilityActor
+    # The agent's words on why it brought the session forward; None for every other move.
+    reason: str | None
+    # carapace's reason for bringing it forward; None for every other move.
+    cause: VisibilityCause | None
+
+
+class SessionOwner(BaseModel):
+    """What a session belongs to now, independent of its origin: a user's chat can be an automation's persistent
+    session, and an automation's runs lose their owner with the automation."""
+
+    kind: Literal["automation"]
+    id: str
 
 
 class SessionState(BaseModel):
     session_id: str
     origin: SessionOrigin
-    # The job a job session runs for; set exactly for those.
-    job_id: str | None = None
+    owner: SessionOwner | None = None
+    visibility: SessionVisibility
     title: str | None = None
     agent_model_name: str | None = None
     sentinel_model_name: str | None = None
@@ -127,12 +170,13 @@ class SessionState(BaseModel):
     budget: Annotated[SessionBudget, Field(default_factory=SessionBudget)]
     created_at: datetime
     last_active: datetime
-    latest_job_run: SessionJobRunContext | None = None
+    latest_automation_run: SessionAutomationRunContext | None = None
     knowledge_last_committed_at: datetime | None = None
     knowledge_last_archive_path: str | None = None
     knowledge_last_export_hash: str | None = None
     knowledge_last_commit_trigger: str | None = None
     forked_from: SessionFork | None = None
+    latest_move: VisibilityMove | None = None
     # None until the session's first agent prompt is built, and again after compaction.
     memory: MemorySnapshot | None = None
     # The skill catalog of the agent's prompt, frozen like the memory block and refreshed with it.
@@ -144,19 +188,14 @@ class SessionState(BaseModel):
     # clock on both sides, so clock skew cannot make a fresh measurement look stale.
     compacted_through: datetime | None = None
 
-    @model_validator(mode="after")
-    def _job_id_for_job_sessions(self) -> SessionState:
-        if (self.origin == "job") != (self.job_id is not None):
-            raise ValueError(f"a {self.origin} session must {'have' if self.origin == 'job' else 'not have'} a job_id")
-        return self
-
     @classmethod
     def now(
         cls,
         *,
         session_id: str,
         origin: SessionOrigin,
-        job_id: str | None = None,
+        owner: SessionOwner | None = None,
+        visibility: SessionVisibility = "foreground",
         title: str | None = None,
         private: bool = False,
         unattended: bool = False,
@@ -168,7 +207,8 @@ class SessionState(BaseModel):
         return cls(
             session_id=session_id,
             origin=origin,
-            job_id=job_id,
+            owner=owner,
+            visibility=visibility,
             title=title,
             attributes=SessionAttributes(
                 private=private,

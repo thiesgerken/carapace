@@ -15,8 +15,18 @@ NotificationKind = Literal[
     "attended_turn_completed",
     "unattended_turn_completed",
     "unattended_turn_failed",
+    "session_foreground",
     "notification_test",
     "notification_clear",
+]
+
+# The kinds a subscription's preferences can switch off.
+DispatchedKind = Literal[
+    "escalation_pending",
+    "attended_turn_completed",
+    "unattended_turn_completed",
+    "unattended_turn_failed",
+    "session_foreground",
 ]
 
 TurnOutcomeKind = Literal[
@@ -24,6 +34,10 @@ TurnOutcomeKind = Literal[
     "unattended_turn_completed",
     "unattended_turn_failed",
 ]
+
+
+def build_foreground_notification_id(session_id: str, event_index: int) -> str:
+    return f"fg:{session_id}:{event_index}"
 
 
 def build_escalation_notification_id(session_id: str, request_id: str) -> str:
@@ -140,6 +154,30 @@ class NotificationRouter:
             suppress_when_active=True,
         )
 
+    async def dispatch_foreground(
+        self,
+        *,
+        session_id: str,
+        event_index: int,
+        title: str,
+        reason: str,
+    ) -> NotificationDeliveryResult:
+        """The agent brought the session forward; *event_index* is its move, where the opened session starts reading."""
+        return await self._dispatch(
+            session_id=session_id,
+            kind="session_foreground",
+            payload=NotificationPayload(
+                kind="session_foreground",
+                notif_id=build_foreground_notification_id(session_id, event_index),
+                title=title,
+                body=reason,
+                session_id=session_id,
+                event_index=event_index,
+                actions=[{"action": "open", "title": "Open session"}],
+            ),
+            suppress_when_active=True,
+        )
+
     async def clear_notifications(
         self,
         *,
@@ -189,12 +227,7 @@ class NotificationRouter:
         self,
         *,
         session_id: str,
-        kind: Literal[
-            "escalation_pending",
-            "attended_turn_completed",
-            "unattended_turn_completed",
-            "unattended_turn_failed",
-        ],
+        kind: DispatchedKind,
         payload: NotificationPayload,
         suppress_when_active: bool,
     ) -> NotificationDeliveryResult:
@@ -247,11 +280,6 @@ def _delivery_result(
 
 def _preferences_allow(
     prefs: NotificationPreferences,
-    kind: Literal[
-        "escalation_pending",
-        "attended_turn_completed",
-        "unattended_turn_completed",
-        "unattended_turn_failed",
-    ],
+    kind: DispatchedKind,
 ) -> bool:
     return getattr(prefs, kind)

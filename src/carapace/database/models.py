@@ -19,8 +19,8 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ..memory.models import PeriodDigest, Provenance, SessionExtraction, TaskEstimate
+from ..models.automations import AutomationDefinition
 from ..models.compaction import SessionCompaction
-from ..models.jobs import JobDefinition
 from ..models.session import SessionState
 from ..models.user import UserConfig
 from ..notifications.models import NotificationSubscription
@@ -83,8 +83,8 @@ class SkillUsageRow(Base):
     last_used_at: Mapped[datetime] = mapped_column(UtcDateTime)
 
 
-class JobRow(Base):
-    __tablename__ = "jobs"
+class AutomationRow(Base):
+    __tablename__ = "automations"
 
     id: Mapped[str] = mapped_column(String(256), primary_key=True)
     user: Mapped[str] = mapped_column(String(256), index=True)
@@ -92,9 +92,9 @@ class JobRow(Base):
     name: Mapped[str] = mapped_column(Text)
     prompt: Mapped[str] = mapped_column(Text)
     memory_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
-    # Full job definition (triggers, modes, model overrides); id/user/enabled/name/prompt/
+    # Full automation definition (triggers, modes, model overrides); id/user/enabled/name/prompt/
     # memory_enabled above are queryable projections kept in sync on write.
-    data: Mapped[JobDefinition] = mapped_column(PydanticJson(JobDefinition))
+    data: Mapped[AutomationDefinition] = mapped_column(PydanticJson(AutomationDefinition))
 
 
 class NotificationSubscriptionRow(Base):
@@ -115,15 +115,17 @@ class SessionRow(Base):
 
     session_id: Mapped[str] = mapped_column(String(256), primary_key=True)
     user: Mapped[str] = mapped_column(String(256), index=True)
-    # Who started the session (SessionOrigin); job_id is set exactly for job sessions.
+    # Who started the session (SessionOrigin), and what it belongs to now (SessionOwner, both NULL for none).
     origin: Mapped[str] = mapped_column(String(16), index=True)
-    job_id: Mapped[str | None] = mapped_column(String(256), nullable=True, index=True)
+    owner_kind: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    owner_id: Mapped[str | None] = mapped_column(String(256), nullable=True)
     title: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(UtcDateTime)
     last_active: Mapped[datetime] = mapped_column(UtcDateTime, index=True)
     archived: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
     pinned: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
     favorite: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    visibility: Mapped[str] = mapped_column(String(16), default="foreground", index=True)
     # Read tracking, outside the state blob: a presence heartbeat marking a session read must not
     # race a running turn that saves its whole state. Unread while last_reply_at > last_read_at.
     last_reply_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
@@ -138,7 +140,8 @@ class SessionRow(Base):
     )
 
     __table_args__ = (
-        CheckConstraint("(origin = 'job') = (job_id IS NOT NULL)", name="ck_sessions_job_id_for_job_origin"),
+        CheckConstraint("(owner_kind IS NULL) = (owner_id IS NULL)", name="ck_sessions_owner_complete"),
+        Index("ix_sessions_owner", "owner_kind", "owner_id"),
     )
 
 
@@ -215,7 +218,11 @@ class SessionSpanRow(Base):
     status: Mapped[str] = mapped_column(String(16))
     attrs: Mapped[dict[str, Any]] = mapped_column(JsonType)
 
-    __table_args__ = (Index("ix_session_spans_session_turn", "session_id", "turn_id"),)
+    __table_args__ = (
+        Index("ix_session_spans_session_turn", "session_id", "turn_id"),
+        # A session's latest root span (SessionManager.failed_sessions) without reading its child spans.
+        Index("ix_session_spans_session_parent_started", "session_id", "parent_id", "started_at"),
+    )
 
 
 class SessionCompactionRow(Base):
@@ -285,7 +292,7 @@ class ApiKeyRow(Base):
     # Owning user; ON DELETE CASCADE drops keys with their user so a reused username can't inherit them.
     user: Mapped[str] = mapped_column(String(256), ForeignKey("users.username", ondelete="CASCADE"), index=True)
     name: Mapped[str] = mapped_column(Text, default="")
-    # Granted scopes as "scope:access" strings (e.g. "sessions:write", "jobs:read").
+    # Granted scopes as "scope:access" strings (e.g. "sessions:write", "automations:read").
     scopes: Mapped[list[str]] = mapped_column(JsonType, default=list)
     created_at: Mapped[datetime] = mapped_column(UtcDateTime)
     last_used_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)

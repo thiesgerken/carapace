@@ -5,6 +5,7 @@ import { NextIntlClientProvider } from "next-intl";
 
 import english from "../../messages/en.json";
 import { click, installDom, renderReact, runInAct, setInputValue } from "../../test/react-test-utils";
+import type { BackgroundSessions } from "@/hooks/use-background-sessions";
 import type { SessionInfo } from "@/lib/types";
 import { LocaleProvider } from "./locale-provider";
 import { Sidebar } from "./sidebar";
@@ -13,7 +14,10 @@ const lastActive = new Date().toISOString();
 const session: SessionInfo = {
   session_id: "demo-1",
   origin: "user",
-  job_id: null,
+  owner: null,
+  visibility: "foreground",
+  foreground_reason: null,
+  foreground_cause: null,
   created_at: "2026-11-26T08:00:00Z",
   last_active: lastActive,
   knowledge_last_committed_at: lastActive,
@@ -24,8 +28,62 @@ const session: SessionInfo = {
   disabled_rules: [],
   message_count: 3,
   sandbox: { exists: true, status: "running", storage_present: true, last_measured_used_bytes: 77 * 1024 * 1024 },
-  status: { needs_you: false, running: false, unread: false },
+  status: { needs_you: false, running: false, unread: false, failed: false },
 };
+
+const noBackground: BackgroundSessions = {
+  summaries: [],
+  reveal: new Map(),
+  showMore: () => {},
+  hide: () => {},
+  showAll: () => {},
+  hideAll: () => {},
+  noteSession: () => {},
+  refresh: () => {},
+};
+
+test("a session that belongs to an automation shows the automation's name on its meta line", async () => {
+  const restore = installDom();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(JSON.stringify({ configured: false }))) as typeof fetch;
+  try {
+    const owned: SessionInfo = { ...session, owner: { kind: "automation", id: "digest", name: "Daily digest" } };
+    const view = await renderReact(
+      <PathnameContext.Provider value="/">
+        <LocaleProvider>
+          <NextIntlClientProvider locale="en" messages={english} timeZone="UTC">
+            <Sidebar
+              server=""
+              token="demo"
+              isAdmin={false}
+              sessions={[owned]}
+              activeSessionId={null}
+              onSelect={() => {}}
+              onNew={() => {}}
+              onNavigate={() => {}}
+              onUpdateAttributes={async () => owned}
+              background={noBackground}
+              onMoveSession={async () => session}
+              onSetArchived={async () => {}}
+              archivingSessionIds={[]}
+              onDelete={async () => {}}
+              onDisconnect={() => {}}
+              githubUrl="https://github.com/thiesgerken/carapace"
+            />
+          </NextIntlClientProvider>
+        </LocaleProvider>
+      </PathnameContext.Provider>,
+    );
+    const row = view.container.querySelector('[role="button"][aria-pressed]')!;
+    assert.equal(row.children[1].textContent, "just nowDaily digest");
+    // Inside the row the badge is no button of its own: a click on it opens the session.
+    assert.equal(row.children[1].querySelector("button"), null);
+    await view.unmount();
+  } finally {
+    globalThis.fetch = originalFetch;
+    restore();
+  }
+});
 
 test("a session row is a title and one meta line, with its actions behind a ⋯ menu that never opens the row", async () => {
   const restore = installDom();
@@ -50,6 +108,8 @@ test("a session row is a title and one meta line, with its actions behind a ⋯ 
                 calls.push(`update ${id} ${JSON.stringify(attributes)}`);
                 return session;
               }}
+              background={noBackground}
+              onMoveSession={async () => session}
               onSetArchived={async (id, archived) => void calls.push(`archived ${id} ${archived}`)}
               archivingSessionIds={[]}
               onDelete={async () => {}}
@@ -103,6 +163,8 @@ test("the header's magnifier opens the search row focused; Escape or its X close
               onNew={() => {}}
               onNavigate={() => {}}
               onUpdateAttributes={async () => session}
+              background={noBackground}
+              onMoveSession={async () => session}
               onSetArchived={async () => {}}
               archivingSessionIds={[]}
               onDelete={async () => {}}
@@ -178,6 +240,8 @@ test("a row shows one icon for its most pressing state: needs you, then running,
               onNew={() => {}}
               onNavigate={() => {}}
               onUpdateAttributes={async () => session}
+              background={noBackground}
+              onMoveSession={async () => session}
               onSetArchived={async () => {}}
               archivingSessionIds={[]}
               onDelete={async () => {}}
@@ -191,6 +255,242 @@ test("a row shows one icon for its most pressing state: needs you, then running,
     const titleLines = Array.from(view.container.querySelectorAll('[role="button"][aria-pressed]'))
       .map((row) => row.children[0].textContent);
     assert.deepEqual(titleLines, ["waitingNeeds you", "busyRunning", "answeredNew reply", "quiet"]);
+    await view.unmount();
+  } finally {
+    globalThis.fetch = originalFetch;
+    restore();
+  }
+});
+
+test("automation groups sit above the chats, background sessions hide behind hints that reveal them greyed", async () => {
+  const restore = installDom();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(JSON.stringify({ configured: false }))) as typeof fetch;
+  try {
+    const mail = { kind: "automation" as const, id: "mail", name: "Mail triage" };
+    const chat: SessionInfo = { ...session, session_id: "chat", title: "Plan the garden", attributes: { ...session.attributes, pinned: false } };
+    const inbox: SessionInfo = { ...chat, session_id: "inbox", title: "Inbox watch", owner: mail };
+    const older: SessionInfo = {
+      ...inbox,
+      session_id: "older",
+      title: "Order printer toner",
+      visibility: "background",
+      last_active: new Date(Date.now() - 3_600_000).toISOString(),
+    };
+    const calls: string[] = [];
+    const background = (revealed: boolean): BackgroundSessions => ({
+      ...noBackground,
+      summaries: [
+        { owner: mail, count: 9, running: true, failed: false },
+        { owner: null, count: 2, running: false, failed: false },
+      ],
+      reveal: revealed ? new Map([["automation:mail", [older]]]) : new Map(),
+      showMore: (key) => void calls.push(`more ${key}`),
+      hide: (key) => void calls.push(`hide ${key}`),
+      showAll: (keys) => void calls.push(`all ${keys.join(",")}`),
+    });
+    const render = (revealed: boolean) => (
+      <PathnameContext.Provider value="/">
+        <LocaleProvider>
+          <NextIntlClientProvider locale="en" messages={english} timeZone="UTC">
+            <Sidebar
+              server=""
+              token="demo"
+              isAdmin={false}
+              sessions={[inbox, chat]}
+              activeSessionId={null}
+              onSelect={(id) => void calls.push(`select ${id}`)}
+              onNew={() => {}}
+              onNavigate={() => {}}
+              onUpdateAttributes={async () => chat}
+              background={background(revealed)}
+              onMoveSession={async (id, visibility) => {
+                calls.push(`move ${id} ${visibility}`);
+                return chat;
+              }}
+              onSetArchived={async () => {}}
+              archivingSessionIds={[]}
+              onDelete={async () => {}}
+              onDisconnect={() => {}}
+              githubUrl="https://github.com/thiesgerken/carapace"
+            />
+          </NextIntlClientProvider>
+        </LocaleProvider>
+      </PathnameContext.Provider>
+    );
+    const view = await renderReact(render(false));
+    const text = view.container.textContent!;
+    // The group heading is the badge, so its row has none; the chats follow in their date group.
+    assert.ok(text.indexOf("Mail triage") < text.indexOf("Inbox watch"));
+    assert.ok(text.indexOf("Inbox watch") < text.indexOf("Today"));
+    assert.ok(text.includes("+9 background sessions"));
+    assert.ok(text.includes("running"));
+    assert.ok(text.includes("+2 background chats"));
+    assert.ok(text.includes("11 background sessions hidden"));
+    assert.equal(view.container.querySelectorAll('[role="button"][aria-pressed]')[0].textContent!.includes("Mail triage"), false);
+
+    const button = (label: string) => Array.from(view.container.querySelectorAll("button")).find((entry) => entry.textContent === label)!;
+    await click(button("+9 background sessions"));
+    await click(button("Show all"));
+    const inboxRow = view.container.querySelectorAll('[role="button"][aria-pressed]')[0];
+    await click(inboxRow.querySelector('button[aria-label="Move to background"]')!);
+    assert.deepEqual(calls, ["more automation:mail", "all automation:mail,chats", "move inbox background"]);
+
+    await view.rerender(render(true));
+    const revealedRow = Array.from(view.container.querySelectorAll('[role="button"][aria-pressed]')).find((row) => row.textContent!.includes("Order printer toner"))!;
+    assert.ok(revealedRow.querySelector(".text-muted-foreground")!.textContent!.includes("Order printer toner"));
+    assert.ok(revealedRow.querySelector('[title="Background session"]'));
+    assert.ok(button("Hide background sessions"));
+    assert.ok(button("8 more"));
+    await click(revealedRow.querySelector('button[aria-label="Bring to foreground"]')!);
+    assert.equal(calls.at(-1), "move older foreground");
+
+    // Archived rows offer no move: their section ignores foreground and background.
+    const archived: SessionInfo = { ...chat, session_id: "archived", title: "Old plan", attributes: { ...chat.attributes, archived: true } };
+    await view.rerender(
+      <PathnameContext.Provider value="/">
+        <LocaleProvider>
+          <NextIntlClientProvider locale="en" messages={english} timeZone="UTC">
+            <Sidebar
+              server=""
+              token="demo"
+              isAdmin={false}
+              sessions={[archived]}
+              showArchivedSessions
+              activeSessionId={null}
+              onSelect={() => {}}
+              onNew={() => {}}
+              onNavigate={() => {}}
+              onUpdateAttributes={async () => archived}
+              background={noBackground}
+              onMoveSession={async () => archived}
+              onSetArchived={async () => {}}
+              archivingSessionIds={[]}
+              onDelete={async () => {}}
+              onDisconnect={() => {}}
+              githubUrl="https://github.com/thiesgerken/carapace"
+            />
+          </NextIntlClientProvider>
+        </LocaleProvider>
+      </PathnameContext.Provider>,
+    );
+    const archivedRow = view.container.querySelector('[role="button"][aria-pressed]')!;
+    assert.ok(archivedRow.textContent!.includes("Old plan"));
+    assert.equal(archivedRow.querySelector('button[aria-label="Move to background"]'), null);
+    await view.unmount();
+  } finally {
+    globalThis.fetch = originalFetch;
+    restore();
+  }
+});
+
+test("a session whose latest turn failed shows the failure marker until it is read", async () => {
+  const restore = installDom();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(JSON.stringify({ configured: false }))) as typeof fetch;
+  try {
+    const failed: SessionInfo = { ...session, status: { needs_you: false, running: false, unread: true, failed: true } };
+    const view = await renderReact(
+      <PathnameContext.Provider value="/">
+        <LocaleProvider>
+          <NextIntlClientProvider locale="en" messages={english} timeZone="UTC">
+            <Sidebar
+              server=""
+              token="demo"
+              isAdmin={false}
+              sessions={[failed]}
+              activeSessionId={null}
+              onSelect={() => {}}
+              onNew={() => {}}
+              onNavigate={() => {}}
+              onUpdateAttributes={async () => failed}
+              background={noBackground}
+              onMoveSession={async () => failed}
+              onSetArchived={async () => {}}
+              archivingSessionIds={[]}
+              onDelete={async () => {}}
+              onDisconnect={() => {}}
+              githubUrl="https://github.com/thiesgerken/carapace"
+            />
+          </NextIntlClientProvider>
+        </LocaleProvider>
+      </PathnameContext.Provider>,
+    );
+    const row = view.container.querySelector('[role="button"][aria-pressed]')!;
+    // Failed outranks unread: the row shows the one, not the other.
+    assert.ok(row.querySelector(`[title="${english.sidebar.status.failed}"]`));
+    assert.equal(row.querySelector(`[title="${english.sidebar.status.unread}"]`), null);
+    await view.unmount();
+  } finally {
+    globalThis.fetch = originalFetch;
+    restore();
+  }
+});
+
+test("a session brought forward shows why under the title: the agent's reason or carapace's cause", async () => {
+  const restore = installDom();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(JSON.stringify({ configured: false }))) as typeof fetch;
+  try {
+    const failed: SessionInfo = { ...session, foreground_reason: "The plumber's invoice needs your approval" };
+    const view = await renderReact(
+      <PathnameContext.Provider value="/">
+        <LocaleProvider>
+          <NextIntlClientProvider locale="en" messages={english} timeZone="UTC">
+            <Sidebar
+              server=""
+              token="demo"
+              isAdmin={false}
+              sessions={[failed]}
+              activeSessionId={null}
+              onSelect={() => {}}
+              onNew={() => {}}
+              onNavigate={() => {}}
+              onUpdateAttributes={async () => failed}
+              background={noBackground}
+              onMoveSession={async () => failed}
+              onSetArchived={async () => {}}
+              archivingSessionIds={[]}
+              onDelete={async () => {}}
+              onDisconnect={() => {}}
+              githubUrl="https://github.com/thiesgerken/carapace"
+            />
+          </NextIntlClientProvider>
+        </LocaleProvider>
+      </PathnameContext.Provider>,
+    );
+    const row = view.container.querySelector('[role="button"][aria-pressed]')!;
+    assert.ok(row.textContent!.includes("The plumber's invoice needs your approval"));
+
+    // carapace's own move gives a cause, which the client words.
+    const approval: SessionInfo = { ...failed, foreground_reason: null, foreground_cause: "needs_approval" };
+    await view.rerender(
+      <PathnameContext.Provider value="/">
+        <LocaleProvider>
+          <NextIntlClientProvider locale="en" messages={english} timeZone="UTC">
+            <Sidebar
+              server=""
+              token="demo"
+              isAdmin={false}
+              sessions={[approval]}
+              activeSessionId={null}
+              onSelect={() => {}}
+              onNew={() => {}}
+              onNavigate={() => {}}
+              onUpdateAttributes={async () => approval}
+              background={noBackground}
+              onMoveSession={async () => approval}
+              onSetArchived={async () => {}}
+              archivingSessionIds={[]}
+              onDelete={async () => {}}
+              onDisconnect={() => {}}
+              githubUrl="https://github.com/thiesgerken/carapace"
+            />
+          </NextIntlClientProvider>
+        </LocaleProvider>
+      </PathnameContext.Provider>,
+    );
+    assert.ok(view.container.querySelector('[role="button"][aria-pressed]')!.textContent!.includes(english.visibilityCause.needs_approval));
     await view.unmount();
   } finally {
     globalThis.fetch = originalFetch;

@@ -24,7 +24,7 @@ ArchiveTrigger = Literal["manual", "autosave", "archive"]
 # Consumers outside this repo parse the archives and refuse a version they don't know, so every
 # breaking change to the payload's shape bumps it. "Knowledge commits" in docs/sessions.md lists
 # what each version looks like.
-_SCHEMA_VERSION = 2
+_SCHEMA_VERSION = 4
 
 
 @dataclass(frozen=True, slots=True)
@@ -171,7 +171,8 @@ class SessionArchiveService:
             session_payload = {
                 "session_id": current_state.session_id,
                 "origin": current_state.origin,
-                "job_id": current_state.job_id,
+                "owner": current_state.owner.model_dump(mode="json") if current_state.owner is not None else None,
+                "visibility": current_state.visibility,
                 "title": current_state.title,
                 "attributes": current_state.attributes.model_dump(mode="json"),
                 "created_at": current_state.created_at.isoformat(),

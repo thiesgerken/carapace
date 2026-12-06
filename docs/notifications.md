@@ -18,12 +18,21 @@ The notification system has two separate concerns:
 The backend currently emits notifications for:
 
 - `escalation_pending`
+- `session_foreground`: a session asks for the user's attention: the agent brought it forward with a reason (also when it already was in the foreground), or carapace did for a request the user has to answer. The body is the agent's reason, or "Needs approval" for carapace's move, and a click opens the session at that move
 - `attended_turn_completed`
 - `unattended_turn_completed`
 - `unattended_turn_failed`
 - `notification_clear`
 
 An attended turn that ends without an answer (the model had nothing to say) sends no `attended_turn_completed`.
+
+A session in the background stays quiet: its turns send no `attended_turn_completed`, `unattended_turn_completed` or `unattended_turn_failed` (whether it ends in the background counts), and a failed one shows the failure marker on its hint instead. Its agent reaches the user by bringing it forward, which sends `session_foreground`.
+
+One push per call for attention:
+
+- The user's own moves push nothing.
+- carapace's move for a request the user has to answer pushes only when nothing else announces it. An escalation (domain, credential, git push) has its own `escalation_pending`, so its move adds none; a plain tool approval has no push of its own, so its move sends `session_foreground`.
+- A turn that sent `session_foreground` ends without `attended_turn_completed` or `unattended_turn_completed`: the agent already asked. `unattended_turn_failed` is unaffected.
 
 ## Subscription model
 
@@ -49,6 +58,7 @@ Default per-device preferences:
 | Kind                        | Default |
 | --------------------------- | ------- |
 | `escalation_pending`        | on      |
+| `session_foreground`        | on      |
 | `attended_turn_completed`   | on      |
 | `unattended_turn_completed` | off     |
 | `unattended_turn_failed`    | on      |
@@ -59,6 +69,7 @@ Notification ids are stable so clients can deduplicate, replace, and clear them 
 
 - Escalations: `esc:{session_id}:{request_id}`
 - Turn outcomes: `done:{session_id}:{assistant_event_index}:{kind}`
+- Coming to the foreground: `fg:{session_id}:{event_index}`, the index of the move's event
 
 The router sends `notification_clear` with the original notification id so clients can close matching notifications by tag.
 
@@ -119,7 +130,7 @@ Payload shape includes:
 
 Current payload actions use a single `open` action with title `Open session`.
 
-Clicking a turn-outcome notification opens `/?session=<id>&event=<event_index>` with that event at the top, so the reader scrolls down from there instead of starting below the turn's last message. For a turn the user started the event is their own message, which they want as context. For a job turn, in an attended session or not, it is the turn's terminal event: the final answer, or the error a failed job ended with. The job's invocation prompt is boilerplate and its tool calls are the way there, so the reader starts at the outcome.
+Clicking a turn-outcome notification opens `/?session=<id>&event=<event_index>` with that event at the top, so the reader scrolls down from there instead of starting below the turn's last message. For a turn the user started the event is their own message, which they want as context. For an automation turn, in an attended session or not, it is the turn's terminal event: the final answer, or the error a failed automation ended with. The automation's invocation prompt is boilerplate and its tool calls are the way there, so the reader starts at the outcome.
 
 ## Configuration
 

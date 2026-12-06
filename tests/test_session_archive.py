@@ -74,10 +74,11 @@ async def test_archive_service_commits_snapshot(tmp_path, db_factory) -> None:
     archive_file = tmp_path / result.archive_path
     assert archive_file.is_file()
     payload = json.loads(archive_file.read_text())
-    assert payload["schema_version"] == 2
+    assert payload["schema_version"] == 4
     assert payload["session"]["session_id"] == state.session_id
     assert payload["session"]["origin"] == "user"
-    assert payload["session"]["job_id"] is None
+    assert payload["session"]["visibility"] == "foreground"
+    assert payload["session"]["owner"] is None
     assert payload["history"][0]["role"] == "user"
     assert "timestamp" in payload["history"][0]
     git_store.commit.assert_awaited_once_with(
@@ -224,7 +225,7 @@ async def test_archive_service_rewrites_unchanged_session_of_older_schema_versio
 
     assert first.committed is True and second.committed is True
     assert second.archive_path is not None
-    assert json.loads((tmp_path / second.archive_path).read_text())["schema_version"] == 2
+    assert json.loads((tmp_path / second.archive_path).read_text())["schema_version"] == 4
 
 
 @pytest.mark.asyncio

@@ -7,7 +7,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, Query, WebSocket, WebSocketDisconnect
 from loguru import logger
 
-from ..models.session import SessionBudget
+from ..models.session import SessionBudget, TurnTrigger
 from ..models.tooling import ToolResult, normalize_tool_call_args
 from ..security.context import ApprovalSource, ApprovalVerdict
 from ..spans import SpanNotice
@@ -35,6 +35,7 @@ from ..ws_models import (
     ToolResultInfo,
     TurnUsage,
     UserMessageNotification,
+    VisibilityChanged,
 )
 from .auth import AuthContext, verify_ws_context
 from .notifications import _set_notification_presence
@@ -78,8 +79,12 @@ class WebSocketSubscriber:
         except Exception as exc:
             logger.warning(f"WebSocket send failed: {exc}")
 
-    async def on_user_message(self, content: str, *, attachments: list[Any] | None = None) -> None:
-        await self._safe_send(UserMessageNotification(content=content, attachments=list(attachments or [])))
+    async def on_user_message(
+        self, content: str, *, attachments: list[Any] | None = None, trigger: TurnTrigger | None = None
+    ) -> None:
+        await self._safe_send(
+            UserMessageNotification(content=content, attachments=list(attachments or []), trigger=trigger)
+        )
 
     async def on_tool_call(
         self,
@@ -195,6 +200,9 @@ class WebSocketSubscriber:
 
     async def on_title_update(self, title: str, usage: TurnUsage | None = None) -> None:
         await self._safe_send(SessionTitleUpdate(title=title, usage=usage))
+
+    async def on_visibility_changed(self, change: VisibilityChanged) -> None:
+        await self._safe_send(change)
 
     async def on_domain_info(
         self,

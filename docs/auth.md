@@ -80,7 +80,7 @@ Changing a password increments `token_version`, which invalidates older cookies 
 
 Each user can create API keys under **Settings** -> **API Keys** (or `POST /api/keys`). The secret is shown once. Clients send it as `Authorization: Bearer <key>`, and the WebSocket accepts it as the `api_key` query parameter. Keys live in the `api_keys` table as hashes and are deleted together with their user.
 
-A key carries scopes of the form `<scope>:<access>` (`sessions`, `jobs`, `preferences`, `notifications`, `history`, `knowledge`, `admin`; `read` or `write`, where `write` includes `read`; for `sessions` also `approve`, a right of its own next to the level) and an optional expiry. Cookie sessions are not scope-limited.
+A key carries scopes of the form `<scope>:<access>` (`sessions`, `automations`, `preferences`, `notifications`, `history`, `knowledge`, `admin`; `read` or `write`, where `write` includes `read`; for `sessions` also `approve`, a right of its own next to the level) and an optional expiry. Cookie sessions are not scope-limited.
 
 Answering approval and escalation requests needs `sessions:approve`. It is neither implied by `write` nor implies it: a key that drives a session (say, a script that sends messages) cannot approve what its own turns ask for, and a key that only approves (say, a phone shortcut) cannot send, cancel or change anything. Approve alone does not list the pending requests or read the session either; a key that should find what to answer gets `sessions:read` next to it, which the API key dialog points out. The `admin` scope additionally requires the owner's `admin` role.
 
@@ -123,12 +123,12 @@ curl "${auth[@]}" -X POST "$CARAPACE_URL/api/sessions/$SESSION_ID/compaction" -H
   -d '{"focus": "the open invoices"}'
 curl "${auth[@]}" -X DELETE "$CARAPACE_URL/api/sessions/$SESSION_ID/compaction"
 
-# Jobs (jobs:read / jobs:write); job.json is a job definition as GET returns it, without `user`
-curl "${auth[@]}" "$CARAPACE_URL/api/jobs"
-curl "${auth[@]}" -X POST "$CARAPACE_URL/api/jobs" -H "Content-Type: application/json" -d @job.json
-curl "${auth[@]}" -X PUT "$CARAPACE_URL/api/jobs/$JOB_ID" -H "Content-Type: application/json" -d @job.json
-curl "${auth[@]}" -X POST "$CARAPACE_URL/api/jobs/$JOB_ID/run"
-curl "${auth[@]}" -X DELETE "$CARAPACE_URL/api/jobs/$JOB_ID"
+# Automations (automations:read / automations:write); automation.json is an automation definition as GET returns it, without `user`
+curl "${auth[@]}" "$CARAPACE_URL/api/automations"
+curl "${auth[@]}" -X POST "$CARAPACE_URL/api/automations" -H "Content-Type: application/json" -d @automation.json
+curl "${auth[@]}" -X PUT "$CARAPACE_URL/api/automations/$AUTOMATION_ID" -H "Content-Type: application/json" -d @automation.json
+curl "${auth[@]}" -X POST "$CARAPACE_URL/api/automations/$AUTOMATION_ID/run"
+curl "${auth[@]}" -X DELETE "$CARAPACE_URL/api/automations/$AUTOMATION_ID"
 ```
 
 A script needs no WebSocket. To wait for a turn, poll `GET /api/sessions/$SESSION_ID` until `status.running` is `false`, then read the history; `status.needs_you` is `true` while the turn waits for an approval or escalation answer (list them with `pending-approvals`). The server parses no slash commands from REST messages: text starting with `/` goes to the agent like any other.
@@ -140,7 +140,7 @@ Refusals are loud: a message or retry while a turn runs, a cancel with no turn r
 User ownership is a `user` column on the owned database records:
 
 - `sessions` rows contain `user: <username>`.
-- `jobs` rows contain `user: <username>`.
+- `automations` rows contain `user: <username>`.
 - `notification_subscriptions` rows contain `user: <username>`.
 
 Records without an owner are invalid in the current data model.

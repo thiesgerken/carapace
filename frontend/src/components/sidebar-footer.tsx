@@ -13,14 +13,14 @@ import { cn } from "@/lib/utils";
 
 const NAV_ITEMS: {
   href: string;
-  labelKey: "knowledge" | "skills" | "memory" | "jobs" | "settings" | "admin";
+  labelKey: "knowledge" | "skills" | "memory" | "automations" | "settings" | "admin";
   icon: LucideIcon;
   adminOnly?: boolean;
 }[] = [
   { href: "/knowledge", labelKey: "knowledge", icon: BookOpen },
   { href: "/skills", labelKey: "skills", icon: Puzzle },
   { href: "/memory", labelKey: "memory", icon: Brain },
-  { href: "/jobs", labelKey: "jobs", icon: Workflow },
+  { href: "/automations", labelKey: "automations", icon: Workflow },
   { href: "/settings", labelKey: "settings", icon: Settings2 },
   { href: "/admin", labelKey: "admin", icon: ShieldCheck, adminOnly: true },
 ];

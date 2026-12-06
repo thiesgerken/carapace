@@ -18,6 +18,8 @@ class NotificationPreferences(BaseModel):
     attended_turn_completed: bool = True
     unattended_turn_completed: bool = False
     unattended_turn_failed: bool = True
+    # The agent brought a session forward because it needs the user; the push says why.
+    session_foreground: bool = True
 
 
 class NotificationSubscription(BaseModel):

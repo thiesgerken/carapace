@@ -28,6 +28,7 @@ from .. import get_version
 from ..api_keys import ApiKeyStore
 from ..artifact_shares import ArtifactShareStore
 from ..auth import AuthStore
+from ..automations import AutomationsScheduler, AutomationsStore
 from ..bootstrap import ensure_data_dir, ensure_knowledge_dir
 from ..builder.client import BuilderClient, knowledge_remote_credential
 from ..builder.models import FetchCredential
@@ -41,7 +42,6 @@ from ..config import build_config
 from ..credentials import CredentialRegistry, build_credential_registry
 from ..database.engine import SessionFactory, create_engine_and_factory, run_migrations
 from ..git.http import GitHttpHandler
-from ..jobs import JobsScheduler, JobsStore
 from ..knowledge import KnowledgeRepoHandle, KnowledgeRepoRegistry
 from ..llm import ModelFactory, make_model_factory
 from ..memory.handlers import DigestHandler, MirrorHandler, SessionExtractHandler
@@ -74,12 +74,12 @@ from .api_keys import router as api_keys_router
 from .artifacts import router as artifacts_router
 from .auth import router as auth_router
 from .auth import verify_ws_token
+from .automations import _automations_scheduler_loop
+from .automations import router as automations_router
 from .codex_auth import router as codex_auth_router
 from .history import router as history_router
 from .home import router as home_router
 from .internal_api import internal_app as internal_app
-from .jobs import _jobs_scheduler_loop
-from .jobs import router as jobs_router
 from .knowledge import router as knowledge_router
 from .knowledge_git import router as knowledge_git_router
 from .memory import router as memory_router
@@ -117,8 +117,8 @@ _knowledge_git_runtime: KnowledgeGitRuntime
 _user_credential_registries: dict[str, tuple[str, CredentialRegistry]]
 _session_archive: SessionArchiveService
 _session_list_cache: SessionListCache
-_jobs_store: JobsStore
-_jobs_scheduler: JobsScheduler
+_automations_store: AutomationsStore
+_automations_scheduler: AutomationsScheduler
 _notification_store: NotificationStore
 _notification_presence: NotificationPresenceRegistry
 _notification_router: NotificationRouter
@@ -466,8 +466,8 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
         _user_credential_registries, \
         _session_archive, \
         _session_list_cache, \
-        _jobs_store, \
-        _jobs_scheduler, \
+        _automations_store, \
+        _automations_scheduler, \
         _notification_store, \
         _notification_presence, \
         _notification_router, \
@@ -681,21 +681,21 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
         on_session_change=publish_session_change,
     )
     # A restart kills turns without running their finalization, so their open approval
-    # requests are closed here, before any channel or job can activate a session.
+    # requests are closed here, before any channel or automation can activate a session.
     _engine.close_orphaned_approval_requests()
     _session_archive = SessionArchiveService(
         session_mgr=session_mgr,
         config=_config.sessions.commit,
         knowledge_repo_for_session=knowledge_repo_for_session,
     )
-    _jobs_store = JobsStore(_session_factory)
-    _jobs_scheduler = JobsScheduler(_jobs_store)
+    _automations_store = AutomationsStore(_session_factory)
+    _automations_scheduler = AutomationsScheduler(_automations_store)
     memory_store = MemoryStore(_session_factory)
     _memory_service = MemoryService(
         current_config=_live_config,
         store=memory_store,
         sessions=session_mgr,
-        jobs=_jobs_store,
+        automations=_automations_store,
         handlers={
             TaskKind.session_extract: SessionExtractHandler(
                 current_config=_live_config,
@@ -815,7 +815,7 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
     if _config.sandbox.runtime == "kubernetes":
         warm_pool_task = asyncio.create_task(_warm_pool_loop(_sandbox_mgr, _config.sandbox.warm_pool_size))
     archive_task = asyncio.create_task(_session_archive_loop())
-    jobs_task = asyncio.create_task(_jobs_scheduler_loop())
+    automations_task = asyncio.create_task(_automations_scheduler_loop())
     memory_task = asyncio.create_task(_memory_service.run())
     roots_task = asyncio.create_task(_builder_roots_loop(), name="builder roots")
     roots_task.add_done_callback(_log_loop_crash)
@@ -845,7 +845,7 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
     if warm_pool_task is not None:
         warm_pool_task.cancel()
     archive_task.cancel()
-    jobs_task.cancel()
+    automations_task.cancel()
     memory_task.cancel()
     roots_task.cancel()
     updates_task.cancel()
@@ -989,7 +989,7 @@ router.include_router(sessions_router)
 router.include_router(session_actions_router)
 router.include_router(knowledge_git_router)
 router.include_router(history_router)
-router.include_router(jobs_router)
+router.include_router(automations_router)
 router.include_router(skill_catalogs_router)
 router.include_router(knowledge_router)
 router.include_router(artifacts_router)

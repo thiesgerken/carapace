@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 
 from loguru import logger
 
-from ..jobs import JobsStore
+from ..automations import AutomationsStore
 from ..models.config import Config
 from ..models.session import SessionState
 from ..models.user import UserConfig
@@ -53,7 +53,7 @@ class Spawner:
         *,
         store: MemoryStore,
         sessions: SessionManager,
-        jobs: JobsStore,
+        automations: AutomationsStore,
         handlers: Mapping[TaskKind, TaskHandler],
         current_config: Callable[[], Config],
         user_config_for: Callable[[str], UserConfig],
@@ -63,7 +63,7 @@ class Spawner:
     ) -> None:
         self._store = store
         self._sessions = sessions
-        self._jobs = jobs
+        self._automations = automations
         self._handlers = handlers
         self._current_config = current_config
         self._user_config_for = user_config_for
@@ -93,8 +93,8 @@ class Spawner:
         """The checks that need no transcript."""
         if state.attributes.private:
             return Ineligible.private
-        if state.origin == "job" and not self._job_opted_in(state):
-            return Ineligible.job_excluded
+        if state.origin == "automation" and not self._automation_opted_in(state):
+            return Ineligible.automation_excluded
         if self._is_agent_running(state.session_id):
             return Ineligible.agent_running
         return None
@@ -124,11 +124,11 @@ class Spawner:
             self._on_records_changed(task.user, now)
         return reason
 
-    def _job_opted_in(self, state: SessionState) -> bool:
-        if state.latest_job_run is None:
+    def _automation_opted_in(self, state: SessionState) -> bool:
+        if state.latest_automation_run is None:
             return False
-        job = self._jobs.get_job(state.latest_job_run.job_id)
-        return job is not None and job.memory_enabled
+        automation = self._automations.get_automation(state.latest_automation_run.automation_id)
+        return automation is not None and automation.memory_enabled
 
     # --- session extractions ---
 

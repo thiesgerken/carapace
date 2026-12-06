@@ -83,6 +83,7 @@ def _deps(tmp_path: Path, db_factory, processes: _ProcessTable) -> Deps:
         load_session_events=list,
         save_session_state=lambda: None,
         record_skill_use=lambda _skill: None,
+        move_session=AsyncMock(),
     )
 
 

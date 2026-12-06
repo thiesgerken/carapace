@@ -4,7 +4,7 @@ import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Archive, Bot, ExternalLink, Link2, Link2Off, Loader2, Lock, MessageSquare, PanelRightClose, PanelRightOpen, Pin, Play, RotateCcw, Save, Settings2, Square, Star } from "lucide-react";
+import { Archive, ArrowDownToLine, ArrowUpFromLine, Bot, ExternalLink, Link2, Link2Off, Loader2, Lock, MessageSquare, PanelRightClose, PanelRightOpen, Pin, Play, RotateCcw, Save, Settings2, Square, Star } from "lucide-react";
 import { EmojiText } from "@/components/emoji-text";
 import { ChatMemorySection } from "@/components/chat-memory-section";
 import { ChatUsageSection, useSessionUsage } from "@/components/chat-usage-section";
@@ -44,6 +44,7 @@ import type {
   ApprovalSource,
   ApprovalVerdict,
   Attachment,
+  AutomationTriggerKind,
   ChatMessage,
   CompactionAnnotation,
   EscalationDecision,
@@ -54,6 +55,7 @@ import type {
   ServerMessage,
   SessionInfo,
   SessionSandboxSnapshot,
+  SessionVisibility,
   SpanUpdate,
   ToolResultInfo,
   TurnUsage,
@@ -98,6 +100,7 @@ import { Message } from "./message";
 import { ToolCallGroup, groupRenderItems } from "./tool-call-group";
 import { hasSessionArtifacts, SessionArtifactsSection, useSessionArtifacts } from "./session-artifacts-section";
 import { ChatInput } from "./chat-input";
+import { OwnerBadge } from "./owner-badge";
 import { SessionHeader } from "./session-header";
 import { SessionMenu } from "./session-menu";
 
@@ -112,7 +115,8 @@ interface ChatViewProps {
   onSessionUpdate?: (session: SessionInfo) => void;
   onSandboxUpdate?: (sandbox: SessionSandboxSnapshot) => void;
   onForkSession?: (session: SessionInfo) => void;
-  onOpenJobSettings?: (jobId: string) => void;
+  onOpenAutomationSettings?: (automationId: string) => void;
+  onMoveSession?: (sessionId: string, visibility: SessionVisibility) => Promise<SessionInfo>;
   onUpdateSessionAttributes?: (sessionId: string, attributes: SessionAttributesPatch) => Promise<SessionInfo>;
   /** Archiving goes through the shell's undo window, see `AppShell.onSetSessionArchived`. */
   onSetSessionArchived: (sessionId: string, archived: boolean) => Promise<void>;
@@ -260,16 +264,50 @@ function formatUsd(value: number, locale: string): string {
   }).format(value);
 }
 
-function formatJobTriggerKind(
-  triggerKind: "api" | "cron" | "manual",
-  t: (key: string, values?: Record<string, string | number | Date>) => string,
-): string {
-  if (triggerKind === "api") return t("jobRun.trigger.api");
-  if (triggerKind === "cron") return t("jobRun.trigger.cron");
-  return t("jobRun.trigger.manual");
+/** Moves the open session out of the foreground or brings it back; reading or writing never moves it by itself. */
+function MoveSessionButton({
+  session,
+  onMove,
+}: {
+  session: SessionInfo;
+  onMove: (sessionId: string, visibility: SessionVisibility) => Promise<SessionInfo>;
+}) {
+  const t = useTranslations("sidebar.background");
+  const [moving, setMoving] = useState(false);
+  const inBackground = session.visibility === "background";
+  const label = inBackground ? t("bringToForeground") : t("moveToBackground");
+  return (
+    <button
+      type="button"
+      disabled={moving}
+      onClick={() => {
+        setMoving(true);
+        void onMove(session.session_id, inBackground ? "foreground" : "background")
+          .catch(() => {
+            // The button stays as it was; the session did not move.
+          })
+          .finally(() => setMoving(false));
+      }}
+      title={label}
+      aria-label={label}
+      className="inline-flex h-9 items-center gap-2 rounded-lg px-2.5 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+    >
+      {inBackground ? <ArrowUpFromLine className="h-4 w-4" /> : <ArrowDownToLine className="h-4 w-4" />}
+      <span className="hidden sm:inline">{label}</span>
+    </button>
+  );
 }
 
-function formatSessionJobData(data?: string | null): { value: string; isJson: boolean } | null {
+function formatAutomationTriggerKind(
+  triggerKind: AutomationTriggerKind,
+  t: (key: string, values?: Record<string, string | number | Date>) => string,
+): string {
+  if (triggerKind === "api") return t("automationRun.trigger.api");
+  if (triggerKind === "cron") return t("automationRun.trigger.cron");
+  return t("automationRun.trigger.manual");
+}
+
+function formatSessionAutomationData(data?: string | null): { value: string; isJson: boolean } | null {
   if (typeof data !== "string") return null;
   if (data.trim().length === 0) return null;
   try {
@@ -329,8 +367,8 @@ function localizedSessionSourceInfo(
   if (!session) {
     return { label: t("source.unknown"), icon: MessageSquare };
   }
-  return session.origin === "job"
-    ? { label: t("source.job"), icon: Bot }
+  return session.origin === "automation"
+    ? { label: t("source.automation"), icon: Bot }
     : { label: t("source.user"), icon: MessageSquare };
 }
 
@@ -734,6 +772,7 @@ export function projectHistoryToMessages(history: HistoryMessage[]): ChatMessage
         kind: "user",
         content: entry.content,
         attachments: entry.attachments,
+        trigger: entry.trigger,
         compaction: entry.compaction,
         timestamp: entry.timestamp,
         turnIndex: turn,
@@ -956,6 +995,11 @@ export function projectHistoryToMessages(history: HistoryMessage[]): ChatMessage
       continue;
     }
 
+    if (entry.role === "visibility" && entry.visibility && entry.actor) {
+      messages.push({ kind: "visibility", visibility: entry.visibility, actor: entry.actor, reason: entry.reason, cause: entry.cause, timestamp: entry.timestamp });
+      continue;
+    }
+
     if (entry.role === "compaction") {
       messages.push({ kind: "provider_compaction", provider: entry.provider, summary: entry.summary, failed: entry.failed, rejected: entry.rejected });
       continue;
@@ -1142,7 +1186,8 @@ export function ChatView({
   onSessionUpdate,
   onSandboxUpdate,
   onForkSession,
-  onOpenJobSettings,
+  onOpenAutomationSettings,
+  onMoveSession,
   onUpdateSessionAttributes,
   onSetSessionArchived,
   onDeleteSession,
@@ -1753,12 +1798,18 @@ export function ChatView({
             lastThinkingStartedAtRef.current = null;
           }
           break;
+        case "visibility_changed":
+          setMessages((prev) => [
+            ...prev,
+            { kind: "visibility", visibility: msg.visibility, actor: msg.actor, reason: msg.reason, cause: msg.cause, timestamp: msg.timestamp },
+          ]);
+          break;
         case "user_message":
           resetRollbackRef.current = null;
           setWaiting(true);
           setMessages((prev) => [
             ...prev,
-            { kind: "user", content: msg.content, attachments: msg.attachments },
+            { kind: "user", content: msg.content, attachments: msg.attachments, trigger: msg.trigger ?? undefined },
           ]);
           break;
         case "token":
@@ -1874,7 +1925,7 @@ export function ChatView({
   // Deep link (?event=<seq>) from memory fact sources and push notifications. Not every event
   // renders (approvals, collapsed tool groups), so land on the nearest rendered anchor at or
   // before the seq. Align it to the top: a notification points at where to start reading (an
-  // attended turn's user message, a job's final answer), read downward.
+  // attended turn's user message, an automation's final answer), read downward.
   useEffect(() => {
     if (targetEvent === null || loadingHistory || targetEvent === scrolledToEventRef.current) return;
     const target = Number(targetEvent);
@@ -2483,33 +2534,32 @@ export function ChatView({
       () => withSelectedModelOption(availableModelEntries, session?.sentinel_model_name),
       [availableModelEntries, session?.sentinel_model_name],
     );
-  const sourceJobId = session?.job_id ?? null;
-  const latestJobRun = session?.latest_job_run ?? null;
-  const latestJobData = formatSessionJobData(latestJobRun?.data);
-  const fallbackSourceJobId = latestJobRun ? null : sourceJobId;
+  const latestAutomationRun = session?.latest_automation_run ?? null;
+  const latestAutomationData = formatSessionAutomationData(latestAutomationRun?.data);
+  const fallbackSourceAutomationId = latestAutomationRun ? null : (session?.owner?.id ?? null);
   const totalCostUsd = session?.total_cost_usd ?? 0;
   const totalEquivalentCostUsd = session?.total_equivalent_cost_usd ?? 0;
   // The equivalent total follows its gauge: shown with a limit or when the session used a subscription.
   const showEquivalentCost = usage?.budget_gauges?.some((gauge) => gauge.key === "equivalent_cost") ?? false;
-  const jobLinkClass = "-mx-1 inline-flex items-center gap-1 rounded px-1 font-mono text-xs leading-5 text-foreground transition-colors hover:bg-muted";
+  const automationLinkClass = "-mx-1 inline-flex items-center gap-1 rounded px-1 font-mono text-xs leading-5 text-foreground transition-colors hover:bg-muted";
   useEffect(() => {
     previousSessionIdRef.current = sessionId;
     previousSessionUnattendedRef.current = sessionUnattended;
     unattendedInputLockBaselineRef.current = unattendedInputLockBaseline;
   }, [sessionId, sessionUnattended, unattendedInputLockBaseline]);
 
-  const renderJobSettingsLink = (jobId: string) => {
-    if (!onOpenJobSettings) {
-      return jobId;
+  const renderAutomationSettingsLink = (automationId: string) => {
+    if (!onOpenAutomationSettings) {
+      return automationId;
     }
 
     return (
       <button
         type="button"
-        onClick={() => onOpenJobSettings(jobId)}
-        className={jobLinkClass}
+        onClick={() => onOpenAutomationSettings(automationId)}
+        className={automationLinkClass}
       >
-        <span>{jobId}</span>
+        <span>{automationId}</span>
         <ExternalLink className="h-3 w-3 shrink-0 self-center text-muted-foreground" />
       </button>
     );
@@ -2562,10 +2612,10 @@ export function ChatView({
               </>
             ) : null}
 
-            {fallbackSourceJobId ? (
+            {fallbackSourceAutomationId ? (
               <>
-                <dt className="text-muted-foreground">{t("session.job")}</dt>
-                <dd className="break-all">{renderJobSettingsLink(fallbackSourceJobId)}</dd>
+                <dt className="text-muted-foreground">{t("session.automation")}</dt>
+                <dd className="break-all">{renderAutomationSettingsLink(fallbackSourceAutomationId)}</dd>
               </>
             ) : null}
 
@@ -2633,14 +2683,14 @@ export function ChatView({
         <section className="py-4">
           <div className="flex items-center justify-between gap-2">
             <div className="text-xs font-medium text-muted-foreground">
-              {tRoot("jobs.fields.models")}
+              {tRoot("automations.fields.models")}
             </div>
             <button
               type="button"
               onClick={() => setModelsUnlocked((current) => !current)}
               aria-pressed={!modelsUnlocked}
-              aria-label={modelsUnlocked ? tRoot("jobs.fields.modelsUnlinked") : tRoot("jobs.fields.modelsLinked")}
-              title={modelsUnlocked ? tRoot("jobs.fields.modelsUnlinkedHelp") : tRoot("jobs.fields.modelsLinkedHelp")}
+              aria-label={modelsUnlocked ? tRoot("automations.fields.modelsUnlinked") : tRoot("automations.fields.modelsLinked")}
+              title={modelsUnlocked ? tRoot("automations.fields.modelsUnlinkedHelp") : tRoot("automations.fields.modelsLinkedHelp")}
               className={cn(
                 "inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground",
                 !modelsUnlocked && "text-primary",
@@ -2652,7 +2702,7 @@ export function ChatView({
 
           <div className="mt-3 space-y-3">
             <label className="space-y-1.5">
-              <span className="text-xs font-medium text-muted-foreground">{tRoot("jobs.fields.agentModel")}</span>
+              <span className="text-xs font-medium text-muted-foreground">{tRoot("automations.fields.agentModel")}</span>
               <ModelPicker
                 value={session?.agent_model_name}
                 entries={agentModelOptions}
@@ -2663,7 +2713,7 @@ export function ChatView({
             </label>
 
             <label className="space-y-1.5">
-              <span className="text-xs font-medium text-muted-foreground">{tRoot("jobs.fields.sentinelModel")}</span>
+              <span className="text-xs font-medium text-muted-foreground">{tRoot("automations.fields.sentinelModel")}</span>
               <ModelPicker
                 value={session?.sentinel_model_name}
                 entries={sentinelModelOptions}
@@ -2679,37 +2729,37 @@ export function ChatView({
           ) : null}
         </section>
 
-        {latestJobRun ? (
+        {latestAutomationRun ? (
           <section className="py-4">
             <div className="text-xs font-medium text-muted-foreground">
-              {t("jobRun.title")}
+              {t("automationRun.title")}
             </div>
 
             <dl className="mt-3 grid grid-cols-[4.5rem_minmax(0,1fr)] items-start gap-x-3 gap-y-2 text-sm">
-              <dt className="text-muted-foreground">{t("jobRun.job")}</dt>
-              <dd className="break-all">{renderJobSettingsLink(latestJobRun.job_id)}</dd>
+              <dt className="text-muted-foreground">{t("automationRun.automation")}</dt>
+              <dd className="break-all">{renderAutomationSettingsLink(latestAutomationRun.automation_id)}</dd>
 
-              <dt className="text-muted-foreground">{t("jobRun.trigger.label")}</dt>
-              <dd className="text-foreground">{formatJobTriggerKind(latestJobRun.trigger_kind, t)}</dd>
+              <dt className="text-muted-foreground">{t("automationRun.trigger.label")}</dt>
+              <dd className="text-foreground">{formatAutomationTriggerKind(latestAutomationRun.trigger_kind, t)}</dd>
 
-              <dt className="text-muted-foreground">{t("jobRun.ranAt")}</dt>
-              <dd className="text-foreground">{formatSessionTimestamp(latestJobRun.triggered_at, locale, t)}</dd>
+              <dt className="text-muted-foreground">{t("automationRun.ranAt")}</dt>
+              <dd className="text-foreground">{formatSessionTimestamp(latestAutomationRun.triggered_at, locale, t)}</dd>
 
-              {latestJobRun.cron_expression ? (
+              {latestAutomationRun.cron_expression ? (
                 <>
-                  <dt className="text-muted-foreground">{t("jobRun.schedule")}</dt>
-                  <dd className="break-all font-mono text-xs text-foreground">{latestJobRun.cron_expression}</dd>
+                  <dt className="text-muted-foreground">{t("automationRun.schedule")}</dt>
+                  <dd className="break-all font-mono text-xs text-foreground">{latestAutomationRun.cron_expression}</dd>
                 </>
               ) : null}
             </dl>
 
-            {latestJobData ? (
+            {latestAutomationData ? (
               <div className="mt-3 space-y-1.5">
                 <div className="text-xs font-medium text-muted-foreground">
-                  {t("jobRun.data")}
+                  {t("automationRun.data")}
                 </div>
                 <pre className="overflow-x-auto rounded-lg bg-inset px-3 py-2 font-mono text-xs leading-5 text-foreground whitespace-pre-wrap break-words">
-                  {latestJobData.value}
+                  {latestAutomationData.value}
                 </pre>
               </div>
             ) : null}
@@ -2923,8 +2973,10 @@ export function ChatView({
           <SessionHeader
             sessionId={sessionId}
             title={session?.title}
+            badge={session?.owner ? <OwnerBadge owner={session.owner} onOpen={onOpenAutomationSettings} /> : null}
             idAccessory={<SandboxHeaderStatus sandbox={sandbox} t={t} />}
           >
+            {session && onMoveSession ? <MoveSessionButton session={session} onMove={onMoveSession} /> : null}
             <SessionMenu
               sessionId={sessionId}
               pinned={sessionPinned}
