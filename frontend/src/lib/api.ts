@@ -446,36 +446,27 @@ export async function fetchBackgroundSummary(server: string, token: string): Pro
   return res.json();
 }
 
-/** One page of an owner's background sessions (null: chats without owner), most recently active first. */
-export async function listBackgroundSessions(
-  server: string,
-  token: string,
-  owner: SessionOwner | null,
-  options: { limit: number; cursor?: string | null },
-): Promise<SessionListPage> {
-  const params = new URLSearchParams({
-    visibility: "background",
-    owner: owner ? `${owner.kind}:${owner.id}` : "none",
-    limit: String(options.limit),
-    include_message_count: "true",
-  });
-  if (options.cursor) params.set("cursor", options.cursor);
-  const res = await fetch(`${server}/api/sessions?${params.toString()}`, { headers: headers(token) });
-  if (!res.ok) throw new Error(`Failed to list background sessions: ${res.status}`);
-  return res.json();
-}
-
-/** One page of an owner's sessions in both visibilities (null: chats without owner), most recently active first. */
+/**
+ * One page of an owner's sessions (null: chats without owner), most recently active first: in both visibilities, or
+ * with `visibility: "background"` the unarchived background sessions a sidebar hint hides.
+ */
 export async function listOwnerSessions(
   server: string,
   token: string,
   owner: Pick<SessionOwner, "kind" | "id"> | null,
-  options: { limit: number; includeArchived: boolean; cursor?: string | null },
+  options: {
+    limit: number;
+    cursor?: string | null;
+    visibility?: "background";
+    includeArchived?: boolean;
+    includeMessageCount?: boolean;
+  },
 ): Promise<SessionListPage> {
-  const params = new URLSearchParams({
-    owner: owner ? `${owner.kind}:${owner.id}` : "none",
-    limit: String(options.limit),
-  });
+  const params = new URLSearchParams();
+  if (options.visibility) params.set("visibility", options.visibility);
+  params.set("owner", owner ? `${owner.kind}:${owner.id}` : "none");
+  params.set("limit", String(options.limit));
+  if (options.includeMessageCount) params.set("include_message_count", "true");
   if (options.includeArchived) params.set("include_archived", "true");
   if (options.cursor) params.set("cursor", options.cursor);
   const res = await fetch(`${server}/api/sessions?${params.toString()}`, { headers: headers(token) });
