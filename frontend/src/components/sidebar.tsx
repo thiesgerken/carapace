@@ -3,14 +3,14 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowDownToLine, ArrowUpFromLine, BellRing, Bot, CircleAlert, EyeOff, Loader2, Lock, Pin, Search, Star, TriangleAlert, X } from "lucide-react";
+import { BellRing, Bot, CircleAlert, Eye, EyeOff, Loader2, Lock, Pin, Search, Star, TriangleAlert, X } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { EmojiText } from "@/components/emoji-text";
 import { OwnerBadge } from "@/components/owner-badge";
 import { useAppLocale } from "@/components/locale-provider";
 import { NewSessionButton, type NewSessionOptions } from "@/components/new-session-button";
 import { SandboxUsageBanner } from "@/components/sandbox-usage-banner";
-import { SessionRowMenu } from "@/components/session-menu";
+import { SessionRowMenu, sessionMove } from "@/components/session-menu";
 import { SidebarFooter } from "@/components/sidebar-footer";
 import { agentIcon } from "@/hooks/use-brand";
 import { overlayArchiving } from "@/hooks/use-delayed-archive";
@@ -54,6 +54,7 @@ interface SidebarProps {
   /** The background summaries and revealed pages; `sessions` carries the foreground list. */
   background: BackgroundSessions;
   onMoveSession: (sessionId: string, visibility: SessionVisibility) => Promise<SessionInfo>;
+  onOpenAutomation: (automationId: string) => void;
   /** Archiving waits for an undo first, see `AppShell.onSetSessionArchived`. */
   onSetArchived: (sessionId: string, archived: boolean) => Promise<void>;
   /** Search hits come from the server, which doesn't know about these yet; `sessions` already shows them archived. */
@@ -205,6 +206,7 @@ export function Sidebar({
   onUpdateAttributes,
   background,
   onMoveSession,
+  onOpenAutomation,
   onSetArchived,
   archivingSessionIds,
   onDelete,
@@ -250,7 +252,6 @@ export function Sidebar({
     background.reveal,
     new Date(referenceTime),
   );
-  const allRevealed = layout.backgroundGroups.every((key) => background.reveal.has(key));
   const archivedSessions = showArchivedSessions
     ? sessions.filter((session) => session.attributes.archived)
     : [];
@@ -349,6 +350,11 @@ export function Sidebar({
     );
   }
 
+  function openAutomation(automationId: string): void {
+    onNavigate();
+    onOpenAutomation(automationId);
+  }
+
   function toggleHint(hint: BackgroundHint): void {
     if (hint.revealed) background.hide(hint.key);
     else background.showMore(hint.key);
@@ -371,7 +377,7 @@ export function Sidebar({
     return (
       <div key={group.key}>
         <div className="flex px-3 pb-1 text-xs font-medium text-muted-foreground">
-          {group.heading.kind === "automation" ? <OwnerBadge owner={group.heading.owner} /> : dateLabel(group.heading)}
+          {group.heading.kind === "automation" ? <OwnerBadge owner={group.heading.owner} onOpen={openAutomation} /> : dateLabel(group.heading)}
         </div>
         <div className="space-y-0.5">
           {group.rows.map((row) => renderSessionRow(row.session, { background: row.background, inAutomation }))}
@@ -379,6 +385,13 @@ export function Sidebar({
         {renderHint(group.hint, false)}
       </div>
     );
+  }
+
+  /** What the footer claims: hidden, shown, or how many of them are still hidden. */
+  function backgroundCountText(count: number, hidden: number): string {
+    if (hidden === count) return tSidebar("background.hidden", { count });
+    if (hidden === 0) return tSidebar("background.shown", { count });
+    return tSidebar("background.partlyHidden", { hidden, count });
   }
 
   /** Automation groups above the chats' date groups, background sessions behind hints, and the hint for all of them. */
@@ -391,17 +404,29 @@ export function Sidebar({
         {renderHint(layout.chats, true)}
         {summary ? (
           <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 px-3 text-xs text-muted-foreground">
-            <EyeOff className="h-3 w-3 shrink-0" aria-hidden="true" />
-            <span>{tSidebar("background.hidden", { count: summary.count })}</span>
+            {layout.hiddenBackground === 0 ? (
+              <Eye className="h-3 w-3 shrink-0" aria-hidden="true" />
+            ) : (
+              <EyeOff className="h-3 w-3 shrink-0" aria-hidden="true" />
+            )}
+            <span>{backgroundCountText(summary.count, layout.hiddenBackground)}</span>
             <BackgroundMarkers summary={summary} />
-            <span aria-hidden="true">·</span>
-            <button
-              type="button"
-              onClick={() => (allRevealed ? background.hideAll() : background.showAll(layout.backgroundGroups))}
-              className={hintLinkClass}
-            >
-              {allRevealed ? tSidebar("background.hideAll") : tSidebar("background.showAll")}
-            </button>
+            {layout.backgroundGroups.some((key) => !background.reveal.has(key)) ? (
+              <>
+                <span aria-hidden="true">·</span>
+                <button type="button" onClick={() => background.showAll(layout.backgroundGroups)} className={hintLinkClass}>
+                  {tSidebar("background.showAll")}
+                </button>
+              </>
+            ) : null}
+            {layout.backgroundGroups.some((key) => background.reveal.has(key)) ? (
+              <>
+                <span aria-hidden="true">·</span>
+                <button type="button" onClick={background.hideAll} className={hintLinkClass}>
+                  {tSidebar("background.hideAll")}
+                </button>
+              </>
+            ) : null}
           </div>
         ) : null}
       </>
@@ -447,7 +472,6 @@ export function Sidebar({
   ) {
     const active = session.session_id === activeSessionId;
     const inBackground = session.visibility === "background";
-    const moveLabel = inBackground ? tSidebar("background.bringToForeground") : tSidebar("background.moveToBackground");
     const forwardWhy = session.foreground_reason ?? (session.foreground_cause ? tCause(session.foreground_cause) : null);
     const privateLabel = tSidebar("privateSession");
     const selectSession = (): void => {
@@ -474,7 +498,7 @@ export function Sidebar({
         className={cn(
           "group relative cursor-pointer rounded-lg px-3 py-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
           // Room for the actions wherever they show; touch screens have no hover, so there they always show.
-          "hover:pr-17 focus-visible:pr-17 has-focus-visible:pr-17 has-data-open:pr-17 pointer-coarse:pr-17",
+          "hover:pr-10 focus-visible:pr-10 has-focus-visible:pr-10 has-data-open:pr-10 pointer-coarse:pr-10",
           // Lifts the open menu over the rows below it, which are positioned too.
           "has-data-open:z-10",
           active ? "bg-primary/10 text-foreground" : "text-foreground/80 hover:bg-muted",
@@ -512,7 +536,7 @@ export function Sidebar({
         ) : null}
         <div className="mt-0.5 flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap text-xs text-muted-foreground">
           <span className="shrink-0">{formatTime(session.last_active)}</span>
-          {session.owner && !inAutomation ? <OwnerBadge owner={session.owner} /> : null}
+          {session.owner && !inAutomation ? <OwnerBadge owner={session.owner} onOpen={openAutomation} /> : null}
           {session.attributes.private ? (
             <span className="inline-flex items-center" title={privateLabel}>
               <Lock className="mt-px h-3 w-3 shrink-0" />
@@ -527,24 +551,8 @@ export function Sidebar({
             <span className="truncate" title={forwardWhy}>{forwardWhy}</span>
           </div>
         ) : null}
-        <div className="absolute right-1.5 top-1/2 flex -translate-y-1/2 items-center opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 has-focus-visible:opacity-100 has-data-open:opacity-100 pointer-coarse:opacity-100">
-        {/* Archived rows sit in their own section, where moving them would change nothing the user sees. */}
-        {session.attributes.archived ? null : (
-          <button
-            type="button"
-            onClick={(event) => {
-              event.stopPropagation();
-              runSidebarAttributeUpdate(onMoveSession(session.session_id, inBackground ? "foreground" : "background").then(refreshSearch));
-            }}
-            title={moveLabel}
-            aria-label={moveLabel}
-            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&>svg]:h-4 [&>svg]:w-4"
-          >
-            {inBackground ? <ArrowUpFromLine /> : <ArrowDownToLine />}
-          </button>
-        )}
         <SessionRowMenu
-          className=""
+          className="absolute right-1.5 top-1/2 -translate-y-1/2 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 has-focus-visible:opacity-100 data-open:opacity-100 pointer-coarse:opacity-100"
           pinned={session.attributes.pinned}
           favorite={session.attributes.favorite}
           archived={session.attributes.archived}
@@ -553,12 +561,13 @@ export function Sidebar({
           onTogglePinned={() => updateAttributes(session.session_id, { pinned: !session.attributes.pinned })}
           onToggleFavorite={() => updateAttributes(session.session_id, { favorite: !session.attributes.favorite })}
           onToggleArchived={() => runSidebarAttributeUpdate(onSetArchived(session.session_id, !session.attributes.archived).then(refreshSearch))}
+          move={sessionMove(session, () =>
+            runSidebarAttributeUpdate(onMoveSession(session.session_id, inBackground ? "foreground" : "background").then(refreshSearch)))}
           onDelete={(event) => {
             if (!shouldConfirmSessionDeletion(session, event)) return;
             void onDelete(session.session_id, { skipUnpushedWarning: event.shiftKey }).then(refreshSearch);
           }}
         />
-        </div>
       </div>
     );
   }

@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle, Archive, ArrowDownToLine, ArrowUpFromLine, Brain, Check, ChevronRight, Clock, Copy, GitBranch, Info, Paperclip, Play, RotateCcw, Undo2 } from "lucide-react";
+import { AlertTriangle, Archive, Brain, BringToFront, Check, ChevronRight, Clock, Copy, GitBranch, Info, Paperclip, Play, RotateCcw, SendToBack, Undo2 } from "lucide-react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useState } from "react";
@@ -479,9 +479,9 @@ function VisibilityLine({ message }: { message: Extract<ChatMessage, { kind: "vi
       <span className="h-px flex-1 bg-border" aria-hidden="true" />
       <span className="flex min-w-0 flex-wrap items-center justify-center gap-x-1.5">
         {message.visibility === "background" ? (
-          <ArrowDownToLine className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <SendToBack className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
         ) : (
-          <ArrowUpFromLine className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <BringToFront className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
         )}
         <span>{t(`${message.visibility}.${message.actor}`)}</span>
         {why ? (
