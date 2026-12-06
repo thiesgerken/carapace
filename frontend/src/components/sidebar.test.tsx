@@ -32,6 +32,12 @@ const session: SessionInfo = {
   status: { needs_you: false, running: false, unread: false, failed: false },
 };
 
+/** A row's text column: its title line, then its meta line (the emoji column stands before it). */
+const textLines = (row: Element) => Array.from(row.children[0].children[1].children);
+
+/** What a row's emoji column shows: the emoji's alt text, or "" for the empty slot. */
+const emojiSlot = (row: Element) => row.children[0].children[0].querySelector("img")?.alt ?? row.children[0].children[0].textContent;
+
 const menuItem = (row: Element, label: string) =>
   Array.from(row.querySelectorAll('[role="menuitem"]')).find((item) => item.textContent === label)!;
 
@@ -81,11 +87,65 @@ test("a session that belongs to an automation shows the automation's name on its
       </PathnameContext.Provider>,
     );
     const row = view.container.querySelector('[role="button"][aria-pressed]')!;
-    assert.equal(row.children[1].textContent, "just nowDaily digest");
+    const [, metaLine] = textLines(row);
+    assert.equal(metaLine.textContent, "just nowDaily digest");
     // The badge opens its automation, and its click stays out of the row.
-    const badge = row.children[1].querySelector<HTMLButtonElement>('button[aria-label="Open automation Daily digest"]')!;
+    const badge = metaLine.querySelector<HTMLButtonElement>('button[aria-label="Open automation Daily digest"]')!;
     await click(badge);
     assert.deepEqual(calls, ["navigate", "open digest"]);
+    await view.unmount();
+  } finally {
+    globalThis.fetch = originalFetch;
+    restore();
+  }
+});
+
+test("a title's leading emoji stands in its own column, and a row without one keeps the slot empty", async () => {
+  const restore = installDom();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(JSON.stringify({ configured: false }))) as typeof fetch;
+  try {
+    const titled: SessionInfo[] = [
+      { ...session, session_id: "taxes", title: "🧾 Sort the tax papers" },
+      { ...session, session_id: "plain", title: "Plan the garden" },
+      { ...session, session_id: "later", title: "Taxes 🧾 sorted" },
+    ];
+    const view = await renderReact(
+      <PathnameContext.Provider value="/">
+        <LocaleProvider>
+          <NextIntlClientProvider locale="en" messages={english} timeZone="UTC">
+            <Sidebar
+              server=""
+              token="demo"
+              isAdmin={false}
+              sessions={titled}
+              activeSessionId={null}
+              onSelect={() => {}}
+              onNew={() => {}}
+              onNavigate={() => {}}
+              onUpdateAttributes={async () => session}
+              background={noBackground}
+              onMoveSession={async () => session}
+              onOpenAutomation={() => {}}
+              onSetArchived={async () => {}}
+              archivingSessionIds={[]}
+              onDelete={async () => {}}
+              onDisconnect={() => {}}
+              githubUrl="https://github.com/thiesgerken/carapace"
+            />
+          </NextIntlClientProvider>
+        </LocaleProvider>
+      </PathnameContext.Provider>,
+    );
+    const rows = Array.from(view.container.querySelectorAll('[role="button"][aria-pressed]'));
+    assert.deepEqual(rows.map(emojiSlot), ["🧾", "", ""]);
+    const titles = rows.map((row) => row.querySelector(".truncate")!);
+    // Emoji render as images: read them by their alt text.
+    const shown = (title: Element) =>
+      Array.from(title.querySelectorAll("span > *")).map((node) => (node.tagName === "IMG" ? node.getAttribute("alt") : node.textContent)).join("");
+    assert.deepEqual(titles.map(shown), ["Sort the tax papers", "Plan the garden", "Taxes 🧾 sorted"]);
+    // The full title stays the row's tooltip.
+    assert.equal(titles[0].getAttribute("title"), "🧾 Sort the tax papers");
     await view.unmount();
   } finally {
     globalThis.fetch = originalFetch;
@@ -130,7 +190,7 @@ test("a session row is a title and one meta line, with its actions behind a ⋯ 
       </PathnameContext.Provider>,
     );
     const row = view.container.querySelector('[role="button"][aria-pressed]')!;
-    const [titleLine, metaLine] = Array.from(row.children);
+    const [titleLine, metaLine] = textLines(row);
     assert.equal(titleLine.textContent, "Plan the gardenPinned session");
     // Channel, knowledge state, sandbox and message count are left to the session header.
     assert.equal(metaLine.textContent, "just now");
@@ -264,7 +324,7 @@ test("a row shows one icon for its most pressing state: needs you, then running,
       </PathnameContext.Provider>,
     );
     const titleLines = Array.from(view.container.querySelectorAll('[role="button"][aria-pressed]'))
-      .map((row) => row.children[0].textContent);
+      .map((row) => textLines(row)[0].textContent);
     assert.deepEqual(titleLines, ["waitingNeeds you", "busyRunning", "answeredNew reply", "quiet"]);
     await view.unmount();
   } finally {

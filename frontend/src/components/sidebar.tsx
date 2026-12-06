@@ -34,6 +34,7 @@ import type {
   SessionVisibility,
 } from "@/lib/types";
 import { canArchiveSession, cn, splitOnMatches } from "@/lib/utils";
+import { splitLeadingEmoji } from "@/lib/emoji";
 
 interface SidebarProps {
   server: string;
@@ -474,6 +475,7 @@ export function Sidebar({
     const inBackground = session.visibility === "background";
     const forwardWhy = session.foreground_reason ?? (session.foreground_cause ? tCause(session.foreground_cause) : null);
     const privateLabel = tSidebar("privateSession");
+    const title = splitLeadingEmoji(session.title ?? "");
     const selectSession = (): void => {
       onNavigate();
       onSelect(session.session_id);
@@ -504,53 +506,62 @@ export function Sidebar({
           active ? "bg-primary/10 text-foreground" : "text-foreground/80 hover:bg-muted",
         )}
       >
-        <div className="flex min-w-0 items-center gap-2.5 overflow-hidden">
-          <div
-            className={cn("min-w-0 flex-1 truncate text-sm font-medium", revealed && "text-muted-foreground")}
-            title={session.title || session.session_id}
-          >
-            {session.title ? (
-              <EmojiText text={session.title} />
-            ) : (
-              <span className="font-mono">{session.session_id}</span>
-            )}
+        <div className="flex min-w-0 items-center gap-2.5">
+          {/* The title's leading emoji stands in a column of its own; rows without one keep the slot, so text edges align.
+              It is centred on the title and meta lines (20 + 2 + 16 px), not on a snippet or reason line below them. */}
+          <span className={cn("flex h-[38px] w-7 shrink-0 items-center justify-center self-start text-[23px] leading-none", revealed && "opacity-60")} aria-hidden="true">
+            {title.emoji ? <EmojiText text={title.emoji} /> : null}
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="flex min-w-0 items-center gap-2.5 overflow-hidden">
+              <div
+                className={cn("min-w-0 flex-1 truncate text-sm font-medium", revealed && "text-muted-foreground")}
+                title={session.title || session.session_id}
+              >
+                {session.title ? (
+                  <EmojiText text={title.text} />
+                ) : (
+                  <span className="font-mono">{session.session_id}</span>
+                )}
+              </div>
+              <SessionStatusIndicator status={session.status} />
+              {inBackground ? (
+                <RowIndicator label={tSidebar("background.backgroundSession")} className="text-muted-foreground"><EyeOff /></RowIndicator>
+              ) : null}
+              {session.attributes.unattended ? (
+                <RowIndicator label={tSidebar("unattendedSession")} className="text-muted-foreground"><Bot /></RowIndicator>
+              ) : null}
+              {session.attributes.favorite ? (
+                <RowIndicator label={tSidebar("favoriteSession")} className="text-primary"><Star /></RowIndicator>
+              ) : null}
+              {session.attributes.pinned ? (
+                <RowIndicator label={tSidebar("pinnedSession")} className="text-primary"><Pin /></RowIndicator>
+              ) : null}
+            </div>
+            {snippet ? (
+              <div className="mt-0.5 line-clamp-2 break-words text-xs text-muted-foreground">
+                <HighlightedText text={snippet} query={search.hitsQuery} />
+              </div>
+            ) : null}
+            <div className="mt-0.5 flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap text-xs text-muted-foreground">
+              <span className="shrink-0">{formatTime(session.last_active)}</span>
+              {session.owner && !inAutomation ? <OwnerBadge owner={session.owner} onOpen={openAutomation} /> : null}
+              {session.attributes.private ? (
+                <span className="inline-flex items-center" title={privateLabel}>
+                  <Lock className="mt-px h-3 w-3 shrink-0" />
+                  <span className="sr-only">{privateLabel}</span>
+                </span>
+              ) : null}
+            </div>
+            {/* Why the agent or carapace brought the session forward; the server clears it once the session goes back. */}
+            {forwardWhy ? (
+              <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-foreground/80">
+                <BellRing className="h-3 w-3 shrink-0 text-primary" aria-hidden="true" />
+                <span className="truncate" title={forwardWhy}>{forwardWhy}</span>
+              </div>
+            ) : null}
           </div>
-          <SessionStatusIndicator status={session.status} />
-          {inBackground ? (
-            <RowIndicator label={tSidebar("background.backgroundSession")} className="text-muted-foreground"><EyeOff /></RowIndicator>
-          ) : null}
-          {session.attributes.unattended ? (
-            <RowIndicator label={tSidebar("unattendedSession")} className="text-muted-foreground"><Bot /></RowIndicator>
-          ) : null}
-          {session.attributes.favorite ? (
-            <RowIndicator label={tSidebar("favoriteSession")} className="text-primary"><Star /></RowIndicator>
-          ) : null}
-          {session.attributes.pinned ? (
-            <RowIndicator label={tSidebar("pinnedSession")} className="text-primary"><Pin /></RowIndicator>
-          ) : null}
         </div>
-        {snippet ? (
-          <div className="mt-0.5 line-clamp-2 break-words text-xs text-muted-foreground">
-            <HighlightedText text={snippet} query={search.hitsQuery} />
-          </div>
-        ) : null}
-        <div className="mt-0.5 flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap text-xs text-muted-foreground">
-          <span className="shrink-0">{formatTime(session.last_active)}</span>
-          {session.owner && !inAutomation ? <OwnerBadge owner={session.owner} onOpen={openAutomation} /> : null}
-          {session.attributes.private ? (
-            <span className="inline-flex items-center" title={privateLabel}>
-              <Lock className="mt-px h-3 w-3 shrink-0" />
-              <span className="sr-only">{privateLabel}</span>
-            </span>
-          ) : null}
-        </div>
-        {/* Why the agent or carapace brought the session forward; the server clears it once the session goes back. */}
-        {forwardWhy ? (
-          <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-foreground/80">
-            <BellRing className="h-3 w-3 shrink-0 text-primary" aria-hidden="true" />
-            <span className="truncate" title={forwardWhy}>{forwardWhy}</span>
-          </div>
-        ) : null}
         <SessionRowMenu
           className="absolute right-1.5 top-1/2 -translate-y-1/2 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 has-focus-visible:opacity-100 data-open:opacity-100 pointer-coarse:opacity-100"
           pinned={session.attributes.pinned}
