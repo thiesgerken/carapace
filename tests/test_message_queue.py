@@ -1,0 +1,226 @@
+"""The session's message queue: what is sent while a turn runs waits on the server for the next turn."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+from unittest.mock import patch
+
+import pytest
+
+from carapace.session import SessionEngine
+from carapace.session.errors import SessionConflictError
+from carapace.session.manager import SessionManager
+from carapace.session.types import ActiveSession
+from carapace.ws_models import Attachment, MessageQueued, MessageStarted, TurnMessage
+from tests.session_helpers import _drain_background_tasks, _FakeSubscriber, _make_engine, _patch_sentinel
+
+
+class _Turns:
+    """Stands in for the agent: records each turn's prompts; a turn runs until released, then answers or fails."""
+
+    def __init__(self) -> None:
+        self.prompts: list[list[str]] = []
+        self.release = asyncio.Event()
+        self.fail = False
+
+    async def run(self, prompts: list[str], *_args: Any, **_kwargs: Any) -> tuple[list[Any], str, str, None]:
+        self.prompts.append(prompts)
+        await self.release.wait()
+        self.release.clear()
+        if self.fail:
+            raise RuntimeError("provider down")
+        return [], "ok", "", None
+
+
+@asynccontextmanager
+async def _session(tmp_path: Path, db_factory) -> AsyncIterator[tuple[SessionEngine, ActiveSession, _Turns]]:
+    with _patch_sentinel():
+        engine = _make_engine(tmp_path, session_factory=db_factory)
+    active = engine.get_or_activate(engine.session_mgr.create_session("user", user="thies").session_id)
+    turns = _Turns()
+    with patch("carapace.session.engine.run_agent_turn", new=turns.run):
+        yield engine, active, turns
+        # Let every turn still waiting (and any its end starts) finish before the engine goes.
+        while active.agent_task is not None and not active.agent_task.done():
+            turns.release.set()
+            await asyncio.sleep(0.01)
+        await _drain_background_tasks(active)
+
+
+async def _until(condition: Any) -> None:
+    for _ in range(500):
+        if condition():
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError("condition not reached")
+
+
+def _text(content: str) -> TurnMessage:
+    return TurnMessage(content=content)
+
+
+def _queued(engine: SessionEngine, active: ActiveSession) -> list[str]:
+    return [m.content for m in engine.session_mgr.load_queue(active.state.session_id)]
+
+
+@pytest.mark.anyio
+async def test_messages_sent_while_a_turn_runs_start_the_next_turn_together(tmp_path: Path, db_factory) -> None:
+    async with _session(tmp_path, db_factory) as (engine, active, turns):
+        sid = active.state.session_id
+        subscribers = [_FakeSubscriber(), _FakeSubscriber()]
+        for subscriber in subscribers:
+            engine.subscribe(sid, subscriber)
+
+        started = await engine.send_message(sid, _text("first"))
+        await _until(lambda: turns.prompts)
+        queued = [await engine.send_message(sid, _text(c)) for c in ("second", "third")]
+
+        assert isinstance(started, MessageStarted)
+        assert all(isinstance(q, MessageQueued) for q in queued)
+        assert _queued(engine, active) == ["second", "third"]
+
+        turns.release.set()
+        await _until(lambda: len(turns.prompts) == 2)
+
+        assert turns.prompts == [["first"], ["second", "third"]]
+        assert _queued(engine, active) == []
+        await _until(lambda: subscribers[1].queue_updates[-1:] == [[]])
+        # Every client sees the same queue, change by change.
+        assert subscribers[0].queue_updates == subscribers[1].queue_updates == [["second"], ["second", "third"], []]
+
+
+@pytest.mark.anyio
+async def test_a_stopped_turn_hands_over_to_the_queue(tmp_path: Path, db_factory) -> None:
+    async with _session(tmp_path, db_factory) as (engine, active, turns):
+        sid = active.state.session_id
+        await engine.send_message(sid, _text("first"))
+        await _until(lambda: turns.prompts)
+        await engine.send_message(sid, _text("second"))
+
+        await engine.submit_cancel(sid)
+
+        await _until(lambda: len(turns.prompts) == 2)
+        assert turns.prompts[1] == ["second"]
+        assert engine.is_agent_running(sid)
+
+
+@pytest.mark.anyio
+async def test_interrupt_queues_the_message_and_stops_the_turn(tmp_path: Path, db_factory) -> None:
+    async with _session(tmp_path, db_factory) as (engine, active, turns):
+        sid = active.state.session_id
+        await engine.send_message(sid, _text("first"))
+        await _until(lambda: turns.prompts)
+        await engine.send_message(sid, _text("second"))
+
+        answer = await engine.send_message(sid, _text("stop, do this"), interrupt=True)
+
+        assert isinstance(answer, MessageQueued)
+        await _until(lambda: len(turns.prompts) == 2)
+        assert turns.prompts[1] == ["second", "stop, do this"]
+        assert engine.session_mgr.load_events(sid)[1]["role"] == "error"
+
+
+@pytest.mark.anyio
+async def test_a_failed_turn_leaves_the_queue_until_the_next_send(tmp_path: Path, db_factory) -> None:
+    async with _session(tmp_path, db_factory) as (engine, active, turns):
+        sid = active.state.session_id
+        await engine.send_message(sid, _text("first"))
+        await _until(lambda: turns.prompts)
+        await engine.send_message(sid, _text("second"))
+        turns.fail = True
+
+        turns.release.set()
+        await _until(lambda: not engine.is_agent_running(sid))
+        await asyncio.sleep(0.05)
+
+        assert len(turns.prompts) == 1
+        assert _queued(engine, active) == ["second"]
+
+        turns.fail = False
+        answer = await engine.send_message(sid, _text("third"))
+
+        assert isinstance(answer, MessageStarted)
+        await _until(lambda: len(turns.prompts) == 2)
+        assert turns.prompts[1] == ["second", "third"]
+
+
+@pytest.mark.anyio
+async def test_a_message_sent_during_a_compaction_starts_a_turn_after_it(tmp_path: Path, db_factory) -> None:
+    async with _session(tmp_path, db_factory) as (engine, active, turns):
+        sid = active.state.session_id
+        with engine._rewriting_history(active):
+            answer = await engine.send_message(sid, _text("hi"), interrupt=True)
+            assert isinstance(answer, MessageQueued)
+            assert not turns.prompts
+
+        await _until(lambda: turns.prompts)
+        assert turns.prompts == [["hi"]]
+
+
+@pytest.mark.anyio
+async def test_recall_takes_a_message_back_unless_a_turn_took_it_first(tmp_path: Path, db_factory) -> None:
+    async with _session(tmp_path, db_factory) as (engine, active, turns):
+        sid = active.state.session_id
+        await engine.send_message(sid, _text("first"))
+        await _until(lambda: turns.prompts)
+        attachment = Attachment(name="a.png", path="/tmp/a-1.png")
+        kept = await engine.send_message(sid, TurnMessage(content="keep", attachments=[attachment]))
+        late = await engine.send_message(sid, _text("too late"))
+        assert isinstance(kept, MessageQueued) and isinstance(late, MessageQueued)
+
+        recalled = engine.recall_queued_message(sid, kept.queued_message_id)
+
+        assert (recalled.content, recalled.attachments) == ("keep", [attachment])
+        turns.release.set()
+        await _until(lambda: len(turns.prompts) == 2)
+        assert turns.prompts[1] == ["too late"]
+        with pytest.raises(SessionConflictError, match="no longer queued"):
+            engine.recall_queued_message(sid, late.queued_message_id)
+
+
+@pytest.mark.anyio
+async def test_retry_takes_the_queue_along_and_a_fork_leaves_it(tmp_path: Path, db_factory) -> None:
+    async with _session(tmp_path, db_factory) as (engine, active, turns):
+        sid = active.state.session_id
+        await engine.send_message(sid, _text("first"))
+        await _until(lambda: turns.prompts)
+        await engine.send_message(sid, _text("second"))
+        turns.fail = True
+        turns.release.set()
+        await _until(lambda: not engine.is_agent_running(sid))
+        turns.fail = False
+
+        forked = engine.fork_session(sid, event_index=len(engine.session_mgr.load_events(sid)) - 1)
+        await engine.retry_latest_turn(sid)
+
+        await _until(lambda: len(turns.prompts) == 2)
+        assert turns.prompts[1] == ["first", "second"]
+        assert engine.session_mgr.load_queue(forked.session_id) == []
+
+
+@pytest.mark.anyio
+async def test_an_archived_session_keeps_its_queue_and_refuses_changes(tmp_path: Path, db_factory) -> None:
+    async with _session(tmp_path, db_factory) as (engine, active, _turns):
+        sid = active.state.session_id
+        queued = engine.session_mgr.enqueue(sid, _text("waiting"))
+        active.state.attributes.archived = True
+
+        with pytest.raises(SessionConflictError, match="Archived"):
+            await engine.send_message(sid, _text("hi"))
+        with pytest.raises(SessionConflictError, match="Archived"):
+            engine.recall_queued_message(sid, queued.id)
+        assert _queued(engine, active) == ["waiting"]
+        active.state.attributes.archived = False
+
+
+def test_the_queue_survives_a_restart(tmp_path: Path, db_factory) -> None:
+    sessions = SessionManager(db_factory, tmp_path)
+    sid = sessions.create_session("user", user="thies").session_id
+    sessions.enqueue(sid, _text("one"))
+    sessions.enqueue(sid, _text("two"))
+
+    assert [m.content for m in SessionManager(db_factory, tmp_path).load_queue(sid)] == ["one", "two"]

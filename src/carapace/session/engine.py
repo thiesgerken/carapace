@@ -632,7 +632,7 @@ class SessionEngine(
         if not task.cancelled() and (exc := task.exception()) is not None:
             logger.opt(exception=exc).error(f"Turn task of session {active.state.session_id} failed")
             return
-        if task.cancelled() or task.result() == "ok":
+        if task.cancelled() or task.result() != "error":
             self._flush_queue(active)
 
     async def submit_message(
