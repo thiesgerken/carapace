@@ -40,7 +40,7 @@ export function Segmented<T extends string | boolean>({
           title={option.title}
           onClick={() => onChange(option.value)}
           className={cn(
-            "h-[30px] flex-1 rounded-md px-2.5 text-[13px] whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
+            "min-h-[30px] flex-1 rounded-md px-2.5 py-1 text-[13px] leading-tight text-balance transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
             value === option.value ? "bg-muted font-medium text-foreground" : "text-muted-foreground hover:text-foreground",
           )}
         >
