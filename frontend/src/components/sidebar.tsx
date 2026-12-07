@@ -2,9 +2,11 @@
 
 import Image from "next/image";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { BellRing, Bot, CircleAlert, Eye, EyeOff, Loader2, Lock, Pin, Search, Star, TriangleAlert, X } from "lucide-react";
 import { useTranslations } from "next-intl";
+import { AppNavigation, showsAppNavigation } from "@/components/app-navigation";
 import { AutomationIcon } from "@/components/automation-icon";
 import { EmojiText } from "@/components/emoji-text";
 import { OwnerBadge } from "@/components/owner-badge";
@@ -225,13 +227,16 @@ export function Sidebar({
   const tCause = useTranslations("visibilityCause");
   const emojiStyle = useSessionEmojiStyle();
   const { locale } = useAppLocale();
+  // Pages other than the chat show the app's sections instead of the sessions, and with them go the search and the background line.
+  // The sandbox usage banner stays, like the new-session button that runs into the limit.
+  const appNavigation = showsAppNavigation(usePathname());
   const scrollRootRef = useRef<HTMLDivElement | null>(null);
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
   const [referenceTime, setReferenceTime] = useState<number>(() => Date.now());
   const [searchQuery, setSearchQuery] = useState("");
   // Opened from the header; a query keeps the row open on its own, so a typed search never hides.
   const [searchOpen, setSearchOpen] = useState(false);
-  const searchVisible = searchOpen || searchQuery !== "";
+  const searchVisible = !appNavigation && (searchOpen || searchQuery !== "");
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const searchToggleRef = useRef<HTMLButtonElement | null>(null);
   const [searchMode, setSearchMode] = useState<SessionSearchMode>("title");
@@ -601,7 +606,7 @@ export function Sidebar({
           <Image src={agentIcon(currentUser?.agentIcon)} alt="" width={18} height={18} aria-hidden="true" className="shrink-0" />
           <span className="truncate">{currentUser?.agentName?.trim() || t("app.name")}</span>
         </Link>
-        <button
+        {appNavigation ? null : <button
           ref={searchToggleRef}
           type="button"
           onClick={() => (searchVisible ? closeSearch() : setSearchOpen(true))}
@@ -614,7 +619,7 @@ export function Sidebar({
           )}
         >
           <Search className="h-4 w-4" />
-        </button>
+        </button>}
         <NewSessionButton
           onCreate={(options) => {
             onNavigate();
@@ -684,11 +689,11 @@ export function Sidebar({
         </div>
       </div> : null}
 
-      {/* Session list */}
+      {/* Session list, or the app's sections on pages other than the chat */}
       <div ref={scrollRootRef} className="flex-1 overflow-y-auto px-3 py-2">
         <div className="space-y-4">
           <SandboxUsageBanner usage={sandboxUsage} />
-          {searching ? renderSearchResults(searchHits) : (
+          {appNavigation ? <AppNavigation isAdmin={isAdmin} onNavigate={onNavigate} /> : searching ? renderSearchResults(searchHits) : (
             <>
               {renderSessionList()}
               {archivedSessions.length > 0 ? (

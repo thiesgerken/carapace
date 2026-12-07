@@ -4,6 +4,8 @@
         "description": "Security-first personal AI agent"
     },
     "navigation": {
+        "sections": "Sections",
+        "backToChats": "Back to chats",
         "openSidebar": "Open navigation",
         "home": "Home",
         "settings": "Settings",

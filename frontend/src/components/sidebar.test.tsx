@@ -710,3 +710,67 @@ test("the background footer says how many sessions are hidden or shown and offer
     restore();
   }
 });
+
+test("pages other than the chat show the app's sections instead of the sessions", async () => {
+  const restore = installDom();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(JSON.stringify({ configured: false }))) as typeof fetch;
+  try {
+    const renderAt = (pathname: string) => renderReact(
+      <PathnameContext.Provider value={pathname}>
+        <LocaleProvider>
+          <NextIntlClientProvider locale="en" messages={english} timeZone="UTC">
+            <Sidebar
+              server=""
+              token="demo"
+              isAdmin={false}
+              sessions={[session]}
+              activeSessionId={null}
+              onSelect={() => {}}
+              onNew={() => {}}
+              onNavigate={() => {}}
+              onUpdateAttributes={async () => session}
+              background={noBackground}
+              onMoveSession={async () => session}
+              onOpenAutomation={() => {}}
+              onSetArchived={async () => {}}
+              archivingSessionIds={[]}
+              onDelete={async () => {}}
+              onDisconnect={() => {}}
+              githubUrl="https://github.com/thiesgerken/carapace"
+            />
+          </NextIntlClientProvider>
+        </LocaleProvider>
+      </PathnameContext.Provider>,
+    );
+
+    const settings = await renderAt("/settings/models");
+    const nav = settings.container.querySelector('nav[aria-label="Sections"]')!;
+    assert.deepEqual(
+      Array.from(nav.querySelectorAll("a"), (link) => [link.getAttribute("href"), link.textContent, link.getAttribute("aria-current")]),
+      [
+        ["/", "Back to chats", null],
+        ["/knowledge", "Knowledge", null],
+        ["/skills", "Skills", null],
+        ["/memory", "Memory", null],
+        ["/automations", "Automations", null],
+        ["/settings", "Settings", "page"],
+      ],
+    );
+    assert.equal(settings.container.querySelector("[aria-pressed]"), null);
+    assert.equal(settings.container.querySelector('button[aria-label="Search sessions"]'), null);
+    await settings.unmount();
+
+    const knowledge = await renderAt("/knowledge");
+    assert.equal(knowledge.container.querySelector('nav a[aria-current="page"]')?.textContent, "Knowledge");
+    await knowledge.unmount();
+
+    const chat = await renderAt("/");
+    assert.equal(chat.container.querySelector("nav"), null);
+    assert.ok(chat.container.querySelector("[aria-pressed]"));
+    await chat.unmount();
+  } finally {
+    globalThis.fetch = originalFetch;
+    restore();
+  }
+});
