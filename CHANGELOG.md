@@ -1,6 +1,24 @@
 # CHANGELOG
 
 
+## v0.229.0 (2026-12-07)
+
+### ✨ Introduce new features
+
+- feat(automations): runs carry their session's title
+
+### 🐛 Fix a bug
+
+- fix(automations): review of the redesigned page
+
+### 💄 Add or update the UI and style files
+
+- ui(automations): the automation page as When, Do, Where with a runs rail
+
+### 🌱 Add or update seed files
+
+- chore(demo): mail triage runs with titles of their own and a markdown prompt
+
 ## v0.228.0 (2026-12-07)
 
 ### ✨ Introduce new features
