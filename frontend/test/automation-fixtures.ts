@@ -40,11 +40,15 @@ export function automation(overrides: Partial<Automation> = {}): Automation {
     memory_enabled: false,
     memory_context: false,
     icon: null,
+    skills: null,
+    credentials: null,
+    knowledge_push: true,
     summary: {
       next_run_at: "2026-12-07T07:00:00Z",
       recent_runs: [],
       last_30_days: { runs: 0, failed: 0, cost_usd: "0", equivalent_cost_usd: "0" },
     },
+    access: { declared: [], missing_skills: [], disabled_skills: [] },
     ...overrides,
   };
 }
