@@ -136,9 +136,9 @@ An automation often reads untrusted input (a webhook payload, a stranger's mail)
 - **`skills`**: the skills its sessions see. `null` is every skill.
 - **`credentials`**: the vault paths its sessions may receive, `null` for no limit. Otherwise the *declared* credentials (the vault paths `skills/config.json` binds to a slot of one of its skills that is listed in `skills/flake.nix` and turned on), plus the vault paths in `extra`.
 
-A new automation starts with `credentials: {"extra": []}`, however it is created (web UI, API, or the agent through the API); `skills` starts at `null`. Migration 0033 wrote `credentials: null` into every automation that existed before, so they kept working unchanged.
+A replace (`PUT`) that leaves `skills` or `credentials` out keeps them as stored, so a client that does not know them cannot lift a limit; it sends `null` to lift one. A new automation starts with `credentials: {"extra": []}`, however it is created (web UI, API, or the agent through the API); `skills` starts at `null`. Migration 0033 wrote `credentials: null` into every automation that existed before, so they kept working unchanged.
 
-They apply only to the sessions the automation created: the server finds the automation through the session's owner, not through the turn. A persistent session mixes the user's own turns with the automation's, and a running `exec` does not know which turn it belongs to, so there both settings are stored but not applied, and so is any session of the automation that became its persistent session. Interactive sessions are never limited: the user is there, and the sentinel can ask them.
+They apply only to the sessions the automation created: the server finds the automation through the session's owner, not through the turn. A persistent session mixes the user's own turns with the automation's, and a running `exec` does not know which turn it belongs to, so there both settings are stored but not applied, and so is any session of the automation that became its persistent session. Interactive sessions are never limited: the user is there, and the sentinel can ask them. A session whose automation was deleted (a run may still be queued or running, and deleting the automation cleared its owner) keeps no skills and no credentials.
 
 **The skill list is not a sandbox.** For a session of the automation:
 

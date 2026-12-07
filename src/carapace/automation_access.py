@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -10,7 +11,7 @@ from pydantic import BaseModel
 
 from .builder.skill_config import ConfigRefusedError, config_at_head, skill_entry
 from .builder.skills_head import skills_flake_at_head
-from .models.automations import AutomationDefinition, AutomationDefinitionInput
+from .models.automations import AutomationDefinition, CredentialLimit
 from .models.session import SessionState
 
 
@@ -31,35 +32,51 @@ class AutomationAccess(BaseModel):
     disabled_skills: list[str]
 
 
-def limiting_automation(
+@dataclass(frozen=True)
+class SessionRules:
+    """The limits on a session an automation created, as its automation sets them now."""
+
+    skills: list[str] | None
+    credentials: CredentialLimit | None
+
+
+# A run of an automation deleted since keeps going in a session without owner; it keeps nothing it was not given.
+DELETED_AUTOMATION_RULES = SessionRules(skills=[], credentials=CredentialLimit())
+
+
+def session_rules(
     state: SessionState, get_automation: Callable[[str], AutomationDefinition | None]
-) -> AutomationDefinition | None:
-    """The automation whose limits apply to *state*: the one that created the session and still owns it. Not one
-    that runs in it as its persistent session, where the user's own turns and the automation's share the sandbox."""
-    owner = state.owner
-    if state.origin != "automation" or owner is None or owner.kind != "automation":
+) -> SessionRules | None:
+    """The limits on *state*; None for a session no automation limits. Sessions an automation created follow it, but
+    not one it runs in as its persistent session, where the user's own turns and the automation's share the sandbox.
+    The user's chats are never limited."""
+    if state.origin != "automation":
         return None
-    automation = get_automation(owner.id)
-    if automation is None or automation.persistent_session_id == state.session_id:
+    automation = get_automation(state.owner.id) if state.owner is not None else None
+    if automation is None:
+        # Deleting an automation clears the owner of its sessions, while a run may still be queued or running.
+        return DELETED_AUTOMATION_RULES
+    if automation.persistent_session_id == state.session_id:
         return None
-    return automation
+    return SessionRules(skills=automation.skills, credentials=automation.credentials)
 
 
 def allowed_skills(
     state: SessionState, get_automation: Callable[[str], AutomationDefinition | None]
 ) -> frozenset[str] | None:
     """The skills *state*'s agent may see and read; None for every skill."""
-    automation = limiting_automation(state, get_automation)
-    return None if automation is None or automation.skills is None else frozenset(automation.skills)
+    rules = session_rules(state, get_automation)
+    return None if rules is None or rules.skills is None else frozenset(rules.skills)
 
 
-async def resolve_access(automation: AutomationDefinitionInput, repo_dir: Path) -> AutomationAccess:
+async def resolve_access(skills: list[str] | None, repo_dir: Path) -> AutomationAccess:
+    """*skills* (None for every skill) resolved against the knowledge repo at HEAD."""
     head = await skills_flake_at_head(repo_dir)
     listed = [skill.name for skill in head.skills] if head is not None else []
     config = await _config_values(repo_dir)
     enabled = {name for name in listed if _entry(config, name).get("enable", True) is not False}
-    chosen = listed if automation.skills is None else automation.skills
-    named = automation.skills or []
+    chosen = listed if skills is None else skills
+    named = skills or []
     return AutomationAccess(
         declared=[
             DeclaredCredential(vault_path=path, skill=skill, slot=slot)
@@ -73,11 +90,11 @@ async def resolve_access(automation: AutomationDefinitionInput, repo_dir: Path) 
     )
 
 
-def allowed_vault_paths(automation: AutomationDefinitionInput, access: AutomationAccess) -> frozenset[str] | None:
-    """The vault paths the automation's sessions may receive; None without a limit."""
-    if automation.credentials is None:
+def allowed_vault_paths(credentials: CredentialLimit | None, access: AutomationAccess) -> frozenset[str] | None:
+    """The vault paths a limited session may receive; None without a limit."""
+    if credentials is None:
         return None
-    return frozenset({credential.vault_path for credential in access.declared} | set(automation.credentials.extra))
+    return frozenset({credential.vault_path for credential in access.declared} | set(credentials.extra))
 
 
 async def _config_values(repo_dir: Path) -> dict[str, Any]:

@@ -7428,6 +7428,10 @@ def test_a_command_of_a_skill_the_automation_does_not_use_is_refused(client, aut
 
     assert resp.status_code == 403
     assert "not one of the skills this automation may use" in resp.text
+    [audit] = [
+        entry for entry in srv._engine.session_mgr.load_audit(sid) if entry.get("tool") == "cgate request --command"
+    ]
+    assert (audit["final_decision"], audit["args_summary"]["approval_source"]) == ("denied", "policy")
 
 
 @pytest.mark.parametrize("session", ["persistent", "user"])
@@ -7470,3 +7474,33 @@ def test_a_hidden_credential_is_logged_and_still_looks_missing(client, auth_head
 
     assert resp.status_code == 404
     assert [entry.vault_paths for entry in _credential_denials(sid)] == [["dev/bank"]]
+
+
+def test_a_run_of_a_deleted_automation_keeps_no_credentials(client, auth_headers, monkeypatch):
+    sid = _automation_session(credentials=None)
+    assert client.delete("/api/automations/mail", headers=auth_headers).status_code == 204
+    sentinel, _ = _gated_credential(monkeypatch, sid, _ALLOW)
+    _running_exec("ccred get demo/bank")
+
+    resp = TestClient(sandbox_app).get("/credentials/demo/bank", headers=_sandbox_basic_auth(sid))
+
+    assert resp.status_code == 403
+    sentinel.evaluate_credential_access.assert_not_awaited()
+    assert allowed_skills(srv._engine.get_or_activate(sid).state, srv._automations_store.get_automation) == frozenset()
+
+
+def test_a_replace_without_the_access_settings_keeps_them(client, auth_headers):
+    _mail_automation(skills=["weather"], credentials={"extra": ["demo/extra"]})
+    body = {"id": "mail", "name": "Mail router", "prompt": "Sort it, carefully."}
+
+    replaced = client.put("/api/automations/mail", json=body, headers=auth_headers).json()
+
+    assert (replaced["prompt"], replaced["skills"], replaced["credentials"]) == (
+        "Sort it, carefully.",
+        ["weather"],
+        {"extra": ["demo/extra"]},
+    )
+    lifted = client.put(
+        "/api/automations/mail", json=body | {"skills": None, "credentials": None}, headers=auth_headers
+    )
+    assert (lifted.json()["skills"], lifted.json()["credentials"]) == (None, None)

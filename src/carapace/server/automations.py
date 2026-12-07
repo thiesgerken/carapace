@@ -138,7 +138,7 @@ async def _list_item(automation: AutomationDefinition, *, now: datetime | None =
     return AutomationListItem(
         **dict(automation),
         summary=automation_summary(automation, now=now),
-        access=await resolve_access(automation, repo_dir),
+        access=await resolve_access(automation.skills, repo_dir),
     )
 
 
@@ -373,6 +373,10 @@ async def get_automation(
     return await _list_item(automation)
 
 
+# The access settings (docs/automations.md, "Access"): a replace without them keeps them as stored.
+_KEPT_WHEN_OMITTED = {"skills", "credentials"}
+
+
 @router.put("/automations/{automation_id}", response_model=AutomationListItem)
 async def update_automation(
     automation_id: str,
@@ -384,7 +388,9 @@ async def update_automation(
     existing = server._automations_store.get_automation_for_user(automation_id, user.username)
     if existing is None:
         raise HTTPException(status_code=404, detail="Automation not found")
-    automation = AutomationDefinition.model_validate({**body.model_dump(mode="json"), "user": user.username})
+    # A client that predates a limit must not lift it by leaving the field out: the stored value stays.
+    kept = existing.model_dump(mode="json", include=_KEPT_WHEN_OMITTED - body.model_fields_set)
+    automation = AutomationDefinition.model_validate({**body.model_dump(mode="json"), **kept, "user": user.username})
     _check_persistent_session(automation)
     try:
         updated = server._automations_store.update_automation(automation_id, automation)
