@@ -1,6 +1,48 @@
 # CHANGELOG
 
 
+## v0.228.0 (2026-12-07)
+
+### ✨ Introduce new features
+
+- feat: show how long a run waited in the queue, and link its turn's timeline
+- feat: let a browser draw the sidebar's session emoji monochrome
+- feat: show an automation's icon in its badges and on its runs' trigger lines
+- feat: let run now record a manual run
+- feat: record automation runs and serve their history with costs
+- feat: show automations as cards, with a page per automation and its run history
+
+### 🐛 Fix a bug
+
+- fix: drop only an hour's padding from the cron text, and give the quiet switch the off track
+- fix: instant controls show what the server has, and Save sends only the draft's fields
+- fix: let a card's last run truncate on a phone instead of overflowing
+- fix: page runs by a self-contained cursor and start backfilled runs at their own event
+
+### 💄 Add or update the UI and style files
+
+- style: keep the card switch's track neutral when on, the accent only on its knob
+- style: a quiet card switch, times on the locale's clock, the automation's icon on a queued run
+
+### 📝 Add or update documentation
+
+- docs: list the automation run history in the architecture's module map
+- docs: say what the automation page's Save sends
+- docs: describe the automation cards and page, and drop the old page's strings
+
+### ✅ Add, update, or pass tests
+
+- test: cover the automation page's saving, its history and the overview
+- test: cover the automation helpers and the card in every run state
+
+### 🚧 Work in progress
+
+- chore: start the automation runs integration branch
+
+### 🌱 Add or update seed files
+
+- chore: seed automations in every state with their runs and costs
+
 ## v0.227.3 (2026-12-06)
 
 ### 💄 Add or update the UI and style files
