@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from pydantic_ai.exceptions import UsageLimitExceeded
 
-from ..automation_access import allowed_vault_paths, limiting_automation, resolve_access
+from ..automation_access import allowed_skills, allowed_vault_paths, resolve_access, session_rules
 from ..builder.skill_builds import unbound_slot_hint
 from ..credentials import CredentialBackendError
 from ..credentials.oauth import NotOAuthStateError, OAuthStateRefusedError, fetch_for_sandbox
@@ -31,7 +31,7 @@ from ..security import (
     evaluate_credential_with,
     evaluate_upfront_request_with,
 )
-from ..security.context import SkillCommandOrigin, UpfrontRequest
+from ..security.context import AuditEntry, SkillCommandOrigin, UpfrontRequest
 from ..security.sentinel import Sentinel
 from ..session.types import ActiveSession
 from ..usage import SessionBudgetExceededError
@@ -144,11 +144,11 @@ async def _credential_limit(active: ActiveSession) -> frozenset[str] | None:
     Read per request, from the automation as it is saved now and skills/config.json at HEAD, so the user's change
     applies to a run in progress.
     """
-    automation = limiting_automation(active.state, server._automations_store.get_automation)
-    if automation is None or automation.credentials is None:
+    rules = session_rules(active.state, server._automations_store.get_automation)
+    if rules is None or rules.credentials is None:
         return None
-    access = await resolve_access(automation, server._engine._knowledge_dir_for_session(active.state.session_id))
-    return allowed_vault_paths(automation, access)
+    access = await resolve_access(rules.skills, server._engine._knowledge_dir_for_session(active.state.session_id))
+    return allowed_vault_paths(rules.credentials, access)
 
 
 def _record_policy_denial(active: ActiveSession, vault_paths: list[str], explanation: str, operation: str) -> None:
@@ -176,6 +176,25 @@ def _outside_limit(active: ActiveSession, vault_paths: list[str], operation: str
         "add it on the automation's page."
     )
     _record_policy_denial(active, vault_paths, explanation, operation)
+    return _boundary_denied(explanation)
+
+
+def _command_outside_skills(active: ActiveSession, command: str, skill: str) -> Response:
+    explanation = (
+        f"Denied: {command} is a command of {skill}, which is not one of the skills this automation may use. The user "
+        "chose them on the automation's page."
+    )
+    if active.security is None:
+        raise RuntimeError(f"Session {active.state.session_id} has no security state")
+    active.security.write_audit(
+        AuditEntry.now(
+            kind="tool_call",
+            tool="cgate request --command",
+            final_decision="denied",
+            args_summary={"command": command, "skill": skill, "approval_source": "policy"},
+            explanation=explanation,
+        )
+    )
     return _boundary_denied(explanation)
 
 
@@ -274,12 +293,9 @@ async def gate_request(request: Request, body: UpfrontRequestBody) -> Response:
             "are unknown: push the skill, and run it once the builder has built it"
         )
     active = server._engine.get_or_activate(session_id)
-    allowed = limiting_automation(active.state, server._automations_store.get_automation)
-    if allowed is not None and allowed.skills is not None and build.skill not in allowed.skills:
-        return _boundary_denied(
-            f"Denied: {body.command} is a command of {build.skill}, which is not one of the skills this automation "
-            "may use. The user chose them on the automation's page."
-        )
+    allowed = allowed_skills(active.state, server._automations_store.get_automation)
+    if allowed is not None and build.skill not in allowed:
+        return _command_outside_skills(active, body.command, build.skill)
     if unbound := build.unbound(body.command):
         return _boundary_denied(unbound_slot_hint(build.skill, unbound))
     needs = build.commands[body.command].needs
