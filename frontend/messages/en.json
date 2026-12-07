@@ -1836,8 +1836,7 @@
             "removeExtra": "Remove {path}",
             "knowledge": "Knowledge repo",
             "knowledgePush": "May push to the knowledge repo",
-            "knowledgePushHelp": "Off: its sessions cannot push to the knowledge repo at all.",
-            "configStaysLocked": "Pushes that change skills/config.json stay refused: that file decides which credentials are declared."
+            "knowledgePushHelp": "Off: its sessions cannot push to the knowledge repo at all."
         },
         "detail": {
             "back": "All automations",

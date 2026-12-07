@@ -1836,8 +1836,7 @@
             "removeExtra": "{path} entfernen",
             "knowledge": "Wissens-Repo",
             "knowledgePush": "Darf ins Wissens-Repo pushen",
-            "knowledgePushHelp": "Aus: Ihre Sessions können gar nicht ins Wissens-Repo pushen.",
-            "configStaysLocked": "Pushes, die skills/config.json ändern, bleiben abgelehnt: Die Datei legt fest, welche Credentials deklariert sind."
+            "knowledgePushHelp": "Aus: Ihre Sessions können gar nicht ins Wissens-Repo pushen."
         },
         "detail": {
             "back": "Alle Automationen",

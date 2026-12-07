@@ -5661,7 +5661,6 @@ def test_internal_push_review_uses_live_owner_scoped_sharing(
                 "is_default_branch": True,
                 "commits": "Update artifact",
                 "diff": f"--- a/artifacts/{slug}/index.html\n+++ /dev/null",
-                "changed_paths": [f"artifacts/{slug}/index.html"],
                 "flake_locks": [],
             },
         )
@@ -5884,7 +5883,6 @@ def test_internal_push_review_shows_flake_input_changes(monkeypatch: pytest.Monk
         "is_default_branch": True,
         "commits": "bump",
         "diff": "",
-        "changed_paths": ["skills/demo/flake.lock"],
         "flake_locks": [
             {"path": "skills/demo/flake.lock", "old": lock("NixOS", "a" * 40), "new": lock("other", "b" * 40)}
         ],
@@ -7484,8 +7482,8 @@ def test_a_hidden_credential_is_logged_and_still_looks_missing(client, auth_head
     assert [entry.vault_paths for entry in _credential_denials(sid)] == [["dev/bank"]]
 
 
-def _push_review(sid: str, changed: list[str]) -> tuple[dict[str, str], AsyncMock]:
-    """The pre-receive hook's review of a push of *changed* from *sid*, with a sentinel that allows."""
+def _push_review(sid: str) -> tuple[dict[str, str], AsyncMock]:
+    """The pre-receive hook's review of a push from *sid*, with a sentinel that allows."""
     active = srv._engine.get_or_activate(sid)
     review = AsyncMock(return_value=SentinelVerdict(decision="allow", explanation="ok", risk_level="low"))
     active.sentinel.evaluate_push = review  # type: ignore[union-attr]
@@ -7495,7 +7493,6 @@ def _push_review(sid: str, changed: list[str]) -> tuple[dict[str, str], AsyncMoc
         "is_default_branch": True,
         "commits": "change",
         "diff": "",
-        "changed_paths": changed,
         "flake_locks": [],
     }
     return TestClient(internal_app).post("/internal/sentinel/evaluate-push", json=body).json(), review
@@ -7511,7 +7508,7 @@ def test_an_automation_that_may_not_push_is_refused_before_the_sentinel(client, 
     sid = _automation_session()
     srv._engine.get_or_activate(sid).security.yolo_mode = yolo  # type: ignore[union-attr]
 
-    answer, review = _push_review(sid, ["notes/today.md"])
+    answer, review = _push_review(sid)
 
     assert answer["verdict"] == "deny"
     assert "may not push to the knowledge repo" in answer["reason"]
@@ -7519,30 +7516,21 @@ def test_an_automation_that_may_not_push_is_refused_before_the_sentinel(client, 
     assert len(_push_denials(sid)) == 1
 
 
-@pytest.mark.parametrize(
-    ("credentials", "changed", "verdict"),
-    [
-        ({"extra": []}, ["skills/config.json"], "deny"),
-        ({"extra": []}, ["notes/today.md"], "allow"),
-        (None, ["skills/config.json"], "allow"),
-    ],
-)
-def test_an_automation_that_may_push_keeps_skills_config_only_while_its_credentials_are_limited(
-    client, auth_headers, credentials, changed, verdict
-):
+@pytest.mark.parametrize("credentials", [{"extra": []}, None])
+def test_an_automation_that_may_push_goes_to_the_sentinel_as_before(client, auth_headers, credentials):
     sid = _automation_session(knowledge_push=True, credentials=credentials)
 
-    answer, review = _push_review(sid, changed)
+    answer, review = _push_review(sid)
 
-    assert answer["verdict"] == verdict
-    assert review.await_count == (verdict == "allow")
+    assert answer == {"verdict": "allow"}
+    review.assert_awaited_once()
 
 
 def test_a_run_of_a_deleted_automation_may_not_push(client, auth_headers):
     sid = _automation_session(knowledge_push=True, credentials=None)
     assert client.delete("/api/automations/mail", headers=auth_headers).status_code == 204
 
-    answer, review = _push_review(sid, ["notes/today.md"])
+    answer, review = _push_review(sid)
 
     assert answer["verdict"] == "deny"
     review.assert_not_awaited()
@@ -7556,7 +7544,7 @@ def test_the_push_rule_leaves_a_persistent_session_and_the_users_own_alone(clien
     chat = client.post("/api/sessions", headers=auth_headers).json()["session_id"]
     _mail_automation(unattended=False, persistent_session_id=owned, knowledge_push=False)
 
-    answer, review = _push_review(owned if session == "persistent" else chat, ["skills/config.json"])
+    answer, review = _push_review(owned if session == "persistent" else chat)
 
     assert answer == {"verdict": "allow"}
     review.assert_awaited_once()

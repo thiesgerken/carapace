@@ -33,8 +33,6 @@ class PushEvalRequest(BaseModel):
     is_default_branch: bool
     commits: str
     diff: str
-    # The files the push changes; none for a deleted ref.
-    changed_paths: list[str]
     flake_locks: list[FlakeLockChange]
 
 
@@ -48,7 +46,7 @@ async def evaluate_push(req: PushEvalRequest) -> dict[str, str]:
     if active.security is None or active.sentinel is None:
         return {"verdict": "deny", "reason": "Session not initialized"}
     rules = session_rules(active.state, server._automations_store.get_automation)
-    if rules is not None and (refusal := push_refusal(rules, req.changed_paths)) is not None:
+    if rules is not None and (refusal := push_refusal(rules)) is not None:
         evaluation = await deny_push_by_policy(active.security, req.ref, refusal)
         return {"verdict": "deny", "reason": evaluation.rejection}
 

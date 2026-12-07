@@ -218,7 +218,6 @@ class TestPreReceiveHook:
         sentinel_api.responses.append((200, b'{"verdict": "allow"}'))
         assert (await sender._run("push", "origin", "HEAD:refs/heads/main"))[0] == 0
 
-        assert sentinel_api.requests[-1]["changed_paths"] == ["skills/demo/flake.lock"]
         added, bumped = (payload["flake_locks"] for payload in sentinel_api.requests)
         assert added == [{"path": "skills/demo/flake.lock", "old": None, "new": '{"version": 7}\n'}]
         assert bumped == [

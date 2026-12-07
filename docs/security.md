@@ -263,7 +263,7 @@ When a push changes a `flake.lock`, the sentinel also gets one plain line per ch
 
 Like proxy domains, the sentinel can escalate a git push to the user for approval. Push evaluation results (allow, deny, escalate) are broadcast to all session subscribers (WebSocket) and recorded in both the action log (`GitPushEntry`) and the audit log.
 
-A session an automation created may push only when the automation allows it ([`knowledge_push`](automations.md#access)). Otherwise its pushes are refused before the YOLO bypass and the sentinel, and so is a push that changes `skills/config.json` while the automation limits its credentials. Such a refusal is recorded like a review (`GitPushEntry`, audit log), with approval source `policy`. The hook sends the paths a push changes for that check.
+A session an automation created may push only when the automation allows it ([`knowledge_push`](automations.md#access)). Otherwise its pushes are refused before the YOLO bypass and the sentinel, and the refusal is recorded like a review (`GitPushEntry`, audit log), with approval source `policy`.
 
 If a push is denied, `git push` fails in the sandbox and the pre-receive hook prints the reason (`Push rejected: Sentinel denied this operation. ...`), which the agent reads in git's output.
 
