@@ -1,6 +1,17 @@
 # CHANGELOG
 
 
+## v0.230.0 (2026-12-07)
+
+### ✨ Introduce new features
+
+- feat: show the app's sections in the Knowledge browser's sidebar too
+- feat: show the app's sections in the sidebar on pages that are not chats
+
+### 🐛 Fix a bug
+
+- fix: keep the sandbox usage banner on pages that show the app's sections
+
 ## v0.229.0 (2026-12-07)
 
 ### ✨ Introduce new features
