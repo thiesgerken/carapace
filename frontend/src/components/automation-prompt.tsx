@@ -44,6 +44,8 @@ export function AutomationPrompt({
           autoFocus={editing}
           placeholder={t("placeholders.prompt")}
           onChange={(event) => onChange(event.target.value)}
+          // Typing into an empty prompt must not swap the editor for the preview on the first character.
+          onFocus={() => setEditing(true)}
           onBlur={() => setEditing(false)}
           className="min-h-64 w-full resize-none overflow-hidden rounded-xl border border-border bg-surface px-5 py-4 font-mono text-[13.5px] leading-relaxed outline-none transition-colors focus:border-primary focus:ring-2 focus:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-60"
         />

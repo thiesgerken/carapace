@@ -187,7 +187,8 @@ function RunRow({ run, automation, now }: { run: AutomationRun; automation: Auto
   const tHistory = useTranslations("automations.history");
   const { locale } = useAppLocale();
   const emojiStyle = useSessionEmojiStyle();
-  const persistent = automation.persistent_session_id != null;
+  // Per run: runs from before a switch of the session mode keep their own layout.
+  const persistent = run.session_id === automation.persistent_session_id;
   const title = splitLeadingEmoji(run.session_title ?? "");
   const took = secondsBetween(run.started_at, run.ended_at);
   const waited = secondsBetween(run.triggered_at, run.started_at);

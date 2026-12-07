@@ -174,6 +174,7 @@ export function AutomationDetail({
   const freshSession = base.persistent_session_id == null;
   const showSessionOptions = !persistent && freshSession;
   const busy = pending !== null;
+  const saving = busy && pending !== "run" && pending !== "delete";
 
   function problemText(found: NonNullable<ReturnType<typeof automationProblem>>): string {
     return t(`validation.${found.key}`, found.values);
@@ -333,8 +334,8 @@ export function AutomationDetail({
                     </>
                   ) : (
                     <span role="status" className="inline-flex items-center gap-1.5 text-sm whitespace-nowrap text-muted-foreground">
-                      {pending ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : <Check className="h-3.5 w-3.5" aria-hidden="true" />}
-                      {pending ? t("detail.saving") : t("detail.saved")}
+                      {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : <Check className="h-3.5 w-3.5" aria-hidden="true" />}
+                      {saving ? t("detail.saving") : t("detail.saved")}
                     </span>
                   )}
                   {automation ? (
@@ -409,7 +410,7 @@ export function AutomationDetail({
             </Section>
 
             <Section title={t("detail.sections.where")}>
-              <div className={cn("grid items-start gap-3", showSessionOptions && "md:grid-cols-2")}>
+              <div className="grid items-start gap-3 md:grid-cols-2">
                 <div className="flex flex-col gap-3">
                   <Group title={t("detail.sections.session")}>
                     <div role="group" aria-label={t("detail.sessionMode")} className="flex rounded-lg bg-background p-[3px]">
@@ -454,20 +455,21 @@ export function AutomationDetail({
                     </Group>
                   ) : null}
                 </div>
-                {showSessionOptions ? (
-                  <div className="flex flex-col gap-3">
+                <div className="flex flex-col gap-3">
+                  {showSessionOptions ? (
                     <Group title={t("detail.sections.behaviour")}>
                       <OptionSwitch icon={BookOpen} label={tRoot("newSessionButton.private.enabledTitle")} help={tRoot("newSessionButton.private.enabledDescription")} checked={base.private} disabled={busy} onChange={() => toggleSessionOption("private")} />
                       <OptionSwitch icon={ShieldOff} label={tRoot("newSessionButton.ask.enabledTitle")} help={tRoot("newSessionButton.ask.enabledDescription")} checked={base.ask_mode} disabled={busy} onChange={() => toggleSessionOption("ask_mode")} />
                       <OptionSwitch icon={Zap} label={tRoot("newSessionButton.yolo.enabledTitle")} help={tRoot("newSessionButton.yolo.enabledDescription")} hint={t("detail.yoloHint")} checked={base.yolo_mode} disabled={busy} onChange={() => toggleSessionOption("yolo_mode")} />
                       <OptionSwitch icon={Bot} label={tRoot("newSessionButton.unattended.enabledTitle")} help={tRoot("newSessionButton.unattended.enabledDescription")} hint={t("detail.unattendedHint")} checked={base.unattended} disabled={busy} onChange={() => toggleSessionOption("unattended")} />
                     </Group>
-                    <Group title={t("detail.sections.memory")}>
-                      <OptionSwitch icon={Brain} label={t("fields.memoryEnabled")} help={t("fields.memoryEnabledHelp")} checked={base.memory_enabled} disabled={busy} onChange={(on) => saveNow("memory_enabled", { memory_enabled: on })} />
-                      <OptionSwitch icon={BrainCircuit} label={t("fields.memoryContext")} help={t("fields.memoryContextHelp")} hint={t("detail.memoryContextHint")} checked={base.memory_context} disabled={busy} onChange={(on) => saveNow("memory_context", { memory_context: on })} />
-                    </Group>
-                  </div>
-                ) : null}
+                  ) : null}
+                  {/* In both modes: the automation's own sessions, persistent or not, follow these flags. */}
+                  <Group title={t("detail.sections.memory")}>
+                    <OptionSwitch icon={Brain} label={t("fields.memoryEnabled")} help={t("fields.memoryEnabledHelp")} checked={base.memory_enabled} disabled={busy} onChange={(on) => saveNow("memory_enabled", { memory_enabled: on })} />
+                    <OptionSwitch icon={BrainCircuit} label={t("fields.memoryContext")} help={t("fields.memoryContextHelp")} hint={t("detail.memoryContextHint")} checked={base.memory_context} disabled={busy} onChange={(on) => saveNow("memory_context", { memory_context: on })} />
+                  </Group>
+                </div>
               </div>
             </Section>
           </div>

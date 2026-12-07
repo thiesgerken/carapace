@@ -363,15 +363,22 @@ test("a run row shows its session's title without the emoji, how it ran and link
 
 test("a persistent session's runs lead with their time, without a title or emoji column", async () => {
   const restore = installDom();
-  fakeServer({ "": { items: [{ ...run("r1", "ok", 60), session_title: "📅 Week planning" }], next_cursor: null, has_more: false } });
+  const inChat = { ...run("r2", "ok", 60), session_id: "chat-1", session_title: "📅 Week planning" };
+  // From before the switch to the persistent session: a session of its own, shown as one.
+  const before = { ...run("r1", "ok", 600), session_title: "📬 Mail sorted" };
+  fakeServer({ "": { items: [inChat, before], next_cursor: null, has_more: false } });
   try {
     const view = await renderDetail(automation({ unattended: false, persistent_session_id: "chat-1" }));
-    assert.deepEqual(runRows(view.container).map(([, facts, outcome]) => [facts, outcome]), [["Schedule · 1 min 11 s · $0.01", "ok"]]);
+    const [persistentRow, ownRow] = runRows(view.container);
+    assert.deepEqual(persistentRow.slice(1), ["Schedule · 1 min 11 s · $0.01", "ok"]);
     assert.ok(view.container.querySelector("li a span[title]"), "the time leads, its exact value in the tooltip");
-    assert.equal(view.container.querySelector("li > [aria-hidden=true]"), null);
-    // The session keeps its own model and modes: none of the new-session options show.
-    assert.equal(button(view.container, "Include in memory"), undefined);
+    assert.equal(ownRow[0], "Mail sorted");
+    const rows = view.container.querySelectorAll("li");
+    assert.equal(rows[0].querySelector(":scope > [aria-hidden=true]"), null);
+    assert.ok(rows[1].querySelector(":scope > [aria-hidden=true]"));
+    // The session keeps its own model and modes; the memory switches still apply to the automation's own sessions.
     assert.equal(button(view.container, "Private"), undefined);
+    assert.ok(button(view.container, "Include in memory"));
     await view.unmount();
   } finally {
     restore();
@@ -398,7 +405,15 @@ test("the prompt reads as markdown until it is edited, and an empty one starts i
     await view.unmount();
 
     const fresh = await renderDetail(null);
-    assert.ok(fresh.container.querySelector("textarea"), "a new automation starts in the editor");
+    const empty = fresh.container.querySelector("textarea")!;
+    assert.ok(empty, "a new automation starts in the editor");
+    // Typing the first character keeps the editor.
+    await runInAct(() => empty.focus());
+    await runInAct(() => {
+      Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set?.call(empty, "W");
+      empty.dispatchEvent(new window.Event("input", { bubbles: true }));
+    });
+    assert.equal(fresh.container.querySelector("textarea"), empty);
     await fresh.unmount();
   } finally {
     restore();
