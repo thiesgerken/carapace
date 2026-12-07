@@ -228,6 +228,7 @@ export function Sidebar({
   const emojiStyle = useSessionEmojiStyle();
   const { locale } = useAppLocale();
   // Pages that are not chats show the app's sections instead of the sessions, and with them go the search and the background line.
+  // The sandbox usage banner stays, like the new-session button that runs into the limit.
   const appNavigation = showsAppNavigation(usePathname());
   const scrollRootRef = useRef<HTMLDivElement | null>(null);
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
@@ -688,10 +689,10 @@ export function Sidebar({
         </div>
       </div> : null}
 
-      {/* Session list */}
+      {/* Session list, or the app's sections on pages that are not chats */}
       <div ref={scrollRootRef} className="flex-1 overflow-y-auto px-3 py-2">
         <div className="space-y-4">
-          {appNavigation ? null : <SandboxUsageBanner usage={sandboxUsage} />}
+          <SandboxUsageBanner usage={sandboxUsage} />
           {appNavigation ? <AppNavigation isAdmin={isAdmin} onNavigate={onNavigate} /> : searching ? renderSearchResults(searchHits) : (
             <>
               {renderSessionList()}
