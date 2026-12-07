@@ -88,6 +88,7 @@ class TurnTrigger(BaseModel):
 
     automation_id: str
     automation_name: str
+    automation_icon: str | None = None
     kind: AutomationTriggerKind
     triggered_at: datetime
 

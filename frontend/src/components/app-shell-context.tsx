@@ -32,7 +32,7 @@ import {
   saveConnection,
   saveShowArchivedSessionsPreference,
 } from "@/lib/storage";
-import type { SandboxUsage, SessionInfo, SessionUpserted, SessionVisibility } from "@/lib/types";
+import type { AutomationRunNotice, SandboxUsage, SessionInfo, SessionUpserted, SessionVisibility } from "@/lib/types";
 import { useTranslations } from "next-intl";
 
 const SESSION_PAGE_SIZE = 50;
@@ -102,6 +102,11 @@ function sortSessions(sessions: SessionInfo[]): SessionInfo[] {
   return [...sessions].sort(compareSessions);
 }
 
+export interface AutomationRunListener {
+  onRun: (notice: AutomationRunNotice) => void;
+  onResync: () => void;
+}
+
 export interface AppShell {
   connected: boolean;
   server: string;
@@ -124,6 +129,11 @@ export interface AppShell {
   /** Resolves to the created session, or null when creating it failed. */
   onNewSession: (options?: NewSessionOptions) => Promise<SessionInfo | null>;
   onOpenAutomationSettings: (automationId: string) => void;
+  /**
+   * Run notices from the session events socket. `onResync` fires when the socket opened again: notices sent
+   * while it was down are lost, so a listener reloads. Returns the unsubscribe.
+   */
+  subscribeAutomationRuns: (listener: AutomationRunListener) => () => void;
   onShowArchivedSessionsChange: (showArchivedSessions: boolean) => void;
   onUpdateSessionAttributes: (
     id: string,
@@ -441,6 +451,13 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
   const sessionEventsTicket = useWebSocketTicket(server, token, connected);
   const background = useBackgroundSessions(server, token, connected);
   const { noteSession: noteBackgroundSession, refresh: refreshBackground, hideAll: hideAllBackground } = background;
+  const automationRunListenersRef = useRef(new Set<AutomationRunListener>());
+  const subscribeAutomationRuns = useCallback((listener: AutomationRunListener) => {
+    automationRunListenersRef.current.add(listener);
+    return () => {
+      automationRunListenersRef.current.delete(listener);
+    };
+  }, []);
   const onSessionUpserted = useCallback((event: SessionUpserted) => {
     const previous = sessionsRef.current.find((entry) => entry.session_id === event.session.session_id);
     noteBackgroundSession(event.session, previous);
@@ -453,10 +470,18 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
     void loadInitialSessions(server, token, showArchivedSessions);
     hideAllBackground();
     refreshBackground();
+    for (const listener of automationRunListenersRef.current) listener.onResync();
   }, [hideAllBackground, loadInitialSessions, refreshBackground, server, showArchivedSessions, token]);
-  useWebSocket<SessionUpserted>(
+  const onSessionEvent = useCallback((event: SessionUpserted | AutomationRunNotice) => {
+    if (event.type === "automation_run") {
+      for (const listener of automationRunListenersRef.current) listener.onRun(event);
+      return;
+    }
+    onSessionUpserted(event);
+  }, [onSessionUpserted]);
+  useWebSocket<SessionUpserted | AutomationRunNotice>(
     connected && sessionEventsTicket ? sessionEventsUrl(server, sessionEventsTicket) : null,
-    onSessionUpserted,
+    onSessionEvent,
     undefined,
     undefined,
     reloadSessions,
@@ -685,6 +710,7 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
     onSelectSession,
     onNewSession,
     onOpenAutomationSettings,
+    subscribeAutomationRuns,
     onShowArchivedSessionsChange,
     onUpdateSessionAttributes,
     onSetSessionArchived,
@@ -719,6 +745,7 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
     onLoadMore,
     onNewSession,
     onOpenAutomationSettings,
+    subscribeAutomationRuns,
     onBudgetUpdate,
     onSandboxUpdate,
     onSelectSession,

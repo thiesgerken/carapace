@@ -65,6 +65,7 @@ automations:
 | `title_model_name`      | Optional title-model override for fresh sessions                                                           |
 | `memory_enabled`        | Include this automation's sessions in [long-term memory](memory.md) (default `false`)                             |
 | `memory_context`        | Give fresh sessions of this automation the [memory block](memory.md#in-the-agents-prompt) in their system prompt (default `false`) |
+| `icon`                  | Optional single emoji, shown instead of the generic automation icon on its badges, trigger headers and card; anything else is rejected with `422` |
 
 ## Trigger model
 
@@ -124,11 +125,11 @@ A run that finds its persistent session busy (a turn runs, or the history is bei
 
 A run never restarts a stalled queue: when the session is idle but its queue still waits after a failed turn, the run only joins the queue (a turn its agent ends with `task_failed` answered and stalls nothing), and the user's next send or Retry takes everything along. A session that keeps failing therefore cannot be driven into a loop of failing turns by incoming runs; the failure marker shows the stall. With an empty queue, a run at an idle session starts its turn right away.
 
-A queued run keeps the trigger and the run context it fired with, so it is answered even if its automation is deleted in the meantime. A recalled run leaves no trace: there are no run records yet.
+A queued run keeps the trigger and the run context it fired with, so it is answered even if its automation is deleted in the meantime. A recalled run ends `cancelled` in the [run history](#run-history).
 
 ## Owner
 
-An automation owns the sessions its runs create and its persistent session. The sidebar row and the chat header show the owner's name as a badge; the header badge opens the automation. The session API returns it as `owner: {kind, id, name}`, `null` for the user's own chats.
+An automation owns the sessions its runs create and its persistent session. The sidebar row and the chat header show the owner's name as a badge, which opens the automation. The session API returns it as `owner: {kind, id, name, icon}`, `null` for the user's own chats.
 
 The owner is written in two places only: when a run creates a session, and when an automation is saved with a `persistent_session_id`. Saving accepts a session without owner or one this automation already owns, and rejects any other with a `409`. When an automation points at another persistent session, or at none, a chat it leaves loses its owner; one of its own run sessions keeps it. Deleting an automation clears the owner of every session it owned, its runs included. Such sessions become normal chats in the list; their origin stays `automation`, so [memory](memory.md) still treats them as automation sessions.
 
@@ -146,7 +147,23 @@ The web UI uses this to label automation-driven sessions and show the most recen
 
 ## Trigger header
 
-The user event that starts a run's turn carries a `trigger`: `automation_id`, `automation_name` (the name when it fired, so a later rename leaves the conversation as it was), `kind` (`cron`, `manual` or `api`) and `triggered_at`. The model still gets the generated run message as the turn's prompt; the conversation shows a header ("Triggered by automation …", linking to the automation) instead of a user bubble with that message. Retrying the turn keeps its trigger. Turns from before the trigger existed have none and still show the run message as a user bubble.
+The user event that starts a run's turn carries a `trigger`: `automation_id`, `automation_name` and `automation_icon` (the name and icon when it fired, so a later change leaves the conversation as it was; triggers from before the icon have no `automation_icon`), `kind` (`cron`, `manual` or `api`) and `triggered_at`. The model still gets the generated run message as the turn's prompt; the conversation shows a header ("Triggered by automation …", linking to the automation) instead of a user bubble with that message. Retrying the turn keeps its trigger. Turns from before the trigger existed have none and still show the run message as a user bubble.
+
+## Run history
+
+carapace records every run in the `automation_runs` table: the automation, the trigger kind and time, the session, the turn that took it, its outcome, and when that turn started and ended. The session's `latest_automation_run` stays as it is.
+
+- **Written** where a run is triggered (the scheduler, `POST …/run`) as `queued`, before the run reaches its session. A session that refuses it there (archived meanwhile) ends it `failed` at once.
+- **Started** (`running`) where a turn takes the run: at once at an idle session, or from the queue. The run's id travels inside the queued message (server-side only, like its run context), so the turn that takes it finds its row. A run the user marks "send now" starts in the turn it is handed to.
+- **Ended** with the turn: `ok`, or `failed` for a turn that raised or that the agent ended with `task_failed` (the session's [failure marker](sessions.md#session-status)). The user's Stop ends it `cancelled`, and so does recalling it from the queue. A turn cut off by a shutdown or a restart ends it `failed`; a run left `running` by a hard kill is ended `failed` at the next start.
+- **Retry** runs the turn again: its runs follow the new attempt (`running`, then its end) and take its cost. The cost of the abandoned attempt is not counted.
+- A run goes with its automation and with its session: deleting either deletes the run, so the 30-day totals drop with a deleted session.
+
+A run's cost is its share of the turn's cost: every LLM request recorded for the turn (agent, sentinel, title), in the usual split (`cost_usd` billed, `equivalent_cost_usd` the list price, subscription usage included). A turn with several user messages ([queued runs](#queued-runs), messages of the user, "send now") divides its cost equally among them; the share of a message of the user shows in no automation. The run row keeps only the turn's number of user messages: the cost is read from the session's request log when the run is read, so the title request, which lands after the turn's end, still counts. A run has no cost until a turn takes it.
+
+Runs before this history come from the user events that carry a `trigger`, where the turn's end can be told (its final answer or error); a turn the user stopped and one a restart cut off both end in the same error there, so such past runs count as `cancelled`. Runs before the trigger existed, and runs of automations deleted since, are not reconstructed.
+
+Run changes reach the web UI over the session list's socket (`/api/sessions/events`, see [sessions.md](sessions.md#session-status)): `{"type": "automation_run", "run": <run>, "summary": <summary>}`, whenever a run is written or changes its outcome.
 
 ## Invocation payloads
 
@@ -154,17 +171,16 @@ Manual and API-triggered runs may include an optional free-form payload string. 
 
 ## Web UI
 
-The web app exposes automations on the Automations page (`/automations`, in the account menu):
+The Automations page (`/automations`, in the account menu) is one page with two views:
 
-- create, edit, and delete automations
-- enable or disable scheduled execution
-- run an automation immediately
-- choose cron expressions and time zones
-- switch between fresh-session and persistent-session modes
-- override agent, sentinel, and title models for fresh-session automations
-- include the automation's sessions in long-term memory ("Include in memory")
+- **Overview** (`/automations`): a card per automation with its trigger in words, the next run, the last run's outcome and age, a strip of the latest runs (one bar per run: `success` ok, `destructive` failed, `warning` cancelled, `info` running, muted queued; each bar's tooltip and the strip's accessible name say the outcome) and the cost of the last 30 days. The card's switch enables or pauses the automation and its play button runs it now (`trigger_kind: "manual"`), both at once; anywhere else the card opens the automation. Without automations the page offers one action, creating the first.
+- **An automation** (`/automations?automation=<id>`, a new one at `/automations?new`): its id, the next and last run, and the settings in sections (name and icon, trigger, prompt, session, behaviour, models, memory), with the behaviour options as compact switch rows whose explanation is their tooltip. Below them a run with an [invocation payload](#invocation-payloads), and the [run history](#run-history) with the 30-day totals, newest first, 20 runs a page. Each run shows how long it took and, when it waited in the session's queue for more than a few seconds, how long it waited (its start time is in the tooltip). It links its session and, once a turn took it, that turn in the debug view's timeline.
 
-Automation-linked sessions also show recent automation metadata in the chat view.
+Saving: switches, selects and the icon save at once, on top of what the server has, and show what it answered, so a failed one leaves nothing behind. Name, trigger, prompt and the persistent session are a draft behind Save, with an "unsaved changes" hint, so a half-typed prompt or cron expression never runs. Save sends the server's definition with the draft's fields; choosing a persistent session clears the fresh-session options and models it keeps for itself. The icon field takes one emoji in emoji presentation, as the server does. A new automation is all draft until its first save creates it. Delete is in the page's `⋯` menu.
+
+The icon is drawn monochrome in the text colour with Noto Emoji (`@fontsource/noto-emoji`, self-hosted): its `@font-face` rules are split by unicode range, so a browser fetches only the chunks of the emoji it shows (3 to 109 KB each, about 510 KB for all). U+FE0F is dropped before drawing, as it makes Chrome pick the colour emoji font. Flags show as Noto's boxed letters, skin tones as the neutral glyph, and an emoji newer than the font in the system's colour glyph.
+
+Both views follow the [run notices](#run-history), so a card's summary and the history change while the page is open; after the socket reconnects they load again. Automation-linked sessions show the automation's badge in the sidebar and the chat header, which opens its page.
 
 ## REST API
 
@@ -176,8 +192,13 @@ Automation-linked sessions also show recent automation metadata in the chat view
 | `/api/automations/{automation_id}`     | `PUT`    | Replace an automation         |
 | `/api/automations/{automation_id}`     | `DELETE` | Delete an automation          |
 | `/api/automations/{automation_id}/run` | `POST`   | Run an automation immediately |
+| `/api/automations/{automation_id}/runs` | `GET`   | The automation's runs, newest first, paged (`limit`, `cursor`) |
 
-A run answers `{"automation_id", "session_id", "created_new_session", "outcome", "session"}`. `outcome` is `started` when the run's turn began, or `queued` when its persistent session was busy or held a queue a turn that failed without an answer left (see [Queued runs](#queued-runs)); a busy session is no `409`.
+The list, a fetch, a create and a replace answer with the automation and its `summary`: `next_run_at` (the next cron trigger, `null` when paused or without triggers), `recent_runs` (the latest 20 runs, newest first) and `last_30_days` (`runs`, `failed`, `cost_usd`, `equivalent_cost_usd` over the runs triggered in the last 30 days).
+
+A run is `{"id", "automation_id", "trigger_kind", "triggered_at", "started_at", "ended_at", "outcome", "session_id", "turn_id", "cost"}`, `cost` being `{"cost_usd", "equivalent_cost_usd"}` or `null` until a turn takes the run. The runs route answers `{"items", "next_cursor", "has_more"}`; `next_cursor` goes back as `cursor` for the next page.
+
+A run takes `{"data", "trigger_kind"}`, both optional: `data` is the [invocation payload](#invocation-payloads), and `trigger_kind` is `api` (the default) or `manual`, which the web UI's "run now" sends so the [run history](#run-history) tells the user's own runs from external callers. A run answers `{"automation_id", "session_id", "created_new_session", "outcome", "session"}`. `outcome` is `started` when the run's turn began, or `queued` when its persistent session was busy or held a queue a turn that failed without an answer left (see [Queued runs](#queued-runs)); a busy session is no `409`.
 
 Example manual run:
 

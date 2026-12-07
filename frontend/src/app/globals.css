@@ -1,5 +1,7 @@
 @import "tailwindcss";
 @import "katex/dist/katex.min.css";
+/* Automation icons: one @font-face per unicode-range chunk, so a browser fetches only the chunks of the emoji it draws. */
+@import "@fontsource/noto-emoji/400.css";
 
 @custom-variant dark (&:where(.dark, .dark *));
 

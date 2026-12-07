@@ -16,6 +16,7 @@ from pydantic import BaseModel, field_validator
 from pydantic_ai import ModelMessage
 from sqlalchemy import ColumnElement, Select, and_, case, delete, exists, func, or_, select, tuple_, update
 
+from ..automation_runs import AutomationRunStore
 from ..database.engine import SessionFactory, affected_rows
 from ..database.models import (
     SandboxTokenRow,
@@ -213,6 +214,7 @@ class SessionManager:
         self.sessions_dir.mkdir(parents=True, exist_ok=True)
         self._events_lock = RLock()
         self._on_change = on_change
+        self.runs = AutomationRunStore(session_factory)
 
     @property
     def session_factory(self) -> SessionFactory:
@@ -542,6 +544,14 @@ class SessionManager:
         with self._session_factory() as db:
             row = db.get(SessionLlmRequestRow, session_id)
             return row.log if row is not None else LlmRequestLog()
+
+    def load_llm_request_logs(self, session_ids: Iterable[str]) -> dict[str, LlmRequestLog]:
+        """The logs of *session_ids* in one query; a session without requests has none."""
+        with self._session_factory() as db:
+            rows = db.scalars(
+                select(SessionLlmRequestRow).where(SessionLlmRequestRow.session_id.in_(list(session_ids)))
+            )
+            return {row.session_id: row.log for row in rows}
 
     def save_llm_request_log(self, session_id: str, log: LlmRequestLog) -> None:
         with self._session_factory.begin() as db:

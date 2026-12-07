@@ -32,6 +32,12 @@ export function resolveBundledEmojiAsset(value: string): string | null {
 /** Shown as an emoji, not as a text symbol: an emoji-presentation character, a variation selector 16 or a keycap. */
 const EMOJI_PRESENTATION = /\p{Emoji_Presentation}|\uFE0F|\u20E3/u;
 
+/** One emoji shown as an emoji, and nothing else: what an automation's icon may be, as the server checks it. */
+export function isSingleEmoji(value: string): boolean {
+  const match = emojiRegex().exec(value);
+  return match !== null && match.index === 0 && match[0] === value && EMOJI_PRESENTATION.test(value);
+}
+
 /**
  * A title's leading emoji and the text after it, for rows that show the emoji in a column of its own. One emoji is
  * one grapheme as emoji-regex matches it (ZWJ sequences, flags, keycaps, skin tones, variation selectors), and the
