@@ -1,6 +1,12 @@
 # CHANGELOG
 
 
+## v0.232.0 (2026-12-07)
+
+### ✨ Introduce new features
+
+- feat: a dot on "Back to chats" when the session list marks a failure or an unread session
+
 ## v0.231.0 (2026-12-07)
 
 ### ✨ Introduce new features
