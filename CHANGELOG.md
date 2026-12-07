@@ -1,6 +1,12 @@
 # CHANGELOG
 
 
+## v0.233.0 (2026-12-07)
+
+### ✨ Introduce new features
+
+- feat: the "Back to chats" dot also shows a session that needs you
+
 ## v0.232.0 (2026-12-07)
 
 ### ✨ Introduce new features
