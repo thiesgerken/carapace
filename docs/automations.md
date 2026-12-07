@@ -68,6 +68,7 @@ automations:
 | `icon`                  | Optional single emoji, shown instead of the generic automation icon on its badges, trigger headers and card; anything else is rejected with `422` |
 | `skills`                | The skills the sessions it creates see, as a list of names (`[]` for none); `null` (the default) for every skill. See [Access](#access) |
 | `credentials`           | `{"extra": [vault paths]}`: the sessions it creates receive only their declared credentials plus these (the default for a new automation); `null` for no limit. See [Access](#access) |
+| `knowledge_push`        | Whether the sessions it creates may push to the knowledge repo (default `false`). See [Access](#access) |
 
 ## Trigger model
 
@@ -131,14 +132,15 @@ A queued run keeps the trigger and the run context it fired with, so it is answe
 
 ## Access
 
-An automation often reads untrusted input (a webhook payload, a stranger's mail) and runs with nobody watching. Two settings fix up front what the sessions it creates may use. Both are allowlists, so a new skill or vault entry is never allowed by accident.
+An automation often reads untrusted input (a webhook payload, a stranger's mail) and runs with nobody watching. Three settings fix up front what the sessions it creates may use. The lists are allowlists, so a new skill or vault entry is never allowed by accident.
 
 - **`skills`**: the skills its sessions see. `null` is every skill.
 - **`credentials`**: the vault paths its sessions may receive, `null` for no limit. Otherwise the *declared* credentials (the vault paths `skills/config.json` binds to a slot of one of its skills that is listed in `skills/flake.nix` and turned on), plus the vault paths in `extra`.
+- **`knowledge_push`**: whether its sessions may push to the knowledge repo.
 
-A new automation starts with `credentials: {"extra": []}`, however it is created (web UI, API, or the agent through the API); `skills` starts at `null`. Migration 0033 wrote `credentials: null` into every automation that existed before, so they kept working unchanged.
+A new automation starts with `credentials: {"extra": []}` and `knowledge_push: false`, however it is created (web UI, API, or the agent through the API); `skills` starts at `null`. Migrations 0033 and 0034 wrote `credentials: null` and `knowledge_push: true` into every automation that existed before, so they kept working unchanged.
 
-They apply only to the sessions the automation created: the server finds the automation through the session's owner, not through the turn. A persistent session mixes the user's own turns with the automation's, and a running `exec` does not know which turn it belongs to, so there both settings are stored but not applied, and so is any session of the automation that became its persistent session. Interactive sessions are never limited: the user is there, and the sentinel can ask them.
+They apply only to the sessions the automation created: the server finds the automation through the session's owner, not through the turn. A persistent session mixes the user's own turns with the automation's, and a running `exec` does not know which turn it belongs to, so there the settings are stored but not applied, and so is any session of the automation that became its persistent session. Interactive sessions are never limited: the user is there, and the sentinel can ask them.
 
 **The skill list is not a sandbox.** For a session of the automation:
 
@@ -149,6 +151,8 @@ They apply only to the sessions the automation created: the server finds the aut
 It keeps the agent from being confused by skills it does not need and decides which credentials count as declared. It is no hard boundary: a wrapper without credentials or settings never asks the server, and a process in the sandbox can still reach any store path.
 
 **The credential list is the hard limit.** It is checked on vault paths, before the YOLO bypass, the `exec`'s earlier grants and the sentinel: `ccred get` and the OAuth token route refuse a path outside it, and so does a wrapper's or a command's `cgate request`, while `ccred list` and `ccred search` return only the entries inside it, so skills that search keep working. A refusal is a hard deny, not an escalation (there is nobody to ask, and the user decided beforehand): the agent reads why, and the action log records a denied credential access with approval source `policy` (see [credentials.md](credentials.md#automation-limits)). The sentinel still reviews everything that passes. Both settings are read on every request, from the automation as it is saved and from the knowledge repo at `HEAD`, so a change the user saves applies to a run in progress. The skill catalog is the exception: it stays as the session took it.
+
+**Pushes.** Without `knowledge_push`, every push from a session of the automation is refused in the [push review](security.md#git-push-evaluation), before the YOLO bypass and the sentinel. With it, a push that changes `skills/config.json` is still refused while the credentials are limited: binding a skill's slot there would add a declared credential, so a run could widen its own limit. Without a credential limit, pushes go to the sentinel as any other. A refusal tells the agent why and is logged with approval source `policy`. The server's own commits to the knowledge repo (archived conversations, the memory mirror) are no pushes and never pass this check.
 
 A listed skill that is missing from `skills/flake.nix` or turned off does not fail a run; it simply declares nothing. The API reports both with the automation ([REST API](#rest-api)).
 

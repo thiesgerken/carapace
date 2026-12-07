@@ -32,11 +32,12 @@ def test_existing_automations_stay_unlimited_and_new_ones_are_limited(tmp_path) 
         command.upgrade(cfg, "0032")
         conn.execute(insert(_automations), [_row("old", {})])
 
-        command.upgrade(cfg, "0033")
+        command.upgrade(cfg, "0034")
 
         (stored,) = conn.scalars(select(_automations.c.data)).all()
         old = AutomationDefinition.model_validate(stored)
-        assert (old.credentials, old.skills) == (None, None)
+        assert (old.credentials, old.skills, old.knowledge_push) == (None, None, True)
     engine.dispose()
-    # A definition written without the field, as a new one through the API, is limited to its declared credentials.
-    assert AutomationDefinition.model_validate(_row("new", {})["data"]).credentials == CredentialLimit(extra=[])
+    # A definition written without the fields, as a new one through the API, is limited.
+    new = AutomationDefinition.model_validate(_row("new", {})["data"])
+    assert (new.credentials, new.knowledge_push) == (CredentialLimit(extra=[]), False)

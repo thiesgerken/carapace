@@ -89,7 +89,13 @@ from carapace.sandbox.overview import SandboxOverviewEntry
 from carapace.sandbox.state import SessionSandboxSnapshot, save_sandbox_snapshot
 from carapace.sandbox.stats import SandboxStats, StatsSample
 from carapace.sandbox.tunnels import ExecEndedError, Tunnel
-from carapace.security.context import CredentialAccessEntry, SentinelVerdict, SessionSecurity, SkillCommandOrigin
+from carapace.security.context import (
+    CredentialAccessEntry,
+    GitPushEntry,
+    SentinelVerdict,
+    SessionSecurity,
+    SkillCommandOrigin,
+)
 from carapace.server import app, internal_app, sandbox_app
 from carapace.server.runtime import KnowledgeGitRuntime
 from carapace.server.session_events import hub as session_events_hub
@@ -5655,6 +5661,7 @@ def test_internal_push_review_uses_live_owner_scoped_sharing(
                 "is_default_branch": True,
                 "commits": "Update artifact",
                 "diff": f"--- a/artifacts/{slug}/index.html\n+++ /dev/null",
+                "changed_paths": [f"artifacts/{slug}/index.html"],
                 "flake_locks": [],
             },
         )
@@ -5877,6 +5884,7 @@ def test_internal_push_review_shows_flake_input_changes(monkeypatch: pytest.Monk
         "is_default_branch": True,
         "commits": "bump",
         "diff": "",
+        "changed_paths": ["skills/demo/flake.lock"],
         "flake_locks": [
             {"path": "skills/demo/flake.lock", "old": lock("NixOS", "a" * 40), "new": lock("other", "b" * 40)}
         ],
@@ -7470,3 +7478,71 @@ def test_a_hidden_credential_is_logged_and_still_looks_missing(client, auth_head
 
     assert resp.status_code == 404
     assert [entry.vault_paths for entry in _credential_denials(sid)] == [["dev/bank"]]
+
+
+def _push_review(sid: str, changed: list[str]) -> tuple[dict[str, str], AsyncMock]:
+    """The pre-receive hook's review of a push of *changed* from *sid*, with a sentinel that allows."""
+    active = srv._engine.get_or_activate(sid)
+    review = AsyncMock(return_value=SentinelVerdict(decision="allow", explanation="ok", risk_level="low"))
+    active.sentinel.evaluate_push = review  # type: ignore[union-attr]
+    body = {
+        "session_id": sid,
+        "ref": "refs/heads/main",
+        "is_default_branch": True,
+        "commits": "change",
+        "diff": "",
+        "changed_paths": changed,
+        "flake_locks": [],
+    }
+    return TestClient(internal_app).post("/internal/sentinel/evaluate-push", json=body).json(), review
+
+
+def _push_denials(sid: str) -> list[GitPushEntry]:
+    entries = srv._engine.get_or_activate(sid).security.action_log  # type: ignore[union-attr]
+    return [e for e in entries if isinstance(e, GitPushEntry) and e.decision == "denied"]
+
+
+@pytest.mark.parametrize("yolo", [False, True])
+def test_an_automation_that_may_not_push_is_refused_before_the_sentinel(client, auth_headers, yolo):
+    sid = _automation_session()
+    srv._engine.get_or_activate(sid).security.yolo_mode = yolo  # type: ignore[union-attr]
+
+    answer, review = _push_review(sid, ["notes/today.md"])
+
+    assert answer["verdict"] == "deny"
+    assert "may not push to the knowledge repo" in answer["reason"]
+    review.assert_not_awaited()
+    assert len(_push_denials(sid)) == 1
+
+
+@pytest.mark.parametrize(
+    ("credentials", "changed", "verdict"),
+    [
+        ({"extra": []}, ["skills/config.json"], "deny"),
+        ({"extra": []}, ["notes/today.md"], "allow"),
+        (None, ["skills/config.json"], "allow"),
+    ],
+)
+def test_an_automation_that_may_push_keeps_skills_config_only_while_its_credentials_are_limited(
+    client, auth_headers, credentials, changed, verdict
+):
+    sid = _automation_session(knowledge_push=True, credentials=credentials)
+
+    answer, review = _push_review(sid, changed)
+
+    assert answer["verdict"] == verdict
+    assert review.await_count == (verdict == "allow")
+
+
+@pytest.mark.parametrize("session", ["persistent", "user"])
+def test_the_push_rule_leaves_a_persistent_session_and_the_users_own_alone(client, auth_headers, session):
+    owned = srv._engine.session_mgr.create_session(
+        "automation", SessionOwner(kind="automation", id="mail"), user="thies"
+    ).session_id
+    chat = client.post("/api/sessions", headers=auth_headers).json()["session_id"]
+    _mail_automation(unattended=False, persistent_session_id=owned, knowledge_push=False)
+
+    answer, review = _push_review(owned if session == "persistent" else chat, ["skills/config.json"])
+
+    assert answer == {"verdict": "allow"}
+    review.assert_awaited_once()

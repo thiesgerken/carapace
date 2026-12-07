@@ -93,3 +93,25 @@ def _entry(config: dict[str, Any], skill: str) -> dict[str, Any]:
         return skill_entry(config, skill)
     except ConfigRefusedError:
         return {}
+
+
+SKILLS_CONFIG_PATH = "skills/config.json"
+
+
+def push_refusal(automation: AutomationDefinition, changed_paths: list[str]) -> str | None:
+    """Why a push from a session *automation* created is refused, or None to review it as any push.
+
+    With a credential limit, skills/config.json stays out of reach even where pushing is allowed: a slot bound there
+    would add a declared credential.
+    """
+    if not automation.knowledge_push:
+        return (
+            "Denied: this automation may not push to the knowledge repo. The user decides that on the automation's "
+            "page; keep the change local and say what it is in your answer."
+        )
+    if automation.credentials is not None and SKILLS_CONFIG_PATH in changed_paths:
+        return (
+            f"Denied: this automation's credentials are limited, so it may not change {SKILLS_CONFIG_PATH}, where "
+            "skill slots are bound to vault paths. Push without that file, and leave the binding to the user."
+        )
+    return None

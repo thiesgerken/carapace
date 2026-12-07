@@ -40,13 +40,16 @@ def _file_at(commit: str | None, path: str) -> str | None:
     return done.stdout if done.returncode == 0 else None
 
 
-def _flake_locks(old: str | None, new: str) -> list[dict[str, str | None]]:
+def _changed_paths(old: str | None, new: str) -> list[str]:
+    base = old if old is not None else _git("hash-object", "-t", "tree", os.devnull)
+    return [path for path in _git("diff", "--name-only", "-z", base, new).split("\0") if path]
+
+
+def _flake_locks(old: str | None, new: str, changed: list[str]) -> list[dict[str, str | None]]:
     """Both sides of every `flake.lock` the push changes; the server renders them for the sentinel.
 
     The incoming objects are only visible inside this hook, so the hook has to send the contents.
     """
-    base = old if old is not None else _git("hash-object", "-t", "tree", os.devnull)
-    changed = _git("diff", "--name-only", "-z", base, new).split("\0")
     return [
         {"path": path, "old": _file_at(old, path), "new": _file_at(new, path)}
         for path in changed
@@ -77,15 +80,16 @@ def main() -> int:
             changes = _git("log", "--oneline", f"{old_sha}..{new_sha}")
             diff = _git("diff", old_sha, new_sha)
 
+        old = None if old_sha == null_sha else old_sha
+        changed = [] if new_sha == null_sha else _changed_paths(old, new_sha)
         payload = {
             "session_id": os.environ["CARAPACE_SESSION_ID"],
             "ref": ref,
             "is_default_branch": ref.removeprefix("refs/heads/") == os.environ["CARAPACE_DEFAULT_BRANCH"],
             "commits": changes,
             "diff": diff,
-            "flake_locks": (
-                [] if new_sha == null_sha else _flake_locks(None if old_sha == null_sha else old_sha, new_sha)
-            ),
+            "changed_paths": changed,
+            "flake_locks": [] if new_sha == null_sha else _flake_locks(old, new_sha, changed),
         }
         connection = HTTPConnection("127.0.0.1", port, timeout=10)
         try:
