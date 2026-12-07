@@ -66,6 +66,8 @@ automations:
 | `memory_enabled`        | Include this automation's sessions in [long-term memory](memory.md) (default `false`)                             |
 | `memory_context`        | Give fresh sessions of this automation the [memory block](memory.md#in-the-agents-prompt) in their system prompt (default `false`) |
 | `icon`                  | Optional single emoji, shown instead of the generic automation icon on its badges, trigger headers and card; anything else is rejected with `422` |
+| `skills`                | The skills the sessions it creates see, as a list of names (`[]` for none); `null` (the default) for every skill. See [Access](#access) |
+| `credentials`           | `{"extra": [vault paths]}`: the sessions it creates receive only their declared credentials plus these (the default for a new automation); `null` for no limit. See [Access](#access) |
 
 ## Trigger model
 
@@ -126,6 +128,29 @@ A run that finds its persistent session busy (a turn runs, or the history is bei
 A run never restarts a stalled queue: when the session is idle but its queue still waits after a failed turn, the run only joins the queue (a turn its agent ends with `task_failed` answered and stalls nothing), and the user's next send or Retry takes everything along. A session that keeps failing therefore cannot be driven into a loop of failing turns by incoming runs; the failure marker shows the stall. With an empty queue, a run at an idle session starts its turn right away.
 
 A queued run keeps the trigger and the run context it fired with, so it is answered even if its automation is deleted in the meantime. A recalled run ends `cancelled` in the [run history](#run-history).
+
+## Access
+
+An automation often reads untrusted input (a webhook payload, a stranger's mail) and runs with nobody watching. Two settings fix up front what the sessions it creates may use. Both are allowlists, so a new skill or vault entry is never allowed by accident.
+
+- **`skills`**: the skills its sessions see. `null` is every skill.
+- **`credentials`**: the vault paths its sessions may receive, `null` for no limit. Otherwise the *declared* credentials (the vault paths `skills/config.json` binds to a slot of one of its skills that is listed in `skills/flake.nix` and turned on), plus the vault paths in `extra`.
+
+A new automation starts with `credentials: {"extra": []}`, however it is created (web UI, API, or the agent through the API); `skills` starts at `null`. Migration 0033 wrote `credentials: null` into every automation that existed before, so they kept working unchanged.
+
+They apply only to the sessions the automation created: the server finds the automation through the session's owner, not through the turn. A persistent session mixes the user's own turns with the automation's, and a running `exec` does not know which turn it belongs to, so there both settings are stored but not applied, and so is any session of the automation that became its persistent session. Interactive sessions are never limited: the user is there, and the sentinel can ask them.
+
+**The skill list is not a sandbox.** For a session of the automation:
+
+- the [skill catalog](skills.md#discovery-progressive-disclosure) in the system prompt and `list_skills` hold only its skills (the catalog is still taken once per session, so the prompt prefix stays fixed for the session's lifetime);
+- `read_skill` refuses any other skill, so no other skill's commands reach the sandbox's `PATH`;
+- `cgate request --command` for a command of another skill is refused.
+
+It keeps the agent from being confused by skills it does not need and decides which credentials count as declared. It is no hard boundary: a wrapper without credentials or settings never asks the server, and a process in the sandbox can still reach any store path.
+
+**The credential list is the hard limit.** It is checked on vault paths, before the YOLO bypass, the `exec`'s earlier grants and the sentinel: `ccred get` and the OAuth token route refuse a path outside it, and so does a wrapper's or a command's `cgate request`, while `ccred list` and `ccred search` return only the entries inside it, so skills that search keep working. A refusal is a hard deny, not an escalation (there is nobody to ask, and the user decided beforehand): the agent reads why, and the action log records a denied credential access with approval source `policy` (see [credentials.md](credentials.md#automation-limits)). The sentinel still reviews everything that passes. Both settings are read on every request, from the automation as it is saved and from the knowledge repo at `HEAD`, so a change the user saves applies to a run in progress. The skill catalog is the exception: it stays as the session took it.
+
+A listed skill that is missing from `skills/flake.nix` or turned off does not fail a run; it simply declares nothing. The API reports both with the automation ([REST API](#rest-api)).
 
 ## Owner
 
@@ -196,7 +221,7 @@ Both views follow the [run notices](#run-history), so a card's summary and the h
 | `/api/automations/{automation_id}/run` | `POST`   | Run an automation immediately |
 | `/api/automations/{automation_id}/runs` | `GET`   | The automation's runs, newest first, paged (`limit`, `cursor`) |
 
-The list, a fetch, a create and a replace answer with the automation and its `summary`: `next_run_at` (the next cron trigger, `null` when paused or without triggers), `recent_runs` (the latest 20 runs, newest first) and `last_30_days` (`runs`, `failed`, `cost_usd`, `equivalent_cost_usd` over the runs triggered in the last 30 days).
+The list, a fetch, a create and a replace answer with the automation, its `access` and its `summary`. `access` resolves the [Access](#access) settings against the knowledge repo at `HEAD`: `declared` lists the declared credentials as `{"vault_path", "skill", "slot"}` (also with `credentials: null`, so a client can show what a limit would allow), `missing_skills` the listed skills that `skills/flake.nix` does not list, and `disabled_skills` those turned off in `skills/config.json`. The `summary` holds `next_run_at` (the next cron trigger, `null` when paused or without triggers), `recent_runs` (the latest 20 runs, newest first) and `last_30_days` (`runs`, `failed`, `cost_usd`, `equivalent_cost_usd` over the runs triggered in the last 30 days).
 
 A run is `{"id", "automation_id", "trigger_kind", "triggered_at", "started_at", "ended_at", "outcome", "session_id", "turn_id", "cost"}`, `cost` being `{"cost_usd", "equivalent_cost_usd"}` or `null` until a turn takes the run. The runs route answers `{"items", "next_cursor", "has_more"}`; `next_cursor` goes back as `cursor` for the next page.
 
