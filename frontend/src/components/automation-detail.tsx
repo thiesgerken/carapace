@@ -423,7 +423,7 @@ export function AutomationDetail({
                           title={mode && base.unattended ? t("fields.persistentSessionDisabled") : undefined}
                           onClick={() => setDraft((current) => ({ ...current, persistent_session_id: mode ? (current.persistent_session_id ?? "") : null }))}
                           className={cn(
-                            "h-[30px] flex-1 rounded-md px-2.5 text-[13px] whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
+                            "min-h-[30px] flex-1 rounded-md px-2.5 py-1 text-[13px] leading-tight text-balance transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
                             persistent === mode ? "bg-muted font-medium text-foreground" : "text-muted-foreground hover:text-foreground",
                           )}
                         >
