@@ -293,6 +293,12 @@ export interface AutomationDefinition {
   memory_context: boolean;
   /** One emoji, drawn monochrome where the automation shows. */
   icon: string | null;
+  /** The skills its sessions see; null for every skill. */
+  skills: string[] | null;
+  /** The vault paths its sessions may receive besides the declared ones; null for no limit. */
+  credentials: { extra: string[] } | null;
+  /** Whether its sessions may push to the knowledge repo. */
+  knowledge_push: boolean;
 }
 
 export type AutomationRunOutcome = "queued" | "running" | "ok" | "failed" | "cancelled";
@@ -326,8 +332,19 @@ export interface AutomationSummary {
 }
 
 /** An automation as the server lists it: its definition and how its runs went. */
+/** What the access settings come to with the knowledge repo at HEAD, resolved by the server. */
+export interface AutomationAccess {
+  /** The vault paths skills/config.json binds to a slot of an allowed, enabled skill; filled even without a limit. */
+  declared: { vault_path: string; skill: string; slot: string }[];
+  /** Listed skills that skills/flake.nix does not list. */
+  missing_skills: string[];
+  /** Listed skills that skills/config.json turns off. */
+  disabled_skills: string[];
+}
+
 export interface Automation extends AutomationDefinition {
   summary: AutomationSummary;
+  access: AutomationAccess;
 }
 
 export interface AutomationsFile {
