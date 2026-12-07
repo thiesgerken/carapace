@@ -711,7 +711,7 @@ test("the background footer says how many sessions are hidden or shown and offer
   }
 });
 
-test("a page that is not a chat shows the app's sections instead of the sessions, and the Knowledge browser keeps them", async () => {
+test("pages other than the chat show the app's sections instead of the sessions", async () => {
   const restore = installDom();
   const originalFetch = globalThis.fetch;
   globalThis.fetch = (async () => new Response(JSON.stringify({ configured: false }))) as typeof fetch;
@@ -762,9 +762,13 @@ test("a page that is not a chat shows the app's sections instead of the sessions
     await settings.unmount();
 
     const knowledge = await renderAt("/knowledge");
-    assert.equal(knowledge.container.querySelector("nav"), null);
-    assert.ok(knowledge.container.querySelector("[aria-pressed]"));
+    assert.equal(knowledge.container.querySelector('nav a[aria-current="page"]')?.textContent, "Knowledge");
     await knowledge.unmount();
+
+    const chat = await renderAt("/");
+    assert.equal(chat.container.querySelector("nav"), null);
+    assert.ok(chat.container.querySelector("[aria-pressed]"));
+    await chat.unmount();
   } finally {
     globalThis.fetch = originalFetch;
     restore();

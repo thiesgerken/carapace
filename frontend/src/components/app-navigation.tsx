@@ -20,15 +20,13 @@ export const NAV_ITEMS: {
   { href: "/admin", labelKey: "admin", icon: ShieldCheck, adminOnly: true },
 ];
 
-/** The pages whose sidebar shows the app's sections; the Knowledge browser keeps the sessions, which it is used beside. */
-const NAVIGATION_PAGES = ["/automations", "/skills", "/memory", "/settings", "/admin"];
-
 export function isActiveRoute(pathname: string | null, href: string): boolean {
   return pathname === href || (pathname?.startsWith(`${href}/`) ?? false);
 }
 
+/** Every page but the chat (`/`, whose session and debug view are query parameters) shows the app's sections in the sidebar. */
 export function showsAppNavigation(pathname: string | null): boolean {
-  return NAVIGATION_PAGES.some((href) => isActiveRoute(pathname, href));
+  return pathname !== null && pathname !== "/";
 }
 
 const rowClassName =
