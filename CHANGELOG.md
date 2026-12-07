@@ -1,6 +1,35 @@
 # CHANGELOG
 
 
+## v0.231.0 (2026-12-07)
+
+### ✨ Introduce new features
+
+- feat: an Access block on the automation page for skills, credentials and knowledge pushes
+- feat(automations): a per-automation toggle for pushing to the knowledge repo
+- feat(automations): limit the skills and credentials of the sessions an automation creates
+
+### 🐛 Fix a bug
+
+- fix(automations): review of the access limits
+
+### 📝 Add or update documentation
+
+- docs(credentials): the credential limit's caveat when an automation may push
+- docs(automations): access limits for skills and credentials
+
+### 🎨 Improve structure / format of the code
+
+- style: Automation keeps its doc comment, ReactNode imported as a type
+
+### 🚧 Work in progress
+
+- chore: start integration branch for automation allowlists (#873)
+
+### 🔥 Remove code or files
+
+- remove(automations): drop the skills/config.json push guard
+
 ## v0.230.1 (2026-12-07)
 
 ### 🐛 Fix a bug
