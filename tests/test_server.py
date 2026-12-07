@@ -89,7 +89,13 @@ from carapace.sandbox.overview import SandboxOverviewEntry
 from carapace.sandbox.state import SessionSandboxSnapshot, save_sandbox_snapshot
 from carapace.sandbox.stats import SandboxStats, StatsSample
 from carapace.sandbox.tunnels import ExecEndedError, Tunnel
-from carapace.security.context import CredentialAccessEntry, SentinelVerdict, SessionSecurity, SkillCommandOrigin
+from carapace.security.context import (
+    CredentialAccessEntry,
+    GitPushEntry,
+    SentinelVerdict,
+    SessionSecurity,
+    SkillCommandOrigin,
+)
 from carapace.server import app, internal_app, sandbox_app
 from carapace.server.runtime import KnowledgeGitRuntime
 from carapace.server.session_events import hub as session_events_hub
@@ -7476,6 +7482,74 @@ def test_a_hidden_credential_is_logged_and_still_looks_missing(client, auth_head
     assert [entry.vault_paths for entry in _credential_denials(sid)] == [["dev/bank"]]
 
 
+def _push_review(sid: str) -> tuple[dict[str, str], AsyncMock]:
+    """The pre-receive hook's review of a push from *sid*, with a sentinel that allows."""
+    active = srv._engine.get_or_activate(sid)
+    review = AsyncMock(return_value=SentinelVerdict(decision="allow", explanation="ok", risk_level="low"))
+    active.sentinel.evaluate_push = review  # type: ignore[union-attr]
+    body = {
+        "session_id": sid,
+        "ref": "refs/heads/main",
+        "is_default_branch": True,
+        "commits": "change",
+        "diff": "",
+        "flake_locks": [],
+    }
+    return TestClient(internal_app).post("/internal/sentinel/evaluate-push", json=body).json(), review
+
+
+def _push_denials(sid: str) -> list[GitPushEntry]:
+    entries = srv._engine.get_or_activate(sid).security.action_log  # type: ignore[union-attr]
+    return [e for e in entries if isinstance(e, GitPushEntry) and e.decision == "denied"]
+
+
+@pytest.mark.parametrize("yolo", [False, True])
+def test_an_automation_that_may_not_push_is_refused_before_the_sentinel(client, auth_headers, yolo):
+    sid = _automation_session()
+    srv._engine.get_or_activate(sid).security.yolo_mode = yolo  # type: ignore[union-attr]
+
+    answer, review = _push_review(sid)
+
+    assert answer["verdict"] == "deny"
+    assert "may not push to the knowledge repo" in answer["reason"]
+    review.assert_not_awaited()
+    assert len(_push_denials(sid)) == 1
+
+
+@pytest.mark.parametrize("credentials", [{"extra": []}, None])
+def test_an_automation_that_may_push_goes_to_the_sentinel_as_before(client, auth_headers, credentials):
+    sid = _automation_session(knowledge_push=True, credentials=credentials)
+
+    answer, review = _push_review(sid)
+
+    assert answer == {"verdict": "allow"}
+    review.assert_awaited_once()
+
+
+def test_a_run_of_a_deleted_automation_may_not_push(client, auth_headers):
+    sid = _automation_session(knowledge_push=True, credentials=None)
+    assert client.delete("/api/automations/mail", headers=auth_headers).status_code == 204
+
+    answer, review = _push_review(sid)
+
+    assert answer["verdict"] == "deny"
+    review.assert_not_awaited()
+
+
+@pytest.mark.parametrize("session", ["persistent", "user"])
+def test_the_push_rule_leaves_a_persistent_session_and_the_users_own_alone(client, auth_headers, session):
+    owned = srv._engine.session_mgr.create_session(
+        "automation", SessionOwner(kind="automation", id="mail"), user="thies"
+    ).session_id
+    chat = client.post("/api/sessions", headers=auth_headers).json()["session_id"]
+    _mail_automation(unattended=False, persistent_session_id=owned, knowledge_push=False)
+
+    answer, review = _push_review(owned if session == "persistent" else chat)
+
+    assert answer == {"verdict": "allow"}
+    review.assert_awaited_once()
+
+
 def test_a_run_of_a_deleted_automation_keeps_no_credentials(client, auth_headers, monkeypatch):
     sid = _automation_session(credentials=None)
     assert client.delete("/api/automations/mail", headers=auth_headers).status_code == 204
@@ -7490,15 +7564,16 @@ def test_a_run_of_a_deleted_automation_keeps_no_credentials(client, auth_headers
 
 
 def test_a_replace_without_the_access_settings_keeps_them(client, auth_headers):
-    _mail_automation(skills=["weather"], credentials={"extra": ["demo/extra"]})
+    _mail_automation(skills=["weather"], credentials={"extra": ["demo/extra"]}, knowledge_push=True)
     body = {"id": "mail", "name": "Mail router", "prompt": "Sort it, carefully."}
 
     replaced = client.put("/api/automations/mail", json=body, headers=auth_headers).json()
 
-    assert (replaced["prompt"], replaced["skills"], replaced["credentials"]) == (
+    assert (replaced["prompt"], replaced["skills"], replaced["credentials"], replaced["knowledge_push"]) == (
         "Sort it, carefully.",
         ["weather"],
         {"extra": ["demo/extra"]},
+        True,
     )
     lifted = client.put(
         "/api/automations/mail", json=body | {"skills": None, "credentials": None}, headers=auth_headers

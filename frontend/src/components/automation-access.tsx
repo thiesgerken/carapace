@@ -126,7 +126,6 @@ export function AccessGroup({
           icon={GitBranch}
           label={t("knowledgePush")}
           help={t("knowledgePushHelp")}
-          hint={definition.knowledge_push && limited ? t("configStaysLocked") : undefined}
           checked={definition.knowledge_push}
           disabled={off}
           onChange={(on) => onSave("knowledge_push", { knowledge_push: on })}

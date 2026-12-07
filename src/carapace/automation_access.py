@@ -38,10 +38,11 @@ class SessionRules:
 
     skills: list[str] | None
     credentials: CredentialLimit | None
+    knowledge_push: bool
 
 
 # A run of an automation deleted since keeps going in a session without owner; it keeps nothing it was not given.
-DELETED_AUTOMATION_RULES = SessionRules(skills=[], credentials=CredentialLimit())
+DELETED_AUTOMATION_RULES = SessionRules(skills=[], credentials=CredentialLimit(), knowledge_push=False)
 
 
 def session_rules(
@@ -58,7 +59,9 @@ def session_rules(
         return DELETED_AUTOMATION_RULES
     if automation.persistent_session_id == state.session_id:
         return None
-    return SessionRules(skills=automation.skills, credentials=automation.credentials)
+    return SessionRules(
+        skills=automation.skills, credentials=automation.credentials, knowledge_push=automation.knowledge_push
+    )
 
 
 def allowed_skills(
@@ -110,3 +113,13 @@ def _entry(config: dict[str, Any], skill: str) -> dict[str, Any]:
         return skill_entry(config, skill)
     except ConfigRefusedError:
         return {}
+
+
+def push_refusal(rules: SessionRules) -> str | None:
+    """Why a push from a session under *rules* is refused, or None to review it as any push."""
+    if rules.knowledge_push:
+        return None
+    return (
+        "Denied: this automation may not push to the knowledge repo. The user decides that on the automation's "
+        "page; keep the change local and say what it is in your answer."
+    )

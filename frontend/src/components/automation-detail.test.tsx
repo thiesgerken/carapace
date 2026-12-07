@@ -495,8 +495,6 @@ test("a listed skill the repo lacks stays, marked missing, and an extra path can
     }));
     const pills = Array.from(view.container.querySelectorAll('[aria-label="Allowed skills"] button'), (pill) => pill.textContent);
     assert.deepEqual(pills, ["📬mail", "weather", "ghostmissing"]);
-    // Pushing with limited credentials: config.json, which decides what is declared, stays locked.
-    assert.ok(view.container.textContent!.includes("Pushes that change skills/config.json stay refused"));
 
     await click(button(view.container, "Remove shop/api"));
     await runInAct(() => sleep(10));

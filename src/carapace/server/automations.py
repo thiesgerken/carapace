@@ -374,7 +374,7 @@ async def get_automation(
 
 
 # The access settings (docs/automations.md, "Access"): a replace without them keeps them as stored.
-_KEPT_WHEN_OMITTED = {"skills", "credentials"}
+_KEPT_WHEN_OMITTED = {"skills", "credentials", "knowledge_push"}
 
 
 @router.put("/automations/{automation_id}", response_model=AutomationListItem)

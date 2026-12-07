@@ -117,6 +117,8 @@ class AutomationDefinitionInput(BaseModel):
     skills: list[str] | None = None
     # None is no limit. A new automation starts limited to its declared credentials, however it is created.
     credentials: CredentialLimit | None = Field(default_factory=CredentialLimit)
+    # Whether the sessions it creates may push to the knowledge repo. A new automation may not.
+    knowledge_push: bool = False
 
     @field_validator("skills")
     @classmethod

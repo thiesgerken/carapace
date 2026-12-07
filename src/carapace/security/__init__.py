@@ -377,6 +377,27 @@ class PushEvaluation:
     rejection: str
 
 
+async def deny_push_by_policy(session: SessionSecurity, ref: str, explanation: str) -> PushEvaluation:
+    """A push a rule the user set beforehand refuses: before the YOLO bypass and the sentinel, logged like a review."""
+    await _record_push_denial(session, ref, explanation, "policy")
+    return PushEvaluation(allowed=False, rejection=explanation)
+
+
+async def _record_push_denial(
+    session: SessionSecurity, ref: str, explanation: str, source: Literal["sentinel", "policy"]
+) -> None:
+    session.append(GitPushEntry(ref=ref, decision="denied", explanation=explanation))
+    await session.notify_push_decision(
+        ref,
+        "denied",
+        f"[{source}: deny] {explanation}",
+        approval_source=source,
+        approval_verdict="deny",
+        approval_explanation=explanation,
+    )
+    session.write_audit(AuditEntry.now(kind="git_push", final_decision="denied", explanation=explanation))
+
+
 async def evaluate_push_with(
     session: SessionSecurity,
     sentinel: Sentinel,
@@ -418,23 +439,7 @@ async def evaluate_push_with(
 
     if session.ask_mode:
         explanation = "Ask mode blocks git push because it writes outside the sandbox."
-        entry = GitPushEntry(ref=ref, decision="denied", explanation=explanation)
-        session.append(entry)
-        await session.notify_push_decision(
-            ref,
-            "denied",
-            f"[sentinel: deny] {explanation}",
-            approval_source="sentinel",
-            approval_verdict="deny",
-            approval_explanation=explanation,
-        )
-        session.write_audit(
-            AuditEntry.now(
-                kind="git_push",
-                final_decision="denied",
-                explanation=explanation,
-            )
-        )
+        await _record_push_denial(session, ref, explanation, "sentinel")
         return PushEvaluation(allowed=False, rejection=format_denial_message("sentinel", explanation))
 
     await session.notify_push_decision(ref, "reviewing", "[sentinel] reviewing", approval_source="sentinel")
