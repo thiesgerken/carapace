@@ -104,6 +104,8 @@ function sortSessions(sessions: SessionInfo[]): SessionInfo[] {
 
 export interface AutomationRunListener {
   onRun: (notice: AutomationRunNotice) => void;
+  /** Every session change the socket pushes: a run's session may have been titled. */
+  onSession?: (session: SessionInfo) => void;
   onResync: () => void;
 }
 
@@ -478,6 +480,7 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
       return;
     }
     onSessionUpserted(event);
+    for (const listener of automationRunListenersRef.current) listener.onSession?.(event.session);
   }, [onSessionUpserted]);
   useWebSocket<SessionUpserted | AutomationRunNotice>(
     connected && sessionEventsTicket ? sessionEventsUrl(server, sessionEventsTicket) : null,

@@ -9,7 +9,7 @@ import { useAppLocale } from "@/components/locale-provider";
 import { SwitchTrack } from "@/components/switch-row";
 import { cronText } from "@/lib/automations";
 import { formatAbsoluteTime, formatRelativeTime, formatUpcomingTime } from "@/lib/format-time";
-import { formatCost } from "@/lib/memory";
+import { formatUsd } from "@/lib/memory";
 import type { Automation, AutomationRun, AutomationRunOutcome } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -28,10 +28,11 @@ const OUTCOME_ICON: Record<AutomationRunOutcome, LucideIcon> = {
   cancelled: CircleSlash,
 };
 
+// A run that went fine is the resting state, so it stays muted; colour marks what needs a look.
 const OUTCOME_TEXT: Record<AutomationRunOutcome, string> = {
   queued: "text-muted-foreground",
   running: "text-info",
-  ok: "text-success",
+  ok: "text-muted-foreground",
   failed: "text-destructive",
   cancelled: "text-warning",
 };
@@ -39,19 +40,25 @@ const OUTCOME_TEXT: Record<AutomationRunOutcome, string> = {
 const OUTCOME_BAR: Record<AutomationRunOutcome, string> = {
   queued: "h-2.5 bg-muted-foreground/40",
   running: "h-3.5 bg-info",
-  ok: "h-2.5 bg-success",
+  ok: "h-2.5 bg-muted-foreground/50",
   failed: "h-[1.125rem] bg-destructive",
   cancelled: "h-2.5 bg-warning",
 };
 
-/** Billed cost, with the list price of subscription usage where the two differ, as in the usage views. */
-export function formatRunCost(
-  cost: { cost_usd: string; equivalent_cost_usd: string },
+type RunCost = { cost_usd: string; equivalent_cost_usd: string };
+
+/** The one figure a cost shows as: the estimate at list price, which counts subscription usage too. */
+export function formatRunCost(cost: RunCost, locale: string): string {
+  return formatUsd(cost.equivalent_cost_usd, locale);
+}
+
+/** The tooltip of that figure: what was billed against the estimate. */
+export function runCostTitle(
+  cost: RunCost,
   locale: string,
-  t: (key: "costWithEquivalent", values: { cost: string; equivalent: string }) => string,
+  t: (key: "costTitle", values: { billed: string; estimate: string }) => string,
 ): string {
-  return formatCost(cost.cost_usd, cost.equivalent_cost_usd, locale, (billed, equivalent) =>
-    t("costWithEquivalent", { cost: billed, equivalent }));
+  return t("costTitle", { billed: formatUsd(cost.cost_usd, locale), estimate: formatUsd(cost.equivalent_cost_usd, locale) });
 }
 
 /** The time a run last changed: its end, its start, or when it was triggered. */
@@ -70,6 +77,17 @@ export function RunOutcome({ outcome, children }: { outcome: AutomationRunOutcom
         {t(outcome)}
         {children}
       </span>
+    </span>
+  );
+}
+
+/** A run's outcome as its icon alone, named for screen readers and in the tooltip. */
+export function RunOutcomeIcon({ outcome }: { outcome: AutomationRunOutcome }) {
+  const t = useTranslations("automations.outcome");
+  const Icon = OUTCOME_ICON[outcome];
+  return (
+    <span role="img" aria-label={t(outcome)} title={t(outcome)} className={cn("inline-flex shrink-0", OUTCOME_TEXT[outcome])}>
+      <Icon className={cn("h-4 w-4", outcome === "running" && "animate-spin")} aria-hidden="true" />
     </span>
   );
 }
@@ -205,8 +223,8 @@ export function AutomationCard({
       </dl>
       <div className="mt-auto flex items-center gap-3">
         <RunStrip runs={summary.recent_runs} />
-        <span className="ml-auto truncate text-xs text-muted-foreground">
-          {t("card.cost", { cost: formatRunCost(summary.last_30_days, locale, t) })}
+        <span className="ml-auto truncate text-xs text-muted-foreground" title={runCostTitle(summary.last_30_days, locale, t)}>
+          {t("card.cost", { cost: formatRunCost(summary.last_30_days, locale) })}
         </span>
         <button
           type="button"

@@ -153,7 +153,7 @@ test("delete sits in the page's menu, not next to Save", async () => {
   try {
     const view = await renderDetail(automation());
     assert.equal(button(view.container, "Delete"), undefined);
-    await click(view.container.querySelector('button[aria-haspopup="menu"]')!);
+    await click(button(view.container, "More actions"));
     assert.ok(view.container.querySelector('[role="menuitem"]')!.textContent!.includes("Delete"));
     await view.unmount();
   } finally {
@@ -195,7 +195,7 @@ test("the persistent session offers unowned chats and the automation's own sessi
   const requests = fakeServer();
   try {
     const view = await renderDetail(automation({ unattended: false }));
-    await click(button(view.container, "Persistent Session"));
+    await click(button(view.container, "Persistent session"));
     const options = Array.from(view.container.querySelectorAll("#automation-session-options option"), (option) => option.getAttribute("value"));
     assert.deepEqual(options, ["chat-1", "run-1"]);
     assert.ok(requests.some((request) => request.path === "/api/sessions?owner=none&limit=50"));
@@ -216,7 +216,7 @@ test("the history pages through the runs and takes run notices in place", async 
   try {
     const listeners: AutomationRunListener[] = [];
     const view = await renderDetail(automation(), [], listeners);
-    const rows = () => Array.from(view.container.querySelectorAll("tbody tr"), (row) => row.children[2].textContent);
+    const rows = () => Array.from(view.container.querySelectorAll("li [role=img]"), (icon) => icon.getAttribute("aria-label"));
     assert.deepEqual(rows(), ["running", "ok"]);
 
     await click(button(view.container, "Load more"));
@@ -238,10 +238,7 @@ test("the history pages through the runs and takes run notices in place", async 
       }
     });
     assert.deepEqual(rows(), ["queued", "ok", "ok", "failed"]);
-    assert.equal(
-      view.container.querySelector("tbody tr a")!.getAttribute("href"),
-      "/?session=session-r4",
-    );
+    assert.equal(view.container.querySelector("li a")!.getAttribute("href"), "/?session=session-r4");
     await view.unmount();
   } finally {
     restore();
@@ -278,13 +275,13 @@ test("an unsaved session choice stays out of instant saves", async () => {
   const requests = fakeServer();
   try {
     const view = await renderDetail(automation({ unattended: false, private: true }));
-    await click(button(view.container, "Persistent Session"));
-    await click(button(view.container, "Include in memory"));
+    await click(button(view.container, "Persistent session"));
+    // The new-session options go with the choice, though it is not saved yet.
+    assert.equal(button(view.container, "Private"), undefined);
+    await click(button(view.container, "Enabled"));
     await runInAct(() => sleep(10));
     // The switch goes out as the server has the automation: still a fresh session per run, still private.
-    assert.deepEqual([puts(requests)[0].persistent_session_id, puts(requests)[0].private, puts(requests)[0].memory_enabled], [null, true, true]);
-    // The fresh-session options still show what is saved, and the session choice is still unsaved.
-    assert.equal(switchState(view.container, "Private"), "true");
+    assert.deepEqual([puts(requests)[0].persistent_session_id, puts(requests)[0].private, puts(requests)[0].enabled], [null, true, false]);
     assert.ok(view.container.textContent!.includes("Unsaved changes"));
 
     await setInputValue(view.container.querySelector<HTMLInputElement>('input[list="automation-session-options"]')!, "chat-1");
@@ -298,11 +295,12 @@ test("an unsaved session choice stays out of instant saves", async () => {
   }
 });
 
-test("the icon field takes one emoji the server accepts, and waits while another save is in flight", async () => {
+test("the icon button opens a field that takes one emoji the server accepts, and waits while another save is in flight", async () => {
   const restore = installDom();
   const requests = fakeServer();
   try {
     const view = await renderDetail(automation());
+    await click(button(view.container, "Change icon"));
     const icon = () => view.container.querySelector<HTMLInputElement>('input[placeholder="📬"]')!;
     await setInputValue(icon(), "©");
     await setInputValue(icon(), "ab");
@@ -324,21 +322,110 @@ test("the icon field takes one emoji the server accepts, and waits while another
   }
 });
 
-test("a run shows how long it waited in the queue and links its turn's timeline", async () => {
+/** The rows of the run history: line 1, line 2 and the outcome. */
+const runRows = (container: Element) =>
+  Array.from(container.querySelectorAll("li"), (row) => [
+    row.querySelector("a")!.textContent,
+    row.querySelector("p")!.textContent,
+    row.querySelector("[role=img]")!.getAttribute("aria-label"),
+  ]);
+
+test("a run row shows its session's title without the emoji, how it ran and links its turn's timeline", async () => {
   const restore = installDom();
-  const waited = { ...run("r2", "ok", 60), started_at: "2026-12-06T11:03:00.000Z", ended_at: "2026-12-06T11:04:12.000Z" };
+  const waited = { ...run("r2", "ok", 60), session_title: "📰 Briefing for Monday", started_at: "2026-12-06T11:03:00.000Z", ended_at: "2026-12-06T11:04:12.000Z" };
   const queued = run("r3", "queued", 1);
-  fakeServer({ "": { items: [queued, waited, run("r1", "ok", 120)], next_cursor: null, has_more: false } });
+  fakeServer({ "": { items: [queued, waited, run("r1", "failed", 120)], next_cursor: null, has_more: false } });
   try {
-    const view = await renderDetail(automation());
-    const rows = Array.from(view.container.querySelectorAll("tbody tr"));
-    assert.equal(rows[1].children[3].textContent, "1 min 12 swaited 3 min 0 s");
-    // A start a second after the trigger is no wait worth showing.
-    assert.equal(rows[2].children[3].textContent, "1 min 11 s");
-    assert.match(rows[1].children[0].getAttribute("title")!, /\nstarted /);
+    const listeners: AutomationRunListener[] = [];
+    const view = await renderDetail(automation(), [], listeners);
+    // An untitled session shows the automation's name; a start a second after the trigger is no wait worth showing.
+    assert.deepEqual(runRows(view.container).map(([title, facts, outcome]) => [title, facts!.replace(/^Schedule · [^·]+?(?= ·|$)/, "Schedule · <time>"), outcome]), [
+      ["Daily digest", "Schedule · <time>", "queued"],
+      ["Briefing for Monday", "Schedule · <time> · 1 min 12 s · waited 3 min 0 s · $0.01", "ok"],
+      ["Daily digest", "Schedule · <time> · 1 min 11 s · $0.01", "failed"],
+    ]);
+    const rows = Array.from(view.container.querySelectorAll("li"));
+    assert.ok(rows[1].querySelector("[aria-hidden=true]")!.innerHTML.includes("1f4f0"), "the emoji stands in its column");
     assert.equal(rows[1].querySelector('a[aria-label="The run\'s turn in the debug timeline"]')!.getAttribute("href"), "/?session=session-r2&view=debug&tab=timeline&turn=turn-r2");
     // A queued run has no turn yet, so only its session.
-    assert.deepEqual(Array.from(rows[0].querySelectorAll("a"), (link) => link.textContent), ["Open session"]);
+    assert.deepEqual(Array.from(rows[0].querySelectorAll("a"), (link) => link.getAttribute("href")), ["/?session=session-r3"]);
+
+    // The title comes after the turn: a session change carries it to the row.
+    await runInAct(() => {
+      for (const listener of listeners) listener.onSession?.({ ...session("session-r3", "📬 Inbox sorted") });
+    });
+    assert.equal(runRows(view.container)[0][0], "Inbox sorted");
+    await view.unmount();
+  } finally {
+    restore();
+  }
+});
+
+test("a persistent session's runs lead with their time, without a title or emoji column", async () => {
+  const restore = installDom();
+  fakeServer({ "": { items: [{ ...run("r1", "ok", 60), session_title: "📅 Week planning" }], next_cursor: null, has_more: false } });
+  try {
+    const view = await renderDetail(automation({ unattended: false, persistent_session_id: "chat-1" }));
+    assert.deepEqual(runRows(view.container).map(([, facts, outcome]) => [facts, outcome]), [["Schedule · 1 min 11 s · $0.01", "ok"]]);
+    assert.ok(view.container.querySelector("li a span[title]"), "the time leads, its exact value in the tooltip");
+    assert.equal(view.container.querySelector("li > [aria-hidden=true]"), null);
+    // The session keeps its own model and modes: none of the new-session options show.
+    assert.equal(button(view.container, "Include in memory"), undefined);
+    assert.equal(button(view.container, "Private"), undefined);
+    await view.unmount();
+  } finally {
+    restore();
+  }
+});
+
+test("the prompt reads as markdown until it is edited, and an empty one starts in the editor", async () => {
+  const restore = installDom();
+  fakeServer();
+  try {
+    const view = await renderDetail(automation({ prompt: "Read [the forecast](https://weather.example/today)." }));
+    assert.equal(view.container.querySelector("textarea"), null);
+    // A link stays a link.
+    await click(view.container.querySelector('a[href="https://weather.example/today"]')!);
+    assert.equal(view.container.querySelector("textarea"), null);
+
+    await click(view.container.querySelector("a[href^='https://weather']")!.closest(".prose")!);
+    const editor = view.container.querySelector("textarea")!;
+    assert.equal(editor.value, "Read [the forecast](https://weather.example/today).");
+    await runInAct(() => {
+      editor.dispatchEvent(new window.FocusEvent("focusout", { bubbles: true }));
+    });
+    assert.equal(view.container.querySelector("textarea"), null);
+    await view.unmount();
+
+    const fresh = await renderDetail(null);
+    assert.ok(fresh.container.querySelector("textarea"), "a new automation starts in the editor");
+    await fresh.unmount();
+  } finally {
+    restore();
+  }
+});
+
+test("run with input asks for the input in a dialog and sends it with the run", async () => {
+  const restore = installDom();
+  window.HTMLDialogElement.prototype.showModal = function showModal(this: HTMLDialogElement) {
+    this.setAttribute("open", "");
+  };
+  const requests = fakeServer();
+  try {
+    const view = await renderDetail(automation());
+    await click(button(view.container, "More ways to run"));
+    await click(button(view.container, "Run with input…"));
+    const input = view.container.querySelector<HTMLTextAreaElement>("dialog textarea")!;
+    await runInAct(() => {
+      Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set?.call(input, "Skip the calendar today.");
+      input.dispatchEvent(new window.Event("input", { bubbles: true }));
+    });
+    await runInAct(() => {
+      view.container.querySelector("dialog form")!.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await runInAct(() => sleep(10));
+    const sent = requests.find((request) => request.path === "/api/automations/digest/run")!;
+    assert.equal((sent.body as { data: string }).data, "Skip the calendar today.");
     await view.unmount();
   } finally {
     restore();

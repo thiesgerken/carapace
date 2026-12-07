@@ -16,6 +16,7 @@ export function run(id: string, outcome: AutomationRunOutcome, minutesAgo = 60, 
     session_id: `session-${id}`,
     turn_id: started ? `turn-${id}` : null,
     cost: started ? { cost_usd: "0.0100", equivalent_cost_usd: "0.0100" } : null,
+    session_title: null,
   };
 }
 

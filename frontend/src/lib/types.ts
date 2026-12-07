@@ -313,6 +313,8 @@ export interface AutomationRun {
   turn_id: string | null;
   /** Decimal strings; null until a turn takes the run, and growing while it runs. */
   cost: { cost_usd: string; equivalent_cost_usd: string } | null;
+  /** Null until the session has a title. */
+  session_title: string | null;
 }
 
 export interface AutomationSummary {

@@ -2,15 +2,20 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { ChartGantt, ExternalLink, Loader2 } from "lucide-react";
+import { ChartGantt, Loader2 } from "lucide-react";
 import { useTranslations } from "next-intl";
 import type { AutomationRunListener } from "@/components/app-shell-context";
-import { formatRunCost, RunOutcome } from "@/components/automation-card";
+import { formatRunCost, RunOutcomeIcon, RunStrip, runCostTitle } from "@/components/automation-card";
+import { AutomationIcon } from "@/components/automation-icon";
+import { EmojiText } from "@/components/emoji-text";
 import { useAppLocale } from "@/components/locale-provider";
 import { turnTimelineHref } from "@/components/message";
+import { useSessionEmojiStyle } from "@/hooks/use-session-emoji-style";
 import { listAutomationRuns } from "@/lib/api";
+import { splitLeadingEmoji } from "@/lib/emoji";
 import { formatAbsoluteTime, formatRelativeTime } from "@/lib/format-time";
 import type { Automation, AutomationRun } from "@/lib/types";
+import { cn } from "@/lib/utils";
 
 /** Runs per page of the history. */
 export const RUN_PAGE = 20;
@@ -50,7 +55,10 @@ function formatSeconds(seconds: number, t: HistoryT): string {
   return seconds < 60 ? t("seconds", { seconds }) : t("minutes", { minutes: Math.floor(seconds / 60), seconds: seconds % 60 });
 }
 
-/** The automation's runs, newest first, with its 30-day totals above; run notices upsert rows while the page is open. */
+/**
+ * The automation's runs: its 30-day totals, the strip of its latest runs, and every run newest first as a row like the
+ * sidebar's sessions. Run notices upsert rows while the page is open, and a session's new title reaches its runs.
+ */
 export function AutomationRunHistory({
   server,
   token,
@@ -94,6 +102,13 @@ export function AutomationRunHistory({
           if (run.automation_id !== automationId) return;
           setPages((current) => (current ? { ...current, runs: upsertRun(current.runs, run) } : current));
         },
+        // The title comes after the run's turn, without a run notice of its own.
+        onSession: ({ session_id: sessionId, title = null }) =>
+          setPages((current) =>
+            current?.runs.some((run) => run.session_id === sessionId && run.session_title !== title)
+              ? { ...current, runs: current.runs.map((run) => (run.session_id === sessionId ? { ...run, session_title: title } : run)) }
+              : current,
+          ),
         onResync: () => setLoadRequest((request) => request + 1),
       }),
     [automationId, subscribeAutomationRuns],
@@ -115,83 +130,35 @@ export function AutomationRunHistory({
 
   const totals = automation.summary.last_30_days;
   return (
-    <section className="flex flex-col gap-3">
-      <h2 className="text-sm font-medium text-muted-foreground">
-        {t("detail.sections.runs")}
-        <span className="font-normal">
-          {" · "}
-          {tHistory("totals", { runs: totals.runs, failed: totals.failed, cost: formatRunCost(totals, locale, t) })}
-        </span>
-      </h2>
+    <section aria-labelledby="automation-runs" className="flex flex-col gap-4">
+      <div>
+        <h2 id="automation-runs" className="text-[15px] font-semibold">{t("detail.sections.runs")}</h2>
+        <p className="mt-0.5 text-xs text-muted-foreground">{tHistory("last30Days")}</p>
+      </div>
+      <dl className="grid grid-cols-3 gap-2">
+        <Stat label={tHistory("runs")} value={String(totals.runs)} />
+        <Stat label={tHistory("failed")} value={String(totals.failed)} className={totals.failed > 0 ? "text-destructive" : undefined} />
+        <Stat label={tHistory("cost")} value={formatRunCost(totals, locale)} title={runCostTitle(totals, locale, t)} />
+      </dl>
+      {automation.summary.recent_runs.length > 0 ? <RunStrip runs={automation.summary.recent_runs} /> : null}
       {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
       {pages === null ? (
         error ? null : <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" aria-label={t("loading")} />
       ) : pages.runs.length === 0 ? (
         <p className="text-sm text-muted-foreground">{t("sections.noInvocations")}</p>
       ) : (
-        <div className="-mx-3 overflow-x-auto">
-          <table className="w-full min-w-[36rem] border-separate border-spacing-0 text-sm">
-            <thead className="text-left text-xs text-muted-foreground">
-              <tr>
-                <th scope="col" className="px-3 pb-2 font-normal">{tHistory("triggered")}</th>
-                <th scope="col" className="px-3 pb-2 font-normal">{tHistory("trigger")}</th>
-                <th scope="col" className="px-3 pb-2 font-normal">{tHistory("outcome")}</th>
-                <th scope="col" className="px-3 pb-2 font-normal">{tHistory("duration")}</th>
-                <th scope="col" className="px-3 pb-2 text-right font-normal">{tHistory("cost")}</th>
-                <th scope="col" className="px-3 pb-2"><span className="sr-only">{tHistory("session")}</span></th>
-              </tr>
-            </thead>
-            <tbody>
-              {pages.runs.map((run) => (
-                <tr key={run.id} className="hover:bg-surface">
-                  <td
-                    className="rounded-l-lg px-3 py-2.5 whitespace-nowrap text-muted-foreground"
-                    title={[
-                      formatAbsoluteTime(run.triggered_at, locale),
-                      ...(run.started_at ? [tHistory("startedAt", { time: formatAbsoluteTime(run.started_at, locale) })] : []),
-                    ].join("\n")}
-                  >
-                    {formatRelativeTime(run.triggered_at, locale, now, t("card.justNow"))}
-                  </td>
-                  <td className="px-3 py-2.5 text-muted-foreground">{t(`history.kind.${run.trigger_kind}`)}</td>
-                  <td className="px-3 py-2.5"><RunOutcome outcome={run.outcome} /></td>
-                  <td className="px-3 py-2.5 whitespace-nowrap text-muted-foreground">
-                    <RunTiming run={run} t={tHistory} />
-                  </td>
-                  <td className="px-3 py-2.5 text-right whitespace-nowrap text-muted-foreground">
-                    {run.cost ? formatRunCost(run.cost, locale, t) : "–"}
-                  </td>
-                  <td className="rounded-r-lg px-3 py-2.5 text-right whitespace-nowrap">
-                    {run.turn_id ? (
-                      <Link
-                        href={turnTimelineHref(run.session_id, run.turn_id)}
-                        aria-label={tHistory("turnTimeline")}
-                        title={tHistory("turnTimeline")}
-                        className="mr-3 inline-flex items-center rounded-sm align-middle text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                      >
-                        <ChartGantt className="h-3.5 w-3.5" aria-hidden="true" />
-                      </Link>
-                    ) : null}
-                    <Link
-                      href={`/?session=${encodeURIComponent(run.session_id)}`}
-                      className="inline-flex items-center gap-1.5 rounded-sm text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      {tHistory("openSession")}
-                      <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                    </Link>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <ul className="flex flex-col rounded-xl bg-inset p-1.5">
+          {pages.runs.map((run) => (
+            <RunRow key={run.id} run={run} automation={automation} now={now} />
+          ))}
+        </ul>
       )}
       {pages?.hasMore ? (
         <button
           type="button"
           disabled={loadingMore}
           onClick={loadMore}
-          className="inline-flex w-fit items-center gap-2 rounded-lg px-2 py-1.5 text-sm text-primary transition-colors hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+          className="-mt-1 inline-flex w-fit items-center gap-2 rounded-lg px-2 py-1.5 text-sm text-primary transition-colors hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
         >
           {loadingMore ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : null}
           {t("sections.loadMoreInvocations")}
@@ -201,16 +168,79 @@ export function AutomationRunHistory({
   );
 }
 
-/** How long the run took, and below it how long it waited in the session's queue when that was more than a moment. */
-function RunTiming({ run, t }: { run: AutomationRun; t: HistoryT }) {
+function Stat({ label, value, title, className }: { label: string; value: string; title?: string; className?: string }) {
+  return (
+    <div className="min-w-0" title={title}>
+      <dt className="text-xs text-muted-foreground">{label}</dt>
+      <dd className={cn("truncate text-xl font-semibold tabular-nums", className)}>{value}</dd>
+    </div>
+  );
+}
+
+/**
+ * A run as a session row: the session title's emoji in its column, the title, then how it was triggered, when, how long
+ * it took and its cost. A persistent session's runs all share one title, so there the time leads instead. The whole
+ * row opens the session; the timeline icon opens the run's turn.
+ */
+function RunRow({ run, automation, now }: { run: AutomationRun; automation: Automation; now: number }) {
+  const t = useTranslations("automations");
+  const tHistory = useTranslations("automations.history");
+  const { locale } = useAppLocale();
+  const emojiStyle = useSessionEmojiStyle();
+  const persistent = automation.persistent_session_id != null;
+  const title = splitLeadingEmoji(run.session_title ?? "");
   const took = secondsBetween(run.started_at, run.ended_at);
   const waited = secondsBetween(run.triggered_at, run.started_at);
+  const time = (
+    <span
+      title={[
+        formatAbsoluteTime(run.triggered_at, locale),
+        ...(run.started_at ? [tHistory("startedAt", { time: formatAbsoluteTime(run.started_at, locale) })] : []),
+      ].join("\n")}
+    >
+      {formatRelativeTime(run.triggered_at, locale, now, t("card.justNow"))}
+    </span>
+  );
+  const facts = [
+    <span key="kind">{t(`history.kind.${run.trigger_kind}`)}</span>,
+    ...(persistent ? [] : [<span key="time">{time}</span>]),
+    ...(took === null ? [] : [<span key="took">{formatSeconds(took, tHistory)}</span>]),
+    ...(waited !== null && waited >= NOTABLE_WAIT_SECONDS
+      ? [<span key="waited">{tHistory("waited", { duration: formatSeconds(waited, tHistory) })}</span>]
+      : []),
+    ...(run.cost ? [<span key="cost" title={runCostTitle(run.cost, locale, t)}>{formatRunCost(run.cost, locale)}</span>] : []),
+  ];
   return (
-    <>
-      {took === null ? "–" : formatSeconds(took, t)}
-      {waited !== null && waited >= NOTABLE_WAIT_SECONDS ? (
-        <span className="block text-xs">{t("waited", { duration: formatSeconds(waited, t) })}</span>
+    <li className="relative flex items-center gap-2.5 rounded-lg px-2 py-1.5 transition-colors hover:bg-background/60">
+      {persistent ? null : (
+        // Centred on the two lines (20 + 2 + 16 px), like the sidebar's emoji column.
+        <span aria-hidden="true" className="flex h-[38px] w-7 shrink-0 items-center justify-center text-[23px] leading-none">
+          {title.emoji === null ? null : emojiStyle === "mono" ? <AutomationIcon icon={title.emoji} size={24} /> : <EmojiText text={title.emoji} />}
+        </span>
+      )}
+      <div className="min-w-0 flex-1">
+        <Link
+          href={`/?session=${encodeURIComponent(run.session_id)}`}
+          title={persistent ? undefined : run.session_title ?? undefined}
+          className="block truncate text-sm leading-5 font-medium after:absolute after:inset-0 after:rounded-lg focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-ring"
+        >
+          {persistent ? time : run.session_title ? <EmojiText text={title.text} /> : automation.name}
+        </Link>
+        <p className="mt-0.5 truncate text-xs leading-4 text-muted-foreground">
+          {facts.flatMap((fact, index) => (index ? [" · ", fact] : [fact]))}
+        </p>
+      </div>
+      {run.turn_id ? (
+        <Link
+          href={turnTimelineHref(run.session_id, run.turn_id)}
+          aria-label={tHistory("turnTimeline")}
+          title={tHistory("turnTimeline")}
+          className="relative z-10 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-background hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <ChartGantt className="h-4 w-4" aria-hidden="true" />
+        </Link>
       ) : null}
-    </>
+      <RunOutcomeIcon outcome={run.outcome} />
+    </li>
   );
 }
