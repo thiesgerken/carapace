@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { Check, GitBranch, KeyRound, Puzzle, TriangleAlert, X } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { Group, OptionSwitch, Segmented } from "@/components/automation-options";
@@ -136,7 +136,7 @@ export function AccessGroup({
   );
 }
 
-function Subsection({ title, children }: { title: string; children: React.ReactNode }) {
+function Subsection({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div className="flex flex-col gap-2 pt-1">
       <h4 className="text-xs font-medium text-muted-foreground">{title}</h4>

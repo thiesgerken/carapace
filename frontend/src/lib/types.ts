@@ -331,7 +331,6 @@ export interface AutomationSummary {
   last_30_days: { runs: number; failed: number; cost_usd: string; equivalent_cost_usd: string };
 }
 
-/** An automation as the server lists it: its definition and how its runs went. */
 /** What the access settings come to with the knowledge repo at HEAD, resolved by the server. */
 export interface AutomationAccess {
   /** The vault paths skills/config.json binds to a slot of an allowed, enabled skill; filled even without a limit. */
@@ -342,6 +341,7 @@ export interface AutomationAccess {
   disabled_skills: string[];
 }
 
+/** An automation as the server lists it: its definition, how its runs went and what its access comes to. */
 export interface Automation extends AutomationDefinition {
   summary: AutomationSummary;
   access: AutomationAccess;
