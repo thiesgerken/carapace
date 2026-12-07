@@ -299,6 +299,7 @@ def _make_engine(
         credential_registry_for_session=credential_registry_for_session,
         knowledge_repo_for_session=knowledge_repo_for_session,
         memory_block_for=memory_block_for,
+        allowed_skills_for=lambda _state: None,
         model_factory=lambda _name, *, user: TestModel(),
     )
 

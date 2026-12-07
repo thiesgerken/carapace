@@ -85,7 +85,7 @@ users:
 - `expose`: allowlist mode (only listed IDs are accessible)
 - `hide`: blocklist mode (listed IDs are hidden)
 
-Hidden credentials are treated as not found.
+Hidden credentials are treated as not found. A request from the sandbox for one still answers `404`, but it is recorded in the action log like a refusal of an [automation's limit](#automation-limits), with approval source `policy`.
 
 ## Skill-declared credentials
 
@@ -121,6 +121,12 @@ ccred get <backend>/<id> -o ~/.ssh/id_ed25519
 `ccred` reads `CARAPACE_API_URL` from the sandbox environment to reach the sandbox API with session auth.
 
 A command that knows its credentials in advance can declare them with `cgate request --credential <backend>/<id>` before it starts (see [sandbox.md](sandbox.md#declaring-needs-up-front-cgate)). One review covers the declaration, and the following `ccred get` calls for those credentials return without another one for the rest of the `exec`.
+
+## Automation limits
+
+A session an automation created receives only the credentials the automation allows ([automations.md](automations.md#access)): the vault paths bound to a slot of one of its skills in `skills/config.json`, plus extra ones the user listed. This is the hard limit, and it is deterministic: the server checks the vault path before anything else, before the YOLO bypass, before the `exec`'s earlier approvals and before the sentinel, on `ccred get` (every representation), `ccred get --access-token` and `cgate request` (a wrapper's slots included). A path outside it is refused with `403` and an explanation the agent reads; the vault is not read. `ccred list` and `ccred search` are reviewed as before and then return only the entries inside the limit.
+
+A refusal is recorded like a reviewed request (UI, action log as `credential_access` with `decision: denied`, audit log), with approval source `policy`: nobody decided during the run, the user did beforehand.
 
 ## API surface (sandbox-only)
 

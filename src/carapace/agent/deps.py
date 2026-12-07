@@ -45,6 +45,8 @@ class Deps(BaseModel):
     security: SessionSecurity
     git_store: GitStore
     skill_catalog: list[SkillInfo] = []
+    # The skills the session's automation allows; None for every skill (docs/automations.md, "Access").
+    allowed_skills: frozenset[str] | None = None
     skill_builds: SkillBuilds
     agent_model: Model
     agent_model_id: str = Field(

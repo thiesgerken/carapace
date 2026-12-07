@@ -11,6 +11,7 @@ from pydantic import BaseModel
 
 from ..api_keys import Access, Scope
 from ..auth import UserIdentity
+from ..automation_access import AutomationAccess, resolve_access
 from ..automation_runs import RunCost, run_cost, turn_costs
 from ..automations import build_automation_run_message, next_run_at
 from ..models.automations import (
@@ -71,6 +72,7 @@ class AutomationSummary(BaseModel):
 
 class AutomationListItem(AutomationDefinition):
     summary: AutomationSummary
+    access: AutomationAccess
 
 
 class AutomationList(BaseModel):
@@ -131,8 +133,13 @@ def automation_summary(automation: AutomationDefinition, *, now: datetime | None
     )
 
 
-def _list_item(automation: AutomationDefinition, *, now: datetime | None = None) -> AutomationListItem:
-    return AutomationListItem(**dict(automation), summary=automation_summary(automation, now=now))
+async def _list_item(automation: AutomationDefinition, *, now: datetime | None = None) -> AutomationListItem:
+    repo_dir = server._knowledge_repo_registry.get_for_user(automation.user).knowledge_dir.resolve()
+    return AutomationListItem(
+        **dict(automation),
+        summary=automation_summary(automation, now=now),
+        access=await resolve_access(automation.skills, repo_dir),
+    )
 
 
 def run_notice(run: AutomationRun, automation: AutomationDefinition) -> AutomationRunNotice:
@@ -335,7 +342,7 @@ async def list_automations(
     now = datetime.now(tz=UTC)
     return AutomationList(
         automations=[
-            _list_item(automation, now=now)
+            await _list_item(automation, now=now)
             for automation in server._automations_store.list_automations_for_user(user.username)
         ]
     )
@@ -353,7 +360,7 @@ async def create_automation(
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     _move_persistent_session(created, previous_session_id=None)
-    return _list_item(created)
+    return await _list_item(created)
 
 
 @router.get("/automations/{automation_id}", response_model=AutomationListItem)
@@ -363,7 +370,11 @@ async def get_automation(
     automation = server._automations_store.get_automation_for_user(automation_id, user.username)
     if automation is None:
         raise HTTPException(status_code=404, detail="Automation not found")
-    return _list_item(automation)
+    return await _list_item(automation)
+
+
+# The access settings (docs/automations.md, "Access"): a replace without them keeps them as stored.
+_KEPT_WHEN_OMITTED = {"skills", "credentials"}
 
 
 @router.put("/automations/{automation_id}", response_model=AutomationListItem)
@@ -377,7 +388,9 @@ async def update_automation(
     existing = server._automations_store.get_automation_for_user(automation_id, user.username)
     if existing is None:
         raise HTTPException(status_code=404, detail="Automation not found")
-    automation = AutomationDefinition.model_validate({**body.model_dump(mode="json"), "user": user.username})
+    # A client that predates a limit must not lift it by leaving the field out: the stored value stays.
+    kept = existing.model_dump(mode="json", include=_KEPT_WHEN_OMITTED - body.model_fields_set)
+    automation = AutomationDefinition.model_validate({**body.model_dump(mode="json"), **kept, "user": user.username})
     _check_persistent_session(automation)
     try:
         updated = server._automations_store.update_automation(automation_id, automation)
@@ -386,7 +399,7 @@ async def update_automation(
     _move_persistent_session(updated, previous_session_id=existing.persistent_session_id)
     # Listed sessions carry their owner's name: a rename has to reach them although no session changed.
     await server._session_list_cache.invalidate()
-    return _list_item(updated)
+    return await _list_item(updated)
 
 
 @router.delete("/automations/{automation_id}", status_code=204)

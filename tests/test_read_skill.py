@@ -470,3 +470,15 @@ async def test_list_skills_says_each_skills_build_state_and_why(tmp_path: Path) 
         "- sync-b: demo [not at HEAD] (excluded, its commands are not on PATH: its command 'sync' is also a "
         "command of sync-a)",
     ]
+
+
+@pytest.mark.anyio
+async def test_an_automation_session_reads_only_the_automations_skills(tmp_path: Path) -> None:
+    deps = _deps(tmp_path, [_build("weather", "succeeded", weather=_WEATHER)])
+    deps.allowed_skills = frozenset({"notes"})
+
+    result = await _read_skill(deps, "weather")
+
+    assert result.startswith("Error: weather is not one of the skills this automation may use.")
+    assert deps.session_state.activated_skills == []
+    _sync(deps).assert_not_awaited()
