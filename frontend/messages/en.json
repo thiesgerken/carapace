@@ -1726,8 +1726,6 @@
             "run": "Failed to run automation."
         },
         "notices": {
-            "created": "Automation created.",
-            "saved": "Automation saved.",
             "deleted": "Automation deleted.",
             "runStarted": "Run started.",
             "runQueued": "Run queued: the session is busy and takes it next."
@@ -1741,7 +1739,8 @@
             "remove": "Remove",
             "runNow": "Run now",
             "create": "Create",
-            "runWithInput": "Run with this input"
+            "runWithInput": "Run with input…",
+            "runOptions": "More ways to run"
         },
         "empty": {
             "noAutomations": "No automations yet. Create one to run a prompt on demand or on a cron schedule.",
@@ -1754,10 +1753,10 @@
             "name": "Name",
             "automationId": "Automation ID",
             "enabled": "Enabled",
-            "persistentSession": "Persistent Session",
+            "persistentSession": "Persistent session",
             "persistentSessionDisabled": "Can't be used in unattended mode",
-            "persistentSessionMissingIdHelp": "Enabled, but no session ID selected yet. Choose an existing session below.",
-            "persistentSessionActiveHelp": "Active: this session ID overrides the fresh-session options above.",
+            "persistentSessionMissingIdHelp": "Choose one of your chats, or enter a session ID.",
+            "persistentSessionActiveHelp": "Every run goes to this session. Its model and modes are its own.",
             "models": "Models",
             "modelsLinked": "Models linked",
             "modelsLinkedHelp": "Linked: changing either model updates both.",
@@ -1768,7 +1767,6 @@
             "prompt": "Prompt",
             "expression": "Expression",
             "timeZone": "Time Zone",
-            "inputOptional": "Input (Optional)",
             "archivePreviousSessions": "Archive previous sessions",
             "archivePreviousSessionsHelp": "When a new session starts, archive any earlier sessions still open from this automation.",
             "startInBackground": "Start in background",
@@ -1777,7 +1775,8 @@
             "memoryEnabledHelp": "Sessions of this automation are distilled into long-term memory like regular sessions.",
             "memoryContext": "Give the automation memory context",
             "memoryContextHelp": "The automation's agent sees recent memory in its prompt. Costs input tokens on every run and exposes recent personal context to the automation.",
-            "icon": "Icon"
+            "icon": "Icon",
+            "titleModel": "Title"
         },
         "placeholders": {
             "name": "Nightly inbox review",
@@ -1796,7 +1795,6 @@
             "failed": "failed",
             "cancelled": "cancelled"
         },
-        "costWithEquivalent": "{cost} (≈ {equivalent})",
         "overview": {
             "count": "{count, plural, one {# automation} other {# automations}}",
             "active": "{count} active",
@@ -1818,32 +1816,33 @@
         },
         "detail": {
             "back": "All automations",
-            "unsaved": "Unsaved changes: name, trigger, prompt and session wait for Save.",
+            "unsaved": "Unsaved changes",
             "more": "More actions",
             "sessionMode": "Session for each run",
             "freshSession": "New session per run",
-            "modelsDefault": "empty means default",
             "onDemandHelp": "No schedule: the automation runs only when started by hand or over the API.",
             "iconHelp": "One emoji, e.g. from the system's emoji picker. Saved at once.",
             "sections": {
-                "general": "Name and icon",
-                "trigger": "Trigger",
                 "session": "Session",
                 "behaviour": "Behaviour",
                 "memory": "Memory",
-                "runWithInput": "Run with input",
-                "runs": "Runs"
-            }
+                "runs": "Runs",
+                "when": "When",
+                "do": "Do",
+                "where": "Where"
+            },
+            "saved": "Saved",
+            "saving": "Saving…",
+            "changeIcon": "Change icon",
+            "editPrompt": "Edit prompt",
+            "promptHelp": "Markdown. What the agent is told on every run; the editor grows with the text.",
+            "saveForSessionOptions": "Save to set the options of new sessions.",
+            "yoloHint": "No sentinel review: operations go through at once.",
+            "unattendedHint": "Runs on its own, with nobody to approve anything.",
+            "memoryContextHint": "Costs input tokens on every run."
         },
         "history": {
-            "totals": "{runs, plural, one {# run} other {# runs}}, {failed} failed, {cost} in the last 30 days",
-            "triggered": "Triggered",
-            "trigger": "Trigger",
-            "outcome": "Outcome",
-            "duration": "Duration",
             "cost": "Cost",
-            "session": "Session",
-            "openSession": "Open session",
             "seconds": "{seconds} s",
             "minutes": "{minutes} min {seconds} s",
             "kind": {
@@ -1853,7 +1852,18 @@
             },
             "startedAt": "started {time}",
             "waited": "waited {duration}",
-            "turnTimeline": "The run's turn in the debug timeline"
+            "turnTimeline": "The run's turn in the debug timeline",
+            "last30Days": "Last 30 days",
+            "runs": "Runs",
+            "failed": "Failed"
+        },
+        "costTitle": "Estimated at list price: {estimate}. Billed: {billed}.",
+        "runDialog": {
+            "title": "Run with input",
+            "input": "Input",
+            "placeholder": "Appended to the prompt for this run only.",
+            "cancel": "Cancel",
+            "run": "Run"
         }
     },
     "sidebar": {
