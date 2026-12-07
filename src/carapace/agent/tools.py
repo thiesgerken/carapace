@@ -578,6 +578,8 @@ def create_agent(
     async def list_skills(ctx: RunContext[Deps]) -> str:
         """List every skill with its description and build state."""
         builds = await ctx.deps.skill_builds.ensure_built(ctx.deps.knowledge_dir)
+        allowed = ctx.deps.allowed_skills
+        builds = [b for b in builds if allowed is None or b.skill in allowed]
         if not builds:
             return "No skills available."
         descriptions = {s.name: s.description.strip() for s in ctx.deps.skill_catalog}
@@ -604,6 +606,14 @@ def create_agent(
             return _emit_tool_result(ctx, "read_skill", f"Error: {skill_name!r} is not a skill name.", exit_code=1)
         # Reading grants nothing, but the sentinel learns what later requests are about.
         _record(ctx, "read_skill", {"skill_name": skill_name})
+        if ctx.deps.allowed_skills is not None and skill_name not in ctx.deps.allowed_skills:
+            return _emit_tool_result(
+                ctx,
+                "read_skill",
+                f"Error: {skill_name} is not one of the skills this automation may use. The user chose them on the "
+                "automation's page; work with the skills in your list.",
+                exit_code=1,
+            )
         build = await ctx.deps.skill_builds.wait_built(ctx.deps.knowledge_dir, skill_name)
         if build is None:
             # Builds read the pushed HEAD: a skill only in /workspace is not there until it is pushed.

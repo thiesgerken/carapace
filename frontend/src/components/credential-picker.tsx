@@ -32,11 +32,13 @@ export function CredentialPicker({
   id,
   server,
   value,
+  disabled = false,
   onChange,
 }: {
   id: string;
   server: string;
   value: string | null;
+  disabled?: boolean;
   onChange: (vaultPath: string) => void;
 }) {
   const t = useTranslations("skills.credentialPicker");
@@ -158,6 +160,7 @@ export function CredentialPicker({
           value={open ? query : boundLabel}
           placeholder={(open && boundLabel) || t("placeholder")}
           title={value ?? undefined}
+          disabled={disabled}
           onFocus={() => setOpen(true)}
           onBlur={close}
           onChange={(event) => {
@@ -166,7 +169,7 @@ export function CredentialPicker({
             setOpen(true);
           }}
           onKeyDown={onKeyDown}
-          className="w-full rounded-md border border-border bg-background py-1 pl-2 pr-7 text-xs [&::-webkit-search-cancel-button]:appearance-none"
+          className="w-full rounded-md border border-border bg-background py-1 pl-2 pr-7 text-xs disabled:cursor-not-allowed disabled:opacity-60 [&::-webkit-search-cancel-button]:appearance-none"
         />
         {loading ? <Loader2 className="absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 animate-spin text-muted-foreground" /> : null}
       </div>

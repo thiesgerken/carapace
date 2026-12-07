@@ -11,11 +11,12 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from pydantic_ai.exceptions import UsageLimitExceeded
 
+from ..automation_access import allowed_skills, allowed_vault_paths, resolve_access, session_rules
 from ..builder.skill_builds import unbound_slot_hint
 from ..credentials import CredentialBackendError
 from ..credentials.oauth import NotOAuthStateError, OAuthStateRefusedError, fetch_for_sandbox
 from ..credentials.oauth import access_token as oauth_access_token
-from ..credentials.protocol import UnsupportedCredentialValueKindError
+from ..credentials.protocol import HiddenCredentialError, UnsupportedCredentialValueKindError
 from ..models.credentials import CredentialMetadata, CredentialValueKind
 from ..sandbox.destinations import DestinationRefusedError, ip_literal
 from ..sandbox.exec_flow import EXEC_ENDED_REJECTION, ORPHANED_REQUEST_REJECTION
@@ -30,7 +31,7 @@ from ..security import (
     evaluate_credential_with,
     evaluate_upfront_request_with,
 )
-from ..security.context import SkillCommandOrigin, UpfrontRequest
+from ..security.context import AuditEntry, SkillCommandOrigin, UpfrontRequest
 from ..security.sentinel import Sentinel
 from ..session.types import ActiveSession
 from ..usage import SessionBudgetExceededError
@@ -137,6 +138,74 @@ def _boundary_denied(rejection: str) -> Response:
     return Response(status_code=403, content=rejection, media_type="text/plain")
 
 
+async def _credential_limit(active: ActiveSession) -> frozenset[str] | None:
+    """The vault paths the session's automation lets it receive; None when nothing limits the session.
+
+    Read per request, from the automation as it is saved now and skills/config.json at HEAD, so the user's change
+    applies to a run in progress.
+    """
+    rules = session_rules(active.state, server._automations_store.get_automation)
+    if rules is None or rules.credentials is None:
+        return None
+    access = await resolve_access(rules.skills, server._engine._knowledge_dir_for_session(active.state.session_id))
+    return allowed_vault_paths(rules.credentials, access)
+
+
+def _record_policy_denial(active: ActiveSession, vault_paths: list[str], explanation: str, operation: str) -> None:
+    """A hard deny by a rule the user set beforehand, logged like a reviewed one: nobody was asked."""
+    if active.security is None:
+        raise RuntimeError(f"Session {active.state.session_id} has no security state")
+    active.security.record_credential_access(
+        vault_paths=vault_paths,
+        decision="denied",
+        explanation=explanation,
+        ui_label="[policy] denied",
+        approval_source="policy",
+        approval_verdict="deny",
+        ui_explanation=explanation,
+        audit_final="denied",
+        audit_args={"operation": operation, "vault_paths": vault_paths},
+    )
+
+
+def _outside_limit(active: ActiveSession, vault_paths: list[str], operation: str) -> Response:
+    paths = ", ".join(vault_paths)
+    explanation = (
+        f"Denied: {paths} is outside this automation's credentials, the ones bound to a slot of its skills in "
+        "skills/config.json and the extra ones the user listed. Nobody can approve it during the run; the user can "
+        "add it on the automation's page."
+    )
+    _record_policy_denial(active, vault_paths, explanation, operation)
+    return _boundary_denied(explanation)
+
+
+def _command_outside_skills(active: ActiveSession, command: str, skill: str) -> Response:
+    explanation = (
+        f"Denied: {command} is a command of {skill}, which is not one of the skills this automation may use. The user "
+        "chose them on the automation's page."
+    )
+    if active.security is None:
+        raise RuntimeError(f"Session {active.state.session_id} has no security state")
+    active.security.write_audit(
+        AuditEntry.now(
+            kind="tool_call",
+            tool="cgate request --command",
+            final_decision="denied",
+            args_summary={"command": command, "skill": skill, "approval_source": "policy"},
+            explanation=explanation,
+        )
+    )
+    return _boundary_denied(explanation)
+
+
+def _hidden(active: ActiveSession, vault_path: str, operation: str) -> Response:
+    """A credential the backend's expose/hide rules hide: logged, but to the sandbox a 404 like a missing one."""
+    _record_policy_denial(
+        active, [vault_path], f"{vault_path} is hidden by the credential backend's expose/hide rules.", operation
+    )
+    return Response(status_code=404, content="Credential not found")
+
+
 @sandbox_app.get("/credentials")
 async def list_credentials(request: Request, q: str = "") -> Response:
     """List/search available credentials (metadata only, no values, still sentinel-gated)."""
@@ -171,7 +240,9 @@ async def list_credentials(request: Request, q: str = "") -> Response:
         items = await credential_registry.search(q)
     except CredentialBackendError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
-    return JSONResponse([i.model_dump() for i in items])
+    # Filtered, not refused: a skill that searches keeps working with what it may use.
+    limit = await _credential_limit(active)
+    return JSONResponse([i.model_dump() for i in items if limit is None or i.vault_path in limit])
 
 
 class UpfrontRequestBody(BaseModel):
@@ -221,6 +292,10 @@ async def gate_request(request: Request, body: UpfrontRequestBody) -> Response:
             f"{body.command} is not a command of a skill built for this knowledge repo, so its settings and needs "
             "are unknown: push the skill, and run it once the builder has built it"
         )
+    active = server._engine.get_or_activate(session_id)
+    allowed = allowed_skills(active.state, server._automations_store.get_automation)
+    if allowed is not None and build.skill not in allowed:
+        return _command_outside_skills(active, body.command, build.skill)
     if unbound := build.unbound(body.command):
         return _boundary_denied(unbound_slot_hint(build.skill, unbound))
     needs = build.commands[body.command].needs
@@ -273,6 +348,9 @@ async def _review_upfront(
         raise HTTPException(status_code=403, detail="Session owner is not configured") from None
 
     active = server._engine.get_or_activate(session_id)
+    limit = await _credential_limit(active)
+    if limit is not None and (outside := [path for path in sorted({*vault_paths, *token_paths}) if path not in limit]):
+        return _outside_limit(active, outside, "upfront")
     sandbox_mgr = server._engine.sandbox_mgr
     running = sandbox_mgr.running_exec(session_id)
     if running is None:
@@ -290,6 +368,8 @@ async def _review_upfront(
     for path in sorted({*pending_paths, *pending_tokens}):
         try:
             metadata[path] = await credential_registry.fetch_metadata(path)
+        except HiddenCredentialError:
+            return _hidden(active, path, "upfront")
         except KeyError:
             return Response(status_code=404, content=f"credential not found: {path}", media_type="text/plain")
         except CredentialBackendError as exc:
@@ -380,17 +460,22 @@ async def fetch_credential(
     except KeyError:
         raise HTTPException(status_code=403, detail="Session owner is not configured") from None
 
+    active = server._engine.get_or_activate(session_id)
+    # Before the vault is read, the YOLO bypass, this exec's grants and the sentinel.
+    limit = await _credential_limit(active)
+    if limit is not None and vault_path not in limit:
+        return _outside_limit(active, [vault_path], "fetch")
     try:
         meta = await credential_registry.fetch_metadata(vault_path)
         credential_registry.require_supported(vault_path, kind)
+    except HiddenCredentialError:
+        return _hidden(active, vault_path, "fetch")
     except KeyError:
         return Response(status_code=404, content="Credential not found")
     except UnsupportedCredentialValueKindError as exc:
         return Response(status_code=400, content=str(exc), media_type="text/plain")
     except CredentialBackendError as exc:
         return _credential_backend_unavailable(exc)
-
-    active = server._engine.get_or_activate(session_id)
 
     denial = await _gate_credential_request(
         active,
@@ -446,14 +531,19 @@ async def fetch_oauth_access_token(request: Request, vault_path: str, refresh: b
         credential_registry = await server._credential_registry_for_session(session_id)
     except KeyError:
         raise HTTPException(status_code=403, detail="Session owner is not configured") from None
+    active = server._engine.get_or_activate(session_id)
+    limit = await _credential_limit(active)
+    if limit is not None and vault_path not in limit:
+        return _outside_limit(active, [vault_path], "fetch")
     try:
         meta = await credential_registry.fetch_metadata(vault_path)
+    except HiddenCredentialError:
+        return _hidden(active, vault_path, "fetch")
     except KeyError:
         return Response(status_code=404, content="Credential not found")
     except CredentialBackendError as exc:
         return _credential_backend_unavailable(exc)
 
-    active = server._engine.get_or_activate(session_id)
     audit_args = {"operation": "fetch", "vault_path": vault_path, "value_kind": "oauth_access_token"}
     denial = await _gate_credential_request(
         active,

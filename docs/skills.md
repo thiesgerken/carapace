@@ -62,7 +62,7 @@ It waits until the commands are usable. While the skill builds, it waits for the
 
 The agent reads nothing else. Its tool result carries the skill's icon apart from that text (`skill_icon` of the `tool_result` message and the saved event), only for the chat card, which shows it in place of the tool's own icon.
 
-`read_skill` finds only skills that `skills/flake.nix` lists at the pushed `HEAD`; for any other name it says how to list one. A skill whose build ended before `SKILL.md` could be read (an evaluation error, a leftover frontmatter among them) returns the reason instead.
+`read_skill` finds only skills that `skills/flake.nix` lists at the pushed `HEAD`; for any other name it says how to list one. In a session an automation created, it also refuses a skill that is not among the automation's [skills](automations.md#access), and `list_skills` leaves those out. A skill whose build ended before `SKILL.md` could be read (an evaluation error, a leftover frontmatter among them) returns the reason instead.
 
 Like every tool, the `read_skill` call itself is not reviewed, but it is in the action log together with its result, so the sentinel knows which skill the requests that follow belong to and what the skill's `SKILL.md` says ([Reading a skill as a security event](#reading-a-skill-as-a-security-event)).
 
@@ -73,6 +73,8 @@ The agent's system prompt lists every skill `skills/flake.nix` lists, each under
 The server gets `SKILL.md` with the build result. While a changed skill builds, or after its rebuild failed before its manifest evaluated, the catalog keeps the description of its last succeeded build; only a skill that was never built says it is being built (or that the builder cannot be reached). Each session takes its catalog once, on its first turn, and keeps it like the memory block until `/compact` ([persistent-context.md](persistent-context.md#known-breaks)); `/skills` shows that same catalog. A skill pushed mid-session is not in the catalog until then, but `read_skill` finds it by name right away. After a server restart, taking a catalog waits briefly for the builder to say which results it already has.
 
 The full `SKILL.md` is loaded only when the agent decides a skill is relevant, with `read_skill`.
+
+A session an automation created lists only the automation's [skills](automations.md#access), when it limits them. That list is no sandbox: it narrows what the agent sees and which credentials count as declared, while a wrapper without credentials or settings never asks the server, and the sandbox can still reach any store path. Credentials are limited separately, as a hard limit.
 
 ### Broken skills
 

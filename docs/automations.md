@@ -66,6 +66,9 @@ automations:
 | `memory_enabled`        | Include this automation's sessions in [long-term memory](memory.md) (default `false`)                             |
 | `memory_context`        | Give fresh sessions of this automation the [memory block](memory.md#in-the-agents-prompt) in their system prompt (default `false`) |
 | `icon`                  | Optional single emoji, shown instead of the generic automation icon on its badges, trigger headers and card; anything else is rejected with `422` |
+| `skills`                | The skills the sessions it creates see, as a list of names (`[]` for none); `null` (the default) for every skill. See [Access](#access) |
+| `credentials`           | `{"extra": [vault paths]}`: the sessions it creates receive only their declared credentials plus these (the default for a new automation); `null` for no limit. See [Access](#access) |
+| `knowledge_push`        | Whether the sessions it creates may push to the knowledge repo (default `false`). See [Access](#access) |
 
 ## Trigger model
 
@@ -127,6 +130,34 @@ A run never restarts a stalled queue: when the session is idle but its queue sti
 
 A queued run keeps the trigger and the run context it fired with, so it is answered even if its automation is deleted in the meantime. A recalled run ends `cancelled` in the [run history](#run-history).
 
+## Access
+
+An automation often reads untrusted input (a webhook payload, a stranger's mail) and runs with nobody watching. Three settings fix up front what the sessions it creates may use. The lists are allowlists, so a new skill or vault entry is never allowed by accident.
+
+- **`skills`**: the skills its sessions see. `null` is every skill.
+- **`credentials`**: the vault paths its sessions may receive, `null` for no limit. Otherwise the *declared* credentials (the vault paths `skills/config.json` binds to a slot of one of its skills that is listed in `skills/flake.nix` and turned on), plus the vault paths in `extra`.
+- **`knowledge_push`**: whether its sessions may push to the knowledge repo.
+
+A replace (`PUT`) that leaves `skills`, `credentials` or `knowledge_push` out keeps them as stored, so a client that does not know them cannot lift a limit; it sends the value to change one. A new automation starts with `credentials: {"extra": []}` and `knowledge_push: false`, however it is created (web UI, API, or the agent through the API); `skills` starts at `null`. Migrations 0033 and 0034 wrote `credentials: null` and `knowledge_push: true` into every automation that existed before, so they kept working unchanged.
+
+They apply only to the sessions the automation created: the server finds the automation through the session's owner, not through the turn. A persistent session mixes the user's own turns with the automation's, and a running `exec` does not know which turn it belongs to, so there the settings are stored but not applied, and so is any session of the automation that became its persistent session. Interactive sessions are never limited: the user is there, and the sentinel can ask them. A session whose automation was deleted (a run may still be queued or running, and deleting the automation cleared its owner) keeps no skills and no credentials, and may not push.
+
+**The skill list is not a sandbox.** For a session of the automation:
+
+- the [skill catalog](skills.md#discovery-progressive-disclosure) in the system prompt and `list_skills` hold only its skills (the catalog is still taken once per session, so the prompt prefix stays fixed for the session's lifetime);
+- `read_skill` refuses any other skill, so no other skill's commands reach the sandbox's `PATH`;
+- `cgate request --command` for a command of another skill is refused.
+
+It keeps the agent from being confused by skills it does not need and decides which credentials count as declared. It is no hard boundary: a wrapper without credentials or settings never asks the server, and a process in the sandbox can still reach any store path.
+
+**The credential list is the hard limit.** It is checked on vault paths, before the YOLO bypass, the `exec`'s earlier grants and the sentinel: `ccred get` and the OAuth token route refuse a path outside it, and so does a wrapper's or a command's `cgate request`, while `ccred list` and `ccred search` return only the entries inside it, so skills that search keep working. A refusal is a hard deny, not an escalation (there is nobody to ask, and the user decided beforehand): the agent reads why, and the action log records a denied credential access with approval source `policy` (see [credentials.md](credentials.md#automation-limits)). The sentinel still reviews everything that passes. Both settings are read on every request, from the automation as it is saved and from the knowledge repo at `HEAD`, so a change the user saves applies to a run in progress. The skill catalog is the exception: it stays as the session took it.
+
+**Pushes.** Without `knowledge_push`, every push from a session of the automation is refused in the [push review](security.md#git-push-evaluation), before the YOLO bypass and the sentinel. With it, pushes go to the sentinel as any other. A refusal tells the agent why and is logged with approval source `policy`. The server's own commits to the knowledge repo (archived conversations, the memory mirror) are no pushes and never pass this check.
+
+With pushes allowed, the credential limit is only as strong as the sentinel's push review: the declared credentials are read from `skills/config.json` and `skills/flake.nix` in the knowledge repo, so a run that pushes a new slot binding or skill there widens its own limit unless the sentinel refuses the push.
+
+A listed skill that is missing from `skills/flake.nix` or turned off does not fail a run; it simply declares nothing. The API reports both with the automation ([REST API](#rest-api)).
+
 ## Owner
 
 An automation owns the sessions its runs create and its persistent session. The sidebar row and the chat header show the owner's name as a badge, which opens the automation. The session API returns it as `owner: {kind, id, name, icon}`, `null` for the user's own chats.
@@ -178,6 +209,8 @@ The Automations page (`/automations`, in the account menu) is one page with two 
 
   The [runs](#run-history) stand on the right of a wide screen and below the sections on a narrow one: the 30-day runs, failures and cost, the strip of the latest runs, then every run newest first, 20 a page, as a row like the sidebar's sessions. A row shows the session title's leading emoji in a column of its own (coloured or monochrome as the browser's session emoji setting says), the title (the automation's name until the session has one), and how it was triggered, when, how long it took, how long it waited in the session's queue when that was more than a few seconds, and its cost. The outcome icon at its end is muted for ok and coloured only for failed and cancelled; beside it a link opens the run's turn in the debug view's timeline, and the rest of the row opens the session. The runs of a persistent session share its title, so there the time leads and there is no emoji column. A cost is the estimate at list price (`equivalent_cost_usd`); what was billed is in its tooltip. "Run now" has a menu that runs with an [invocation payload](#invocation-payloads), asked for in a dialog.
 
+  Below the options, the **Access** block sets what the sessions the automation creates get (#873): the skills (all, or only the ones picked from the user's skills, shown with their icons), "Declared credentials only" with the vault paths that count as declared (bound to a slot of an allowed skill, as the server resolves them in the item's `access`) and extra vault paths picked with the skill slots' credential search, and "May push to the knowledge repo". A listed skill the repo lacks or turns off stays in the list, marked "missing" or "turned off". The block says plainly that the skill list only limits what the agent sees, while the credential list is enforced. With a persistent session the block is disabled with a hint: the limits only cover sessions the automation creates. All of it saves at once.
+
 Saving: switches, selects and the icon save at once, on top of what the server has, and show what it answered, so a failed one leaves nothing behind. Name, trigger, prompt and the persistent session are a draft behind Save, with a quiet "Unsaved changes" beside it ("Saved" otherwise), so a half-typed prompt or cron expression never runs. Save sends the server's definition with the draft's fields; choosing a persistent session clears the new-session options and models it keeps for itself. The icon is a button beside the name; its field takes one emoji in emoji presentation, as the server does. A new automation is all draft until its first save creates it. Delete is in the page's `⋯` menu.
 
 The icon is drawn monochrome in the text colour with Noto Emoji (`@fontsource/noto-emoji`, self-hosted): its `@font-face` rules are split by unicode range, so a browser fetches only the chunks of the emoji it shows (3 to 109 KB each, about 510 KB for all). U+FE0F is dropped before drawing, as it makes Chrome pick the colour emoji font. Flags show as Noto's boxed letters, skin tones as the neutral glyph, and an emoji newer than the font in the system's colour glyph.
@@ -196,7 +229,7 @@ Both views follow the [run notices](#run-history), so a card's summary and the h
 | `/api/automations/{automation_id}/run` | `POST`   | Run an automation immediately |
 | `/api/automations/{automation_id}/runs` | `GET`   | The automation's runs, newest first, paged (`limit`, `cursor`) |
 
-The list, a fetch, a create and a replace answer with the automation and its `summary`: `next_run_at` (the next cron trigger, `null` when paused or without triggers), `recent_runs` (the latest 20 runs, newest first) and `last_30_days` (`runs`, `failed`, `cost_usd`, `equivalent_cost_usd` over the runs triggered in the last 30 days).
+The list, a fetch, a create and a replace answer with the automation, its `access` and its `summary`. `access` resolves the [Access](#access) settings against the knowledge repo at `HEAD`: `declared` lists the declared credentials as `{"vault_path", "skill", "slot"}` (also with `credentials: null`, so a client can show what a limit would allow), `missing_skills` the listed skills that `skills/flake.nix` does not list, and `disabled_skills` those turned off in `skills/config.json`. The `summary` holds `next_run_at` (the next cron trigger, `null` when paused or without triggers), `recent_runs` (the latest 20 runs, newest first) and `last_30_days` (`runs`, `failed`, `cost_usd`, `equivalent_cost_usd` over the runs triggered in the last 30 days).
 
 A run is `{"id", "automation_id", "trigger_kind", "triggered_at", "started_at", "ended_at", "outcome", "session_id", "turn_id", "cost"}`, `cost` being `{"cost_usd", "equivalent_cost_usd"}` or `null` until a turn takes the run. The runs route answers `{"items", "next_cursor", "has_more"}`; `next_cursor` goes back as `cursor` for the next page.
 

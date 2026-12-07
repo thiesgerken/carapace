@@ -35,6 +35,7 @@ import carapace.server.sandbox_api as sandbox_api
 from carapace.api_keys import Access, ApiKeyGrant, ApiKeyStore, Scope
 from carapace.artifact_shares import ArtifactShareStore
 from carapace.auth import AuthStore, UserIdentity
+from carapace.automation_access import allowed_skills
 from carapace.automations import AutomationsScheduler, AutomationsStore
 from carapace.bootstrap import ensure_data_dir
 from carapace.builder.client import BuilderClient
@@ -73,6 +74,7 @@ from carapace.models.credentials import (
 )
 from carapace.models.git import SessionArtifactChange
 from carapace.models.session import SessionBudget, SessionOwner, SessionStatus, TurnTrigger
+from carapace.models.skills import SkillInfo
 from carapace.models.user import UserConfig
 from carapace.notifications.presence import NotificationPresenceRegistry
 from carapace.notifications.store import NotificationStore
@@ -87,7 +89,13 @@ from carapace.sandbox.overview import SandboxOverviewEntry
 from carapace.sandbox.state import SessionSandboxSnapshot, save_sandbox_snapshot
 from carapace.sandbox.stats import SandboxStats, StatsSample
 from carapace.sandbox.tunnels import ExecEndedError, Tunnel
-from carapace.security.context import CredentialAccessEntry, SentinelVerdict, SessionSecurity, SkillCommandOrigin
+from carapace.security.context import (
+    CredentialAccessEntry,
+    GitPushEntry,
+    SentinelVerdict,
+    SessionSecurity,
+    SkillCommandOrigin,
+)
 from carapace.server import app, internal_app, sandbox_app
 from carapace.server.runtime import KnowledgeGitRuntime
 from carapace.server.session_events import hub as session_events_hub
@@ -198,6 +206,7 @@ def _setup_server(tmp_path, monkeypatch, db_factory):
         credential_registry_for_session=credential_registry_for_session,
         knowledge_repo_for_session=knowledge_repo_for_session,
         memory_block_for=lambda _user, _state: "",
+        allowed_skills_for=lambda state: allowed_skills(state, srv._automations_store.get_automation),
         on_session_change=publish_session_change,
     )
     srv._session_archive = SessionArchiveService(
@@ -7304,3 +7313,269 @@ def test_the_runs_page_breaks_ties_by_id_and_survives_its_cursor_runs_session_go
     assert [r["id"] for r in first["items"]] == [ids[2], ids[1]]
     assert [r["id"] for r in rest.json()["items"]] == [ids[0]]
     assert client.get("/api/automations/mail/runs?cursor=abc", headers=auth_headers).status_code == 400
+
+
+# --- Automation access (docs/automations.md, "Access") ---
+
+
+def _knowledge_with_skills(config: dict[str, object]) -> None:
+    """Thies's knowledge repo at HEAD lists the skills weather and notes, with *config* as skills/config.json."""
+    repo = srv._knowledge_repo_registry.get_for_user("thies").knowledge_dir
+    repo.mkdir(parents=True, exist_ok=True)
+    git = ["git", "-C", str(repo), "-c", "user.name=Test", "-c", "user.email=test@example.com"]
+    subprocess.run([*git, "init", "-q"], check=True)
+    write_skills_flake(repo / "skills", ["weather", "notes"])
+    (repo / "skills" / "config.json").write_text(json.dumps(config))
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-qm", "skills"], check=True)
+
+
+_BINDINGS = {"weather": {"credentials": {"api": "demo/weather-key"}}, "notes": {"credentials": {"db": "demo/notes-db"}}}
+
+
+def _automation_session(**fields: Any) -> str:
+    """A session the automation `mail` created, with *fields* on its definition."""
+    _mail_automation(**fields)
+    return srv._engine.session_mgr.create_session(
+        "automation", SessionOwner(kind="automation", id="mail"), user="thies", unattended=True
+    ).session_id
+
+
+def _credential_denials(sid: str) -> list[CredentialAccessEntry]:
+    entries = srv._engine.get_or_activate(sid).security.action_log  # type: ignore[union-attr]
+    return [e for e in entries if isinstance(e, CredentialAccessEntry) and e.decision == "denied"]
+
+
+def test_a_new_automation_is_limited_to_its_declared_credentials_and_says_which_they_are(client, auth_headers):
+    _knowledge_with_skills(_BINDINGS | {"notes": {"enable": False, "credentials": {"db": "demo/notes-db"}}})
+    body = {"id": "mail", "name": "Mail", "prompt": "Sort it.", "skills": ["weather", "notes", "vikunja"]}
+
+    created = client.post("/api/automations", json=body, headers=auth_headers).json()
+
+    assert created["credentials"] == {"extra": []}
+    assert created["access"] == {
+        "declared": [{"vault_path": "demo/weather-key", "skill": "weather", "slot": "api"}],
+        "missing_skills": ["vikunja"],
+        "disabled_skills": ["notes"],
+    }
+    repeated = client.post("/api/automations", json=body | {"id": "twice", "skills": ["a", "a"]}, headers=auth_headers)
+    assert repeated.status_code == 422
+
+
+@pytest.mark.parametrize("yolo", [False, True])
+def test_a_credential_outside_the_automations_limit_is_denied_before_the_sentinel(
+    client, auth_headers, monkeypatch, yolo
+):
+    _knowledge_with_skills(_BINDINGS)
+    sid = _automation_session(skills=["weather"], credentials={"extra": ["demo/extra"]})
+    srv._engine.get_or_activate(sid).security.yolo_mode = yolo  # type: ignore[union-attr]
+    sentinel, mock_reg = _gated_credential(monkeypatch, sid, _ALLOW)
+    _running_exec("ccred get demo/notes-db", approved={("demo/notes-db", "password")})
+    sb_client = TestClient(sandbox_app)
+    headers = _sandbox_basic_auth(sid)
+
+    denied = sb_client.get("/credentials/demo/notes-db", headers=headers)
+
+    # Outside even though this exec holds a grant for it: the limit comes first, before the vault is read.
+    assert denied.status_code == 403
+    assert "outside this automation's credentials" in denied.text
+    mock_reg.fetch_metadata.assert_not_awaited()
+    sentinel.evaluate_credential_access.assert_not_awaited()
+    assert [entry.vault_paths for entry in _credential_denials(sid)] == [["demo/notes-db"]]
+    # Declared through the allowed skill's slot, and listed as extra: both reach the review as before.
+    assert sb_client.get("/credentials/demo/weather-key", headers=headers).status_code == 200
+    assert sb_client.get("/credentials/demo/extra", headers=headers).status_code == 200
+
+
+def test_the_automations_limit_also_holds_for_access_tokens_and_upfront_requests(client, auth_headers, monkeypatch):
+    _knowledge_with_skills(_BINDINGS)
+    sid = _automation_session(skills=["weather"])
+    sentinel, _, _ = _gate_setup(monkeypatch, sid, _ALLOW)
+    sb_client = TestClient(sandbox_app)
+    headers = _sandbox_basic_auth(sid)
+
+    token = sb_client.get("/oauth-token/demo/notes-db", headers=headers)
+    upfront = sb_client.post(
+        "/gate",
+        json={"credentials": ["demo/weather-key", "demo/notes-db"], "domains": ["api.example.com"]},
+        headers=headers,
+    )
+
+    assert (token.status_code, upfront.status_code) == (403, 403)
+    sentinel.evaluate_upfront_request.assert_not_awaited()
+    assert [entry.vault_paths for entry in _credential_denials(sid)] == [["demo/notes-db"], ["demo/notes-db"]]
+    allowed = sb_client.post("/gate", json={"credentials": ["demo/weather-key"]}, headers=headers)
+    assert allowed.status_code == 200
+
+
+def test_listing_credentials_shows_only_what_the_automation_allows(client, auth_headers, monkeypatch):
+    _knowledge_with_skills(_BINDINGS)
+    sid = _automation_session(skills=["weather"])
+    _, mock_reg = _gated_credential(monkeypatch, sid, _ALLOW)
+    mock_reg.search = AsyncMock(
+        return_value=[CredentialMetadata(vault_path=path, name=path) for path in ("demo/weather-key", "demo/bank")]
+    )
+    srv._engine.get_or_activate(sid).sentinel.evaluate_credential_listing = AsyncMock(return_value=_ALLOW)  # type: ignore[union-attr]
+    _running_exec("ccred list")
+
+    listed = TestClient(sandbox_app).get("/credentials", headers=_sandbox_basic_auth(sid))
+
+    assert [item["vault_path"] for item in listed.json()] == ["demo/weather-key"]
+
+
+def test_a_command_of_a_skill_the_automation_does_not_use_is_refused(client, auth_headers, monkeypatch):
+    sid = _automation_session(skills=["notes"])
+    _skill_with(monkeypatch, {"weather": _command(domains=["api.example.com"])})
+    _gate_setup(monkeypatch, sid, _ALLOW, command="weather")
+
+    resp = TestClient(sandbox_app).post(
+        "/gate", json={"store_path": _STORE_PATH, "command": "weather"}, headers=_sandbox_basic_auth(sid)
+    )
+
+    assert resp.status_code == 403
+    assert "not one of the skills this automation may use" in resp.text
+    [audit] = [
+        entry for entry in srv._engine.session_mgr.load_audit(sid) if entry.get("tool") == "cgate request --command"
+    ]
+    assert (audit["final_decision"], audit["args_summary"]["approval_source"]) == ("denied", "policy")
+
+
+@pytest.mark.parametrize("session", ["persistent", "user"])
+def test_the_limits_leave_a_persistent_session_and_the_users_own_alone(client, auth_headers, monkeypatch, session):
+    _knowledge_with_skills(_BINDINGS)
+    owned = srv._engine.session_mgr.create_session(
+        "automation", SessionOwner(kind="automation", id="mail"), user="thies"
+    ).session_id
+    chat = client.post("/api/sessions", headers=auth_headers).json()["session_id"]
+    sid = owned if session == "persistent" else chat
+    _mail_automation(unattended=False, persistent_session_id=owned, skills=["notes"], credentials={"extra": []})
+    sentinel, _ = _gated_credential(monkeypatch, sid, _ALLOW)
+    _running_exec("ccred get demo/bank")
+
+    resp = TestClient(sandbox_app).get("/credentials/demo/bank", headers=_sandbox_basic_auth(sid))
+
+    assert resp.status_code == 200
+    sentinel.evaluate_credential_access.assert_awaited_once()
+    state = srv._engine.get_or_activate(sid).state
+    assert allowed_skills(state, srv._automations_store.get_automation) is None
+
+
+def test_the_skill_catalog_of_an_automation_session_holds_only_its_skills(client, auth_headers, monkeypatch):
+    sid = _automation_session(skills=["weather"])
+    catalog = [SkillInfo(name="weather", description="Forecast"), SkillInfo(name="bank", description="Transfers")]
+    monkeypatch.setattr(srv._skill_builds, "catalog", lambda _dir: catalog)
+
+    assert [skill.name for skill in srv._engine._skill_catalog_for_session(sid)] == ["weather"]
+
+
+def test_a_hidden_credential_is_logged_and_still_looks_missing(client, auth_headers, monkeypatch, tmp_path):
+    monkeypatch.setenv("CARAPACE_ALLOW_FILE_CREDENTIAL_BACKEND", "true")
+    (tmp_path / "thies.env").write_text("token=t\nbank=b\n")
+    backend = FileCredentialBackendConfig(path="thies.env", expose=["token"])
+    srv._auth_store.update_user("thies", {"config": UserConfig(credentials={"backends": {"dev": backend}})})
+    sid = client.post("/api/sessions", headers=auth_headers).json()["session_id"]
+    _running_exec("ccred get dev/bank")
+
+    resp = TestClient(sandbox_app).get("/credentials/dev/bank", headers=_sandbox_basic_auth(sid))
+
+    assert resp.status_code == 404
+    assert [entry.vault_paths for entry in _credential_denials(sid)] == [["dev/bank"]]
+
+
+def _push_review(sid: str) -> tuple[dict[str, str], AsyncMock]:
+    """The pre-receive hook's review of a push from *sid*, with a sentinel that allows."""
+    active = srv._engine.get_or_activate(sid)
+    review = AsyncMock(return_value=SentinelVerdict(decision="allow", explanation="ok", risk_level="low"))
+    active.sentinel.evaluate_push = review  # type: ignore[union-attr]
+    body = {
+        "session_id": sid,
+        "ref": "refs/heads/main",
+        "is_default_branch": True,
+        "commits": "change",
+        "diff": "",
+        "flake_locks": [],
+    }
+    return TestClient(internal_app).post("/internal/sentinel/evaluate-push", json=body).json(), review
+
+
+def _push_denials(sid: str) -> list[GitPushEntry]:
+    entries = srv._engine.get_or_activate(sid).security.action_log  # type: ignore[union-attr]
+    return [e for e in entries if isinstance(e, GitPushEntry) and e.decision == "denied"]
+
+
+@pytest.mark.parametrize("yolo", [False, True])
+def test_an_automation_that_may_not_push_is_refused_before_the_sentinel(client, auth_headers, yolo):
+    sid = _automation_session()
+    srv._engine.get_or_activate(sid).security.yolo_mode = yolo  # type: ignore[union-attr]
+
+    answer, review = _push_review(sid)
+
+    assert answer["verdict"] == "deny"
+    assert "may not push to the knowledge repo" in answer["reason"]
+    review.assert_not_awaited()
+    assert len(_push_denials(sid)) == 1
+
+
+@pytest.mark.parametrize("credentials", [{"extra": []}, None])
+def test_an_automation_that_may_push_goes_to_the_sentinel_as_before(client, auth_headers, credentials):
+    sid = _automation_session(knowledge_push=True, credentials=credentials)
+
+    answer, review = _push_review(sid)
+
+    assert answer == {"verdict": "allow"}
+    review.assert_awaited_once()
+
+
+def test_a_run_of_a_deleted_automation_may_not_push(client, auth_headers):
+    sid = _automation_session(knowledge_push=True, credentials=None)
+    assert client.delete("/api/automations/mail", headers=auth_headers).status_code == 204
+
+    answer, review = _push_review(sid)
+
+    assert answer["verdict"] == "deny"
+    review.assert_not_awaited()
+
+
+@pytest.mark.parametrize("session", ["persistent", "user"])
+def test_the_push_rule_leaves_a_persistent_session_and_the_users_own_alone(client, auth_headers, session):
+    owned = srv._engine.session_mgr.create_session(
+        "automation", SessionOwner(kind="automation", id="mail"), user="thies"
+    ).session_id
+    chat = client.post("/api/sessions", headers=auth_headers).json()["session_id"]
+    _mail_automation(unattended=False, persistent_session_id=owned, knowledge_push=False)
+
+    answer, review = _push_review(owned if session == "persistent" else chat)
+
+    assert answer == {"verdict": "allow"}
+    review.assert_awaited_once()
+
+
+def test_a_run_of_a_deleted_automation_keeps_no_credentials(client, auth_headers, monkeypatch):
+    sid = _automation_session(credentials=None)
+    assert client.delete("/api/automations/mail", headers=auth_headers).status_code == 204
+    sentinel, _ = _gated_credential(monkeypatch, sid, _ALLOW)
+    _running_exec("ccred get demo/bank")
+
+    resp = TestClient(sandbox_app).get("/credentials/demo/bank", headers=_sandbox_basic_auth(sid))
+
+    assert resp.status_code == 403
+    sentinel.evaluate_credential_access.assert_not_awaited()
+    assert allowed_skills(srv._engine.get_or_activate(sid).state, srv._automations_store.get_automation) == frozenset()
+
+
+def test_a_replace_without_the_access_settings_keeps_them(client, auth_headers):
+    _mail_automation(skills=["weather"], credentials={"extra": ["demo/extra"]}, knowledge_push=True)
+    body = {"id": "mail", "name": "Mail router", "prompt": "Sort it, carefully."}
+
+    replaced = client.put("/api/automations/mail", json=body, headers=auth_headers).json()
+
+    assert (replaced["prompt"], replaced["skills"], replaced["credentials"], replaced["knowledge_push"]) == (
+        "Sort it, carefully.",
+        ["weather"],
+        {"extra": ["demo/extra"]},
+        True,
+    )
+    lifted = client.put(
+        "/api/automations/mail", json=body | {"skills": None, "credentials": None}, headers=auth_headers
+    )
+    assert (lifted.json()["skills"], lifted.json()["credentials"]) == (None, None)

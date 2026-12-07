@@ -51,6 +51,9 @@ function fakeServer(runPages: Record<string, { items: ReturnType<typeof run>[]; 
         if (method === "PUT" && requests.holdPuts) await new Promise<void>((release) => requests.holdPuts!.push(release));
         return Response.json({ ...body, summary: automation().summary });
       }
+      if (url.pathname === "/api/knowledge/skills") {
+        return Response.json({ skills: [{ name: "mail", icon: "📬" }, { name: "weather", icon: null }] });
+      }
       if (url.pathname === "/api/sessions") {
         const items = url.searchParams.get("owner") === "none"
           ? [session("chat-1", "Week planning"), session("chat-unattended", "Nightly", true)]
@@ -183,6 +186,8 @@ test("a new automation is all draft until its first save creates it", async () =
       [(post.body as Automation).id, (post.body as Automation).name, (post.body as Automation).memory_enabled],
       ["evening-digest", "Evening digest", true],
     );
+    // Limited from the start: declared credentials only, no knowledge pushes.
+    assert.deepEqual([(post.body as Automation).skills, (post.body as Automation).credentials, (post.body as Automation).knowledge_push], [null, { extra: [] }, false]);
     assert.equal(saved[0].id, "evening-digest");
     await view.unmount();
   } finally {
@@ -441,6 +446,73 @@ test("run with input asks for the input in a dialog and sends it with the run", 
     await runInAct(() => sleep(10));
     const sent = requests.find((request) => request.path === "/api/automations/digest/run")!;
     assert.equal((sent.body as { data: string }).data, "Skip the calendar today.");
+    await view.unmount();
+  } finally {
+    restore();
+  }
+});
+
+const lastPut = (requests: FakeServer) => requests.filter((request) => request.method === "PUT").at(-1)!.body as Automation;
+
+test("the access block saves each control at once and shows which vault paths count as declared", async () => {
+  const restore = installDom();
+  const requests = fakeServer();
+  try {
+    const access = { declared: [{ vault_path: "mail/imap", skill: "mail", slot: "imap" }], missing_skills: [], disabled_skills: [] };
+    const view = await renderDetail(automation({ access }));
+    assert.ok(view.container.textContent!.includes("mail/imapmail · imap"));
+
+    await click(button(view.container, "Only these"));
+    await runInAct(() => sleep(10));
+    assert.deepEqual(lastPut(requests).skills, []);
+    assert.ok(view.container.textContent!.includes("None picked: the agent sees no skill."));
+
+    await click(view.container.querySelector<HTMLButtonElement>('[aria-label="Allowed skills"] button[aria-pressed="false"]')!);
+    await runInAct(() => sleep(10));
+    assert.deepEqual(lastPut(requests).skills, ["mail"]);
+
+    await click(button(view.container, "Declared credentials only"));
+    await runInAct(() => sleep(10));
+    assert.deepEqual(lastPut(requests).credentials, { extra: [] });
+
+    await click(button(view.container, "May push to the knowledge repo"));
+    await runInAct(() => sleep(10));
+    assert.equal(lastPut(requests).knowledge_push, false);
+    await view.unmount();
+  } finally {
+    restore();
+  }
+});
+
+test("a listed skill the repo lacks stays, marked missing, and an extra path can be removed", async () => {
+  const restore = installDom();
+  const requests = fakeServer();
+  try {
+    const view = await renderDetail(automation({
+      skills: ["mail", "ghost"],
+      credentials: { extra: ["shop/api"] },
+      access: { declared: [], missing_skills: ["ghost"], disabled_skills: [] },
+    }));
+    const pills = Array.from(view.container.querySelectorAll('[aria-label="Allowed skills"] button'), (pill) => pill.textContent);
+    assert.deepEqual(pills, ["📬mail", "weather", "ghostmissing"]);
+
+    await click(button(view.container, "Remove shop/api"));
+    await runInAct(() => sleep(10));
+    assert.deepEqual(lastPut(requests).credentials, { extra: [] });
+    await view.unmount();
+  } finally {
+    restore();
+  }
+});
+
+test("with a persistent session the access block is disabled and says why", async () => {
+  const restore = installDom();
+  fakeServer();
+  try {
+    const view = await renderDetail(automation({ persistent_session_id: "chat-1", unattended: false, skills: ["mail"], credentials: { extra: [] } }));
+    const block = Array.from(view.container.querySelectorAll("section")).find((section) => section.querySelector("h3")?.textContent === "Access")!;
+    assert.ok(block.textContent!.includes("only to sessions the automation creates"));
+    assert.deepEqual(Array.from(block.querySelectorAll("button, input"), (control) => (control as HTMLButtonElement).disabled).filter((on) => !on), []);
     await view.unmount();
   } finally {
     restore();

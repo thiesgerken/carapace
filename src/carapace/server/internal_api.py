@@ -9,8 +9,9 @@ from fastapi import FastAPI
 from pydantic import BaseModel
 from pydantic_ai.exceptions import UsageLimitExceeded
 
+from ..automation_access import push_refusal, session_rules
 from ..git.flake_lock import summarize_lock_change
-from ..security import evaluate_push_with
+from ..security import deny_push_by_policy, evaluate_push_with
 from ..usage import SessionBudgetExceededError
 from .state import server_module
 
@@ -44,6 +45,10 @@ async def evaluate_push(req: PushEvalRequest) -> dict[str, str]:
         return {"verdict": "deny", "reason": "Session not found"}
     if active.security is None or active.sentinel is None:
         return {"verdict": "deny", "reason": "Session not initialized"}
+    rules = session_rules(active.state, server._automations_store.get_automation)
+    if rules is not None and (refusal := push_refusal(rules)) is not None:
+        evaluation = await deny_push_by_policy(active.security, req.ref, refusal)
+        return {"verdict": "deny", "reason": evaluation.rejection}
 
     # The pre-receive hook runs in its own request, outside the git push that triggered it.
     with server._engine.llm_request_recording(active), server._engine.attach_sandbox_call(req.session_id):

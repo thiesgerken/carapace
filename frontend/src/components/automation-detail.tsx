@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Archive,
   ArrowLeft,
@@ -21,12 +21,13 @@ import {
   Trash2,
   X,
   Zap,
-  type LucideIcon,
 } from "lucide-react";
 import { useTranslations } from "next-intl";
 import type { AutomationRunListener } from "@/components/app-shell-context";
+import { AccessGroup, type AccessField } from "@/components/automation-access";
 import { automationHref } from "@/components/automation-card";
 import { AutomationIcon } from "@/components/automation-icon";
+import { Group, OptionSwitch, Segmented } from "@/components/automation-options";
 import { AutomationPrompt } from "@/components/automation-prompt";
 import { AutomationRunHistory } from "@/components/automation-run-history";
 import { useMinuteClock } from "@/components/automations-overview";
@@ -90,7 +91,8 @@ type InstantField =
   | "sentinel_model_name"
   | "title_model_name"
   | "memory_enabled"
-  | "memory_context";
+  | "memory_context"
+  | AccessField;
 
 type ModelField = "agent_model_name" | "sentinel_model_name" | "title_model_name";
 
@@ -413,24 +415,21 @@ export function AutomationDetail({
               <div className="grid items-start gap-3 md:grid-cols-2">
                 <div className="flex flex-col gap-3">
                   <Group title={t("detail.sections.session")}>
-                    <div role="group" aria-label={t("detail.sessionMode")} className="flex rounded-lg bg-background p-[3px]">
-                      {[false, true].map((mode) => (
-                        <button
-                          key={String(mode)}
-                          type="button"
-                          aria-pressed={persistent === mode}
-                          disabled={busy || (mode && base.unattended)}
-                          title={mode && base.unattended ? t("fields.persistentSessionDisabled") : undefined}
-                          onClick={() => setDraft((current) => ({ ...current, persistent_session_id: mode ? (current.persistent_session_id ?? "") : null }))}
-                          className={cn(
-                            "min-h-[30px] flex-1 rounded-md px-2.5 py-1 text-[13px] leading-tight text-balance transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
-                            persistent === mode ? "bg-muted font-medium text-foreground" : "text-muted-foreground hover:text-foreground",
-                          )}
-                        >
-                          {mode ? t("fields.persistentSession") : t("detail.freshSession")}
-                        </button>
-                      ))}
-                    </div>
+                    <Segmented
+                      label={t("detail.sessionMode")}
+                      value={persistent}
+                      disabled={busy}
+                      options={[
+                        { value: false, label: t("detail.freshSession") },
+                        {
+                          value: true,
+                          label: t("fields.persistentSession"),
+                          disabled: base.unattended,
+                          title: base.unattended ? t("fields.persistentSessionDisabled") : undefined,
+                        },
+                      ]}
+                      onChange={(mode) => setDraft((current) => ({ ...current, persistent_session_id: mode ? (current.persistent_session_id ?? "") : null }))}
+                    />
                     {persistent ? (
                       <PersistentSessionField
                         value={draft.persistent_session_id ?? ""}
@@ -471,6 +470,14 @@ export function AutomationDetail({
                   </Group>
                 </div>
               </div>
+              <AccessGroup
+                server={server}
+                definition={base}
+                access={automation?.access ?? null}
+                applies={showSessionOptions}
+                disabled={busy}
+                onSave={saveNow}
+              />
             </Section>
           </div>
         </div>
@@ -501,60 +508,6 @@ function Section({ title, action, children }: { title: string; action?: ReactNod
       </div>
       {children}
     </section>
-  );
-}
-
-/** A group of options in an inset block of its own. */
-function Group({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section className="flex flex-col gap-2.5 rounded-xl bg-inset px-3.5 pt-3 pb-3.5">
-      <h3 className="text-[13px] font-semibold">{title}</h3>
-      {children}
-    </section>
-  );
-}
-
-/**
- * A switch as one quiet row. The explanation is its tooltip; an option that lowers a safeguard or costs tokens says so
- * in a muted *hint* below its label, so its switch keeps the colour of every other one.
- */
-function OptionSwitch({
-  icon: Icon,
-  label,
-  help,
-  hint,
-  checked,
-  disabled,
-  onChange,
-}: {
-  icon: LucideIcon;
-  label: string;
-  help: string;
-  hint?: string;
-  checked: boolean;
-  disabled: boolean;
-  onChange: (checked: boolean) => void;
-}) {
-  const hintId = useId();
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      aria-label={label}
-      aria-describedby={hint ? hintId : undefined}
-      title={help}
-      disabled={disabled}
-      onClick={() => onChange(!checked)}
-      className="-mx-1.5 flex min-h-[30px] items-center gap-2.5 rounded-md px-1.5 text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
-    >
-      <Icon className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span>{label}</span>
-        {hint ? <span id={hintId} className="text-xs text-muted-foreground">{hint}</span> : null}
-      </span>
-      <SwitchTrack checked={checked} small />
-    </button>
   );
 }
 

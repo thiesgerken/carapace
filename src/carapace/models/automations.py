@@ -68,6 +68,26 @@ class AutomationCronTrigger(BaseModel):
         return self
 
 
+def _distinct_names(values: list[str], what: str) -> list[str]:
+    if any(not value.strip() for value in values):
+        raise ValueError(f"{what} must not be empty")
+    if len(set(values)) != len(values):
+        raise ValueError(f"{what} must not repeat")
+    return values
+
+
+class CredentialLimit(BaseModel):
+    """The credentials an automation's sessions may receive: the vault paths bound to a slot of one of its skills in
+    skills/config.json, plus *extra* (see docs/automations.md, "Access")."""
+
+    extra: Annotated[list[str], Field(default_factory=list)]
+
+    @field_validator("extra")
+    @classmethod
+    def _validate_extra(cls, extra: list[str]) -> list[str]:
+        return _distinct_names(extra, "extra credential vault paths")
+
+
 class AutomationDefinitionInput(BaseModel):
     id: str
     name: str
@@ -93,6 +113,17 @@ class AutomationDefinitionInput(BaseModel):
     memory_context: bool = False
     # One emoji, shown where the automation shows with the generic automation icon otherwise.
     icon: str | None = None
+    # The skills its sessions see; None is every skill. Applies only to the sessions it creates.
+    skills: list[str] | None = None
+    # None is no limit. A new automation starts limited to its declared credentials, however it is created.
+    credentials: CredentialLimit | None = Field(default_factory=CredentialLimit)
+    # Whether the sessions it creates may push to the knowledge repo. A new automation may not.
+    knowledge_push: bool = False
+
+    @field_validator("skills")
+    @classmethod
+    def _validate_skills(cls, skills: list[str] | None) -> list[str] | None:
+        return None if skills is None else _distinct_names(skills, "automation skills")
 
     @field_validator("icon")
     @classmethod
