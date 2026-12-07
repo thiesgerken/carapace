@@ -4,6 +4,8 @@
         "description": "Sicherheitsorientierter persönlicher KI-Agent"
     },
     "navigation": {
+        "sections": "Bereiche",
+        "backToChats": "Zurück zu den Chats",
         "openSidebar": "Navigation öffnen",
         "home": "Start",
         "settings": "Einstellungen",
