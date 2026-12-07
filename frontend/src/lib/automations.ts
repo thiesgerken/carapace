@@ -67,6 +67,9 @@ export function createEmptyAutomation(): AutomationDefinition {
     memory_enabled: false,
     memory_context: false,
     icon: null,
+    skills: null,
+    credentials: { extra: [] },
+    knowledge_push: false,
   };
 }
 
@@ -127,8 +130,9 @@ export function hasUnsavedDraft(draft: AutomationDefinition, saved: AutomationDe
 
 /** What the server takes: the definition without the run summary the list adds. */
 export function definitionOf(automation: Automation): AutomationDefinition {
-  const definition: AutomationDefinition & { summary?: unknown } = { ...automation };
+  const definition: AutomationDefinition & { summary?: unknown; access?: unknown } = { ...automation };
   delete definition.summary;
+  delete definition.access;
   return definition;
 }
 
