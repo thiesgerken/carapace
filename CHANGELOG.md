@@ -1,6 +1,12 @@
 # CHANGELOG
 
 
+## v0.230.1 (2026-12-07)
+
+### 🐛 Fix a bug
+
+- fix: let the session-mode toggle's labels wrap instead of overflowing the Session group
+
 ## v0.230.0 (2026-12-07)
 
 ### ✨ Introduce new features
