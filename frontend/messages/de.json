@@ -6,6 +6,7 @@
     "navigation": {
         "sections": "Bereiche",
         "backToChats": "Zurück zu den Chats",
+        "chatsNeedYou": "Eine Session braucht dich",
         "chatsFailed": "Eine Session ist fehlgeschlagen",
         "chatsUnread": "Ungelesene Sessions",
         "openSidebar": "Navigation öffnen",

@@ -775,7 +775,7 @@ test("pages other than the chat show the app's sections instead of the sessions"
   }
 });
 
-test("Back to chats carries one dot for what the list marks: failed over unread, nothing otherwise", async () => {
+test("Back to chats carries one dot for the most pressing marker in the list: needs you, failed, unread, nothing otherwise", async () => {
   const restore = installDom();
   const originalFetch = globalThis.fetch;
   globalThis.fetch = (async () => new Response(JSON.stringify({ configured: false }))) as typeof fetch;
@@ -810,25 +810,34 @@ test("Back to chats carries one dot for what the list marks: failed over unread,
         </PathnameContext.Provider>,
       );
       const dot = view.container.querySelector('nav a[href="/"] [title]');
-      const found = dot ? [dot.getAttribute("title"), dot.querySelector("[aria-hidden]")!.className.includes("bg-destructive")] : null;
+      const found = dot ? [dot.getAttribute("title"), dot.querySelector("[aria-hidden]")!.className.match(/bg-\w+/)![0]] : null;
       await view.unmount();
       return found;
     };
 
     assert.equal(await dotAt([session]), null);
-    assert.deepEqual(await dotAt([{ ...session, status: status({ unread: true }) }]), ["Unread sessions", false]);
+    assert.deepEqual(await dotAt([{ ...session, status: status({ unread: true }) }]), ["Unread sessions", "bg-primary"]);
     assert.deepEqual(
       await dotAt([
         { ...session, status: status({ unread: true }) },
         { ...session, session_id: "demo-2", status: status({ failed: true }) },
       ]),
-      ["A session failed", true],
+      ["A session failed", "bg-destructive"],
+    );
+    // Ranked as a row ranks its own markers: needs you over failed over unread.
+    assert.deepEqual(
+      await dotAt([
+        { ...session, status: status({ unread: true }) },
+        { ...session, session_id: "demo-2", status: status({ failed: true }) },
+        { ...session, session_id: "demo-3", status: status({ needs_you: true }) },
+      ]),
+      ["A session needs you", "bg-warning"],
     );
     // A running session shows its spinner in the list, not its unread dot, so it marks nothing here either.
     assert.equal(await dotAt([{ ...session, status: status({ running: true, unread: true }) }]), null);
     // A failed hidden background session: the list's background line marks it.
     const failedBackground = { ...noBackground, summaries: [{ owner: null, count: 2, running: false, failed: true }] };
-    assert.deepEqual(await dotAt([session], failedBackground), ["A session failed", true]);
+    assert.deepEqual(await dotAt([session], failedBackground), ["A session failed", "bg-destructive"]);
   } finally {
     globalThis.fetch = originalFetch;
     restore();

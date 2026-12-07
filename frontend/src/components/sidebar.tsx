@@ -104,11 +104,13 @@ function sessionMarker(status: SessionStatus): SessionMarker | null {
 }
 
 /**
- * What the session list marks, for the dot on the navigation's way back to it: a failed row or a failed background
- * line, else an unread row. Read from the rows' own markers, so the dot never says what the list does not.
+ * The most pressing marker the session list shows, for the dot on the navigation's way back to it, ranked as a row
+ * ranks its own: a row that needs you, then a failed row or a failed background line, then an unread row. Running
+ * marks nothing here. Read from the rows' own markers, so the dot never says what the list does not.
  */
 function chatsAttention(rows: readonly SessionInfo[], background: BackgroundSummary | null): ChatsAttention {
   const markers = rows.map((session) => sessionMarker(session.status));
+  if (markers.includes("needsYou")) return "needsYou";
   if (background?.failed || markers.includes("failed")) return "failed";
   return markers.includes("unread") ? "unread" : null;
 }

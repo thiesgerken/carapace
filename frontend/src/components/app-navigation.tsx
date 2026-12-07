@@ -29,8 +29,14 @@ export function showsAppNavigation(pathname: string | null): boolean {
   return pathname !== null && pathname !== "/";
 }
 
-/** What the session list marks, shown as one dot on the way back to it; failed wins over unread. */
-export type ChatsAttention = "failed" | "unread" | null;
+/** The dot for the most pressing marker the session list shows, in that marker's colour. */
+const ATTENTION_DOTS = {
+  needsYou: { label: "chatsNeedYou", colour: "bg-warning" },
+  failed: { label: "chatsFailed", colour: "bg-destructive" },
+  unread: { label: "chatsUnread", colour: "bg-primary" },
+} as const;
+
+export type ChatsAttention = keyof typeof ATTENTION_DOTS | null;
 
 const rowClassName =
   "flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
@@ -53,9 +59,9 @@ export function AppNavigation({
         <ArrowLeft className="h-4 w-4 shrink-0" />
         {t("backToChats")}
         {chatsAttention ? (
-          <span title={t(chatsAttention === "failed" ? "chatsFailed" : "chatsUnread")} className="ml-auto flex shrink-0 items-center">
-            <span aria-hidden="true" className={cn("h-2 w-2 rounded-full", chatsAttention === "failed" ? "bg-destructive" : "bg-primary")} />
-            <span className="sr-only">{t(chatsAttention === "failed" ? "chatsFailed" : "chatsUnread")}</span>
+          <span title={t(ATTENTION_DOTS[chatsAttention].label)} className="ml-auto flex shrink-0 items-center">
+            <span aria-hidden="true" className={cn("h-2 w-2 rounded-full", ATTENTION_DOTS[chatsAttention].colour)} />
+            <span className="sr-only">{t(ATTENTION_DOTS[chatsAttention].label)}</span>
           </span>
         ) : null}
       </Link>
