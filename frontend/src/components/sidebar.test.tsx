@@ -774,3 +774,63 @@ test("pages other than the chat show the app's sections instead of the sessions"
     restore();
   }
 });
+
+test("Back to chats carries one dot for what the list marks: failed over unread, nothing otherwise", async () => {
+  const restore = installDom();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(JSON.stringify({ configured: false }))) as typeof fetch;
+  try {
+    const status = (flags: Partial<SessionInfo["status"]>) => ({ ...session.status, ...flags });
+    const dotAt = async (sessions: SessionInfo[], background: BackgroundSessions = noBackground) => {
+      const view = await renderReact(
+        <PathnameContext.Provider value="/settings">
+          <LocaleProvider>
+            <NextIntlClientProvider locale="en" messages={english} timeZone="UTC">
+              <Sidebar
+                server=""
+                token="demo"
+                isAdmin={false}
+                sessions={sessions}
+                activeSessionId={null}
+                onSelect={() => {}}
+                onNew={() => {}}
+                onNavigate={() => {}}
+                onUpdateAttributes={async () => session}
+                background={background}
+                onMoveSession={async () => session}
+                onOpenAutomation={() => {}}
+                onSetArchived={async () => {}}
+                archivingSessionIds={[]}
+                onDelete={async () => {}}
+                onDisconnect={() => {}}
+                githubUrl="https://github.com/thiesgerken/carapace"
+              />
+            </NextIntlClientProvider>
+          </LocaleProvider>
+        </PathnameContext.Provider>,
+      );
+      const dot = view.container.querySelector('nav a[href="/"] [title]');
+      const found = dot ? [dot.getAttribute("title"), dot.querySelector("[aria-hidden]")!.className.includes("bg-destructive")] : null;
+      await view.unmount();
+      return found;
+    };
+
+    assert.equal(await dotAt([session]), null);
+    assert.deepEqual(await dotAt([{ ...session, status: status({ unread: true }) }]), ["Unread sessions", false]);
+    assert.deepEqual(
+      await dotAt([
+        { ...session, status: status({ unread: true }) },
+        { ...session, session_id: "demo-2", status: status({ failed: true }) },
+      ]),
+      ["A session failed", true],
+    );
+    // A running session shows its spinner in the list, not its unread dot, so it marks nothing here either.
+    assert.equal(await dotAt([{ ...session, status: status({ running: true, unread: true }) }]), null);
+    // A failed hidden background session: the list's background line marks it.
+    const failedBackground = { ...noBackground, summaries: [{ owner: null, count: 2, running: false, failed: true }] };
+    assert.deepEqual(await dotAt([session], failedBackground), ["A session failed", true]);
+  } finally {
+    globalThis.fetch = originalFetch;
+    restore();
+  }
+});

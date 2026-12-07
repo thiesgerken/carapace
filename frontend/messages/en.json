@@ -6,6 +6,8 @@
     "navigation": {
         "sections": "Sections",
         "backToChats": "Back to chats",
+        "chatsFailed": "A session failed",
+        "chatsUnread": "Unread sessions",
         "openSidebar": "Open navigation",
         "home": "Home",
         "settings": "Settings",

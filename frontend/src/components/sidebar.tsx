@@ -6,7 +6,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { BellRing, Bot, CircleAlert, Eye, EyeOff, Loader2, Lock, Pin, Search, Star, TriangleAlert, X } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { AppNavigation, showsAppNavigation } from "@/components/app-navigation";
+import { AppNavigation, showsAppNavigation, type ChatsAttention } from "@/components/app-navigation";
 import { AutomationIcon } from "@/components/automation-icon";
 import { EmojiText } from "@/components/emoji-text";
 import { OwnerBadge } from "@/components/owner-badge";
@@ -92,30 +92,49 @@ function RowIndicator({ label, className, children }: { label: string; className
   );
 }
 
-/** One icon for the most pressing of the session's states: needs you, running, failed, then unread. */
+type SessionMarker = "needsYou" | "running" | "failed" | "unread";
+
+/** The one marker a row shows for its session's state, the most pressing first: needs you, running, failed, then unread. */
+function sessionMarker(status: SessionStatus): SessionMarker | null {
+  if (status.needs_you) return "needsYou";
+  if (status.running) return "running";
+  if (status.failed) return "failed";
+  if (status.unread) return "unread";
+  return null;
+}
+
+/**
+ * What the session list marks, for the dot on the navigation's way back to it: a failed row or a failed background
+ * line, else an unread row. Read from the rows' own markers, so the dot never says what the list does not.
+ */
+function chatsAttention(rows: readonly SessionInfo[], background: BackgroundSummary | null): ChatsAttention {
+  const markers = rows.map((session) => sessionMarker(session.status));
+  if (background?.failed || markers.includes("failed")) return "failed";
+  return markers.includes("unread") ? "unread" : null;
+}
+
 function SessionStatusIndicator({ status }: { status: SessionStatus }) {
   const t = useTranslations("sidebar.status");
-  if (status.needs_you) {
-    return <RowIndicator label={t("needsYou")} className="text-warning"><TriangleAlert /></RowIndicator>;
+  switch (sessionMarker(status)) {
+    case "needsYou":
+      return <RowIndicator label={t("needsYou")} className="text-warning"><TriangleAlert /></RowIndicator>;
+    case "running":
+      return (
+        <RowIndicator label={t("running")} className="text-muted-foreground">
+          <Loader2 className="animate-spin" />
+        </RowIndicator>
+      );
+    case "failed":
+      return <RowIndicator label={t("failed")} className="text-destructive"><CircleAlert /></RowIndicator>;
+    case "unread":
+      return (
+        <RowIndicator label={t("unread")} className="h-3.5 w-3.5 items-center justify-center">
+          <span className="h-2 w-2 rounded-full bg-primary" />
+        </RowIndicator>
+      );
+    case null:
+      return null;
   }
-  if (status.running) {
-    return (
-      <RowIndicator label={t("running")} className="text-muted-foreground">
-        <Loader2 className="animate-spin" />
-      </RowIndicator>
-    );
-  }
-  if (status.failed) {
-    return <RowIndicator label={t("failed")} className="text-destructive"><CircleAlert /></RowIndicator>;
-  }
-  if (status.unread) {
-    return (
-      <RowIndicator label={t("unread")} className="h-3.5 w-3.5 items-center justify-center">
-        <span className="h-2 w-2 rounded-full bg-primary" />
-      </RowIndicator>
-    );
-  }
-  return null;
 }
 
 /** Running and failed among hidden sessions; unread is left out on purpose, the background is no second inbox. */
@@ -693,7 +712,14 @@ export function Sidebar({
       <div ref={scrollRootRef} className="flex-1 overflow-y-auto px-3 py-2">
         <div className="space-y-4">
           <SandboxUsageBanner usage={sandboxUsage} />
-          {appNavigation ? <AppNavigation isAdmin={isAdmin} onNavigate={onNavigate} /> : searching ? renderSearchResults(searchHits) : (
+          {appNavigation ? <AppNavigation
+              isAdmin={isAdmin}
+              onNavigate={onNavigate}
+              chatsAttention={chatsAttention(
+                [...layout.pinned, ...layout.groups.flatMap((group) => group.rows.map((row) => row.session)), ...archivedSessions],
+                layout.background,
+              )}
+            /> : searching ? renderSearchResults(searchHits) : (
             <>
               {renderSessionList()}
               {archivedSessions.length > 0 ? (
