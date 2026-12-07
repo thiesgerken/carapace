@@ -659,7 +659,15 @@ MAIL_TRIAGE_AUTOMATION = AutomationDefinition(
     id="mail-triage",
     name="Mail triage",
     user=DEMO_USER,
-    prompt="Sort my new mail into folders and tell me about anything that needs me.",
+    prompt=(
+        "Sort my new mail into folders and tell me about anything that needs me.\n\n"
+        "## Folders\n\n"
+        "1. **Bills:** invoices and statements. An invoice that waits for approval needs me.\n"
+        "2. **Travel:** tickets and bookings, with the date in the subject.\n"
+        "3. **Newsletters:** everything else that comes from a mailing list.\n\n"
+        "Read `/workspace/mail-rules.md` first, and see [the filing guide](https://wiki.example.org/mail)"
+        " for edge cases."
+    ),
     triggers=[AutomationCronTrigger(expression="*/30 * * * *")],
     start_in_background=True,
     icon="📬",
@@ -667,14 +675,14 @@ MAIL_TRIAGE_AUTOMATION = AutomationDefinition(
 # Hours ago and what each run found; the newest needs the user, so it is in the foreground. A run without a
 # summary failed.
 _MAIL_TRIAGE_RUNS = (
-    (1, "📬 Invoice Needs Approval", "Filed 6 mails. **Needs you:** the plumber's invoice (€214) waits for approval."),
-    (5, "📬 Mail Sorted", "Filed 4 newsletters and 2 shipping notices. Nothing needs you."),
-    (11, "📬 Mail Triage", None),
-    (19, "📬 Mail Sorted", "Filed 5 mails, among them the train tickets for Friday. Nothing needs you."),
-    (28, "📬 Mail Sorted", "Filed 2 newsletters. Nothing needs you."),
-    (40, "📬 Mail Sorted", "Filed the bank statement and 3 newsletters. Nothing needs you."),
+    (1, "🧾 Invoice Needs Approval", "Filed 6 mails. **Needs you:** the plumber's invoice (€214) waits for approval."),
+    (5, "📦 Two Parcels On Their Way", "Filed 4 newsletters and 2 shipping notices. Nothing needs you."),
+    (11, "Mail Triage", None),
+    (19, "🚆 Train Tickets Filed", "Filed 5 mails, among them the train tickets for Friday. Nothing needs you."),
+    (28, "📰 Newsletters Filed", "Filed 2 newsletters. Nothing needs you."),
+    (40, "🏦 Bank Statement Filed", "Filed the bank statement and 3 newsletters. Nothing needs you."),
     (55, "📬 Mail Sorted", "Filed 7 mails. Nothing needs you."),
-    (70, "📬 Mail Sorted", "Filed 1 newsletter. Nothing needs you."),
+    (70, "📰 Newsletters Filed", "Filed 1 newsletter. Nothing needs you."),
 )
 
 

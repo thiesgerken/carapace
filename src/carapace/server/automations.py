@@ -51,6 +51,8 @@ class AutomationRunResult(BaseModel):
 
 class AutomationRunInfo(AutomationRun):
     cost: RunCost | None
+    # Null until the session has a title. A run goes with its session, so there is no run of a deleted one.
+    session_title: str | None
 
 
 class AutomationRunTotals(BaseModel):
@@ -93,15 +95,21 @@ _RECENT_RUNS = 20
 _TOTALS_WINDOW = timedelta(days=30)
 
 
-def _with_costs(runs: list[AutomationRun]) -> list[AutomationRunInfo]:
-    """*runs* with their costs, read from the request logs of their sessions in one query."""
+def _run_infos(runs: list[AutomationRun]) -> list[AutomationRunInfo]:
+    """*runs* with their sessions' titles and their costs, read from the sessions' request logs in one query."""
     # ponytail: reads each session's whole request log, about 140 ms for an hourly persistent session after 90 days
     # (21k records), for the list and, synchronously on the loop, for every run notice (several per run). If that
     # grows too slow, write the turn's cost onto its runs at the turn's end and add the title request, which lands
     # later.
     logs = server._engine.session_mgr.load_llm_request_logs({run.session_id for run in runs if run.turn_id})
     costs = {session_id: turn_costs(log) for session_id, log in logs.items()}
-    return [AutomationRunInfo(**dict(run), cost=run_cost(run, costs.get(run.session_id, {}))) for run in runs]
+    titles = server._engine.session_mgr.session_titles({run.session_id for run in runs})
+    return [
+        AutomationRunInfo(
+            **dict(run), cost=run_cost(run, costs.get(run.session_id, {})), session_title=titles.get(run.session_id)
+        )
+        for run in runs
+    ]
 
 
 def automation_summary(automation: AutomationDefinition, *, now: datetime | None = None) -> AutomationSummary:
@@ -109,7 +117,7 @@ def automation_summary(automation: AutomationDefinition, *, now: datetime | None
     runs = server._engine.session_mgr.runs
     recent = runs.recent(automation.id, limit=_RECENT_RUNS)
     window = runs.since(automation.id, now - _TOTALS_WINDOW)
-    priced = {run.id: run for run in _with_costs([*recent, *window])}
+    priced = {run.id: run for run in _run_infos([*recent, *window])}
     totals = [priced[run.id] for run in window]
     return AutomationSummary(
         next_run_at=next_run_at(automation, now=now),
@@ -131,7 +139,7 @@ def run_notice(run: AutomationRun, automation: AutomationDefinition) -> Automati
     summary = automation_summary(automation)
     # The changed run is almost always among the recent ones, priced already: its session's log is read once.
     info = next((r for r in summary.recent_runs if r.id == run.id), None)
-    return AutomationRunNotice(run=info or _with_costs([run])[0], summary=summary)
+    return AutomationRunNotice(run=info or _run_infos([run])[0], summary=summary)
 
 
 async def _automations_scheduler_loop() -> None:
@@ -409,7 +417,7 @@ async def list_automation_runs(
     runs, has_more = server._engine.session_mgr.runs.page(automation_id, limit=limit, after=parse_keyset_cursor(cursor))
     last = runs[-1] if has_more else None
     return AutomationRunPage(
-        items=_with_costs(runs),
+        items=_run_infos(runs),
         next_cursor=keyset_cursor((last.triggered_at, last.id)) if last is not None else None,
         has_more=has_more,
     )

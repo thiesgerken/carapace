@@ -495,6 +495,12 @@ class SessionManager:
         with self._session_factory() as db:
             return set(db.scalars(stmt).all())
 
+    def session_titles(self, session_ids: Iterable[str]) -> dict[str, str]:
+        """The titles of *session_ids* in one query; a session without a title has none."""
+        stmt = select(SessionRow.session_id, SessionRow.title).where(SessionRow.session_id.in_(list(session_ids)))
+        with self._session_factory() as db:
+            return {session_id: title for session_id, title in db.execute(stmt) if title is not None}
+
     def unread_sessions(self, session_ids: Iterable[str]) -> set[str]:
         stmt = select(SessionRow.session_id).where(SessionRow.session_id.in_(list(session_ids)), _unread())
         with self._session_factory() as db:

@@ -7175,9 +7175,12 @@ async def test_runs_of_one_turn_share_its_cost_and_the_summary_counts_them(monke
 
 def test_the_list_carries_each_automations_summary_and_the_runs_page(client, auth_headers) -> None:
     automation = _mail_automation(enabled=False, triggers=[{"expression": "0 7 * * *"}])
-    state = srv._engine.session_mgr.create_session("automation", user="thies")
+    titled = srv._engine.session_mgr.create_session("automation", user="thies")
+    titled.title = "📬 Inbox sorted"
+    srv._engine.session_mgr.save_state(titled)
+    untitled = srv._engine.session_mgr.create_session("automation", user="thies")
     runs = srv._engine.session_mgr.runs
-    for minute in range(3):
+    for minute, state in enumerate([titled, titled, untitled]):
         runs.create(
             automation_id=automation.id,
             session_id=state.session_id,
@@ -7194,6 +7197,7 @@ def test_the_list_carries_each_automations_summary_and_the_runs_page(client, aut
     assert [r["outcome"] for r in listed["summary"]["recent_runs"]] == ["queued"] * 3
     assert listed["summary"]["recent_runs"][0]["cost"] is None
     assert [r["triggered_at"][14:16] for r in first["items"] + rest["items"]] == ["02", "01", "00"]
+    assert [r["session_title"] for r in first["items"] + rest["items"]] == [None, "📬 Inbox sorted", "📬 Inbox sorted"]
     assert (first["has_more"], rest["has_more"], rest["next_cursor"]) == (True, False, None)
 
 

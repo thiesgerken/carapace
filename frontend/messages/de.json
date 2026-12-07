@@ -1724,8 +1724,6 @@
             "run": "Automation konnte nicht gestartet werden."
         },
         "notices": {
-            "created": "Automation erstellt.",
-            "saved": "Automation gespeichert.",
             "deleted": "Automation gelöscht.",
             "runStarted": "Lauf gestartet.",
             "runQueued": "Lauf eingereiht: Die Session ist beschäftigt und nimmt ihn als Nächstes."
@@ -1739,7 +1737,8 @@
             "remove": "Entfernen",
             "runNow": "Jetzt ausführen",
             "create": "Anlegen",
-            "runWithInput": "Mit dieser Eingabe ausführen"
+            "runWithInput": "Mit Eingabe ausführen…",
+            "runOptions": "Weitere Arten auszuführen"
         },
         "empty": {
             "noAutomations": "Noch keine Automationen. Erstelle eine, um einen Prompt manuell oder per Cron-Zeitplan auszuführen.",
@@ -1754,8 +1753,8 @@
             "enabled": "Aktiviert",
             "persistentSession": "Persistente Session",
             "persistentSessionDisabled": "Kann im unbeaufsichtigten Modus nicht verwendet werden",
-            "persistentSessionMissingIdHelp": "Aktiv, aber noch ohne Session-ID. Wähle unten eine bestehende Session aus.",
-            "persistentSessionActiveHelp": "Aktiv: Diese Session-ID überschreibt die Optionen für neue Sessions oben.",
+            "persistentSessionMissingIdHelp": "Wähle einen deiner Chats oder gib eine Session-ID ein.",
+            "persistentSessionActiveHelp": "Jeder Lauf geht in diese Session. Modell und Modi sind ihre eigenen.",
             "models": "Modelle",
             "modelsLinked": "Modelle verknüpft",
             "modelsLinkedHelp": "Verknüpft: Änderungen an einem Modell setzen beide Modelle.",
@@ -1766,7 +1765,6 @@
             "prompt": "Prompt",
             "expression": "Ausdruck",
             "timeZone": "Zeitzone",
-            "inputOptional": "Eingabe (optional)",
             "archivePreviousSessions": "Vorherige Sessions archivieren",
             "archivePreviousSessionsHelp": "Beim Start einer neuen Session alle noch offenen früheren Sessions dieser Automation archivieren.",
             "startInBackground": "Im Hintergrund starten",
@@ -1775,7 +1773,8 @@
             "memoryEnabledHelp": "Sessions dieser Automation fließen wie normale Sessions ins Langzeitgedächtnis ein.",
             "memoryContext": "Gedächtnis als Kontext",
             "memoryContextHelp": "Der Agent der Automation sieht das jüngste Gedächtnis in seinem Prompt. Kostet bei jedem Lauf Input-Tokens und gibt der Automation Einblick in persönlichen Kontext der letzten Zeit.",
-            "icon": "Icon"
+            "icon": "Icon",
+            "titleModel": "Titel"
         },
         "placeholders": {
             "name": "Nächtliche Inbox-Prüfung",
@@ -1794,7 +1793,6 @@
             "failed": "fehlgeschlagen",
             "cancelled": "abgebrochen"
         },
-        "costWithEquivalent": "{cost} (≈ {equivalent})",
         "overview": {
             "count": "{count, plural, one {# Automation} other {# Automationen}}",
             "active": "{count} aktiv",
@@ -1816,32 +1814,33 @@
         },
         "detail": {
             "back": "Alle Automationen",
-            "unsaved": "Ungespeicherte Änderungen: Name, Auslöser, Prompt und Session warten auf Speichern.",
+            "unsaved": "Ungespeicherte Änderungen",
             "more": "Weitere Aktionen",
             "sessionMode": "Session pro Lauf",
             "freshSession": "Neue Session pro Lauf",
-            "modelsDefault": "leer heißt Standard",
             "onDemandHelp": "Kein Zeitplan: Die Automation läuft nur, wenn sie von Hand oder über die API gestartet wird.",
             "iconHelp": "Ein Emoji, z. B. aus der Emoji-Auswahl des Systems. Wird sofort gespeichert.",
             "sections": {
-                "general": "Name und Icon",
-                "trigger": "Auslöser",
                 "session": "Session",
                 "behaviour": "Verhalten",
                 "memory": "Gedächtnis",
-                "runWithInput": "Mit Eingabe ausführen",
-                "runs": "Läufe"
-            }
+                "runs": "Läufe",
+                "when": "Wann",
+                "do": "Was",
+                "where": "Wo"
+            },
+            "saved": "Gespeichert",
+            "saving": "Speichert…",
+            "changeIcon": "Icon ändern",
+            "editPrompt": "Prompt bearbeiten",
+            "promptHelp": "Markdown. Was der Agent bei jedem Lauf gesagt bekommt; der Editor wächst mit dem Text.",
+            "saveForSessionOptions": "Speichern, um die Optionen neuer Sessions festzulegen.",
+            "yoloHint": "Keine Prüfung durch den Sentinel: Operationen laufen sofort durch.",
+            "unattendedHint": "Läuft allein, ohne dass jemand etwas freigibt.",
+            "memoryContextHint": "Kostet bei jedem Lauf Input-Tokens."
         },
         "history": {
-            "totals": "{runs, plural, one {# Lauf} other {# Läufe}}, {failed} fehlgeschlagen, {cost} in den letzten 30 Tagen",
-            "triggered": "Ausgelöst",
-            "trigger": "Auslöser",
-            "outcome": "Ergebnis",
-            "duration": "Dauer",
             "cost": "Kosten",
-            "session": "Session",
-            "openSession": "Session öffnen",
             "seconds": "{seconds} s",
             "minutes": "{minutes} Min. {seconds} s",
             "kind": {
@@ -1851,7 +1850,18 @@
             },
             "startedAt": "gestartet {time}",
             "waited": "wartete {duration}",
-            "turnTimeline": "Der Turn des Laufs in der Debug-Timeline"
+            "turnTimeline": "Der Turn des Laufs in der Debug-Timeline",
+            "last30Days": "Letzte 30 Tage",
+            "runs": "Läufe",
+            "failed": "Fehlgeschlagen"
+        },
+        "costTitle": "Geschätzt zum Listenpreis: {estimate}. Abgerechnet: {billed}.",
+        "runDialog": {
+            "title": "Mit Eingabe ausführen",
+            "input": "Eingabe",
+            "placeholder": "Wird nur für diesen Lauf an den Prompt angehängt.",
+            "cancel": "Abbrechen",
+            "run": "Ausführen"
         }
     },
     "sidebar": {
