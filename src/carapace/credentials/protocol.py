@@ -86,6 +86,10 @@ def is_exposed(identifier: str, cfg: FileCredentialBackendConfig | BitwardenCred
     return True
 
 
+class HiddenCredentialError(KeyError):
+    """The identifier exists or not, but the backend's exposure rules hide it: to the sandbox, the same as missing."""
+
+
 def require_exposed(
     identifier: str,
     cfg: FileCredentialBackendConfig | BitwardenCredentialBackendConfig,
@@ -93,4 +97,4 @@ def require_exposed(
 ) -> None:
     """Raise ``KeyError`` if *identifier* is hidden by exposure rules."""
     if not is_exposed(identifier, cfg):
-        raise KeyError(f"Credential '{identifier}' not found in backend '{backend_name}'")
+        raise HiddenCredentialError(f"Credential '{identifier}' not found in backend '{backend_name}'")

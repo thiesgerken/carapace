@@ -28,6 +28,7 @@ from .. import get_version
 from ..api_keys import ApiKeyStore
 from ..artifact_shares import ArtifactShareStore
 from ..auth import AuthStore
+from ..automation_access import allowed_skills
 from ..automations import AutomationsScheduler, AutomationsStore
 from ..bootstrap import ensure_data_dir, ensure_knowledge_dir
 from ..builder.client import BuilderClient, knowledge_remote_credential
@@ -676,6 +677,8 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
         knowledge_repo_for_session=knowledge_repo_for_session,
         # Late-bound: the memory service is built after the engine, and only turns call this.
         memory_block_for=lambda user, state: _memory_service.session_prompt_block(user, state).text,
+        # Late-bound like the memory service: the automations store is built after the engine.
+        allowed_skills_for=lambda state: allowed_skills(state, _automations_store.get_automation),
         model_factory=_model_factory,
         notification_router=_notification_router,
         on_session_change=publish_session_change,

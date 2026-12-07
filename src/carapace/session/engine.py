@@ -167,6 +167,8 @@ class SessionEngine(
         credential_registry_for_session: Callable[[str], Awaitable[CredentialRegistryProtocol]],
         knowledge_repo_for_session: KnowledgeRepoResolver,
         memory_block_for: Callable[[str, SessionState], str],
+        # The skills an automation lets a session it created see; None for every skill.
+        allowed_skills_for: Callable[[SessionState], frozenset[str] | None],
         model_factory: ModelFactory | None = None,
         notification_router: NotificationRouter | None = None,
         on_session_change: Callable[[str], None] | None = None,
@@ -182,6 +184,7 @@ class SessionEngine(
         self._knowledge_repo_for_session = knowledge_repo_for_session
         # (owner, session state) -> the memory block for the session's agent prompt.
         self._memory_block_for = memory_block_for
+        self._allowed_skills_for = allowed_skills_for
         self._notification_router = notification_router
         # Hears every change of a session's status (see session_statuses), for the live session list.
         self._on_session_change = on_session_change
@@ -250,7 +253,16 @@ class SessionEngine(
         active = self._active.get(session_id)
         if active is not None and active.state.skill_catalog is not None:
             return active.state.skill_catalog
-        return self._skill_builds.catalog(self._knowledge_dir_for_session(session_id))
+        state = active.state if active is not None else self._session_mgr.load_state(session_id)
+        if state is None:
+            raise KeyError(f"Session {session_id} not found")
+        return self._current_skill_catalog(state)
+
+    def _current_skill_catalog(self, state: SessionState) -> list[SkillInfo]:
+        """The builds' catalog, cut to the skills the session's automation allows."""
+        catalog = self._skill_builds.catalog(self._knowledge_dir_for_session(state.session_id))
+        allowed = self._allowed_skills_for(state)
+        return catalog if allowed is None else [skill for skill in catalog if skill.name in allowed]
 
     async def _ensure_skill_catalog(self, active: ActiveSession) -> None:
         """Take the session's skill catalog from the builds once and keep it, like the memory block.
@@ -262,7 +274,7 @@ class SessionEngine(
             return
         knowledge_dir = self._knowledge_dir_for_session(active.state.session_id)
         await self._skill_builds.refresh(knowledge_dir)
-        active.state.skill_catalog = self._skill_builds.catalog(knowledge_dir)
+        active.state.skill_catalog = self._current_skill_catalog(active.state)
         self._session_mgr.save_state(active.state)
 
     @property
@@ -542,6 +554,7 @@ class SessionEngine(
             security=active.security,
             git_store=self._git_store_for_session(session_id),
             skill_catalog=self._skill_catalog_for_session(session_id),
+            allowed_skills=self._allowed_skills_for(active.state),
             skill_builds=self._skill_builds,
             agent_model=SlotLimitedModel(agent_model, self._llm_semaphore),
             agent_model_id=agent_model_id,
