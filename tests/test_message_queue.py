@@ -473,7 +473,12 @@ async def test_a_compaction_restarts_a_stalled_queue_only_for_the_user(
             elif joins == "send now":
                 await engine.send_queued_message_now(sid, stalled.id)
 
-        await asyncio.sleep(0.05)
+        # The rewrite's end claims the next turn right away or not at all; a claimed turn reaches the agent later.
+        if started:
+            assert active.agent_task is not None
+            await _until(lambda: turns.prompts)
+        else:
+            assert active.agent_task is None
         assert turns.prompts == started
         assert not any(m.send_now for m in engine.session_mgr.load_queue(sid))
 
@@ -522,7 +527,8 @@ async def test_a_turn_the_queue_starts_clears_pending_pushes_unless_only_runs_wa
 
         turns.release.set()
         await _until(lambda: len(turns.prompts) == 2)
-        await asyncio.sleep(0.05)
+        # Claiming the queued turn scheduled the clear with the session's other background work.
+        await asyncio.gather(*tuple(active._pending_sends))
 
         assert ("done:previous" in cleared) == clears
 
