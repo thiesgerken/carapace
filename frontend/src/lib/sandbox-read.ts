@@ -6,6 +6,21 @@ export type SplitReadResult =
   | { hasSplit: false; body: string };
 
 /** Split read-tool output into metadata (above the dash line) and file body (below). */
+/** What the read tool returns when it handed the model a picture (`_emit_image_result` in agent/tools.py). */
+const IMAGE_READ_RESULT = /^Read image /;
+
+/** Raster images the read tool hands a vision model (`_RASTER_IMAGE_MEDIA_TYPES` in agent/tools.py). */
+const IMAGE_READ_EXTENSION = /\.(png|jpe?g|gif|webp)$/i;
+
+/**
+ * Whether a read call looked at an image rather than lines of text: its result says so once it is there. Until then
+ * a raster image path read without a line range is taken for one; the tool reads lines when a range is given.
+ */
+export function isImageRead(path: string, args: Record<string, unknown>, result: string | null | undefined): boolean {
+  if (result != null) return IMAGE_READ_RESULT.test(result);
+  return IMAGE_READ_EXTENSION.test(path) && args.offset == null && args.limit == null;
+}
+
 export function splitReadToolResult(result: string): SplitReadResult {
   const sep = SANDBOX_READ_BODY_SEPARATOR;
   const needle = `\n${sep}\n`;

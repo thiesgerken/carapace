@@ -428,7 +428,7 @@ def _pancake_recipe(start: datetime) -> Transcript:
 
 def _recipe_skill(start: datetime) -> Transcript:
     t = Transcript(start)
-    t.user("Please write a skill that includes the pancake recipe.")
+    t.user("Please write a skill that includes the pancake recipe, with my photo in /tmp/pancakes.png.")
     skill = t.call("read_skill", {"skill_name": "create-skill"})
     t.result(
         skill,
@@ -439,6 +439,9 @@ def _recipe_skill(start: datetime) -> Transcript:
     )
     read = t.call("read", {"path": "skills/create-skill/REFERENCE.md", "offset": 0, "limit": 100})
     t.result(read, "read", "# Writing skills\n\nA skill is a folder with a SKILL.md ...")
+    # The model asks for lines of an image: the tool hands it the picture instead.
+    photo = t.call("read", {"path": "/tmp/pancakes.png", "offset": 0, "limit": 100})
+    t.result(photo, "read", "Read image /tmp/pancakes.png (image/png, 48213 bytes).")
     t.run("mkdir -p /workspace/skills/recipes", "", duration_ms=40)
     write = t.call(
         "write",

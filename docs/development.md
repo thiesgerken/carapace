@@ -109,7 +109,7 @@ UI PRs show the pages they change: before and after, light and dark, plus phone 
 | --- | --- | --- |
 | `demo-sandbox-tour` | Getting To Know The Sandbox | thinking, a titled `exec` with a domain access, sandbox panel |
 | `demo-pancake-recipe` | Classic Fluffy Pancake Recipe | `read_skill` waiting for a build and a profile sync, ungated `exec` calls whose domain access the sentinel reviews and whose credential the user releases, the debug view (`&view=debug`) with the turn's timeline and a request timeline per role |
-| `demo-recipe-skill` | Creating A Recipe Skill | file read and write, a git push whose `exec` has a stderr section, an `exec` without output, code blocks |
+| `demo-recipe-skill` | Creating A Recipe Skill | file read and write, a read of an image, a git push whose `exec` has a stderr section, an `exec` without output, code blocks |
 | `demo-blocked-post` | HTTP POST Blocked In Ask Mode | ask mode, a domain the sentinel denied, and the failed `exec` with its stderr, duration and exit code |
 | `demo-internal-host` | Checking The Document Server | a domain the proxy refused as an internal destination, with the reason |
 | `demo-change-request` | Fixing The Pancake Ingredients | a push the sentinel denied for bundling an extra change (its `exec` with stdout, stderr and exit 1), then the narrowed push, allowed with a comment for the agent |

@@ -1235,6 +1235,8 @@
             "accessedDomain": "accessed domain",
             "gitPush": "git push",
             "readAction": "read",
+            "viewedImage": "viewed image",
+            "viewImageAction": "view image",
             "write": "write",
             "listSkills": "list skills",
             "readSkillAction": "read skill",
