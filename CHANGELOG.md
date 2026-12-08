@@ -1,6 +1,21 @@
 # CHANGELOG
 
 
+## v0.233.1 (2026-12-08)
+
+### 🐛 Fix a bug
+
+- fix: keep a vault item's metadata readable and redact in one pass
+- fix(compaction): a request just over the provider's threshold is no skipped compaction
+
+### 🔒️ Fix security or privacy issues
+
+- security: redact vended credential values from tool results
+
+### ♻️ Refactor code
+
+- refactor(config): one context window fallback, and the Skipped bullet rewrapped
+
 ## v0.233.0 (2026-12-07)
 
 ### ✨ Introduce new features
