@@ -763,13 +763,13 @@ def _sent_tokens(messages: list[ModelMessage], model_name: str) -> int:
 
 
 def _provider_skipped(provider: ProviderCompaction, measured: ModelResponse) -> bool:
-    """Whether *provider* was asked to compact *measured*'s request and didn't.
+    """Whether *provider* was asked to compact *measured*'s request and didn't, beyond the tolerance at its edge.
 
     Only its own measurement counts: one from before a model switch was never sent with its setting.
     """
     return (
         measured.provider_name == provider.provider_name
-        and measured.usage.input_tokens > provider.threshold
+        and measured.usage.input_tokens > provider.skipped_above
         and not provider_compacted(measured)
     )
 

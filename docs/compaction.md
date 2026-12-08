@@ -106,9 +106,12 @@ shapes) count only that sent part.
   summary so far, and ends with one summary. A single message too large even on its own fails loudly.
 - **Provider failures** are loud and fall back to carapace for that compaction, so a session keeps
   working when a provider changes its behaviour:
-  - *Skipped:* a request the provider was asked to compact (measured by that provider, above the
-    threshold it was sent, which for Anthropic is at least 50,000) whose response carries no compaction
-    part means the provider ignored the setting. carapace logs an error, marks a failed compaction in the
+  - *Skipped:* a request the provider was asked to compact (measured by that provider, more than 10 %
+    above the threshold it was sent, which for Anthropic is at least 50,000) whose response carries no
+    compaction part means the provider ignored the setting. The provider decides by its own token count,
+    so a request just over the threshold without a compaction is no failure. The tolerance reaches at
+    most halfway from the threshold to the context window, so with a configured threshold close to the
+    window a skip is still caught before the window fills. The report names the threshold that was sent. carapace logs an error, marks a failed compaction in the
     transcript, and compacts this once with its own ladder, from the originals (provider parts
     stripped). The agent checks this before each request inside the run, the sentinel before each
     evaluation.

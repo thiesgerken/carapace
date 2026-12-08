@@ -21,7 +21,7 @@ from pydantic_ai.usage import RequestUsage
 
 from carapace.builder.skill_builds import SkillBuilds
 from carapace.builder.skill_updates import no_fetch_credentials
-from carapace.llm import ProviderCompactionRejectionCapability, provider_compaction
+from carapace.llm import ProviderCompactionRejectionCapability, provider_compaction, skip_limit
 from carapace.models.config import AvailableModelEntry
 from carapace.security.context import SessionSecurity
 from carapace.security.sentinel import Sentinel
@@ -377,5 +377,51 @@ def test_every_session_shows_once_that_a_rejected_model_compacts_locally(tmp_pat
         engine.reject_provider_compaction(rejecting, sentinel_model, "Unknown parameter: 'context_management'")
         assert await engine.compact_sentinel_conversation(other.state.session_id, [], "SECURITY") is None
         assert len(_failed_compaction_events(engine, other.state.session_id)) == 2
+
+    asyncio.run(_run())
+
+
+def test_the_skip_limit_is_the_threshold_plus_ten_percent_but_stays_below_the_window() -> None:
+    # The default threshold (60 % of the window) leaves the whole tolerance below the window.
+    assert skip_limit(120_000, 200_000) == 132_000
+    # A configured threshold close to the window keeps half the room left, so a skip is still caught in time.
+    assert skip_limit(190_000, 200_000) == 195_000
+    # Anthropic's minimum can sit above a small window: then only the threshold itself counts.
+    assert skip_limit(50_000, 32_000) == 50_000
+
+
+@pytest.mark.parametrize(("over", "reported"), [(0.05, False), (0.15, True)])
+def test_a_request_just_over_the_providers_threshold_is_no_skip(
+    tmp_path: Path, db_factory, over: float, reported: bool
+) -> None:
+    """The provider triggers on its own count, so the edge is no failure; well beyond the tolerance it is."""
+
+    async def _run() -> None:
+        models = _AgentAndSummarizer()
+        with _patch_sentinel():
+            engine = _make_engine(tmp_path, session_factory=db_factory)
+        engine._model_factory = models.factory
+        engine._config.agent.compaction.keep_turns = 3
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
+        active = engine.get_or_activate(sid)
+        _seed(engine, sid, 10)
+        agent = engine.agent_provider_compaction(active)
+        sentinel = engine.sentinel_provider_compaction(engine.sentinel_model_id(active))
+        assert agent is not None and sentinel is not None
+        history = engine.session_mgr.load_history(sid)
+
+        agent_history = _measured(history, int(agent.threshold * (1 + over)), compacted=False)
+        sentinel_history = _measured(history, int(sentinel.threshold * (1 + over)), compacted=False)
+        agent_compacted = await engine.compact_after_provider_miss(active, agent_history)
+        sentinel_compacted = await engine.compact_sentinel_conversation(sid, sentinel_history, "SECURITY")
+
+        assert (agent_compacted is not None, sentinel_compacted is not None) == (reported, reported)
+        failed = [event["failed"] for event in _failed_compaction_events(engine, sid)]
+        assert len(failed) == (2 if reported else 0)
+        # The report names the threshold the provider was sent, not the tolerance.
+        thresholds = [agent.threshold, sentinel.threshold] if reported else []
+        assert [f"(compaction requested at {t:,})" in text for t, text in zip(thresholds, failed, strict=True)] == [
+            True
+        ] * len(failed)
 
     asyncio.run(_run())

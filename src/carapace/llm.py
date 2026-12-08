@@ -29,7 +29,13 @@ from pydantic_ai.retries import AsyncHTTPX2TenacityTransport, RetryConfig, wait_
 from pydantic_ai.settings import ModelSettings
 from tenacity import retry_if_exception_type, stop_after_attempt, wait_exponential
 
-from .models.config import CODEX_PROVIDER, AvailableModelEntry, Config, agent_available_model_entries
+from .models.config import (
+    CODEX_PROVIDER,
+    DEFAULT_CONTEXT_WINDOW_TOKENS,
+    AvailableModelEntry,
+    Config,
+    agent_available_model_entries,
+)
 
 ThinkingSetting = bool | Literal["minimal", "low", "medium", "high", "xhigh"]
 
@@ -209,6 +215,12 @@ def with_prompt_cache(settings: ModelSettings | None, *, conversation: bool) -> 
 ANTHROPIC_MIN_COMPACTION_TOKENS = 50_000
 
 
+# The provider decides by its own token count when to compact, and it is not the count it reports back: a request
+# just over the threshold without a compaction is the edge of that difference, not a refusal. Only one more than
+# this share over the threshold counts as skipped.
+PROVIDER_COMPACTION_TOLERANCE = 0.10
+
+
 @dataclass(frozen=True, slots=True)
 class ProviderCompaction:
     """Server-side compaction for one model: the capability that turns it on and the provider name it
@@ -218,6 +230,14 @@ class ProviderCompaction:
     provider_name: str
     # The input size at which the provider was asked to compact (Anthropic's is clamped to its minimum).
     threshold: int
+    # A request of more input tokens without a compaction means the provider skipped it (see skip_limit).
+    skipped_above: int
+
+
+def skip_limit(threshold: int, window: int) -> int:
+    """*threshold* plus the tolerance, but at most halfway from the threshold to the context window *window*: a
+    configured threshold close to the window still leaves room to catch a skip before the window fills."""
+    return threshold + max(0, min(int(threshold * PROVIDER_COMPACTION_TOLERANCE), (window - threshold) // 2))
 
 
 def provider_compaction(entry: AvailableModelEntry, *, instructions: str) -> ProviderCompaction | None:
@@ -228,20 +248,23 @@ def provider_compaction(entry: AvailableModelEntry, *, instructions: str) -> Pro
     API, so only OpenAI itself counts. The Codex backend honours ``context_management`` too, though the
     Codex CLI never uses it (verified live in #485).
     """
+    window = entry.max_input_tokens or DEFAULT_CONTEXT_WINDOW_TOKENS
     match entry.provider:
         case "anthropic":
             threshold = max(entry.compaction_threshold, ANTHROPIC_MIN_COMPACTION_TOKENS)
-            return ProviderCompaction(
-                AnthropicCompaction(token_threshold=threshold, instructions=instructions), "anthropic", threshold
+            capability: AbstractCapability[Any] = AnthropicCompaction(
+                token_threshold=threshold, instructions=instructions
             )
+            name = "anthropic"
         case "openai-responses" if entry.base_url is None:
             threshold = entry.compaction_threshold
-            return ProviderCompaction(OpenAICompaction(token_threshold=threshold), "openai", threshold)
+            capability, name = OpenAICompaction(token_threshold=threshold), "openai"
         case "openai-codex":
             threshold = entry.compaction_threshold
-            return ProviderCompaction(OpenAICompaction(token_threshold=threshold), CODEX_PROVIDER, threshold)
+            capability, name = OpenAICompaction(token_threshold=threshold), CODEX_PROVIDER
         case _:
             return None
+    return ProviderCompaction(capability, name, threshold, skip_limit(threshold, window))
 
 
 def rejects_provider_compaction(error: Exception) -> bool:
