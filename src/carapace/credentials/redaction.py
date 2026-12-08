@@ -4,16 +4,26 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 from collections import defaultdict
 from typing import Any
 from urllib.parse import quote
 
 from ..models.credentials import CredentialValueKind
 
-# A JSON item's shorter strings are flags, types and the like; redacting them would garble any output.
-_MIN_JSON_LEAF_CHARS = 8
-# Keys of a JSON item whose values are not secret: the login name and where the item is used.
-_PUBLIC_JSON_KEYS = frozenset({"username", "uris", "uri"})
+# Shorter values are left alone, whatever their kind: a JSON item's short strings are flags and types, and any short
+# value would be replaced wherever its few characters happen to occur.
+_MIN_VALUE_CHARS = 8
+# Keys of a JSON item whose values are not secret: the login name, where the item is used, and the item's own
+# metadata (a Bitwarden item's id is the vault path's last part, its name what the agent searches for).
+_PUBLIC_JSON_KEYS = frozenset(
+    {"username", "uris", "uri", "id", "name", "object", "folderId", "organizationId", "collectionIds"}
+)
+
+
+def _is_public_key(key: str) -> bool:
+    """Whether *key* names a value that is not secret; the item's timestamps all end in ``Date``."""
+    return key in _PUBLIC_JSON_KEYS or key.endswith("Date")
 
 
 def _b64(text: str) -> str:
@@ -21,13 +31,12 @@ def _b64(text: str) -> str:
 
 
 def _secret_leaves(node: Any) -> list[str]:
-    """The string leaves of a JSON item that count as secret: long enough, and not under a public key."""
+    """The string leaves of a JSON item that are not under a public key."""
     match node:
-        case str() if len(node) >= _MIN_JSON_LEAF_CHARS:
+        case str():
             return [node]
         case dict():
-            public = _PUBLIC_JSON_KEYS
-            return [leaf for key, value in node.items() if key not in public for leaf in _secret_leaves(value)]
+            return [leaf for key, value in node.items() if not _is_public_key(key) for leaf in _secret_leaves(value)]
         case list():
             return [leaf for value in node for leaf in _secret_leaves(value)]
         case _:
@@ -56,8 +65,9 @@ class VendedCredentials:
     def __init__(self) -> None:
         self._secrets: defaultdict[str, set[str]] = defaultdict(set)
         self._usernames: defaultdict[str, set[str]] = defaultdict(set)
-        # Every form to replace, longest first, with the vault path it stands for.
-        self._forms: list[tuple[str, str]] = []
+        # Every form to replace, with the vault path it stands for, and one pattern matching them all.
+        self._forms: dict[str, str] = {}
+        self._pattern: re.Pattern[str] | None = None
 
     def record(self, vault_path: str, kind: CredentialValueKind, value: str) -> None:
         """Note *value*, vended for *vault_path* in the representation *kind*."""
@@ -69,7 +79,7 @@ class VendedCredentials:
             case "json":
                 item = json.loads(value)
                 secrets, usernames = _secret_leaves(item), _usernames(item)
-        self._secrets[vault_path].update(secret for secret in secrets if secret)
+        self._secrets[vault_path].update(secret for secret in secrets if len(secret) >= _MIN_VALUE_CHARS)
         self._usernames[vault_path].update(name for name in usernames if name)
         self._rebuild()
 
@@ -79,13 +89,18 @@ class VendedCredentials:
             for secret in secrets:
                 basic = [_b64(f"{user}:{secret}") for user in self._usernames[vault_path]]
                 forms.update(dict.fromkeys((secret, quote(secret, safe=""), _b64(secret), *basic), vault_path))
-        self._forms = sorted(forms.items(), key=lambda form: len(form[0]), reverse=True)
+        self._forms = forms
+        # Longest first: at any position the regex takes the first alternative that matches, so a value inside a
+        # longer form leaves no pieces of the longer one.
+        alternatives = sorted(forms, key=len, reverse=True)
+        self._pattern = re.compile("|".join(map(re.escape, alternatives))) if alternatives else None
 
     def redact(self, text: str) -> str:
-        """*text* with every known form replaced by ``[REDACTED:<vault path>]``, the longest forms first."""
-        # ponytail: one str.replace per form, fine for the few dozen forms a session holds; a single-pass matcher
-        # (Aho-Corasick) only if sessions ever collect hundreds of values.
-        for form, vault_path in self._forms:
-            if form in text:
-                text = text.replace(form, f"[REDACTED:{vault_path}]")
-        return text
+        """*text* with every known form replaced by ``[REDACTED:<vault path>]``, in one pass.
+
+        One pass, so a marker is never searched again: a value that occurs in a vault path does not rewrite the
+        marker naming it.
+        """
+        if self._pattern is None:
+            return text
+        return self._pattern.sub(lambda match: f"[REDACTED:{self._forms[match.group()]}]", text)

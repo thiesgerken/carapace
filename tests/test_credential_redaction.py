@@ -106,3 +106,58 @@ async def test_a_session_that_never_fetched_the_value_leaves_the_text_alone(tmp_
     text = await _run_exec(deps)
 
     assert text == f"token={SECRET}\n"
+
+
+def test_a_bitwarden_item_keeps_its_id_name_and_dates_so_vault_paths_and_names_stay_readable() -> None:
+    item_id = "2f0a7c3e-9b1d-4e5a-8c6f-1a2b3c4d5e6f"
+    item = {
+        "object": "item",
+        "id": item_id,
+        "organizationId": "7d9e1f2a-3b4c-4d5e-8f60-718293a4b5c6",
+        "folderId": "0e1d2c3b-4a59-4687-9a8b-7c6d5e4f3a2b",
+        "collectionIds": ["5a6b7c8d-9e0f-4a1b-8c2d-3e4f5a6b7c8d"],
+        "type": 1,
+        "name": "Shop account",
+        "notes": "recovery code 4417-2290-8831",
+        "login": {
+            "username": "alice",
+            "password": SECRET,
+            "uris": [{"match": None, "uri": "https://shop.example.com"}],
+        },
+        "creationDate": "2026-11-01T08:00:00.000Z",
+        "revisionDate": "2026-12-01T08:00:00.000Z",
+    }
+    vended = VendedCredentials()
+    vended.record(f"bw/{item_id}", "json", json.dumps(item))
+
+    text = vended.redact(f"bw/{item_id} Shop account 2026-12-01T08:00:00.000Z {SECRET} recovery code 4417-2290-8831")
+
+    marker = f"[REDACTED:bw/{item_id}]"
+    assert text == f"bw/{item_id} Shop account 2026-12-01T08:00:00.000Z {marker} {marker}"
+
+
+def test_a_marker_is_never_searched_again() -> None:
+    # A value that also occurs in a vault path must not rewrite the marker that names it.
+    vended = VendedCredentials()
+    vended.record(
+        "vault/very-long-shared-secret-value-0123456789", "password", "very-long-shared-secret-value-0123456789"
+    )
+
+    assert vended.redact("x very-long-shared-secret-value-0123456789") == (
+        "x [REDACTED:vault/very-long-shared-secret-value-0123456789]"
+    )
+
+
+def test_overlapping_values_are_each_replaced_whole() -> None:
+    vended = VendedCredentials()
+    vended.record("bw/short", "password", "abcdefgh12")
+    vended.record("bw/long", "password", "abcdefgh1234")
+
+    assert vended.redact("abcdefgh1234 abcdefgh12") == "[REDACTED:bw/long] [REDACTED:bw/short]"
+
+
+def test_a_value_shorter_than_the_floor_is_left_alone() -> None:
+    vended = VendedCredentials()
+    vended.record("bw/pin", "password", "4417")
+
+    assert vended.redact("pin 4417") == "pin 4417"
