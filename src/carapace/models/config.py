@@ -94,13 +94,12 @@ class AuthConfig(BaseSettings):
 DEFAULT_CONTEXT_WINDOW_TOKENS = 200_000
 
 
-def default_compaction_threshold(max_input_tokens: int | None) -> int:
+def default_compaction_threshold(window: int) -> int:
     """Compact at 60 % of the context window: room for the system prompt, the next request and the
     model's answer. Capped at 250k because huge windows get slow and expensive long before they fill.
 
     The settings UI mirrors this formula for its placeholder (``defaultCompactionThreshold``).
     """
-    window = max_input_tokens if max_input_tokens is not None else DEFAULT_CONTEXT_WINDOW_TOKENS
     return min(window * 6 // 10, 250_000)
 
 
@@ -168,7 +167,7 @@ class AvailableModelEntry(ConfigModel):
             raise ValueError(
                 "thinking_budget_tokens is only supported for provider 'openai', 'openai-chat', or 'openai-responses'"
             )
-        window = self.max_input_tokens or DEFAULT_CONTEXT_WINDOW_TOKENS
+        window = self.context_window
         if self.compaction_threshold_tokens is not None and self.compaction_threshold_tokens >= window:
             raise ValueError(
                 f"compaction_threshold_tokens must be below the context window ({window:,} tokens; "
@@ -185,10 +184,15 @@ class AvailableModelEntry(ConfigModel):
         return self.id if self.id is not None else f"{self.provider}:{self.name}"
 
     @property
+    def context_window(self) -> int:
+        """``max_input_tokens``, or the default window where the row sets none."""
+        return self.max_input_tokens or DEFAULT_CONTEXT_WINDOW_TOKENS
+
+    @property
     def compaction_threshold(self) -> int:
         if self.compaction_threshold_tokens is not None:
             return self.compaction_threshold_tokens
-        return default_compaction_threshold(self.max_input_tokens)
+        return default_compaction_threshold(self.context_window)
 
     @field_serializer("id")
     def _serialize_id(self, _id: str | None) -> str:

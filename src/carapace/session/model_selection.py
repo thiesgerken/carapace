@@ -11,7 +11,13 @@ from pydantic_ai.models import Model, infer_model
 from pydantic_ai.settings import ModelSettings
 
 from ..llm import DisabledModelError, ModelFactory, model_settings_for_config
-from ..models.config import AvailableModelEntry, Config, agent_available_model_entries, default_compaction_threshold
+from ..models.config import (
+    DEFAULT_CONTEXT_WINDOW_TOKENS,
+    AvailableModelEntry,
+    Config,
+    agent_available_model_entries,
+    default_compaction_threshold,
+)
 from ..models.session import SessionState
 from .manager import SessionManager
 from .types import ActiveSession
@@ -64,7 +70,11 @@ class SessionModelMixin(SessionModelHost):
 
     def compaction_threshold_for_model_id(self, model_id: str) -> int:
         entry = self._model_entry(model_id)
-        return entry.compaction_threshold if entry is not None else default_compaction_threshold(None)
+        return (
+            entry.compaction_threshold
+            if entry is not None
+            else default_compaction_threshold(DEFAULT_CONTEXT_WINDOW_TOKENS)
+        )
 
     def assert_models_enabled(self, active: ActiveSession) -> None:
         """Turn-level gate for the session's model overrides.

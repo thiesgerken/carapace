@@ -111,10 +111,10 @@ shapes) count only that sent part.
     compaction part means the provider ignored the setting. The provider decides by its own token count,
     so a request just over the threshold without a compaction is no failure. The tolerance reaches at
     most halfway from the threshold to the context window, so with a configured threshold close to the
-    window a skip is still caught before the window fills. The report names the threshold that was sent. carapace logs an error, marks a failed compaction in the
-    transcript, and compacts this once with its own ladder, from the originals (provider parts
-    stripped). The agent checks this before each request inside the run, the sentinel before each
-    evaluation.
+    window a skip is still caught before the window fills. The report names the threshold that was sent.
+    carapace logs an error, marks a failed compaction in the transcript, and compacts this once with its
+    own ladder, from the originals (provider parts stripped). The agent checks this before each request
+    inside the run, the sentinel before each evaluation.
   - *Rejected:* a `400` that names `context_management` means the provider refuses the setting. That
     request fails (the turn ends with the provider's error; **Continue** retries it; a sentinel
     evaluation fails like any other), carapace logs an error and marks it, and the model compacts locally

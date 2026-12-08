@@ -31,7 +31,6 @@ from tenacity import retry_if_exception_type, stop_after_attempt, wait_exponenti
 
 from .models.config import (
     CODEX_PROVIDER,
-    DEFAULT_CONTEXT_WINDOW_TOKENS,
     AvailableModelEntry,
     Config,
     agent_available_model_entries,
@@ -248,7 +247,6 @@ def provider_compaction(entry: AvailableModelEntry, *, instructions: str) -> Pro
     API, so only OpenAI itself counts. The Codex backend honours ``context_management`` too, though the
     Codex CLI never uses it (verified live in #485).
     """
-    window = entry.max_input_tokens or DEFAULT_CONTEXT_WINDOW_TOKENS
     match entry.provider:
         case "anthropic":
             threshold = max(entry.compaction_threshold, ANTHROPIC_MIN_COMPACTION_TOKENS)
@@ -264,7 +262,7 @@ def provider_compaction(entry: AvailableModelEntry, *, instructions: str) -> Pro
             capability, name = OpenAICompaction(token_threshold=threshold), CODEX_PROVIDER
         case _:
             return None
-    return ProviderCompaction(capability, name, threshold, skip_limit(threshold, window))
+    return ProviderCompaction(capability, name, threshold, skip_limit(threshold, entry.context_window))
 
 
 def rejects_provider_compaction(error: Exception) -> bool:
