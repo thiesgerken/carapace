@@ -1,6 +1,17 @@
 # CHANGELOG
 
 
+## v0.233.2 (2026-12-08)
+
+### 🐛 Fix a bug
+
+- fix(chat): a running read of an image path shows as viewing it, whatever its range
+- fix(chat): a read of an image says it viewed the image, not lines of it
+
+### ✅ Add, update, or pass tests
+
+- test: wait for the queued turn instead of sleeping in two queue tests
+
 ## v0.233.1 (2026-12-08)
 
 ### 🐛 Fix a bug
