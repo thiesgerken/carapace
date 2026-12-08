@@ -155,8 +155,21 @@ A skill command fetches its credentials every time it starts, and a Bitwarden re
 - Nothing reaches disk or the logs. Expired entries leave memory with the next read, and a write through carapace (an OAuth token refresh) drops the entry it changed. A read that was still waiting for the vault when a write happened is returned but not kept, since it may carry the value from before the write.
 - The trade-off: an entry changed or deleted in the vault itself can still be served until its TTL runs out, and a value read within the TTL sits in the server's memory, not only in the vault's.
 
+## Redaction of tool results
+
+A command can print a value it received without meaning to: `env`, a debug log, an error that echoes a header, `cat` of a config file written earlier. carapace knows the exact values it handed out, so it replaces them in every tool result before the model, the session events, the clients and the log line see it: each becomes `[REDACTED:<vault path>]`. There is no switch to see a value. Whoever needs to read a password opens the password manager.
+
+- **Which values.** Everything the server vended to this session's sandbox, 8 characters or longer: the value of a `ccred get` (a password), an OAuth access token (`--access-token`), and every string leaf of a `--json` item except those under keys that are not secret. Those are the login name (`username`), the URIs (`uris`, `uri`) and the item's own metadata (`id`, `name`, `object`, `folderId`, `organizationId`, `collectionIds` and every key ending in `Date`), so a vault path, whose last part is the item's id, and the item's name stay readable. A `--login` fetch adds no value of its own; it supplies the login name for the HTTP Basic form. A shorter value is left alone, since it would be replaced wherever its few characters occur.
+- **Which forms.** The raw value, its URL-encoded form, base64 of the value, and base64 of `user:password` (HTTP Basic) for a login name the session received with `--login` or in a `--json` item. Nothing else: no hex, no partial matches. All forms are replaced in one pass, the longest first wherever two start at the same place: a value inside a longer one leaves no pieces, and a marker is never searched again.
+- **Where.** In `_emit_tool_result` (`agent/tools.py`), which every text tool result passes. An `exec` is redacted before its output is cut and spilled, on the agent's text and on the separate stdout and stderr the client shows, so a value on the cut is found whole and the spill file holds the redacted text. What reads the stored events inherits it: `read_tool_output`, the archived `conversation.json`, memory extraction.
+- **Memory only.** The values live on the active session (`ActiveSession.vended_credentials`) and are never written to disk. After a restart or once the session was unloaded, the set is empty until the credential is fetched again. Parallel `exec`s of one session share it.
+
+Not covered, by decision: images (an image read returns the file's bytes), files sent with `send_file`, artifacts, pushes to the knowledge repo, and any other file in the sandbox. Nothing checks a push against the vended values.
+
+Redaction catches accidental leaks, not a determined agent, which can transform a value in ways no list of encodings covers. The boundary stays the sentinel's: what a value may reach is decided where it would leave.
+
 ## Security notes
 
-- Credential values are intended to stay out of model-visible responses by workflow and policy.
+- Credential values are intended to stay out of model-visible responses by workflow and policy; [redaction](#redaction-of-tool-results) replaces the ones that slip into a tool result anyway.
 - This is defense-in-depth, not a hard protocol boundary: avoid commands that echo secrets.
 - Never print, log, or commit credential values.

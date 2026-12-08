@@ -9,6 +9,7 @@ from pydantic_ai.messages import ModelMessage
 from pydantic_ai.models import Model
 
 from ..builder.skill_builds import SkillBuilds
+from ..credentials.redaction import VendedCredentials
 from ..git.store import GitStore
 from ..llm import ProviderCompaction
 from ..models.config import Config
@@ -72,5 +73,7 @@ class Deps(BaseModel):
     # Called with the provider's error when it rejects server-side compaction itself.
     reject_provider_compaction: Callable[[str], None] | None = None
     credential_registry: CredentialRegistryProtocol
+    # The credential values the sandbox received, replaced in every tool result (docs/credentials.md).
+    vended_credentials: VendedCredentials
     # Takes the queued messages the user marked "send now", as the running turn gets them; their prompts.
     hand_over_messages: Callable[[], list[str]] | None = None

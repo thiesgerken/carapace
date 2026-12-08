@@ -236,11 +236,13 @@ def _emit_tool_result(
     skill_icon: str | None = None,
     header: str | None = None,
 ) -> str:
-    """Apply configured output limit, notify subscribers, and return the string passed to the model.
+    """Redact vended credentials, apply the output limit, notify subscribers, and return the string for the model.
 
     *header* goes above and *footer* below the cut output, so the limit never drops them. *skill_icon* goes
-    to the UI only.
+    to the UI only. Redaction comes before the limit, so a value the cut would halve is still found whole.
     """
+    redact = ctx.deps.vended_credentials.redact
+    result, header, footer = redact(result), header and redact(header), footer and redact(footer)
     limited = truncate_tool_output(result, ctx.deps.config.agent.tool_output_max_chars)
     if header is not None:
         limited = "\n\n".join(part for part in (header, limited) if part)
@@ -900,6 +902,11 @@ def create_agent(
             result = f"Error: {exc}"
             exit_code = -1
 
+        # Before the spill and its preview cut, and on the client's copies of the streams too, which skip the emit.
+        redact = ctx.deps.vended_credentials.redact
+        result = redact(result)
+        if finished is not None:
+            finished = (redact(finished[0]), redact(finished[1]))
         result, spill = await _prepare_exec_tool_result(ctx, result)
         if spill is not None:
             notes.append(spill)
