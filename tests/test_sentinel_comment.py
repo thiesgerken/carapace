@@ -27,6 +27,7 @@ from carapace.agent.tools import create_agent
 from carapace.builder.skill_builds import SkillBuilds
 from carapace.builder.skill_updates import no_fetch_credentials
 from carapace.credentials import CredentialRegistry
+from carapace.credentials.redaction import VendedCredentials
 from carapace.git.store import GitStore
 from carapace.models.config import Config
 from carapace.models.session import SessionState
@@ -170,6 +171,7 @@ def test_agent_announces_the_system_tag_from_the_first_request(tmp_path: Path) -
         usage_tracker=UsageTracker(),
         autonomy=AutonomyStreak(),
         credential_registry=CredentialRegistry(),
+        vended_credentials=VendedCredentials(),
         load_session_events=list,
         save_session_state=lambda: None,
         record_skill_use=lambda _skill: None,

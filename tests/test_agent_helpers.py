@@ -23,6 +23,7 @@ from carapace.agent.deps import Deps
 from carapace.builder.skill_builds import SkillBuilds
 from carapace.builder.skill_updates import no_fetch_credentials
 from carapace.credentials import CredentialRegistry
+from carapace.credentials.redaction import VendedCredentials
 from carapace.git.store import GitStore
 from carapace.models.config import AvailableModelEntry, Config
 from carapace.models.session import MemorySnapshot, SessionState
@@ -50,6 +51,7 @@ def test_build_system_prompt_minimal(tmp_path: Path):
         usage_tracker=UsageTracker(),
         autonomy=AutonomyStreak(),
         credential_registry=CredentialRegistry(),
+        vended_credentials=VendedCredentials(),
         load_session_events=list,
         save_session_state=lambda: None,
         record_skill_use=lambda _skill: None,
@@ -84,6 +86,7 @@ def test_build_system_prompt_with_agents_md(tmp_path: Path):
         usage_tracker=UsageTracker(),
         autonomy=AutonomyStreak(),
         credential_registry=CredentialRegistry(),
+        vended_credentials=VendedCredentials(),
         load_session_events=list,
         save_session_state=lambda: None,
         record_skill_use=lambda _skill: None,
@@ -111,6 +114,7 @@ def test_build_system_prompt_unattended_mentions_task_outputs(tmp_path: Path):
         usage_tracker=UsageTracker(),
         autonomy=AutonomyStreak(),
         credential_registry=CredentialRegistry(),
+        vended_credentials=VendedCredentials(),
         load_session_events=list,
         save_session_state=lambda: None,
         record_skill_use=lambda _skill: None,
@@ -141,6 +145,7 @@ def test_build_system_prompt_puts_the_memory_block_between_fixed_instructions_an
         usage_tracker=UsageTracker(),
         autonomy=AutonomyStreak(),
         credential_registry=CredentialRegistry(),
+        vended_credentials=VendedCredentials(),
         load_session_events=list,
         save_session_state=lambda: None,
         record_skill_use=lambda _skill: None,
@@ -168,6 +173,7 @@ def test_build_system_prompt_ask_mode_mentions_read_only_limits(tmp_path: Path):
         usage_tracker=UsageTracker(),
         autonomy=AutonomyStreak(),
         credential_registry=CredentialRegistry(),
+        vended_credentials=VendedCredentials(),
         load_session_events=list,
         save_session_state=lambda: None,
         record_skill_use=lambda _skill: None,
@@ -201,6 +207,7 @@ def test_build_system_prompt_leads_with_the_shared_prefix_and_ends_volatile(tmp_
         usage_tracker=UsageTracker(),
         autonomy=AutonomyStreak(),
         credential_registry=CredentialRegistry(),
+        vended_credentials=VendedCredentials(),
         load_session_events=list,
         save_session_state=lambda: None,
         record_skill_use=lambda _skill: None,
@@ -250,6 +257,7 @@ def _capture_agent_request(
         usage_tracker=UsageTracker(),
         autonomy=AutonomyStreak(),
         credential_registry=CredentialRegistry(),
+        vended_credentials=VendedCredentials(),
         load_session_events=list,
         save_session_state=lambda: None,
         record_skill_use=lambda _skill: None,

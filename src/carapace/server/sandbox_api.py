@@ -508,6 +508,7 @@ async def fetch_credential(
     except CredentialBackendError as exc:
         return _credential_backend_unavailable(exc)
 
+    active.vended_credentials.record(vault_path, kind, value)
     return Response(content=value, media_type="application/json" if kind == "json" else "text/plain")
 
 
@@ -579,4 +580,5 @@ async def fetch_oauth_access_token(request: Request, vault_path: str, refresh: b
         return Response(status_code=400, content=str(exc), media_type="text/plain")
     except CredentialBackendError as exc:
         return _credential_backend_unavailable(exc)
+    active.vended_credentials.record(vault_path, "password", token)
     return Response(content=token, media_type="text/plain")

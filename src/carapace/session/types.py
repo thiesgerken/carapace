@@ -16,6 +16,7 @@ from pydantic_ai.messages import ModelMessage
 from pydantic_ai.models import Model
 
 from ..agent.autonomy import AutonomyStreak
+from ..credentials.redaction import VendedCredentials
 from ..models.session import SessionBudget, SessionState, TurnTrigger
 from ..models.tooling import ToolResult
 from ..security.context import ApprovalSource, ApprovalVerdict, SessionSecurity
@@ -182,6 +183,8 @@ class ActiveSession:
     escalation_waiters: EscalationWaiters = field(default_factory=EscalationWaiters)
     usage_tracker: UsageTracker = field(default_factory=UsageTracker)
     autonomy: AutonomyStreak = field(default_factory=AutonomyStreak)
+    # The credential values its sandbox received, replaced in tool results; never written to disk.
+    vended_credentials: VendedCredentials = field(default_factory=VendedCredentials)
     llm_request_log: LlmRequestLog = field(default_factory=LlmRequestLog)
     llm_request_state: LlmRequestState | None = None
     # time.monotonic() of the last llm_activity broadcast, to throttle streamed-chars updates.

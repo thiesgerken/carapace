@@ -4189,7 +4189,10 @@ def _gated_credential(monkeypatch, sid: str, verdict: SentinelVerdict) -> tuple[
     active.sentinel.evaluate_credential_access = AsyncMock(return_value=verdict)
     mock_reg = MagicMock()
     mock_reg.fetch_metadata = AsyncMock(return_value=CredentialMetadata(vault_path="bw/id-1", name="Example"))
-    mock_reg.fetch = AsyncMock(return_value="s3cret")
+    # A provider's `--json` is the whole item, as the real backends give it.
+    mock_reg.fetch = AsyncMock(
+        side_effect=lambda _path, kind="password": '{"id":"id-1"}' if kind == "json" else "s3cret"
+    )
     mock_reg.require_supported = MagicMock()
     monkeypatch.setattr(srv, "_credential_registry_for_session", AsyncMock(return_value=mock_reg), raising=False)
     return active.sentinel, mock_reg
@@ -4207,6 +4210,8 @@ def test_sandbox_fetch_credential_approval_holds_for_the_exec(client, auth_heade
     assert (resp.status_code, resp.text) == (200, "s3cret")
     assert sentinel.evaluate_credential_access.await_args.args[4:] == ("`ccred get` (password)", "./sync.sh")
     assert running is not None and running.credentials == {("bw/id-1", "password")}
+    # What the sandbox received is replaced in the session's tool results from now on.
+    assert srv._engine.get_or_activate(sid).vended_credentials.redact("pw=s3cret") == "pw=[REDACTED:bw/id-1]"
 
     resp = sb_client.get("/credentials/bw/id-1", headers=headers)
 
@@ -5829,6 +5834,9 @@ def test_a_gate_approval_covers_the_access_token_and_only_the_token_leaves(clien
     assert (resp.status_code, resp.text) == (200, "access-token")
     sentinel.evaluate_credential_access.assert_not_awaited()
     issue.assert_awaited_once_with(mock_reg, "demo/oauth", refresh=False)
+    assert srv._engine.get_or_activate(sid).vended_credentials.redact("Bearer access-token") == (
+        "Bearer [REDACTED:demo/oauth]"
+    )
 
 
 def test_one_forced_refresh_per_exec(client, auth_headers, monkeypatch):

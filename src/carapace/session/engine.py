@@ -574,6 +574,7 @@ class SessionEngine(
             reject_provider_compaction=lambda reason: self.reject_provider_compaction(active, agent_model_id, reason),
             sandbox=self._sandbox_mgr,
             credential_registry=self._session_credential_registry(session_id),
+            vended_credentials=active.vended_credentials,
             hand_over_messages=hand_over_messages,
         )
 

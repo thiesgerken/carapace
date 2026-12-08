@@ -16,6 +16,7 @@ from carapace.agent.tools import create_agent
 from carapace.builder.skill_builds import SkillBuilds
 from carapace.builder.skill_updates import no_fetch_credentials
 from carapace.credentials import CredentialRegistry
+from carapace.credentials.redaction import VendedCredentials
 from carapace.git.store import GitStore
 from carapace.knowledge import KnowledgeRepoHandle
 from carapace.models.config import Config
@@ -80,6 +81,7 @@ def _deps(tmp_path: Path, db_factory, processes: _ProcessTable) -> Deps:
         usage_tracker=UsageTracker(),
         autonomy=AutonomyStreak(),
         credential_registry=CredentialRegistry(),
+        vended_credentials=VendedCredentials(),
         load_session_events=list,
         save_session_state=lambda: None,
         record_skill_use=lambda _skill: None,

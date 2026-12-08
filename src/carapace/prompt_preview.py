@@ -30,6 +30,7 @@ from .agent.tools import agent_instructions, build_session_info, create_agent
 from .builder.skill_builds import SkillBuilds
 from .builder.skill_updates import no_fetch_credentials
 from .credentials import CredentialRegistry
+from .credentials.redaction import VendedCredentials
 from .knowledge import KnowledgeRepoHandle
 from .memory.llm import structured_agent
 from .memory.models import DigestLevel, ModelRole, PeriodDigestOutput, SessionExtractionOutput
@@ -142,6 +143,7 @@ async def _agent(inputs: PreviewInputs) -> PromptPreview:
         usage_tracker=UsageTracker(),
         autonomy=AutonomyStreak(),
         credential_registry=CredentialRegistry(),
+        vended_credentials=VendedCredentials(),
         load_session_events=list,
         save_session_state=lambda: None,
         record_skill_use=lambda _skill: None,
