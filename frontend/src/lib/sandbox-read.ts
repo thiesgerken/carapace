@@ -13,12 +13,13 @@ const IMAGE_READ_RESULT = /^Read image /;
 const IMAGE_READ_EXTENSION = /\.(png|jpe?g|gif|webp)$/i;
 
 /**
- * Whether a read call looked at an image rather than lines of text: its result says so once it is there. Until then
- * a raster image path read without a line range is taken for one; the tool reads lines when a range is given.
+ * Whether a read call looked at an image rather than lines of text: its result says so once it is there. Until then a
+ * raster image path is taken for one. The tool reads lines of an image only when the model passes a line range or has
+ * no vision, but the recorded call always carries offset and limit (the defaults filled in), so only the result tells.
  */
-export function isImageRead(path: string, args: Record<string, unknown>, result: string | null | undefined): boolean {
+export function isImageRead(path: string, result: string | null | undefined): boolean {
   if (result != null) return IMAGE_READ_RESULT.test(result);
-  return IMAGE_READ_EXTENSION.test(path) && args.offset == null && args.limit == null;
+  return IMAGE_READ_EXTENSION.test(path);
 }
 
 export function splitReadToolResult(result: string): SplitReadResult {

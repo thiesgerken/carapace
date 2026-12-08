@@ -8,6 +8,7 @@ import {
   BringToFront,
   ChevronRight,
   ExternalLink,
+  FileImage,
   FileText,
   FilePen,
   GitBranch,
@@ -749,7 +750,7 @@ export function ToolCallBadge({
   const isGitPushTool = tool === "git_push";
   const isAuxiliaryTool = isCredentialAccessTool || isProxyDomainTool || isGitPushTool;
   const readPath = isReadTool && typeof args.path === "string" ? args.path : "";
-  const isImageReadTool = isReadTool && isImageRead(readPath, args, result);
+  const isImageReadTool = isReadTool && isImageRead(readPath, result);
   const readSplit =
     isReadTool && result != null ? splitReadToolResult(result) : null;
   const readBodyMarkdown =
@@ -940,7 +941,9 @@ export function ToolCallBadge({
               ? ArtifactIcon
               : tool === "move_session"
                 ? { foreground: BringToFront, background: SendToBack, none: undefined }[moveDirection(args) ?? "none"]
-                : TOOL_ICONS[tool];
+                : isImageReadTool
+                  ? FileImage
+                  : TOOL_ICONS[tool];
             return ToolIcon ? <ToolIcon className={iconClass} /> : null;
           })()}
           <span

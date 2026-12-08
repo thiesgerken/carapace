@@ -437,12 +437,11 @@ test("a read that looked at an image says so, without a line range, from its res
 
     assert.equal(await row("en", { result: image, exitCode: 0 }), "viewed image/tmp/chart.png");
     assert.equal(await row("de", { result: image, exitCode: 0 }), "Bild angesehen/tmp/chart.png");
-    // Still running: the path decides until the result is there.
-    assert.equal(await row("en", { loading: true }), "view image/tmp/chart.png");
+    // Still running: the path decides until the result is there, whatever line range the recorded call carries.
+    assert.equal(await row("en", { args: { path: "/tmp/chart.png", offset: 0, limit: 100 }, loading: true }), "view image/tmp/chart.png");
     // A model without vision gets the file's lines: the result says so, whatever the extension.
     assert.match((await row("en", { result: "/tmp/chart.png\n---\n\u0089PNG", exitCode: 0 }))!, /^read/);
-    // A line range reads lines.
-    assert.match((await row("en", { args: { path: "/tmp/chart.png", limit: 20 }, loading: true }))!, /^read/);
+    assert.match((await row("en", { loading: true, args: { path: "/tmp/notes.md" } }))!, /^read/);
   } finally {
     restore();
   }

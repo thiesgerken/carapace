@@ -439,7 +439,7 @@ def _recipe_skill(start: datetime) -> Transcript:
     )
     read = t.call("read", {"path": "skills/create-skill/REFERENCE.md", "offset": 0, "limit": 100})
     t.result(read, "read", "# Writing skills\n\nA skill is a folder with a SKILL.md ...")
-    # The model asks for lines of an image: the tool hands it the picture instead.
+    # The recorded call carries the read defaults; the tool hands a vision model the picture.
     photo = t.call("read", {"path": "/tmp/pancakes.png", "offset": 0, "limit": 100})
     t.result(photo, "read", "Read image /tmp/pancakes.png (image/png, 48213 bytes).")
     t.run("mkdir -p /workspace/skills/recipes", "", duration_ms=40)
