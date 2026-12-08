@@ -3,6 +3,7 @@ import test from "node:test";
 import { NextIntlClientProvider } from "next-intl";
 
 import messages from "../../messages/en.json";
+import germanMessages from "../../messages/de.json";
 import { click, installDom, renderReact } from "../../test/react-test-utils";
 
 import { parseStreamingArgs } from "@/lib/live-tool-calls";
@@ -414,6 +415,33 @@ test("on phones an exec row hides its verb behind the description, for sighted u
     };
     assert.deepEqual(await label("exec", { command: "ls -la /workspace" }), { text: "executed", srOnlyOnPhones: true });
     assert.deepEqual(await label("read", { path: "/workspace/notes.md" }), { text: "read", srOnlyOnPhones: false });
+  } finally {
+    restore();
+  }
+});
+
+test("a read that looked at an image says so, without a line range, from its result or while it runs from the path", async () => {
+  const restore = installDom();
+  try {
+    const row = async (locale: "en" | "de", props: Partial<Parameters<typeof ToolCallBadge>[0]>) => {
+      const view = await renderReact(
+        <NextIntlClientProvider locale={locale} messages={locale === "en" ? messages : germanMessages} timeZone="UTC">
+          <ToolCallBadge tool="read" args={{ path: "/tmp/chart.png" }} detail="" {...props} />
+        </NextIntlClientProvider>,
+      );
+      const text = view.container.querySelector("button")?.textContent?.replace(/\s+/g, " ").trim();
+      await view.unmount();
+      return text;
+    };
+    const image = "Read image /tmp/chart.png (image/png, 2048 bytes).";
+
+    assert.equal(await row("en", { result: image, exitCode: 0 }), "viewed image/tmp/chart.png");
+    assert.equal(await row("de", { result: image, exitCode: 0 }), "Bild angesehen/tmp/chart.png");
+    // Still running: the path decides until the result is there, whatever line range the recorded call carries.
+    assert.equal(await row("en", { args: { path: "/tmp/chart.png", offset: 0, limit: 100 }, loading: true }), "view image/tmp/chart.png");
+    // A model without vision gets the file's lines: the result says so, whatever the extension.
+    assert.match((await row("en", { result: "/tmp/chart.png\n---\n\u0089PNG", exitCode: 0 }))!, /^read/);
+    assert.match((await row("en", { loading: true, args: { path: "/tmp/notes.md" } }))!, /^read/);
   } finally {
     restore();
   }

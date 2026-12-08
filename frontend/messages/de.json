@@ -1235,6 +1235,8 @@
             "accessedDomain": "Domain angefragt",
             "gitPush": "Git Push",
             "readAction": "Lese",
+            "viewedImage": "Bild angesehen",
+            "viewImageAction": "Sehe Bild an",
             "write": "Schreibe",
             "listSkills": "Liste Skills auf",
             "readSkillAction": "Skill lesen",

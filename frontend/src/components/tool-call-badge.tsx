@@ -8,6 +8,7 @@ import {
   BringToFront,
   ChevronRight,
   ExternalLink,
+  FileImage,
   FileText,
   FilePen,
   GitBranch,
@@ -41,6 +42,7 @@ import { SkillIcon } from "./skill-icon";
 import { ActivityCounter, Elapsed } from "./waiting-indicator";
 import {
   fencedCodeBlock,
+  isImageRead,
   languageFromFilePath,
   splitReadToolResult,
   verbatimCodeBlock,
@@ -373,6 +375,8 @@ interface ToolLabelOptions {
   isProxyDomainTool: boolean;
   isGitPushTool: boolean;
   isSendFileTool: boolean;
+  // A read that looked at an image: it read no lines.
+  isImageReadTool: boolean;
   verdict?: ApprovalVerdict;
 }
 
@@ -393,11 +397,13 @@ function resolveToolLabel(
     isProxyDomainTool,
     isGitPushTool,
     isSendFileTool,
+    isImageReadTool,
     verdict,
   } = options;
 
   if (isCompleted) {
     if (isSendFileTool) return t("labels.sentFile");
+    if (isImageReadTool) return t("labels.viewedImage");
     if (isReadTool) return t("labels.read");
     if (isWriteTool) return t("labels.wrote");
     if (isStrReplaceTool) return t("labels.replaced");
@@ -421,6 +427,7 @@ function resolveToolLabel(
     return tool;
   }
 
+  if (isImageReadTool) return t("labels.viewImageAction");
   if (isReadTool) return t("labels.readAction");
   if (isWriteTool) return t("labels.write");
   if (isReadSkillTool) return t("labels.readSkillAction");
@@ -743,6 +750,7 @@ export function ToolCallBadge({
   const isGitPushTool = tool === "git_push";
   const isAuxiliaryTool = isCredentialAccessTool || isProxyDomainTool || isGitPushTool;
   const readPath = isReadTool && typeof args.path === "string" ? args.path : "";
+  const isImageReadTool = isReadTool && isImageRead(readPath, result);
   const readSplit =
     isReadTool && result != null ? splitReadToolResult(result) : null;
   const readBodyMarkdown =
@@ -799,6 +807,7 @@ export function ToolCallBadge({
       isProxyDomainTool,
       isGitPushTool,
       isSendFileTool,
+      isImageReadTool,
       verdict,
     },
     t,
@@ -806,6 +815,8 @@ export function ToolCallBadge({
   const argsSummary =
     artifactSlug !== null ? "" : isExecTool
       ? execTitle || firstLine(execCommand) || (argsStreaming ? "" : t("fallbacks.missingCommand"))
+      : isImageReadTool
+        ? readPath || t("fallbacks.missingPath")
       : isReadTool
         ? formatReadSummaryFromSplit(
             args,
@@ -930,7 +941,9 @@ export function ToolCallBadge({
               ? ArtifactIcon
               : tool === "move_session"
                 ? { foreground: BringToFront, background: SendToBack, none: undefined }[moveDirection(args) ?? "none"]
-                : TOOL_ICONS[tool];
+                : isImageReadTool
+                  ? FileImage
+                  : TOOL_ICONS[tool];
             return ToolIcon ? <ToolIcon className={iconClass} /> : null;
           })()}
           <span
