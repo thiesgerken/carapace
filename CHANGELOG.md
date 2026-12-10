@@ -1,6 +1,13 @@
 # CHANGELOG
 
 
+## v0.233.3 (2026-12-10)
+
+### 🐛 Fix a bug
+
+- fix: report an exec that raised, settle after a failed recreate, name credentials
+- fix: settle an exec's boundary requests when it ends and tell the agent
+
 ## v0.233.2 (2026-12-08)
 
 ### 🐛 Fix a bug
