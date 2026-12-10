@@ -13,6 +13,7 @@ from ..usage import UsageTracker
 from .context import (
     CREDENTIAL_LISTING_PATH,
     EXEC_ENDED_EXPLANATION,
+    UNANSWERED_ESCALATION_REJECTION,
     ApprovalSource,
     ApprovalVerdict,
     AuditEntry,
@@ -510,12 +511,17 @@ async def evaluate_push_with(
             exec_generation=exec_generation,
         )
         allowed = user_decision.allowed
-        user_message = user_decision.message
         decision = "allowed" if allowed else "denied"
-        rejection = "" if allowed else format_denial_message("user", user_message)
-        detail = rejection or "[user: allow]"
-        source = "user"
         approval_verdict = "allow" if allowed else "deny"
+        if user_decision.answered:
+            user_message = user_decision.message
+            rejection = "" if allowed else format_denial_message("user", user_message)
+            detail = rejection or "[user: allow]"
+            source = "user"
+        else:
+            # Nobody decided after the sentinel: the denial stays its escalation's, not the user's.
+            rejection = UNANSWERED_ESCALATION_REJECTION
+            detail = f"[unanswered] {rejection}"
 
     entry = GitPushEntry(ref=ref, decision=decision, explanation=verdict.explanation)
     session.append(entry)
@@ -846,6 +852,16 @@ async def _decide_boundary_request(
                 },
                 exec_generation=exec_generation,
             )
+            if not user_decision.answered:
+                # Nobody decided after the sentinel: the denial stays its escalation's, not the user's.
+                return _BoundaryOutcome(
+                    verdict=verdict,
+                    allowed=False,
+                    source="sentinel",
+                    detail=f"[unanswered] {UNANSWERED_ESCALATION_REJECTION}",
+                    rejection=UNANSWERED_ESCALATION_REJECTION,
+                    ui_explanation=verdict.explanation,
+                )
             message = normalize_optional_message(user_decision.message)
             rejection = "" if user_decision.allowed else format_denial_message("user", message)
             return _BoundaryOutcome(

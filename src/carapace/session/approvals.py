@@ -247,7 +247,7 @@ class SessionApprovalMixin:
         """
         session_id = active.state.session_id
 
-        async def _exec_ended(returned: bool) -> None:
+        async def _exec_ended(cancelled: bool) -> None:
             security.end_exec()
             if active.pending_escalations:
                 for pending in active.pending_escalations:
@@ -256,7 +256,7 @@ class SessionApprovalMixin:
                 # Each waiter finds its request gone and denies; it does the rest of its cleanup itself.
                 active.escalation_waiters.release_all()
                 active.pending_escalations.clear()
-            await security.settle_exec(report=returned)
+            await security.settle_exec(report=not cancelled)
 
         return _exec_ended
 

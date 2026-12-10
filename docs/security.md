@@ -54,7 +54,7 @@ The same channel carries what the agent would otherwise not learn about an `exec
 - **Unanswered escalation** (domain, credential, up-front request or git push, see [When the exec ends](#when-the-exec-ends)): `Access to X needed the user's approval, and the command ended before they answered. This was not a network failure. If you still need it, retry with a longer client timeout so the user has time to answer.` The domains of an escalated batch that never got their own question count as unanswered too.
 - **Late verdict** (domains only; the sentinel was still reviewing when the command ended): `Access to X was still under security review when the command ended; it would have been approved. Retry if you still need it.`, or `it would have been denied: <reason>`, or `it would have needed the user's approval. Retry with a longer client timeout …`.
 
-An allowed request, and one the user answered in time, add no line; an `exec` without lines gets no message. Denied credential, up-front and push requests are not repeated here: `ccred`, `cgate` and git print the denial themselves. Unattended sessions have no escalation, so they get the denied and late lines only. A late approval is not kept: the next `exec` is reviewed again. An `exec` that was cut off (the turn was stopped) gets no report, since nobody reads its result.
+An allowed request, and one the user answered in time, add no line; an `exec` without lines gets no message. Denied credential, up-front and push requests are not repeated here: `ccred`, `cgate` and git print the denial themselves. Unattended sessions have no escalation, so they get the denied and late lines only. A late approval is not kept: the next `exec` is reviewed again. An `exec` cut off by a stopped turn gets no report, since nobody reads its result; one that failed with an error is reported like any other. A credential is named with its name and vault path.
 
 ## SECURITY.md -- the policy file
 
@@ -193,7 +193,9 @@ One `exec` runs per session at a time, so whatever is still undecided when it en
 2. **A running domain review is awaited**, with no timeout beyond the sentinel's own, so the next `exec` cannot cancel it halfway. Its verdict is not granted and asks nobody: a sentinel `escalate` that arrives after the `exec` ended opens no request and sends no notification, and neither do the remaining domains of an escalated batch. The same holds for a credential, up-front or push verdict that arrives late, though the `exec` does not wait for those.
 3. **The agent is told** in an [exec report](#exec-reports).
 
-An `exec` that was cut off (the turn was stopped) closes its escalations too, but cancels the review instead of waiting for it.
+An `exec` cut off by a stopped turn closes its escalations too, but cancels the review instead of waiting for it. An `exec` that fails with an error is settled like one that returned, also when its sandbox could not be recreated.
+
+A credential, up-front or push escalation that closes without the user's answer (here, at turn end, or because it was never asked) is denied with "Denied: the request closed before the user answered.", not as a denial of the user's.
 
 ## Credential access
 

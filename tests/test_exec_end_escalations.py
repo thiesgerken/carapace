@@ -8,15 +8,17 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from carapace.sandbox.exec_flow import EXEC_ENDED_REJECTION, SandboxExecCoordinator, SandboxExecState
-from carapace.sandbox.runtime import ExecResult
+from carapace.sandbox.runtime import ContainerGoneError, ExecResult
 from carapace.sandbox.session_lifecycle import SessionContainer
 from carapace.sandbox.skill_profile import SkillProfileSync
-from carapace.security.context import SentinelVerdict, SessionSecurity
+from carapace.security import evaluate_push_with
+from carapace.security.context import SentinelVerdict, SessionSecurity, escalation_subject_for_agent
+from carapace.security.sentinel import Sentinel
 from carapace.session.engine import SessionEngine
 from carapace.session.open_approvals import EXEC_ENDED_MESSAGE, WAITER_CANCELLED_MESSAGE
 from carapace.session.types import ActiveSession
@@ -44,7 +46,7 @@ class _Session:
     coordinator: SandboxExecCoordinator
     review: AsyncMock
 
-    async def exec(self, during: Callable[[], Awaitable[None]]) -> None:
+    async def exec(self, during: Callable[[], Awaitable[None]], *, recreate_session: AsyncMock | None = None) -> None:
         """Run an exec whose command does *during* and then ends."""
         sc = SessionContainer(container_id="container-1", session_id=self.session_id, created_at=0, last_used=0)
 
@@ -56,7 +58,7 @@ class _Session:
             self.session_id,
             "curl --max-time 9 https://a.example",
             ensure_session=AsyncMock(return_value=sc),
-            recreate_session=AsyncMock(),
+            recreate_session=recreate_session or AsyncMock(),
             log_container_tail=AsyncMock(),
             exec_in_container=exec_in_container,
             tool_call_id=None,
@@ -272,7 +274,7 @@ async def test_credential_and_push_escalations_open_at_exec_end_are_closed_and_r
         EXEC_ENDED_MESSAGE,
     ]
     assert security.take_messages_for_agent() == _report(
-        f"Access to vault/mail{_UNANSWERED}", f"The git push to refs/heads/main{_UNANSWERED}"
+        f'Access to the credential "Mail" (vault/mail){_UNANSWERED}', f"The git push to refs/heads/main{_UNANSWERED}"
     )
 
 
@@ -344,3 +346,80 @@ async def test_a_cancelled_escalation_waiter_closes_its_request(tmp_path: Path, 
         "system",
         WAITER_CANCELLED_MESSAGE,
     )
+
+
+async def test_an_exec_that_raised_still_waits_for_its_review_and_reports(tmp_path: Path, db_factory: Any) -> None:
+    """The exec tool turns the error into its result, so the agent reads on and needs the report."""
+    session = _session(tmp_path, db_factory)
+    reviewing, verdict_ready = asyncio.Event(), asyncio.Event()
+
+    async def slow_review(*_args: object, **_kwargs: object) -> SentinelVerdict:
+        reviewing.set()
+        await verdict_ready.wait()
+        return SentinelVerdict(decision="allow", explanation="fits")
+
+    session.review.side_effect = slow_review
+
+    async def breaks() -> None:
+        session.ask_for("a.example")
+        await reviewing.wait()
+        raise RuntimeError("exec stream broke")
+
+    exec_task = asyncio.create_task(session.exec(breaks))
+    await _until(lambda: reviewing.is_set() and session.coordinator.running_exec(session.session_id) is None)
+    assert not exec_task.done()
+
+    verdict_ready.set()
+    with pytest.raises(RuntimeError, match="exec stream broke"):
+        await exec_task
+
+    assert session.security.take_messages_for_agent() == _report(
+        "Access to a.example was still under security review when the command ended; "
+        + "it would have been approved. Retry if you still need it."
+    )
+
+
+async def test_a_failed_sandbox_recreation_still_settles_the_first_run(tmp_path: Path, db_factory: Any) -> None:
+    session = _session(tmp_path, db_factory, SentinelVerdict(decision="escalate", explanation="unknown site"))
+
+    async def container_dies() -> None:
+        session.ask_for("a.example")
+        await _until(lambda: session.active.pending_escalations)
+        raise ContainerGoneError("container-1")
+
+    with pytest.raises(RuntimeError, match="no nodes"):
+        await session.exec(container_dies, recreate_session=AsyncMock(side_effect=RuntimeError("no nodes")))
+
+    assert session.active.pending_escalations == []
+    assert [event.get("message") for event in session.escalation_events()] == [None, EXEC_ENDED_MESSAGE]
+    assert session.security.take_messages_for_agent() == _report(f"Access to a.example{_UNANSWERED}")
+
+
+def test_an_up_front_escalation_is_named_by_its_domains_and_credentials() -> None:
+    pending = {
+        "kind": "credential_access",
+        "vault_path": "imap.example.com, vault/mail",
+        "vault_paths": ["vault/mail"],
+        "names": ["Mail"],
+        "domains": ["imap.example.com"],
+    }
+
+    assert escalation_subject_for_agent(pending) == 'Access to imap.example.com, the credential "Mail" (vault/mail)'
+
+
+def test_an_unknown_escalation_kind_is_refused() -> None:
+    with pytest.raises(ValueError, match="Unknown escalation kind 'teleport'"):
+        escalation_subject_for_agent({"kind": "teleport"})
+
+
+async def test_a_push_escalation_nobody_answered_is_not_the_users_denial() -> None:
+    security = SessionSecurity("s")
+    security.set_user_escalation_callback(AsyncMock(return_value=None))
+    sentinel = MagicMock(spec=Sentinel)
+    sentinel.evaluate_push = AsyncMock(return_value=SentinelVerdict(decision="escalate", explanation="big change"))
+
+    evaluation = await evaluate_push_with(
+        security, sentinel, "refs/heads/main", True, "abc fix", "diff", shared_artifacts=set(), flake_input_changes=[]
+    )
+
+    assert (evaluation.allowed, evaluation.rejection) == (False, "Denied: the request closed before the user answered.")

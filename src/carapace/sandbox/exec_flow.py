@@ -19,7 +19,7 @@ from .tunnels import ExecEndedError, Tunnel, close_script, listen_addresses, ope
 
 type DomainApprovalCallback = Callable[[str, RunningExec], Awaitable[BoundaryEvaluation]]
 type DomainNotifyCallback = Callable[[str, str, ApprovalSource | None, ApprovalVerdict | None, str | None], None]
-# Called with whether the exec returned a result, i.e. whether anyone reads what came of its requests.
+# Called with whether the exec was cancelled (the turn was stopped): then nobody reads what came of its requests.
 type ExecEndCallback = Callable[[bool], Awaitable[None]]
 type EnsureSessionCallback = Callable[[str], Awaitable[SessionContainer]]
 type RecreateSessionCallback = Callable[[str], Awaitable[SessionContainer]]
@@ -171,31 +171,33 @@ class SandboxExecCoordinator:
             return result.model_copy(update={"leftover_processes_killed": leftover_processes_killed})
 
         async with self.hold_exec_lock(session_id):
-            returned = False
+            cancelled = False
             try:
                 sc = await ensure_session(session_id)
                 sc.last_used = time.time()
                 logger.debug(f"Exec in session {session_id}: {command}")
                 try:
-                    result = await run_in(sc)
+                    return await run_in(sc)
                 except ContainerGoneError:
                     logger.warning(f"Container gone for session {session_id}, recreating sandbox")
                     self._revoke_exec_scope(session_id)
                     await log_container_tail(sc.container_id, session_id)
-                    result = await run_in(await recreate_session(session_id))
-                returned = True
-                return result
+                    return await run_in(await recreate_session(session_id))
+            except asyncio.CancelledError:
+                cancelled = True
+                raise
             finally:
                 running = self._state.running_execs.get(session_id)
                 self._revoke_exec_scope(session_id)
-                if running is not None:
-                    try:
+                try:
+                    if running is not None:
                         await self._close_tunnels(running)
-                    finally:
-                        # Still under the exec lock: the next exec starts only once this one's requests
-                        # are settled, so it can neither cut their review short nor inherit their questions.
-                        if (exec_ended := self._state.exec_end_cbs.get(session_id)) is not None:
-                            await exec_ended(returned)
+                finally:
+                    # Still under the exec lock: the next exec starts only once this one's requests are
+                    # settled, so it can neither cut their review short nor inherit their questions. Also
+                    # without a running scope: a failed sandbox recreation leaves the first run's requests.
+                    if (exec_ended := self._state.exec_end_cbs.get(session_id)) is not None:
+                        await exec_ended(cancelled)
 
     async def open_tunnels(self, running: RunningExec, tunnels: list[Tunnel]) -> str | None:
         """Open *tunnels* for the running exec; why they could not be opened, or None.

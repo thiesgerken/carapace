@@ -52,16 +52,27 @@ def _as_sentence(text: str) -> str:
     return stripped if stripped.endswith((".", "!", "?")) else f"{stripped}."
 
 
+# What the requester and the UI read for an escalation that closed without the user's answer.
+UNANSWERED_ESCALATION_REJECTION = "Denied: the request closed before the user answered."
+
+
 def escalation_subject_for_agent(pending: dict[str, Any]) -> str:
     """How an exec report names what an open escalation (an entry of the session's pending ones) asked for."""
     match pending["kind"]:
         case "git_push":
             return f"The git push to {pending['ref']}"
         case "credential_access":
-            # An up-front request comes as credential access; its subject lists domains and vault paths.
-            return f"Access to {pending['vault_path']}"
-        case _:
+            # An up-front request comes as credential access, with its domains. The name says which
+            # credential is meant, the vault path is what the command asked with.
+            credentials = [
+                f'the credential "{name}" ({vault_path})'
+                for name, vault_path in zip(pending["names"], pending["vault_paths"], strict=True)
+            ]
+            return f"Access to {', '.join([*pending['domains'], *credentials])}"
+        case "domain_access":
             return f"Access to {pending['domain']}"
+        case kind:
+            raise ValueError(f"Unknown escalation kind {kind!r}")
 
 
 def format_denied_notice(domain: str, reason: str) -> str:
@@ -697,7 +708,7 @@ class SessionSecurity:
         """Close the ended exec's domain scope and hand its report to the agent.
 
         With *report*, waits for the domain review that is still running, so the report says what came of
-        it. Without (the exec was cut off, nobody reads its result), the review is cancelled instead.
+        it. Without (the turn was stopped, nobody reads the exec's result), the review is cancelled instead.
         """
         try:
             if report and (worker := self._domain_scope_worker_task) is not None:
