@@ -22,7 +22,7 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from carapace.agent.autonomy import AutonomyStreak
 from carapace.agent.deps import Deps
-from carapace.agent.sentinel_comments import SentinelCommentCapability
+from carapace.agent.security_messages import SecurityMessageCapability
 from carapace.agent.tools import create_agent
 from carapace.builder.skill_builds import SkillBuilds
 from carapace.builder.skill_updates import no_fetch_credentials
@@ -66,7 +66,7 @@ async def test_commented_push_is_allowed_and_leaves_the_comment() -> None:
     )
 
     assert evaluation.allowed is True
-    [comment] = session.take_comments_for_agent()
+    [comment] = session.take_messages_for_agent()
     assert comment.startswith("The security sentinel allowed the git push to refs/heads/main and comments:")
 
 
@@ -81,7 +81,7 @@ async def test_comment_reaches_the_agent_as_a_system_message_after_the_tool_resu
             return ModelResponse(parts=[ToolCallPart("work", {}, tool_call_id="call_1")])
         return ModelResponse(parts=[TextPart("done")])
 
-    agent = Agent(FunctionModel(respond), deps_type=SimpleNamespace, capabilities=[SentinelCommentCapability()])
+    agent = Agent(FunctionModel(respond), deps_type=SimpleNamespace, capabilities=[SecurityMessageCapability()])
 
     @agent.tool
     def work(ctx: RunContext[SimpleNamespace]) -> str:

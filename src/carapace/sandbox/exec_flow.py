@@ -19,6 +19,8 @@ from .tunnels import ExecEndedError, Tunnel, close_script, listen_addresses, ope
 
 type DomainApprovalCallback = Callable[[str, RunningExec], Awaitable[BoundaryEvaluation]]
 type DomainNotifyCallback = Callable[[str, str, ApprovalSource | None, ApprovalVerdict | None, str | None], None]
+# Called with whether the exec returned a result, i.e. whether anyone reads what came of its requests.
+type ExecEndCallback = Callable[[bool], Awaitable[None]]
 type EnsureSessionCallback = Callable[[str], Awaitable[SessionContainer]]
 type RecreateSessionCallback = Callable[[str], Awaitable[SessionContainer]]
 type LogContainerTailCallback = Callable[[str, str], Awaitable[None]]
@@ -79,6 +81,7 @@ class SandboxExecState:
     session_current_command: dict[str, str]
     domain_approval_cbs: dict[str, DomainApprovalCallback]
     domain_notify_cbs: dict[str, DomainNotifyCallback]
+    exec_end_cbs: dict[str, ExecEndCallback]
     exec_locks: dict[str, asyncio.Lock]
     exec_notified_domains: dict[str, set[str]]
     exec_notified_credentials: dict[str, set[str]]
@@ -168,22 +171,31 @@ class SandboxExecCoordinator:
             return result.model_copy(update={"leftover_processes_killed": leftover_processes_killed})
 
         async with self.hold_exec_lock(session_id):
+            returned = False
             try:
                 sc = await ensure_session(session_id)
                 sc.last_used = time.time()
                 logger.debug(f"Exec in session {session_id}: {command}")
                 try:
-                    return await run_in(sc)
+                    result = await run_in(sc)
                 except ContainerGoneError:
                     logger.warning(f"Container gone for session {session_id}, recreating sandbox")
                     self._revoke_exec_scope(session_id)
                     await log_container_tail(sc.container_id, session_id)
-                    return await run_in(await recreate_session(session_id))
+                    result = await run_in(await recreate_session(session_id))
+                returned = True
+                return result
             finally:
                 running = self._state.running_execs.get(session_id)
                 self._revoke_exec_scope(session_id)
                 if running is not None:
-                    await self._close_tunnels(running)
+                    try:
+                        await self._close_tunnels(running)
+                    finally:
+                        # Still under the exec lock: the next exec starts only once this one's requests
+                        # are settled, so it can neither cut their review short nor inherit their questions.
+                        if (exec_ended := self._state.exec_end_cbs.get(session_id)) is not None:
+                            await exec_ended(returned)
 
     async def open_tunnels(self, running: RunningExec, tunnels: list[Tunnel]) -> str | None:
         """Open *tunnels* for the running exec; why they could not be opened, or None.
@@ -329,6 +341,12 @@ class SandboxExecCoordinator:
         else:
             self._state.domain_notify_cbs[session_id] = cb
 
+    def set_exec_end_callback(self, session_id: str, cb: ExecEndCallback | None) -> None:
+        if cb is None:
+            self._state.exec_end_cbs.pop(session_id, None)
+        else:
+            self._state.exec_end_cbs[session_id] = cb
+
     async def request_domain_approval(self, session_id: str, domain: str) -> BoundaryEvaluation:
         cb = self._state.domain_approval_cbs.get(session_id)
         if cb is None:
@@ -357,6 +375,7 @@ class SandboxExecCoordinator:
     def cleanup_tracking(self, session_id: str) -> None:
         self._state.domain_approval_cbs.pop(session_id, None)
         self._state.domain_notify_cbs.pop(session_id, None)
+        self._state.exec_end_cbs.pop(session_id, None)
         self._state.exec_notified_domains.pop(session_id, None)
         self._state.exec_notified_credentials.pop(session_id, None)
         self._state.running_execs.pop(session_id, None)

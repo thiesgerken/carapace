@@ -42,9 +42,19 @@ flowchart TD
 
 When the sentinel allows a git push, it can add a `comment` (at most 500 characters) for the agent: a pitfall, a better approach, something the user said. The `explanation` stays the reason for the audit log; the comment is addressed to the agent.
 
-`SessionSecurity` collects the comments, and `SentinelCommentCapability` puts them into the agent's next model request as a `SystemPromptPart`, right after the tool results. A comment on a push made by an `exec` arrives the same way, after that `exec`'s result. The system voice matters: tool output is untrusted and could forge a comment, and a user prompt part would read as the user speaking. Models with inline system messages (OpenAI, Codex, newer Claude models) get a `system` entry; for the others (e.g. Claude Sonnet 4.6) pydantic-ai sends `<system>`-tagged text in the user turn, and pydantic-ai picks the rendering per model. The comment is appended, so the cached prefix stays intact; for the tag explanation pydantic-ai adds to the standing prompt, see [persistent-context.md](persistent-context.md#prefix-caching).
+`SessionSecurity` collects the comments, and `SecurityMessageCapability` puts them into the agent's next model request as a `SystemPromptPart`, right after the tool results. A comment on a push made by an `exec` arrives the same way, after that `exec`'s result. The system voice matters: tool output is untrusted and could forge a comment, and a user prompt part would read as the user speaking. Models with inline system messages (OpenAI, Codex, newer Claude models) get a `system` entry; for the others (e.g. Claude Sonnet 4.6) pydantic-ai sends `<system>`-tagged text in the user turn, and pydantic-ai picks the rendering per model. The comment is appended, so the cached prefix stays intact; for the tag explanation pydantic-ai adds to the standing prompt, see [persistent-context.md](persistent-context.md#prefix-caching).
 
 An output validator rejects a comment on any other verdict, and on proxy domain, credential and up-front requests, where only the verdict and its explanation go back to the command that asked (see [Boundary requests](#boundary-requests)). The UI shows the comment on the push (`approval_comment`).
+
+### Exec reports
+
+The same channel carries what the agent would otherwise not learn about an `exec`'s boundary requests. A command often sees only a failed or timed-out connection: most clients drop the proxy's 403 body, and a client timeout ends the command while the user still has to answer. So when an `exec` ends, carapace sends one system message for it, one line per request, after that `exec`'s result:
+
+- **Denied domain** (the sentinel decided while the command ran): `Access to X was denied by the security sentinel: <reason> Do not retry the same request.`
+- **Unanswered escalation** (domain, credential, up-front request or git push, see [When the exec ends](#when-the-exec-ends)): `Access to X needed the user's approval, and the command ended before they answered. This was not a network failure. If you still need it, retry with a longer client timeout so the user has time to answer.` The domains of an escalated batch that never got their own question count as unanswered too.
+- **Late verdict** (domains only; the sentinel was still reviewing when the command ended): `Access to X was still under security review when the command ended; it would have been approved. Retry if you still need it.`, or `it would have been denied: <reason>`, or `it would have needed the user's approval. Retry with a longer client timeout …`.
+
+An allowed request, and one the user answered in time, add no line; an `exec` without lines gets no message. Denied credential, up-front and push requests are not repeated here: `ccred`, `cgate` and git print the denial themselves. Unattended sessions have no escalation, so they get the denied and late lines only. A late approval is not kept: the next `exec` is reviewed again. An `exec` that was cut off (the turn was stopped) gets no report, since nobody reads its result.
 
 ## SECURITY.md -- the policy file
 
@@ -171,9 +181,19 @@ Requests that cross the sandbox boundary while a command runs, a domain at the p
 - **What the caller gets back.** The verdict and the sentinel's (or the user's) explanation. The proxy answers a denied domain with `403 Forbidden` and the explanation as a plain-text body; `ccred` and `cgate` print a denial on stderr and exit with status 1. The command decides how to continue; the `exec` is not aborted from outside. Comments are not offered here.
   For HTTPS the 403 answers the `CONNECT`, and common clients drop its body: curl reports `CONNECT tunnel failed, response 403`, Python requests `Tunnel connection failed: 403 Forbidden`. Only plain HTTP clients reliably see the explanation, so do not build on it for HTTPS.
 - **Scope of an approval.** An approved domain or credential is free for the rest of that `exec` and not beyond. A credential approval covers the representation that was reviewed: a second `ccred get` for the same vault path in the same form returns without another review, `--json` after an approved password is reviewed again, and the next `exec` asks again. An approved `ccred list` or `ccred search` covers further listings in that `exec`. Only the first request is recorded; repeats within the `exec` leave no new UI, action log or audit entry.
-- **Late decisions.** A review can take minutes when it escalates to the user, and the `exec` may end meanwhile (a backgrounded `curl … &`, a timeout). A decision that comes back after its `exec` ended is not granted, neither to leftover processes nor to a later `exec`; the caller gets a denial.
+- **Late decisions.** A review can take minutes when it escalates to the user, and the `exec` may end meanwhile (a backgrounded `curl … &`, a timeout). A decision that comes back after its `exec` ended is not granted, neither to leftover processes nor to a later `exec`; the caller gets a denial. See [When the exec ends](#when-the-exec-ends) for what happens to the open questions.
 - **Outside an exec.** A request while no `exec` is running comes from a process an earlier call left behind. Carapace refuses it without asking the sentinel.
-- **Escalation.** The sentinel can escalate any of these to the user, who sees the request in the web UI. An up-front request shows as an "Access Request" with its domains and credentials.
+- **Escalation.** The sentinel can escalate any of these to the user, who sees the request in the web UI. An up-front request shows as an "Access Request" with its domains and credentials. The domains of one escalated batch are asked one after another.
+
+### When the exec ends
+
+One `exec` runs per session at a time, so whatever is still undecided when it ends belongs to it, and no answer could reach the process that asked. Before the next `exec` may start (still under the exec lock), carapace settles it:
+
+1. **Open escalations close.** Every escalation of the session that still waits for the user (domain, credential, up-front request, git push) gets a system denial, "Command ended before a decision was made." (see [sessions.md](sessions.md#unanswered-requests)), and its notification is withdrawn.
+2. **A running domain review is awaited**, with no timeout beyond the sentinel's own, so the next `exec` cannot cancel it halfway. Its verdict is not granted and asks nobody: a sentinel `escalate` that arrives after the `exec` ended opens no request and sends no notification, and neither do the remaining domains of an escalated batch. The same holds for a credential, up-front or push verdict that arrives late, though the `exec` does not wait for those.
+3. **The agent is told** in an [exec report](#exec-reports).
+
+An `exec` that was cut off (the turn was stopped) closes its escalations too, but cancels the review instead of waiting for it.
 
 ## Credential access
 

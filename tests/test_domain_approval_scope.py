@@ -22,6 +22,7 @@ def _coordinator(domain_cb: Any) -> SandboxExecCoordinator:
         session_current_command={},
         domain_approval_cbs={"s1": domain_cb},
         domain_notify_cbs={},
+        exec_end_cbs={},
         exec_locks={},
         exec_notified_domains={},
         exec_notified_credentials={},

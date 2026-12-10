@@ -14,6 +14,7 @@ from pydantic_ai.exceptions import UsageLimitExceeded
 from .. import security as security_mod
 from ..models.tooling import normalize_tool_call_args
 from ..notifications.router import NotificationRouter, build_escalation_notification_id
+from ..sandbox.exec_flow import ExecEndCallback
 from ..sandbox.exec_scope import RunningExec
 from ..sandbox.manager import SandboxManager
 from ..security.context import (
@@ -22,6 +23,8 @@ from ..security.context import (
     BoundaryEvaluation,
     SessionSecurity,
     UserEscalationDecision,
+    escalation_subject_for_agent,
+    format_unanswered_notice,
     normalize_optional_message,
 )
 from ..security.sentinel import Sentinel
@@ -29,6 +32,7 @@ from ..spans import span
 from ..usage import SessionBudgetExceededError
 from ..ws_models import EscalationResponse
 from .manager import SessionManager
+from .open_approvals import EXEC_ENDED_MESSAGE, WAITER_CANCELLED_MESSAGE, closing_events_for_open_escalations
 from .types import ActiveSession
 
 if TYPE_CHECKING:
@@ -167,7 +171,7 @@ class SessionApprovalMixin:
     ) -> Callable[[str, str, dict[str, Any]], Awaitable[UserEscalationDecision | None]]:
         """Build a callback that broadcasts sentinel escalations to subscribers.
 
-        It returns None when the request closed without the user's answer (superseded, turn ended).
+        It returns None when the request closed without the user's answer (superseded, exec or turn ended).
         """
 
         async def _escalate(session_id: str, subject: str, context: dict[str, Any]) -> UserEscalationDecision | None:
@@ -176,9 +180,9 @@ class SessionApprovalMixin:
             cmd = context.get("command", "")
             kind = context.get("kind", "domain_access")
 
-            # Auto-deny stale pending escalations of the same kind+key.
-            # This happens when an exec timeout killed git push but the old
-            # escalation callback is still waiting for its answer.
+            # Auto-deny stale pending escalations of the same kind+key. An exec's end closes its own, but a
+            # push needs no exec (the UI's push button, a process an exec left behind): when its git
+            # client is gone, the old escalation callback still waits for its answer.
             match_key = {"git_push": "ref", "credential_access": "vault_path"}.get(kind, "domain")
             match_val = context.get(match_key, subject)
             for old in list(active.pending_escalations):
@@ -186,29 +190,37 @@ class SessionApprovalMixin:
                     logger.info(f"Superseding stale {kind} escalation {old['request_id']} for {match_val}")
                     active.escalation_waiters.release(old["request_id"])
 
-            # Wait from before the request is announced on, so an immediate answer is not missed.
-            with (
-                span("wait", subject, reason=_WAIT_REASONS[kind]),
-                active.escalation_waiters.waiting(request_id) as answer,
-            ):
-                await self._announce_escalation(active, session_id, request_id, notif_id, subject, kind, cmd, context)
-                self._session_changed(session_id)
-                await self.request_opened(active)
-                response = await answer
-            # An answer can resolve the future just before the turn closes the request (as denied)
-            # and this waiter resumes only afterwards: the closure wins.
-            if not any(p["request_id"] == request_id for p in active.pending_escalations):
-                response = None
+            try:
+                # Wait from before the request is announced on, so an immediate answer is not missed.
+                with (
+                    span("wait", subject, reason=_WAIT_REASONS[kind]),
+                    active.escalation_waiters.waiting(request_id) as answer,
+                ):
+                    await self._announce_escalation(
+                        active, session_id, request_id, notif_id, subject, kind, cmd, context
+                    )
+                    self._session_changed(session_id)
+                    await self.request_opened(active)
+                    response = await answer
+                # An answer can resolve the future just before the exec or the turn closes the request
+                # (as denied) and this waiter resumes only afterwards: the closure wins.
+                if not any(p["request_id"] == request_id for p in active.pending_escalations):
+                    response = None
 
-            if response is not None:
-                active.autonomy.note_user_decision()
-                self._session_mgr.append_events(
-                    session_id, [_escalation_response_event(request_id, subject, kind, cmd, context, response)]
-                )
-            active.pending_escalations = [p for p in active.pending_escalations if p["request_id"] != request_id]
-            self._session_changed(session_id)
-            await self.requests_closed(active)
-            await self._clear_pending_notification(active, session_id, notif_id)
+                if response is not None:
+                    active.autonomy.note_user_decision()
+                    self._session_mgr.append_events(
+                        session_id, [_escalation_response_event(request_id, subject, kind, cmd, context, response)]
+                    )
+            except asyncio.CancelledError:
+                # Nobody waits for the answer anymore; left open, the request would stay answerable.
+                self._close_open_escalations(session_id, WAITER_CANCELLED_MESSAGE, request_id=request_id)
+                raise
+            finally:
+                active.pending_escalations = [p for p in active.pending_escalations if p["request_id"] != request_id]
+                self._session_changed(session_id)
+                await self.requests_closed(active)
+                await self._clear_pending_notification(active, session_id, notif_id)
             if response is None:
                 return None
             return UserEscalationDecision(
@@ -216,6 +228,37 @@ class SessionApprovalMixin:
             )
 
         return _escalate
+
+    def _close_open_escalations(self, session_id: str, message: str, *, request_id: str | None = None) -> None:
+        """Record a system denial for the session's unanswered escalations, or only for *request_id*."""
+        closing = closing_events_for_open_escalations(
+            self._session_mgr.load_events(session_id), message, request_id=request_id
+        )
+        if closing:
+            logger.info(f"Closing {len(closing)} unanswered escalation(s) in session {session_id}: {message}")
+            self._session_mgr.append_events(session_id, closing)
+
+    def _make_exec_end_cb(self, active: ActiveSession, security: SessionSecurity) -> ExecEndCallback:
+        """Build the callback that settles an exec's boundary requests when it ends.
+
+        One exec runs per session at a time, so every escalation open at that point was raised for the
+        ending one: an answer could not reach the process that asked. They close as denied, and the agent
+        is told, since the command itself often saw no more than a timeout.
+        """
+        session_id = active.state.session_id
+
+        async def _exec_ended(returned: bool) -> None:
+            security.end_exec()
+            if active.pending_escalations:
+                for pending in active.pending_escalations:
+                    security.note_for_exec_report(format_unanswered_notice(escalation_subject_for_agent(pending)))
+                self._close_open_escalations(session_id, EXEC_ENDED_MESSAGE)
+                # Each waiter finds its request gone and denies; it does the rest of its cleanup itself.
+                active.escalation_waiters.release_all()
+                active.pending_escalations.clear()
+            await security.settle_exec(report=returned)
+
+        return _exec_ended
 
     async def _announce_escalation(
         self,

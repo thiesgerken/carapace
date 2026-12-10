@@ -458,6 +458,7 @@ def _make_exec_state(**overrides) -> SandboxExecState:
         session_current_command={},
         domain_approval_cbs={},
         domain_notify_cbs={},
+        exec_end_cbs={},
         exec_locks={},
         exec_notified_domains={},
         exec_notified_credentials={},
