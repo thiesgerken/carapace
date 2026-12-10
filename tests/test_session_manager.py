@@ -227,8 +227,8 @@ def test_format_denial_message_includes_source_and_message() -> None:
 
 def test_missing_user_escalation_callback_denies() -> None:
     security = SessionSecurity("session-1")
-    result = asyncio.run(security.escalate_to_user("example.com", {"kind": "domain_access"}))
-    assert result == UserEscalationDecision(allowed=False)
+    result = asyncio.run(security.escalate_to_user("example.com", {"kind": "domain_access"}, exec_generation=0))
+    assert result == UserEscalationDecision(allowed=False, answered=False)
     # Nobody was asked, so the action log claims no user decision.
     assert security.action_log == []
 

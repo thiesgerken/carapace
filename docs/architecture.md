@@ -236,7 +236,7 @@ This map describes the Python modules under `src/carapace/`. It is meant as a na
 | `agent/deps.py`     | Pydantic AI dependency model injected into agent tools.                                                                                |
 | `agent/history_compaction.py` | Compaction inside an agent run, so a long autonomous turn never outgrows the context window.                                 |
 | `agent/loop.py`     | Channel-agnostic single-turn runner, streaming callbacks, and deferred tool approval retry loop.                                       |
-| `agent/sentinel_comments.py` | Hands the sentinel's comments on allowed pushes to the agent.                                                                 |
+| `agent/security_messages.py` | Hands the agent the security gate's system messages: sentinel comments on allowed pushes and exec reports.                    |
 | `agent/tool_stream.py` | Streams tool calls to clients while the model is still writing them.                                                                |
 | `agent/tools.py`    | Agent construction, system prompt assembly, and registered tools (`list_skills`, `read_skill`, `read`, `write`, `str_replace`, `exec`, `send_file`, `show_artifact`, `read_tool_output`). |
 

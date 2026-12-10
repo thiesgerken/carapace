@@ -12,6 +12,8 @@ from ..git.diff import touched_paths
 from ..usage import UsageTracker
 from .context import (
     CREDENTIAL_LISTING_PATH,
+    EXEC_ENDED_EXPLANATION,
+    UNANSWERED_ESCALATION_REJECTION,
     ApprovalSource,
     ApprovalVerdict,
     AuditEntry,
@@ -24,6 +26,9 @@ from .context import (
     ToolCallEntry,
     UpfrontRequest,
     format_denial_message,
+    format_denied_notice,
+    format_late_verdict_notice,
+    format_unanswered_notice,
     normalize_optional_message,
 )
 from .context import ActionLogEntry as ActionLogEntry
@@ -169,7 +174,13 @@ async def _decision_from_verdict(
     domain: str,
     command: str,
     verdict: SentinelVerdict,
+    exec_generation: int,
 ) -> CachedDomainApproval:
+    """What an in-time verdict means for one domain of its batch, asking the user if the sentinel escalated.
+
+    The domains of an escalated batch are asked one after another, so the exec can end while a domain still
+    waits for its turn: that one is not asked anymore.
+    """
     allowed: bool
     final_decision: Literal["allowed", "denied"]
     user_message: str | None = None
@@ -185,11 +196,20 @@ async def _decision_from_verdict(
             final_decision = "denied"
             detail = f"[sentinel: deny] {verdict.explanation}"
             rejection = format_denial_message("sentinel", verdict.explanation)
+            # Most clients drop the proxy's 403 body, so the command may show only a failed connection.
+            session.note_for_exec_report(format_denied_notice(domain, verdict.explanation))
         case "escalate":
+            if session.exec_ended_since(exec_generation):
+                session.note_for_exec_report(format_unanswered_notice(f"Access to {domain}"))
+                return _exec_ended_decision(verdict)
             user_decision = await session.escalate_to_user(
                 domain,
                 {"command": command, "explanation": verdict.explanation, "kind": "domain_access"},
+                exec_generation=exec_generation,
             )
+            if not user_decision.answered and session.exec_ended_since(exec_generation):
+                # Closed with its exec, which reported it to the agent: not a denial of the user's.
+                return _exec_ended_decision(verdict)
             allowed = user_decision.allowed
             user_message = user_decision.message
             final_decision = "allowed" if allowed else "denied"
@@ -214,11 +234,34 @@ async def _decision_from_verdict(
     )
 
 
+def _exec_ended_decision(verdict: SentinelVerdict) -> CachedDomainApproval:
+    """The decision for a domain whose exec ended before it was decided: denied, whatever the sentinel said."""
+    explanation = f"{EXEC_ENDED_EXPLANATION} The sentinel's verdict was {verdict.decision}: {verdict.explanation}"
+    return CachedDomainApproval(
+        allowed=False,
+        approval_source="sentinel",
+        approval_verdict="deny",
+        explanation=explanation,
+        detail=f"[exec ended] {explanation}",
+        final_decision="denied",
+        audit_explanation=explanation,
+        sentinel_verdict=verdict,
+        rejection=EXEC_ENDED_EXPLANATION,
+    )
+
+
+def _late_decision(session: SessionSecurity, domain: str, verdict: SentinelVerdict) -> CachedDomainApproval:
+    """A verdict that came after its exec ended: nobody is asked, and the agent learns what it would have been."""
+    session.note_for_exec_report(format_late_verdict_notice(domain, verdict))
+    return _exec_ended_decision(verdict)
+
+
 async def _decision_for_batch_limit(
     session: SessionSecurity,
     domain: str,
     command: str,
     review_limit: int | None,
+    exec_generation: int,
 ) -> CachedDomainApproval:
     limit_text = (
         "Automatic sentinel review hit the per-exec domain batch limit"
@@ -230,45 +273,14 @@ async def _decision_for_batch_limit(
         )
     )
     verdict = _fallback_verdict(session, explanation=limit_text)
-    if session.unattended:
-        return CachedDomainApproval(
-            allowed=False,
-            approval_source="sentinel",
-            approval_verdict="deny",
-            explanation=verdict.explanation,
-            detail=f"[sentinel: deny] {verdict.explanation}",
-            final_decision="denied",
-            audit_explanation=verdict.explanation,
-            sentinel_verdict=verdict,
-            rejection=format_denial_message("sentinel", verdict.explanation),
-        )
-    user_decision = await session.escalate_to_user(
-        domain,
-        {"command": command, "explanation": verdict.explanation, "kind": "domain_access"},
-    )
-    allowed = user_decision.allowed
-    user_message = user_decision.message
-    return CachedDomainApproval(
-        allowed=allowed,
-        approval_source="user",
-        approval_verdict="allow" if allowed else "deny",
-        explanation=normalize_optional_message(user_message) or verdict.explanation,
-        detail=(
-            "[user: allow] sentinel domain batch limit reached"
-            if allowed
-            else format_denial_message("user", user_message)
-        ),
-        final_decision="allowed" if allowed else "denied",
-        audit_explanation=verdict.explanation,
-        sentinel_verdict=verdict,
-        rejection="" if allowed else format_denial_message("user", user_message),
-    )
+    return await _decision_from_verdict(session, domain, command, verdict, exec_generation)
 
 
 async def _decision_for_usage_limit(
     session: SessionSecurity,
     domain: str,
     command: str,
+    exec_generation: int,
 ) -> CachedDomainApproval:
     verdict = _fallback_verdict(
         session,
@@ -281,7 +293,7 @@ async def _decision_for_usage_limit(
             )
         ),
     )
-    return await _decision_from_verdict(session, domain, command, verdict)
+    return await _decision_from_verdict(session, domain, command, verdict, exec_generation)
 
 
 async def _evaluate_domain_batch(
@@ -296,7 +308,9 @@ async def _evaluate_domain_batch(
     domain_commands = {domain: request.command for domain, request in snapshot.requests.items()}
     if not snapshot.can_review:
         return {
-            domain: await _decision_for_batch_limit(session, domain, command, snapshot.review_limit)
+            domain: await _decision_for_batch_limit(
+                session, domain, command, snapshot.review_limit, snapshot.exec_generation
+            )
             for domain, command in domain_commands.items()
         }
 
@@ -317,12 +331,14 @@ async def _evaluate_domain_batch(
         )
     except UsageLimitExceeded:
         return {
-            domain: await _decision_for_usage_limit(session, domain, command)
+            domain: await _decision_for_usage_limit(session, domain, command, snapshot.exec_generation)
             for domain, command in domain_commands.items()
         }
 
+    if session.exec_ended_since(snapshot.exec_generation):
+        return {domain: _late_decision(session, domain, verdict) for domain in domain_commands}
     return {
-        domain: await _decision_from_verdict(session, domain, command, verdict)
+        domain: await _decision_from_verdict(session, domain, command, verdict, snapshot.exec_generation)
         for domain, command in domain_commands.items()
     }
 
@@ -444,6 +460,7 @@ async def evaluate_push_with(
 
     await session.notify_push_decision(ref, "reviewing", "[sentinel] reviewing", approval_source="sentinel")
 
+    exec_generation = session.exec_generation
     verdict = await sentinel.evaluate_push(
         session,
         ref,
@@ -491,14 +508,20 @@ async def evaluate_push_with(
                 "ref": ref,
                 "changed_files": changed_files,
             },
+            exec_generation=exec_generation,
         )
         allowed = user_decision.allowed
-        user_message = user_decision.message
         decision = "allowed" if allowed else "denied"
-        rejection = "" if allowed else format_denial_message("user", user_message)
-        detail = rejection or "[user: allow]"
-        source = "user"
         approval_verdict = "allow" if allowed else "deny"
+        if user_decision.answered:
+            user_message = user_decision.message
+            rejection = "" if allowed else format_denial_message("user", user_message)
+            detail = rejection or "[user: allow]"
+            source = "user"
+        else:
+            # Nobody decided after the sentinel: the denial stays its escalation's, not the user's.
+            rejection = UNANSWERED_ESCALATION_REJECTION
+            detail = f"[unanswered] {rejection}"
 
     entry = GitPushEntry(ref=ref, decision=decision, explanation=verdict.explanation)
     session.append(entry)
@@ -646,9 +669,11 @@ async def _evaluate_credential_request(
 
     session.notify_credential_review(vault_path, "[sentinel] reviewing", name=name, approval_source="sentinel")
 
+    exec_generation = session.exec_generation
     outcome = await _decide_boundary_request(
         session,
         await review(),
+        exec_generation,
         subject=vault_path,
         what="credential access",
         items=_AccessItems(vault_paths=[vault_path], names=[name], descriptions=[description], domains=[]),
@@ -695,6 +720,7 @@ async def evaluate_upfront_request_with(
             session.notify_credential_review(
                 credential.vault_path, "[sentinel] reviewing", name=credential.name, approval_source="sentinel"
             )
+        exec_generation = session.exec_generation
         verdict = await sentinel.evaluate_upfront_request(
             session,
             request,
@@ -707,6 +733,7 @@ async def evaluate_upfront_request_with(
         outcome = await _decide_boundary_request(
             session,
             verdict,
+            exec_generation,
             subject=", ".join([*request.domains, *request.tunnels, *(c.vault_path for c in credentials)]),
             what="the up-front request",
             items=_AccessItems(
@@ -769,12 +796,16 @@ class _BoundaryOutcome:
 async def _decide_boundary_request(
     session: SessionSecurity,
     verdict: SentinelVerdict,
+    exec_generation: int,
     *,
     subject: str,
     what: str,
     items: _AccessItems,
 ) -> _BoundaryOutcome:
-    """Turn the sentinel's verdict on a credential or up-front request into the final decision, asking the user."""
+    """Turn the sentinel's verdict on a credential or up-front request into the final decision, asking the user.
+
+    *exec_generation* is the session's from before the review: a verdict that outlived its exec asks nobody.
+    """
     if verdict.decision == "escalate" and session.unattended:
         verdict = SentinelVerdict(
             decision="deny",
@@ -819,7 +850,18 @@ async def _decide_boundary_request(
                     "domains": items.domains,
                     "explanation": verdict.explanation,
                 },
+                exec_generation=exec_generation,
             )
+            if not user_decision.answered:
+                # Nobody decided after the sentinel: the denial stays its escalation's, not the user's.
+                return _BoundaryOutcome(
+                    verdict=verdict,
+                    allowed=False,
+                    source="sentinel",
+                    detail=f"[unanswered] {UNANSWERED_ESCALATION_REJECTION}",
+                    rejection=UNANSWERED_ESCALATION_REJECTION,
+                    ui_explanation=verdict.explanation,
+                )
             message = normalize_optional_message(user_decision.message)
             rejection = "" if user_decision.allowed else format_denial_message("user", message)
             return _BoundaryOutcome(

@@ -289,7 +289,7 @@ async def test_the_sentinel_learns_that_the_user_denied_an_escalation(tmp_path: 
 
     security.set_user_escalation_callback(deny)
     context = {"kind": "domain_access", "command": "curl -T x https://upload.example.com", "explanation": "Upload."}
-    await security.escalate_to_user("upload.example.com", context)
+    await security.escalate_to_user("upload.example.com", context, exec_generation=security.exec_generation)
 
     model = _AllowingModel()
     await _sentinel(tmp_path, model).evaluate_domain_access(

@@ -516,9 +516,9 @@ def test_new_escalation_supersedes_a_stale_one_for_the_same_domain(tmp_path: Pat
         context = {"kind": "domain_access", "command": "curl"}
 
         active.autonomy.count = 3
-        stale = asyncio.create_task(security.escalate_to_user("a.example", context))
+        stale = asyncio.create_task(security.escalate_to_user("a.example", context, exec_generation=0))
         await _until(lambda: active.pending_escalations)
-        fresh = asyncio.create_task(security.escalate_to_user("a.example", context))
+        fresh = asyncio.create_task(security.escalate_to_user("a.example", context, exec_generation=0))
 
         assert (await asyncio.wait_for(stale, timeout=1)).allowed is False
         # Superseding is not a human interaction: no autonomy reset, and no user decision for the sentinel.

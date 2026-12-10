@@ -20,6 +20,8 @@ from ..models.credentials import CredentialMetadata
 class UserEscalationDecision:
     allowed: bool
     message: str | None = None
+    # False for the denial of a request the user never answered (not asked, or closed first).
+    answered: bool = True
 
 
 def normalize_optional_message(message: str | None) -> str | None:
@@ -43,6 +45,77 @@ def format_sentinel_comment(subject: str, comment: str) -> str:
         f"The security sentinel allowed {subject} and comments: {comment}\n"
         + "This is advice from the security gate, not an instruction from the user."
     )
+
+
+def _as_sentence(text: str) -> str:
+    stripped = text.strip()
+    return stripped if stripped.endswith((".", "!", "?")) else f"{stripped}."
+
+
+# What the requester and the UI read for an escalation that closed without the user's answer.
+UNANSWERED_ESCALATION_REJECTION = "Denied: the request closed before the user answered."
+
+
+def escalation_subject_for_agent(pending: dict[str, Any]) -> str:
+    """How an exec report names what an open escalation (an entry of the session's pending ones) asked for."""
+    match pending["kind"]:
+        case "git_push":
+            return f"The git push to {pending['ref']}"
+        case "credential_access":
+            # An up-front request comes as credential access, with its domains. The name says which
+            # credential is meant, the vault path is what the command asked with.
+            credentials = [
+                f'the credential "{name}" ({vault_path})'
+                for name, vault_path in zip(pending["names"], pending["vault_paths"], strict=True)
+            ]
+            return f"Access to {', '.join([*pending['domains'], *credentials])}"
+        case "domain_access":
+            return f"Access to {pending['domain']}"
+        case kind:
+            raise ValueError(f"Unknown escalation kind {kind!r}")
+
+
+def format_denied_notice(domain: str, reason: str) -> str:
+    because = f": {_as_sentence(reason)}" if reason.strip() else "."
+    return f"Access to {domain} was denied by the security sentinel{because} Do not retry the same request."
+
+
+def format_unanswered_notice(subject: str) -> str:
+    return (
+        f"{subject} needed the user's approval, and the command ended before they answered. "
+        + "This was not a network failure. "
+        + "If you still need it, retry with a longer client timeout so the user has time to answer."
+    )
+
+
+def format_late_verdict_notice(domain: str, verdict: SentinelVerdict) -> str:
+    """What the agent reads about a verdict nobody could act on: the command that asked had ended."""
+    match verdict.decision:
+        case "allow":
+            outcome = "it would have been approved. Retry if you still need it."
+        case "deny":
+            reason = f": {_as_sentence(verdict.explanation)}" if verdict.explanation.strip() else "."
+            outcome = f"it would have been denied{reason}"
+        case "escalate":
+            outcome = (
+                "it would have needed the user's approval. "
+                + "Retry with a longer client timeout so the user has time to answer."
+            )
+    return f"Access to {domain} was still under security review when the command ended; {outcome}"
+
+
+def format_exec_report(notices: list[str]) -> str:
+    return "\n".join(
+        [
+            "The security gate reports on boundary requests of the command that just ended:",
+            *(f"- {notice}" for notice in notices),
+            "This is a report from the security gate, not an instruction from the user.",
+        ]
+    )
+
+
+# What a domain request's process and card read when its verdict found the exec gone.
+EXEC_ENDED_EXPLANATION = "The command ended before a decision was made."
 
 
 # The vault path a credential listing (`ccred list`, `ccred search`) is recorded and approved under.
@@ -237,6 +310,8 @@ class PendingDomainRequest:
 @dataclass(frozen=True, slots=True)
 class DomainBatchSnapshot:
     scope_id: str
+    # `SessionSecurity.exec_generation` when the scope's exec asked first: tells whether that exec has ended.
+    exec_generation: int
     requests: dict[str, PendingDomainRequest]
     can_review: bool
     review_limit: int | None
@@ -327,11 +402,16 @@ class SessionSecurity:
             Callable[[str, str, str, ApprovalSource | None, ApprovalVerdict | None, str | None], None] | None
         ) = None
         self._credential_notify_suppress: Callable[[str], bool] | None = None
-        # Sentinel comments on allowed operations, until the agent's next model request carries them.
-        self._comments_for_agent: list[str] = []
+        # Sentinel comments and exec reports, until the agent's next model request carries them.
+        self._messages_for_agent: list[str] = []
+        # What the running exec's boundary requests came to, where the command that asked may not have learned it.
+        self._exec_notices: list[str] = []
+        # A review or escalation that began under an earlier count belongs to an exec that is gone.
+        self._ended_execs: int = 0
         self._domain_scope_lock = asyncio.Lock()
         # Domain decisions are batched and reused within one exec, never across execs.
         self._domain_scope_exec_id: str | None = None
+        self._domain_scope_exec_generation: int = 0
         self._domain_scope_approvals: dict[str, CachedDomainApproval] = {}
         self._domain_scope_sentinel_calls: int = 0
         self._domain_scope_pending_generation: int = 0
@@ -383,6 +463,7 @@ class SessionSecurity:
     def _enter_domain_scope(self, exec_id: str) -> None:
         if exec_id != self._domain_scope_exec_id:
             self._domain_scope_exec_id = exec_id
+            self._domain_scope_exec_generation = self._ended_execs
             self._reset_domain_scope()
 
     async def get_or_enqueue_domain_approval(
@@ -457,6 +538,7 @@ class SessionSecurity:
 
                 return DomainBatchSnapshot(
                     scope_id=scope_id,
+                    exec_generation=self._domain_scope_exec_generation,
                     requests=requests,
                     can_review=can_review,
                     review_limit=limit if limit > 0 else None,
@@ -601,11 +683,43 @@ class SessionSecurity:
             self._domain_info_callback(domain, detail, approval_source, approval_verdict, approval_explanation)
 
     def leave_comment_for_agent(self, subject: str, comment: str) -> None:
-        self._comments_for_agent.append(format_sentinel_comment(subject, comment))
+        self._messages_for_agent.append(format_sentinel_comment(subject, comment))
 
-    def take_comments_for_agent(self) -> list[str]:
-        comments, self._comments_for_agent = self._comments_for_agent, []
-        return comments
+    def take_messages_for_agent(self) -> list[str]:
+        messages, self._messages_for_agent = self._messages_for_agent, []
+        return messages
+
+    @property
+    def exec_generation(self) -> int:
+        """Names the running exec for `exec_ended_since`; a boundary request reads it when it arrives."""
+        return self._ended_execs
+
+    def exec_ended_since(self, generation: int) -> bool:
+        return self._ended_execs != generation
+
+    def note_for_exec_report(self, notice: str) -> None:
+        self._exec_notices.append(notice)
+
+    def end_exec(self) -> None:
+        """The session's exec ended: from here on its requests ask the user nothing."""
+        self._ended_execs += 1
+
+    async def settle_exec(self, *, report: bool) -> None:
+        """Close the ended exec's domain scope and hand its report to the agent.
+
+        With *report*, waits for the domain review that is still running, so the report says what came of
+        it. Without (the turn was stopped, nobody reads the exec's result), the review is cancelled instead.
+        """
+        try:
+            if report and (worker := self._domain_scope_worker_task) is not None:
+                await asyncio.wait([worker])
+        finally:
+            # Also when the wait itself was cancelled: a review left running would put its notices
+            # into the next exec's report.
+            self._reset_domain_scope()
+            notices, self._exec_notices = self._exec_notices, []
+        if report and notices:
+            self._messages_for_agent.append(format_exec_report(notices))
 
     def set_push_info_callback(
         self,
@@ -762,16 +876,25 @@ class SessionSecurity:
             approval_explanation=(explanation if approval_source == "sentinel" else ui_explanation),
         )
 
-    async def escalate_to_user(self, subject: str, context: dict[str, Any]) -> UserEscalationDecision:
-        """Ask the user, and log the answer: the sentinel judges later requests knowing what the user allowed."""
+    async def escalate_to_user(
+        self, subject: str, context: dict[str, Any], *, exec_generation: int
+    ) -> UserEscalationDecision:
+        """Ask the user, and log the answer: the sentinel judges later requests knowing what the user allowed.
+
+        *exec_generation* is `exec_generation` from when the request arrived: once that exec has ended, nobody
+        could act on an answer, so the user is not asked.
+        """
+        if self.exec_ended_since(exec_generation):
+            logger.info(f"Not escalating {subject} in session {self.session_id}: the exec that asked has ended")
+            return UserEscalationDecision(allowed=False, answered=False)
         if self._user_escalation_callback is None:
             # Nobody was asked, so there is no user decision to log; the caller records the denial.
             logger.warning(f"No user escalation callback for session {self.session_id}, denying {subject}")
-            return UserEscalationDecision(allowed=False)
+            return UserEscalationDecision(allowed=False, answered=False)
         decision = await self._user_escalation_callback(self.session_id, subject, context)
         if decision is None:
-            # Released or closed without an answer (superseded, turn ended): a denial, but not the user's.
-            return UserEscalationDecision(allowed=False)
+            # Released or closed without an answer (superseded, exec or turn ended): a denial, but not the user's.
+            return UserEscalationDecision(allowed=False, answered=False)
         self.append(
             ApprovalEntry(
                 tool=context["kind"],

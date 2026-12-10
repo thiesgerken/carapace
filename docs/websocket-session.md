@@ -222,7 +222,7 @@ Present when something decided about the call. An agent tool call that just runs
 3. Many `token` chunks (streaming).
 4. `tool_call_start` / `tool_call_delta` / `tool_call_end` while the model writes a tool call, then interleaved `tool_call` / `tool_result` pairs while tools run.
 5. Possible: a mid-turn `user_message` for a queued message marked send now, which the agent got with the tool results before its next model call; it carries the running turn's `turn_id` ([sessions.md](sessions.md#message-queue)).
-6. Possible: `approval_request` or escalation requests — the client answers over REST (`POST /api/sessions/{id}/approvals/{request_id}`); the turn stays blocked until then. If the turn ends first (cancel, failure, restart), the server records a system denial for the request instead (see [sessions.md](sessions.md#unanswered-requests)).
+6. Possible: `approval_request` or escalation requests — the client answers over REST (`POST /api/sessions/{id}/approvals/{request_id}`); the turn stays blocked until then. If the turn ends first (cancel, failure, restart), or for an escalation the `exec` that asked, the server records a system denial for the request instead (see [sessions.md](sessions.md#unanswered-requests)).
 7. `done` with final text and optional `usage`.
 
 ## Reconnect behaviour

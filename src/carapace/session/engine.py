@@ -382,6 +382,7 @@ class SessionEngine(
             session_id,
             self._make_domain_info_cb(active),
         )
+        self._sandbox_mgr.set_exec_end_callback(session_id, self._make_exec_end_cb(active, security))
 
         return active
 
@@ -477,6 +478,7 @@ class SessionEngine(
             active.agent_task.cancel()
         self._sandbox_mgr.set_domain_approval_callback(session_id, None)
         self._sandbox_mgr.set_domain_notify_callback(session_id, None)
+        self._sandbox_mgr.set_exec_end_callback(session_id, None)
 
     # -- subscribers --
 

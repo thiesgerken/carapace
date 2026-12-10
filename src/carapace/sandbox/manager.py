@@ -18,7 +18,7 @@ from ..models.git import GitActionResult, SandboxGitStatus
 from ..security.context import ApprovalSource, ApprovalVerdict, BoundaryEvaluation
 from ..spans import annotate, span
 from . import file_ops
-from .exec_flow import SandboxExecCoordinator, SandboxExecState
+from .exec_flow import ExecEndCallback, SandboxExecCoordinator, SandboxExecState
 from .exec_scope import RunningExec
 from .file_ops import SandboxFileOps
 from .hot import HOT_OFF, HotKnobs, PrefetchSkill, PreSessionTokens
@@ -152,6 +152,7 @@ class SandboxManager:
                 session_current_command=self._session_current_command,
                 domain_approval_cbs=self._domain_approval_cbs,
                 domain_notify_cbs=self._domain_notify_cbs,
+                exec_end_cbs={},
                 exec_locks=self._exec_locks,
                 exec_notified_domains=self._exec_notified_domains,
                 exec_notified_credentials=self._exec_notified_credentials,
@@ -756,6 +757,10 @@ class SandboxManager:
         cb: Callable[[str, str, ApprovalSource | None, ApprovalVerdict | None, str | None], None] | None,
     ) -> None:
         self._exec_coordinator.set_domain_notify_callback(session_id, cb)
+
+    def set_exec_end_callback(self, session_id: str, cb: ExecEndCallback | None) -> None:
+        """Set what runs when an exec of the session ends, before the next one may start."""
+        self._exec_coordinator.set_exec_end_callback(session_id, cb)
 
     async def request_domain_approval(self, session_id: str, domain: str) -> BoundaryEvaluation:
         return await self._exec_coordinator.request_domain_approval(session_id, domain)

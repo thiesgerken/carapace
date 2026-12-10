@@ -12,6 +12,10 @@ from typing import Any, Literal
 ApprovalDecisionSource = Literal["user", "system"]
 
 ORPHANED_APPROVAL_MESSAGE = "Turn ended before a decision was made."
+# An escalation belongs to the exec whose request raised it: its answer could not reach a later one.
+EXEC_ENDED_MESSAGE = "Command ended before a decision was made."
+# The task that waited for the answer was cancelled.
+WAITER_CANCELLED_MESSAGE = "The request was cancelled before a decision was made."
 
 TOOL_APPROVAL_REQUEST_ROLE = "approval_request"
 TOOL_APPROVAL_RESPONSE_ROLE = "approval_response"
@@ -32,38 +36,44 @@ def closing_events_for_open_approvals(events: list[dict[str, Any]]) -> list[dict
     answered_tool_calls = {
         event.get("tool_call_id") for event in events if event.get("role") == TOOL_APPROVAL_RESPONSE_ROLE
     }
-    answered_escalations = {
+    tool_closing = [
+        {
+            "role": TOOL_APPROVAL_RESPONSE_ROLE,
+            "tool_call_id": event["tool_call_id"],
+            "decision": "denied",
+            "decision_source": "system",
+            "message": ORPHANED_APPROVAL_MESSAGE,
+        }
+        for event in events
+        if event.get("role") == TOOL_APPROVAL_REQUEST_ROLE and event["tool_call_id"] not in answered_tool_calls
+    ]
+    return [*tool_closing, *closing_events_for_open_escalations(events, ORPHANED_APPROVAL_MESSAGE)]
+
+
+def closing_events_for_open_escalations(
+    events: list[dict[str, Any]], message: str, *, request_id: str | None = None
+) -> list[dict[str, Any]]:
+    """Return a system denial saying *message* for every escalation in *events* without a response.
+
+    With *request_id*, only for that escalation.
+    """
+    answered = {
         event.get("request_id")
         for event in events
         if event.get("role") in ESCALATION_RESPONSE_FIELDS and event.get("decision") is not None
     }
-
-    closing: list[dict[str, Any]] = []
-    for event in events:
-        role = event.get("role")
-        if role == TOOL_APPROVAL_REQUEST_ROLE and event["tool_call_id"] not in answered_tool_calls:
-            closing.append(
-                {
-                    "role": TOOL_APPROVAL_RESPONSE_ROLE,
-                    "tool_call_id": event["tool_call_id"],
-                    "decision": "denied",
-                    "decision_source": "system",
-                    "message": ORPHANED_APPROVAL_MESSAGE,
-                }
-            )
-        elif (
-            role in ESCALATION_RESPONSE_FIELDS
-            and event.get("decision") is None
-            and event["request_id"] not in answered_escalations
-        ):
-            closing.append(
-                {
-                    "role": role,
-                    "request_id": event["request_id"],
-                    **{field: event[field] for field in ESCALATION_RESPONSE_FIELDS[role]},
-                    "decision": "deny",
-                    "decision_source": "system",
-                    "message": ORPHANED_APPROVAL_MESSAGE,
-                }
-            )
-    return closing
+    return [
+        {
+            "role": event["role"],
+            "request_id": event["request_id"],
+            **{field: event[field] for field in ESCALATION_RESPONSE_FIELDS[event["role"]]},
+            "decision": "deny",
+            "decision_source": "system",
+            "message": message,
+        }
+        for event in events
+        if event.get("role") in ESCALATION_RESPONSE_FIELDS
+        and event.get("decision") is None
+        and event["request_id"] not in answered
+        and request_id in (None, event["request_id"])
+    ]
