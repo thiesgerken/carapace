@@ -34,7 +34,7 @@ from ..usage import SessionBudgetExceededError
 from ..ws_models import EscalationResponse
 from .manager import SessionManager
 from .open_approvals import EXEC_ENDED_MESSAGE, WAITER_CANCELLED_MESSAGE, closing_events_for_open_escalations
-from .types import ActiveSession
+from .types import ActiveSession, ReviewRow
 
 if TYPE_CHECKING:
     from contextlib import AbstractContextManager
@@ -373,13 +373,16 @@ class SessionApprovalMixin:
         review = (asking.exec_id if asking is not None else None, tool, subject)
         opens_review = approval_source == "sentinel" and approval_verdict is None
         decides_review = approval_source in {"sentinel", "user"} and approval_verdict is not None
-        row_id = active.rows_under_review.get(review) if opens_review or decides_review else None
+        open_row = active.rows_under_review.get(review) if opens_review or decides_review else None
         if decides_review:
             active.rows_under_review.pop(review, None)
-        # The agent call that runs the exec: the UI nests the row under its card. Gone for a late verdict,
-        # whose row then keeps the parent it was opened with.
-        call = active.running_tool_calls.get(asking.tool_call_id or "") if asking is not None else None
-        parent_id = call.tool_id if call is not None else None
+        if open_row is not None:
+            parent_id = open_row.parent_tool_id
+        else:
+            # The agent call that runs the exec: the UI nests the row under its card. Looked up only for
+            # a new row: models reuse call ids, so later the id may name another exec's call.
+            call = active.running_tool_calls.get(asking.tool_call_id or "") if asking is not None else None
+            parent_id = call.tool_id if call is not None else None
         tool_id = self._record_tool_call_event(
             active.state.session_id,
             tool=tool,
@@ -389,11 +392,12 @@ class SessionApprovalMixin:
             approval_verdict=approval_verdict,
             approval_explanation=approval_explanation,
             approval_comment=approval_comment,
-            parent_tool_id=parent_id,
-            update_tool_id=row_id,
+            # An update names no parent: the row keeps the one it was opened with.
+            parent_tool_id=parent_id if open_row is None else None,
+            update_tool_id=open_row.tool_id if open_row is not None else None,
         )
         if opens_review:
-            active.rows_under_review[review] = tool_id
+            active.rows_under_review[review] = ReviewRow(tool_id=tool_id, parent_tool_id=parent_id)
         return tool_id, parent_id
 
     def _make_domain_info_cb(

@@ -404,13 +404,19 @@ async def deny_push_by_policy(session: SessionSecurity, ref: str, explanation: s
 
 
 async def _record_push_denial(
-    session: SessionSecurity, ref: str, explanation: str, source: Literal["sentinel", "policy"]
+    session: SessionSecurity,
+    ref: str,
+    explanation: str,
+    source: Literal["sentinel", "policy"],
+    *,
+    label: str | None = None,
 ) -> None:
+    """Record a push nobody reviewed as denied; *label* replaces "<source>: deny" in the row's detail."""
     session.append(GitPushEntry(ref=ref, decision="denied", explanation=explanation))
     await session.notify_push_decision(
         ref,
         "denied",
-        f"[{source}: deny] {explanation}",
+        f"[{label or f'{source}: deny'}] {explanation}",
         approval_source=source,
         approval_verdict="deny",
         approval_explanation=explanation,
@@ -464,17 +470,23 @@ async def evaluate_push_with(
     await session.notify_push_decision(ref, "reviewing", "[sentinel] reviewing", approval_source="sentinel")
 
     exec_generation = session.exec_generation
-    verdict = await sentinel.evaluate_push(
-        session,
-        ref,
-        is_default_branch,
-        change,
-        shared_artifacts=shared_artifacts,
-        flake_input_changes=flake_input_changes,
-        usage_tracker=usage_tracker,
-        assert_llm_budget_available=assert_llm_budget_available,
-        usage_limits=usage_limits,
-    )
+    try:
+        verdict = await sentinel.evaluate_push(
+            session,
+            ref,
+            is_default_branch,
+            change,
+            shared_artifacts=shared_artifacts,
+            flake_input_changes=flake_input_changes,
+            usage_tracker=usage_tracker,
+            assert_llm_budget_available=assert_llm_budget_available,
+            usage_limits=usage_limits,
+        )
+    except (SessionBudgetExceededError, UsageLimitExceeded) as exc:
+        # Refused before the sentinel decided: the caller rejects the push with this, so it is a denial
+        # like any other, and the push's row does not stay on "reviewing".
+        await _record_push_denial(session, ref, str(exc), "sentinel", label="not reviewed")
+        raise
 
     if verdict.decision == "escalate" and session.unattended:
         verdict = SentinelVerdict(
@@ -689,7 +701,7 @@ async def _evaluate_credential_request(
     return CredentialAccessEvaluation(
         allowed=outcome.allowed,
         user_was_prompted=outcome.source == "user",
-        explanation=outcome.verdict.explanation,
+        explanation=outcome.explanation,
         rejection=outcome.rejection,
     )
 
@@ -779,7 +791,7 @@ async def evaluate_upfront_request_with(
                 domain=domain,
                 sentinel_verdict=outcome.verdict if outcome.source != "bypass" else None,
                 final_decision="allowed" if outcome.allowed else "denied",
-                explanation=outcome.verdict.explanation,
+                explanation=outcome.explanation,
             )
         )
     for credential in credentials:
@@ -811,6 +823,12 @@ class _BoundaryOutcome:
     detail: str
     rejection: str
     ui_explanation: str | None
+    # Why the request ended this way, where that is not the sentinel's explanation: it decided otherwise.
+    reason: str | None = None
+
+    @property
+    def explanation(self) -> str:
+        return self.reason or self.verdict.explanation
 
 
 async def _decide_boundary_request(
@@ -830,13 +848,13 @@ async def _decide_boundary_request(
     if session.exec_ended_since(exec_generation):
         explanation = _exec_ended_explanation(verdict)
         return _BoundaryOutcome(
-            # Recorded as the denial it is for the command, with what the sentinel said in its reason.
-            verdict=SentinelVerdict(decision="deny", explanation=explanation, risk_level=verdict.risk_level),
+            verdict=verdict,
             allowed=False,
             source="sentinel",
             detail=f"[exec ended] {explanation}",
             rejection=EXEC_ENDED_EXPLANATION,
             ui_explanation=explanation,
+            reason=explanation,
         )
     if verdict.decision == "escalate" and session.unattended:
         verdict = SentinelVerdict(
@@ -962,7 +980,7 @@ def _record_credential_outcome(
         vault_paths=[vault_path],
         names=[name],
         decision="approved" if outcome.allowed else "denied",
-        explanation=outcome.verdict.explanation,
+        explanation=outcome.explanation,
         ui_label=outcome.detail,
         approval_source=outcome.source,
         approval_verdict="allow" if outcome.allowed else "deny",

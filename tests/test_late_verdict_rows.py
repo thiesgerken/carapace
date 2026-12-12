@@ -10,9 +10,11 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from pydantic_ai.exceptions import UsageLimitExceeded
 
 from carapace.models.credentials import CredentialMetadata
 from carapace.sandbox.manager import SandboxManager
+from carapace.sandbox.proxy import ProxyServer
 from carapace.security import evaluate_credential_with, evaluate_push_with, evaluate_upfront_request_with
 from carapace.security.context import SentinelVerdict, SessionSecurity, UpfrontRequest
 from carapace.security.sentinel import Sentinel
@@ -134,6 +136,14 @@ async def test_a_late_credential_verdict_finishes_its_own_row_not_the_next_execs
         ("tool-a", "deny", _EXEC_ENDED),
         ("tool-b", "deny", second if second_exec_ends else "[sentinel: deny] Not again."),
     ]
+    # The audit log keeps what the sentinel said next to what came of the request.
+    late, _in_time = [
+        entry
+        for entry in session.engine.session_mgr.load_audit(session.session_id)
+        if entry["kind"] == "credential_access"
+    ]
+    assert (late["sentinel_verdict"]["decision"], late["final_decision"]) == ("allow", "denied")
+    assert late["explanation"] == _EXEC_ENDED.removeprefix("[exec ended] ")
 
 
 async def test_a_late_upfront_verdict_finishes_its_own_rows(session: _Session) -> None:
@@ -179,3 +189,83 @@ async def test_a_late_push_verdict_finishes_its_own_row(session: _Session) -> No
         ("tool-a", "allow", "[sentinel: allow] fits"),
         ("tool-b", "deny", "[sentinel: deny] Not again."),
     ]
+
+
+async def test_a_late_verdict_keeps_its_rows_parent_when_the_next_exec_reuses_the_call_id(session: _Session) -> None:
+    sentinel = MagicMock(spec=Sentinel)
+    sentinel.evaluate_credential_access, (first, second) = _held_verdicts(_ALLOW, _DENY)
+
+    def get_credential() -> Any:
+        return evaluate_credential_with(
+            session.security, sentinel, "bw/id-1", "Example", "", "`ccred get` (password)", "./sync.sh", follow_up=False
+        )
+
+    # Some providers number their calls per response, so two execs can run under the same call id.
+    session.start_exec("call_0", "tool-a")
+    asked_by_a = session.ask(get_credential)
+    await _until(lambda: sentinel.evaluate_credential_access.await_count == 1)
+    await session.end_exec()
+    session.start_exec("call_0", "tool-b")
+    asked_by_b = session.ask(get_credential)
+    await _until(lambda: sentinel.evaluate_credential_access.await_count == 2)
+    first.set()
+    await asked_by_a
+    second.set()
+    await asked_by_b
+
+    assert [parent for parent, _verdict, _detail in await session.rows("credential_access")] == ["tool-a", "tool-b"]
+
+
+async def test_a_push_review_a_usage_limit_refuses_finishes_its_row(session: _Session) -> None:
+    refusal = UsageLimitExceeded("Request limit reached.")
+    sentinel = MagicMock(spec=Sentinel)
+    sentinel.evaluate_push = AsyncMock(side_effect=[refusal, _ALLOW])
+
+    def push() -> Any:
+        return evaluate_push_with(
+            session.security,
+            sentinel,
+            "refs/heads/main",
+            True,
+            pushed_change("notes.md"),
+            shared_artifacts=set(),
+            flake_input_changes=[],
+        )
+
+    # From the UI's push button: no exec runs.
+    with pytest.raises(UsageLimitExceeded):
+        await session.ask(push)
+    await session.ask(push)
+
+    # The second push opens its own row instead of writing into the refused one.
+    assert await session.rows("git_push") == [
+        (None, "deny", f"[not reviewed] {refusal}"),
+        (None, "allow", "[sentinel: allow] fits"),
+    ]
+
+
+class _Client:
+    """The sandbox's end of a proxy connection: only what the proxy answers matters here."""
+
+    def write(self, _data: bytes) -> None:
+        pass
+
+    async def drain(self) -> None:
+        pass
+
+
+async def test_a_destination_the_proxy_refuses_is_a_row_of_the_exec_that_asked(session: _Session) -> None:
+    proxy = ProxyServer(
+        verify_session_token=lambda _sid, _token: True,
+        verify_pre_session_token=lambda _sid, _token: False,
+        get_allowed_domains=lambda _sid: set(),
+        attach_sandbox_call=session.engine.attach_sandbox_call,
+        notify_domain_access=session.manager.notify_domain_access,
+    )
+    session.start_exec("call-a", "tool-a")
+
+    addresses = await proxy._checked_addresses(_Client(), session.session_id, "10.0.0.5", 443)  # type: ignore[arg-type]
+
+    assert addresses is None
+    [(parent, verdict, _detail)] = await session.rows("proxy_domain")
+    assert (parent, verdict) == ("tool-a", "deny")

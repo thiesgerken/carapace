@@ -105,6 +105,7 @@ from carapace.server.sessions import session_info
 from carapace.session import SessionEngine, SessionManager, sent_files
 from carapace.session.archive import SessionArchiveResult, SessionArchiveService
 from carapace.session.live_stream import LiveStream
+from carapace.session.types import RunningToolCall
 from carapace.skill_usage import SkillUsageStore
 from carapace.spans import Span, TurnTrace
 from carapace.usage import CostSplit, LlmRequestLog, LlmRequestRecord, LlmRequestState, RequestCost
@@ -7799,6 +7800,20 @@ def test_an_automation_that_may_not_push_is_refused_before_the_sentinel(client, 
     assert "may not push to the knowledge repo" in answer["reason"]
     review.assert_not_awaited()
     assert len(_push_denials(sid)) == 1
+
+
+def test_a_push_refused_by_policy_is_a_row_of_the_exec_that_pushed(client, auth_headers):
+    sid = _automation_session()
+    active = srv._engine.get_or_activate(sid)
+    active.running_tool_calls["call-1"] = RunningToolCall(tool_id="tool-1", started=0.0)
+    running = RunningExec(session_id=sid, command="git push", domains=set(), credentials=set(), tool_call_id="call-1")
+    srv._engine.sandbox_mgr.running_exec.side_effect = lambda _sid: running
+
+    answer, _review = _push_review(sid)
+
+    assert answer["verdict"] == "deny"
+    [row] = [e for e in srv._engine.session_mgr.load_events(sid) if e.get("tool") == "git_push"]
+    assert (row["approval_source"], row["parent_tool_id"]) == ("policy", "tool-1")
 
 
 @pytest.mark.parametrize("credentials", [{"extra": []}, None])
