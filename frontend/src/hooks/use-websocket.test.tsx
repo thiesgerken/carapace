@@ -126,12 +126,16 @@ function installFakeTimers(): {
   };
 }
 
-/** Answers ticket requests with "ticket-1", "ticket-2", …; while *failing*, like a server that is away. */
-function installTickets(): { state: { issued: number; failing: boolean }; restore: () => void } {
+type TicketServer = { requested: number; issued: number; failing: boolean; held: Promise<void> };
+
+/** Answers ticket requests, once *held* resolves, with "ticket-1", "ticket-2", …; while *failing*, like a server that is away. */
+function installTickets(): { state: TicketServer; restore: () => void } {
   const originalFetch = globalThis.fetch;
-  const state = { issued: 0, failing: false };
+  const state: TicketServer = { requested: 0, issued: 0, failing: false, held: Promise.resolve() };
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     assert.equal(String(input), "https://carapace.example.test/api/auth/ws-ticket");
+    state.requested += 1;
+    await state.held;
     if (state.failing) throw new TypeError("Failed to fetch");
     state.issued += 1;
     return Response.json({ ticket: `ticket-${state.issued}` });
@@ -260,6 +264,11 @@ test("useWebSocket connects, parses server payloads, and reconnects after discon
   }
 });
 
+/** Lets a ticket request that is no longer held run to its end. */
+async function settle(): Promise<void> {
+  for (let step = 0; step < 10; step += 1) await flushReact();
+}
+
 async function withHarness(
   run: (context: {
     timers: ReturnType<typeof installFakeTimers>;
@@ -306,6 +315,46 @@ test("useWebSocket keeps trying while the server issues no ticket, backing off",
     assert.deepEqual(
       FakeWebSocket.instances.map((socket) => socket.url),
       ["wss://carapace.example.test/ws?client_id=tab&ticket=ticket-1"],
+    );
+    await view.unmount();
+  });
+});
+
+test("useWebSocket stops trying when it unmounts during a ticket request that fails", async () => {
+  await withHarness(async ({ timers, tickets, view }) => {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    tickets.held = promise;
+    tickets.failing = true;
+    await runInAct(() => timers.runTimers(0));
+    assert.equal(tickets.requested, 1);
+    await view.unmount();
+
+    resolve();
+    await settle();
+    await runInAct(() => timers.runTimers());
+    await settle();
+
+    assert.equal(tickets.requested, 1, "no retry");
+  });
+});
+
+test("useWebSocket opens only the new URL when it changes while a ticket loads", async () => {
+  await withHarness(async ({ timers, tickets, view }) => {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    tickets.held = promise;
+    await runInAct(() => timers.runTimers(0));
+    await view.rerender(
+      <HookHarness url="wss://carapace.example.test/other" onMessage={() => undefined} stateRef={{ current: null }} />,
+    );
+    await runInAct(() => timers.runTimers(0));
+    assert.equal(tickets.requested, 2);
+
+    resolve();
+    await settle();
+
+    assert.deepEqual(
+      FakeWebSocket.instances.map((socket) => new URL(socket.url).pathname),
+      ["/other"],
     );
     await view.unmount();
   });

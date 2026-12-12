@@ -932,8 +932,9 @@ class _InterceptHandler(logging.Handler):
         logger.opt(depth=depth, exception=record.exc_info).log(level, record.getMessage())
 
 
-# In a URL, or in the query string that a traceback shows. WebSocket clients can only authenticate there.
-_URL_CREDENTIAL = re.compile(r"""(?<=[?&'"])(ticket|api_key)=[^&\s'"]+""")
+# Session cookies and WebSocket tickets (JWTs), and API keys (`api_keys.py`). Matched by their format, because they
+# reach the log in many places: URLs, the headers that websockets logs at DEBUG, and the variables in a traceback.
+_CREDENTIAL = re.compile(r"eyJ[\w-]+\.[\w.-]+|ck_[0-9a-f]{8}\.[\w-]+")
 
 
 def _setup_logging(level: str = "INFO") -> None:
@@ -963,9 +964,9 @@ def _setup_logging(level: str = "INFO") -> None:
 
     stderr = sys.stderr
 
-    # Redacted in the sink, so that nothing gets past it, whichever logger or traceback a line comes from.
+    # Redacted in the sink, which sees every line, whichever logger or traceback it comes from.
     def write_redacted(message: str) -> None:
-        stderr.write(_URL_CREDENTIAL.sub(r"\1=[redacted]", message))
+        stderr.write(_CREDENTIAL.sub("[redacted]", message))
         stderr.flush()
 
     logger.remove()

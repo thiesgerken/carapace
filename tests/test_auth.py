@@ -326,6 +326,9 @@ def test_websocket_ticket_expires_after_a_minute_and_never_outlives_its_session(
     at(session.expires_at - timedelta(seconds=10))
     last_ticket = store.issue_websocket_token(session_token)
     assert last_ticket is not None
+    claims = store._decode_token_claims(last_ticket, expected_type="websocket")
+    assert claims is not None
+    assert claims.exp == int(session.expires_at.timestamp())
     at(session.expires_at + timedelta(seconds=1))
     assert store.validate_websocket_token(last_ticket) is None
 

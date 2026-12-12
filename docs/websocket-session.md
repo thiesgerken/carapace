@@ -16,7 +16,7 @@ The socket is one-way: the server reports what happens in the session, and every
   - the `carapace_session` HttpOnly cookie issued by `POST /api/auth/login` (a script after a login).
   - `api_key=<key>` query parameter; the key needs `sessions:read`. A key's connection registers no presence, like `observe=true`: a script that follows a stream is not the user looking at the session, so it must not keep their push notifications away.
 
-The server's log shows `ticket` and `api_key` values in URLs as `[redacted]`. A reverse proxy in front of it may still log full URLs. A ticket has expired by the time somebody reads it there, but an API key has not: turn off query strings in the proxy's access log if scripts connect with one.
+The server's log shows credentials (cookie, ticket, API key) as `[redacted]`. A reverse proxy in front of it may still log full URLs. A ticket expires after a minute, but an API key does not: turn off query strings in the proxy's access log if scripts connect with one.
 
 If no credential is valid, or an API key lacks the scope, the server closes the socket with policy violation (`1008`) before accepting.
 
