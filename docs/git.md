@@ -115,11 +115,13 @@ A push with a path longer than 4 KiB is refused. The pack limit is set at startu
 A review can wait for the user for as long as the agent's `git push` runs. Two limits are paused meanwhile:
 
 - **Time.** The upload and Git's own work get 120 seconds, which start anew after each review. A client that stalls during the upload is cut off with HTTP 504. Once the time is up, Git gets 5 more seconds to finish, then it is stopped with its hook and the objects it has unpacked are removed. The push gives up its turn only after that, so nothing lands after a 504.
-- **Turns.** Each repo takes one push at a time, so that they do not change its branches and working tree at once. A push gives up its turn for the review and waits for it again afterwards. So an open question to the user holds up no other push, neither to the same repo nor to others.
+- **Turns.** Each repo unpacks and reviews one push at a time, so that pushes do not pile up processes and memory. A push gives up its turn for the review and waits for it again afterwards. So an open question to the user holds up no other push, neither to the same repo nor to others.
 
 At most 8 pushes per repo can be in progress, those under review included, because each keeps a few processes and its unpacked objects around. A further one is refused, and the agent is told to push again once another has ended.
 
 Since other pushes and the server's own commits go ahead during a review, the hook checks at the end that the pushed refs have not moved. If one has, it refuses the push and asks the agent to fetch, merge and push again.
+
+Landing a push and the server's own work in the repo exclude each other. One lock per repo is shared by the server's commits (session archives, the memory mirror, seeding, what a user does in the UI), the merge of an upstream pull, the periodic repack, and a push from the approval of its last ref until Git has ended. The server writes its files only under that lock as well. Otherwise Git could update the working tree for a push while a server commit moves the branch, and leave the repo with the push's content staged and the server's files removed, which refuses every later push. A push holds the lock neither during its upload nor during a review, so a server commit waits at most for Git's own work on an approved push, also if the client keeps its request open afterwards. A pull from the upstream fetches before it takes the lock.
 
 | While the user is asked | What happens to the push |
 | --- | --- |

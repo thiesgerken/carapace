@@ -29,6 +29,7 @@ class PushEvalRequest(BaseModel):
     session_id: str
     ref: str
     is_default_branch: bool
+    is_last_ref: bool
     change: PushedChange
 
 
@@ -77,7 +78,7 @@ async def evaluate_push(req: PushEvalRequest) -> dict[str, str]:
     # The pre-receive hook runs in its own request, outside the git push that triggered it.
     with server._engine.llm_request_recording(active), server._engine.attach_sandbox_call(req.session_id):
         try:
-            async with server._git_handler.review(req.push_id) as push:
+            async with server._git_handler.review(req.push_id, last_ref=req.is_last_ref) as push:
                 evaluation = await evaluate_push_with(
                     active.security,
                     active.sentinel,

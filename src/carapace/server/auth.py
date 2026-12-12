@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from functools import partial
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, WebSocket, WebSocketException, status
@@ -380,11 +381,10 @@ async def _bootstrap_user_knowledge_repo_if_enabled(username: str) -> None:
         raise HTTPException(status_code=500, detail=f"Git settings reload failed: {exc}") from exc
 
     handle = repo_registry.ensure_user_repo(normalized_username)
-    seeded = ensure_knowledge_dir(handle.knowledge_dir)
-    if not seeded:
-        return
     try:
-        committed = await handle.git_store.commit(seeded, "🔧 bootstrap: seed default files")
+        committed = await handle.git_store.commit(
+            partial(ensure_knowledge_dir, handle.knowledge_dir), "🔧 bootstrap: seed default files"
+        )
     except RuntimeError as exc:
         logger.warning(f"Bootstrap knowledge seed commit failed for user {normalized_username}: {exc}")
         return

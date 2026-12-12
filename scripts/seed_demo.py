@@ -22,6 +22,7 @@ import tempfile
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from functools import partial
 from pathlib import Path
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
@@ -1460,7 +1461,7 @@ async def _bootstrap_knowledge_repo(repo: Path) -> None:
     server never initializes, configures (committer identity, updateInstead, hook) or seeds it itself."""
     store = GitStore(repo)
     await store.ensure_repo()
-    await store.commit(ensure_knowledge_dir(repo), "🔧 bootstrap: seed default files")
+    await store.commit(partial(ensure_knowledge_dir, repo), "🔧 bootstrap: seed default files")
 
 
 def _seed_artifacts(data_dir: Path, start: datetime) -> None:

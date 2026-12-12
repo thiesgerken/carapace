@@ -59,38 +59,50 @@ class PushEndedError(Exception):
 
 
 class _Push:
-    """A push in progress. It holds its repo's push lock and is limited in time, except while it is reviewed."""
+    """A push in progress, limited in time except while it is reviewed.
 
-    def __init__(self, repo_name: str, repo_lock: asyncio.Lock) -> None:
+    It holds one of two locks at a time. Until its last review, it holds its turn among the pushes to its repo, so that
+    only one of them unpacks and diffs at a time. After the last approval, it holds the repo's lock (``GitStore.lock``)
+    instead, which keeps the server's commits away while git updates the branch and the working tree.
+    """
+
+    def __init__(self, repo_name: str, push_lock: asyncio.Lock, repo_lock: asyncio.Lock) -> None:
         self.repo_name = repo_name
         self.time_limit = asyncio.timeout(None)
         # The verdict on the last ref. The hook stops at the first denial, so it speaks for the whole push.
         self.approved = False
+        self._push_lock = push_lock
         self._repo_lock = repo_lock
-        self._holds_lock = False
+        self._held: asyncio.Lock | None = None
         self._ended = False
 
     @contextlib.asynccontextmanager
     async def holding_lock(self) -> AsyncGenerator[None]:
-        await self._take_lock()
+        await self._take_lock(self._push_lock)
         # Only now, because the deadline is fixed here: waiting for other pushes must not count.
         self.time_limit = asyncio.timeout(_BACKEND_TIMEOUT_SECONDS)
         try:
             yield
         finally:
-            self._ended = True
-            self._drop_lock()
+            self.end()
+
+    def end(self) -> None:
+        """Git has ended: nothing of the push changes the repo any more."""
+        self._ended = True
+        self._drop_lock()
 
     @contextlib.asynccontextmanager
-    async def under_review(self) -> AsyncGenerator[None]:
-        """Let other pushes go ahead and stop the clock; afterwards, wait for the lock again and restart the clock."""
+    async def under_review(self, *, last_ref: bool) -> AsyncGenerator[None]:
+        """Let other pushes and the server's commits go ahead and stop the clock; afterwards, wait for a lock again
+        and restart the clock. After an approval of the *last_ref*, that is the repo's lock: the hook then only checks
+        that the refs have not moved, and git lands the push."""
         self._move_time_limit(None)
         self.approved = False
         self._drop_lock()
         try:
             yield
         finally:
-            await self._take_lock()
+            await self._take_lock(self._repo_lock if last_ref and self.approved else self._push_lock)
             if self._ended:
                 self._drop_lock()
             else:
@@ -104,14 +116,14 @@ class _Push:
             self.approved = False
             raise PushEndedError from None
 
-    async def _take_lock(self) -> None:
-        await self._repo_lock.acquire()
-        self._holds_lock = True
+    async def _take_lock(self, lock: asyncio.Lock) -> None:
+        await lock.acquire()
+        self._held = lock
 
     def _drop_lock(self) -> None:
-        if self._holds_lock:
-            self._holds_lock = False
-            self._repo_lock.release()
+        if self._held is not None:
+            self._held.release()
+            self._held = None
 
 
 def _is_fetch(method: str, path_info: str, query_string: str) -> bool:
@@ -141,8 +153,10 @@ async def _run_backend(
     env: dict[str, str],
     body: AsyncIterable[bytes] | None,
     time_limit: asyncio.Timeout,
+    git_ended: Callable[[], None],
 ) -> tuple[bytes, bytes]:
-    """Run ``git http-backend``, streaming *body* into it; returns its stdout and stderr.
+    """Run ``git http-backend``, streaming *body* into it; returns its stdout and stderr. Calls *git_ended* as soon as
+    git has ended, which can be well before *body* does.
 
     Raises ``TimeoutError`` if *time_limit* passes. Git has ended by then, so nothing lands afterwards.
     """
@@ -158,6 +172,8 @@ async def _run_backend(
         start_new_session=True,
     )
     assert proc.stdout is not None and proc.stderr is not None
+    # Every way out of here waits for git, so this task is done or scheduled by then and needs no other reference.
+    asyncio.create_task(proc.wait()).add_done_callback(lambda _: git_ended())
     # Read while the body is still coming in: git blocks once its output pipe is full.
     output = asyncio.gather(proc.stdout.read(), proc.stderr.read())
     uploaded = False
@@ -226,6 +242,8 @@ class GitHttpHandler:
         verify_session_token: Callable[[str, str], bool] | None = None,
         # (Basic user, token) -> the repo a pre-session token may fetch, or None.
         repo_for_pre_session: Callable[[str, str], str | None] = lambda _name, _token: None,
+        # The lock of the GitStore of the repo of that name, shared with the server's commits.
+        repo_lock: Callable[[str], asyncio.Lock],
         on_push_success: Callable[[str], Awaitable[None]] | None = None,
     ) -> None:
         self._knowledge_root = knowledge_root
@@ -235,17 +253,18 @@ class GitHttpHandler:
         self._repo_for_pre_session = repo_for_pre_session
         self._on_push_success = on_push_success
         self._owner_for_session = owner_for_session
+        self._repo_lock = repo_lock
         # One per repo: a client that stalls during its upload must not hold up the pushes to the others.
         self._push_locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
         self._pushes: dict[str, _Push] = {}
 
     @contextlib.asynccontextmanager
-    async def review(self, push_id: str) -> AsyncGenerator[_Push]:
+    async def review(self, push_id: str, *, last_ref: bool) -> AsyncGenerator[_Push]:
         """Around the review that the hook of the push *push_id* asked for. Raises ``PushEndedError`` if it is over."""
         push = self._pushes.get(push_id)
         if push is None:
             raise PushEndedError
-        async with push.under_review():
+        async with push.under_review(last_ref=last_ref):
             yield push
 
     def _repo_name_for_session(self, session_id: str) -> str:
@@ -346,7 +365,9 @@ class GitHttpHandler:
             cgi_env["GIT_ALLOC_LIMIT"] = _PUSH_ALLOC_LIMIT
 
         if not is_push:
-            return await self._respond(principal, cgi_env, body, (), asyncio.timeout(_BACKEND_TIMEOUT_SECONDS))
+            return await self._respond(
+                principal, cgi_env, body, (), asyncio.timeout(_BACKEND_TIMEOUT_SECONDS), lambda: None
+            )
 
         if sum(push.repo_name == repo_name for push in self._pushes.values()) >= _MAX_PUSHES_IN_PROGRESS:
             logger.warning(f"Refused a push of {principal.name}: too many in progress for {repo_name}")
@@ -354,10 +375,10 @@ class GitHttpHandler:
 
         push_id = secrets.token_hex(8)
         cgi_env["CARAPACE_PUSH_ID"] = push_id
-        push = self._pushes[push_id] = _Push(repo_name, self._push_locks[repo_name])
+        push = self._pushes[push_id] = _Push(repo_name, self._push_locks[repo_name], self._repo_lock(repo_name))
         try:
             async with push.holding_lock():
-                response = await self._respond(principal, cgi_env, body, _PUSH_GIT_OPTIONS, push.time_limit)
+                response = await self._respond(principal, cgi_env, body, _PUSH_GIT_OPTIONS, push.time_limit, push.end)
         finally:
             del self._pushes[push_id]
             self._remove_abandoned_objects(repo_name)
@@ -405,9 +426,10 @@ class GitHttpHandler:
         body: AsyncIterable[bytes] | None,
         git_options: tuple[str, ...],
         time_limit: asyncio.Timeout,
+        git_ended: Callable[[], None],
     ) -> tuple[int, dict[str, str], bytes]:
         try:
-            stdout, stderr = await _run_backend(git_options, cgi_env, body, time_limit)
+            stdout, stderr = await _run_backend(git_options, cgi_env, body, time_limit, git_ended)
         except TimeoutError:
             logger.error(f"git http-backend timed out for {principal.name}")
             return 504, {}, b""

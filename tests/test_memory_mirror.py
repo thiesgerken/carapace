@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -177,7 +178,8 @@ async def test_uncommitted_edits_are_restored_without_a_commit(mirror: _Mirror) 
 async def test_files_written_by_a_crashed_run_are_committed_by_the_next(
     mirror: _Mirror, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    async def crash(*args: object, **kwargs: object) -> str | None:
+    async def crash(change: Callable[[], Iterable[str]], *args: object, **kwargs: object) -> str | None:
+        change()
         raise RuntimeError("git commit failed")
 
     with monkeypatch.context() as patch:
