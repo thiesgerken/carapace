@@ -109,7 +109,7 @@ function savedIndex(kept: ChatMessage[], live: ChatMessage[], index: number): nu
   return -1;
 }
 
-/** Without the streamed cards still waiting: after a reconnect, the server sends those calls as tool_call. */
+/** Without the streamed cards still waiting: after a reconnect, the server sends those still being written again, and the others as tool_call. */
 export function dropOpenCalls(messages: ChatMessage[]): ChatMessage[] {
   return messages.some(isOpen) ? messages.filter((m) => !isOpen(m)) : messages;
 }

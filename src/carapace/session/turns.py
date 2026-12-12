@@ -55,8 +55,9 @@ from ..usage import (
     SessionBudgetExceededError,
     aggregate_turn_generation,
 )
-from ..ws_models import ApprovalRequest, ApprovalResponse, FinalStatus, TurnMessage, TurnUsage
+from ..ws_models import ApprovalRequest, ApprovalResponse, FinalStatus, ToolCallStream, TurnMessage, TurnUsage
 from .attachments import augment_prompt
+from .live_stream import LiveStream
 from .manager import SessionManager
 from .open_approvals import closing_events_for_open_approvals
 from .transcript import awaits_tool_result, completed_event_turns, is_turn_terminal_event, turn_start_indexes
@@ -736,22 +737,32 @@ class SessionTurnMixin(SessionTurnHost):
         on_messages_snapshot: Callable[[list[Any]], None],
         on_assistant_text: Callable[[str], Awaitable[None]],
     ) -> TurnExecutionResult:
-        with self.llm_request_recording(active):
-            self._assert_llm_budget_available(active)
-            messages, output, thinking, final_status = await _engine_module().run_agent_turn(
-                agent_prompts,
-                deps,
-                message_history,
-                send_approval_request=send_approval_request,
-                collect_approvals=collect_approvals,
-                on_token=partial(self._handle_token_chunk, active),
-                on_thinking_token=partial(self._handle_thinking_token_chunk, active),
-                on_tool_call_stream=partial(self._broadcast, active, "on_tool_call_stream"),
-                on_assistant_text=on_assistant_text,
-                on_messages_snapshot=lambda snapshot: on_messages_snapshot(snapshot),
-                before_llm_call=lambda: self._assert_llm_budget_available(active),
-                get_usage_limits=lambda: self._remaining_usage_limits(active),
-            )
+
+        async def _save_narration(text: str) -> None:
+            await on_assistant_text(text)
+            active.live_stream.text_saved()
+
+        active.live_stream = LiveStream()
+        try:
+            with self.llm_request_recording(active):
+                self._assert_llm_budget_available(active)
+                messages, output, thinking, final_status = await _engine_module().run_agent_turn(
+                    agent_prompts,
+                    deps,
+                    message_history,
+                    send_approval_request=send_approval_request,
+                    collect_approvals=collect_approvals,
+                    on_token=partial(self._handle_token_chunk, active),
+                    on_thinking_token=partial(self._handle_thinking_token_chunk, active),
+                    on_tool_call_stream=partial(self._handle_tool_call_stream, active),
+                    on_assistant_text=_save_narration,
+                    on_messages_snapshot=lambda snapshot: on_messages_snapshot(snapshot),
+                    before_llm_call=lambda: self._assert_llm_budget_available(active),
+                    get_usage_limits=lambda: self._remaining_usage_limits(active),
+                )
+        finally:
+            # The turn's end saves or drops what is left, and clients load the history again.
+            active.live_stream = LiveStream()
         return TurnExecutionResult(
             messages=messages,
             output=output,
@@ -760,7 +771,12 @@ class SessionTurnMixin(SessionTurnHost):
         )
 
     async def _handle_token_chunk(self, active: ActiveSession, chunk: str) -> None:
+        active.live_stream.add_text(chunk)
         await self._broadcast(active, "on_token", chunk)
+
+    async def _handle_tool_call_stream(self, active: ActiveSession, msg: ToolCallStream) -> None:
+        active.live_stream.track_call(msg)
+        await self._broadcast(active, "on_tool_call_stream", msg)
 
     async def _handle_thinking_token_chunk(self, active: ActiveSession, chunk: str) -> None:
         state = _engine_module().current_llm_request_state()
@@ -768,6 +784,7 @@ class SessionTurnMixin(SessionTurnHost):
             active.llm_request_thinking[state.request_id] = (
                 active.llm_request_thinking.get(state.request_id, "") + chunk
             )
+            active.live_stream.add_thinking(state.request_id)
         await self._broadcast(active, "on_thinking_token", chunk)
 
     def _schedule_title_generation_if_needed(
