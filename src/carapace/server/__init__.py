@@ -686,6 +686,7 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
     # A restart kills turns without running their finalization, so their open approval
     # requests are closed here, before any channel or automation can activate a session.
     _engine.close_orphaned_approval_requests()
+    _engine.close_cut_off_turns()
     # Likewise "send now": the turns the marks were meant for are gone, so the messages wait unmarked.
     session_mgr.clear_all_send_now()
     # And a run still running had its turn cut off by the restart.

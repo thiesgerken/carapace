@@ -1102,6 +1102,9 @@ def _patch_lifespan_dependencies(tmp_path, monkeypatch, *, stub_model_factory: b
         def close_orphaned_approval_requests(self) -> None:
             return None
 
+        def close_cut_off_turns(self) -> None:
+            return None
+
     class _FakeSessionArchiveService:
         enabled = False
 

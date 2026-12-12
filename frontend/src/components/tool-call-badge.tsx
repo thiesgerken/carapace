@@ -737,6 +737,8 @@ export function ToolCallBadge({
       ? explanation
       : "";
   const policyExplanation = source === "policy" ? explanation : "";
+  // No decision of anyone's, e.g. a review the server's restart cut off: the explanation says what happened.
+  const unknownExplanation = source === "unknown" ? explanation : "";
   const showUserDecision =
     source === "user" && (verdict === "deny" || finalDecisionMessage.length > 0);
   const isError = exitCode != null && exitCode !== 0;
@@ -877,7 +879,7 @@ export function ToolCallBadge({
           </>
         );
       })()}
-      {source && <ApprovalBadge source={source} verdict={verdict} explanation={finalDecisionMessage || sentinelExplanation || policyExplanation || undefined} />}
+      {source && <ApprovalBadge source={source} verdict={verdict} explanation={finalDecisionMessage || sentinelExplanation || policyExplanation || unknownExplanation || undefined} />}
       {approvalComment && (
         <span className="inline-flex shrink-0 items-center text-success" title={approvalComment}>
           <MessageSquareText className="h-3 w-3" />

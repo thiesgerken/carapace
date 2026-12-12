@@ -19,7 +19,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from loguru import logger
-from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, ToolReturnPart, post_compaction_window
+from pydantic_ai.messages import (
+    ModelMessage,
+    ModelRequest,
+    ModelResponse,
+    ToolReturnPart,
+    UserPromptPart,
+    post_compaction_window,
+)
 from pydantic_ai.settings import ModelSettings
 from pydantic_ai.usage import UsageLimits
 
@@ -47,6 +54,7 @@ from .compaction import (
     find_tool_return_candidates,
     fold_render_text,
     has_foreign_compaction,
+    is_fold_message,
     last_request_input_tokens,
     make_fold_message,
     model_turn_count,
@@ -831,6 +839,30 @@ def history_for_folded_cut_turn(
     kept = trim_compaction_tree(tree, [*fold_survival_for_events(head_events).fold_ids, *turn_folds])
     unfolded = rebuild_model_history_from_events([e for e in turn_events if not _is_folded(e)])
     return [make_fold_message(kept.nodes[-1].summary), *unfolded], kept
+
+
+def history_with_cut_off_turn(
+    history: list[ModelMessage], tree: SessionCompaction, events: list[dict[str, Any]], turn_start: int
+) -> list[ModelMessage]:
+    """*history*, saved before the turn at *turn_start* ran, with that turn rebuilt from its events.
+
+    A fold during the turn is in the tree and the events at once, but in the saved history only with the turn's
+    end. Such a history is rebuilt from the summary and the events no fold reached: appending the turn to the
+    originals would bring everything back that the fold had replaced.
+    """
+    if tree.nodes and not _holds_summary(history, tree.nodes[-1].summary):
+        unfolded = [event for event in events if not _is_folded(event)]
+        return [make_fold_message(tree.nodes[-1].summary), *rebuild_model_history_from_events(unfolded)]
+    return [*history, *rebuild_model_history_from_events(events[turn_start:])]
+
+
+def _holds_summary(history: list[ModelMessage], summary: str) -> bool:
+    return any(
+        isinstance(part, UserPromptPart) and isinstance(part.content, str) and part.content.endswith(summary)
+        for message in history
+        if is_fold_message(message)
+        for part in message.parts
+    )
 
 
 def trim_compaction_tree(tree: SessionCompaction, surviving_fold_ids: list[str]) -> SessionCompaction:

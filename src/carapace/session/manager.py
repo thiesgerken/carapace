@@ -827,6 +827,37 @@ class SessionManager:
         with self._session_factory() as db:
             return list(db.scalars(stmt).all())
 
+    def session_ids_with_cut_off_turn(self) -> list[str]:
+        """Sessions whose state still names a running turn: at startup, one that the previous process left."""
+        running = SessionRow.state["running_turn_id"].as_string()
+        with self._session_factory() as db:
+            return list(db.scalars(select(SessionRow.session_id).where(running.is_not(None))))
+
+    def save_cut_off_turn(
+        self,
+        state: SessionState,
+        *,
+        events: list[dict[str, Any]],
+        history: list[ModelMessage],
+        root_span: Span,
+        replied_at: datetime,
+    ) -> None:
+        """Write what closes a cut-off turn at once, *state* without its running turn included: a server that dies in
+        between must find all of it or none."""
+        session_id = state.session_id
+        turn_id = events[-1]["turn_id"]
+        with self._events_lock, self._session_factory.begin() as db:
+            db.execute(delete(SessionEventRow).where(SessionEventRow.session_id == session_id))
+            db.add_all(self._event_row(session_id, seq, event) for seq, event in enumerate(events))
+            db.merge(SessionHistoryRow(session_id=session_id, messages=history))
+            db.add(SessionSpanRow(session_id=session_id, turn_id=turn_id, **root_span.model_dump()))
+            db.execute(
+                update(SessionRow)
+                .where(SessionRow.session_id == session_id)
+                .values(**_state_columns(state), last_reply_at=replied_at)
+            )
+        self._notify_change()
+
     # --- Audit log (append-only) ---
 
     def append_audit(self, session_id: str, entry: dict[str, Any]) -> None:

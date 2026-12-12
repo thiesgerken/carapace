@@ -300,6 +300,18 @@ class SessionEngine(
             if state is not None and state.latest_move == _SYSTEM_FORWARD:
                 self._record_move(state, "background", actor="system")
 
+    def close_cut_off_turns(self) -> None:
+        """End the turns that died with the previous server process. Only valid at startup, like
+        ``close_orphaned_approval_requests``, whose closing events belong inside these turns: call it first."""
+        if self._active:
+            raise RuntimeError("Cut-off turns can only be closed before any session is active")
+        for session_id in self._session_mgr.session_ids_with_cut_off_turn():
+            try:
+                self._close_cut_off_turn(session_id)
+            except Exception:
+                # One session with events nobody foresaw must not keep the server from starting for all others.
+                logger.exception(f"Could not close the cut-off turn of session {session_id}")
+
     def _ensure_active(self, session_id: str) -> ActiveSession:
         """Return or create the in-memory ``ActiveSession`` for *session_id*."""
         if session_id in self._active:
@@ -711,6 +723,9 @@ class SessionEngine(
             end = TURN_FAILED
         else:
             end = task.result()
+        # Its end is in the events now; before the queue's flush claims the next turn.
+        active.state.running_turn_id = None
+        self._session_mgr.save_state(active.state)
         answered = end.answered
         # A run whose turn was stopped is already cancelled (submit_cancel): one that ends interrupted here was cut
         # off (shutdown, delete), which the run counts as failed.
@@ -752,6 +767,8 @@ class SessionEngine(
             self._session_mgr.save_state(active.state)
 
         turn_id = secrets.token_hex(4)
+        active.state.running_turn_id = turn_id
+        self._session_mgr.save_state(active.state)
         # Before the task can be cancelled: whatever stops it, the messages are in the transcript.
         first_event = self._record_user_messages(active, messages, turn_id)
         active.turn_messages = 0

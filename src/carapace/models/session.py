@@ -172,6 +172,9 @@ class SessionState(BaseModel):
     created_at: datetime
     last_active: datetime
     latest_automation_run: SessionAutomationRunContext | None = None
+    # The turn that runs now. Set before its first user event and cleared after its end, so a turn still named
+    # here at startup was cut off by the server's death; an open turn in the events alone may be a rewind.
+    running_turn_id: str | None = None
     knowledge_last_committed_at: datetime | None = None
     knowledge_last_archive_path: str | None = None
     knowledge_last_export_hash: str | None = None
