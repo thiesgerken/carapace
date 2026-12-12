@@ -220,8 +220,7 @@ async def test_a_denied_domain_is_reported(tmp_path: Path, db_factory: Any) -> N
     await session.exec(curl_is_refused)
 
     assert session.security.take_messages_for_agent() == _report(
-        "Access to a.example was denied by the security sentinel: Not part of the task. "
-        + "Do not retry the same request."
+        "Access to a.example was denied by the security sentinel: Not part of the task. " + "Do not retry it unchanged."
     )
 
 

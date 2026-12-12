@@ -40,6 +40,18 @@ def _file_at(commit: str | None, path: str) -> str | None:
     return done.stdout if done.returncode == 0 else None
 
 
+def _new_branch_base(new: str) -> str | None:
+    """The commit a new branch forked off the default branch, or None without shared history.
+
+    Everything up to it is in the repo already. Reviewing from the empty tree instead would bury the
+    branch's own change under the whole repo, session archives included, and hold all of it in memory.
+    """
+    default_ref = f"refs/heads/{os.environ['CARAPACE_DEFAULT_BRANCH']}"
+    # Fails for an unrelated history and for the first push to an empty repo: there, all content is new.
+    done = subprocess.run(["git", "merge-base", default_ref, new], capture_output=True, encoding="utf-8")
+    return done.stdout.strip() if done.returncode == 0 else None
+
+
 def _flake_locks(old: str | None, new: str) -> list[dict[str, str | None]]:
     """Both sides of every `flake.lock` the push changes; the server renders them for the sentinel.
 
@@ -74,13 +86,14 @@ def main() -> int:
                 print(f"DENIED: artifact {artifact} exceeds the 10 MiB directory limit", file=sys.stderr)
             if oversized:
                 return 1
-        if old_sha == null_sha:
+        base_sha = _new_branch_base(new_sha) if old_sha == null_sha else old_sha
+        if base_sha is None:
             changes = _git("log", "--oneline", new_sha)
             empty_tree = _git("hash-object", "-t", "tree", os.devnull)
             diff = _git("diff", empty_tree, new_sha)
         else:
-            changes = _git("log", "--oneline", f"{old_sha}..{new_sha}")
-            diff = _git("diff", old_sha, new_sha)
+            changes = _git("log", "--oneline", f"{base_sha}..{new_sha}")
+            diff = _git("diff", base_sha, new_sha)
 
         payload = {
             "session_id": os.environ["CARAPACE_SESSION_ID"],
@@ -88,9 +101,7 @@ def main() -> int:
             "is_default_branch": ref.removeprefix("refs/heads/") == os.environ["CARAPACE_DEFAULT_BRANCH"],
             "commits": changes,
             "diff": diff,
-            "flake_locks": (
-                [] if new_sha == null_sha else _flake_locks(None if old_sha == null_sha else old_sha, new_sha)
-            ),
+            "flake_locks": [] if new_sha == null_sha else _flake_locks(base_sha, new_sha),
         }
         connection = HTTPConnection("127.0.0.1", port, timeout=10)
         try:
