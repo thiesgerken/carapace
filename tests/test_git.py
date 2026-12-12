@@ -392,6 +392,26 @@ class TestPreReceiveHook:
         receiver = GitStore(sender.repo_dir.parent / "receiver")
         assert (await receiver._run("rev-parse", "--verify", ref))[0] != 0
 
+    @pytest.mark.parametrize(
+        "ref",
+        [
+            *(f"{kind}/{name}" for kind in ("heads", "tags") for name in ("HEAD", "origin/main", "refs/heads/main")),
+            "tags/main",
+        ],
+    )
+    async def test_reserved_names_are_refused(
+        self,
+        sender: GitStore,
+        hook_env: None,
+        sentinel_api: SentinelStub,
+        ref: str,
+    ) -> None:
+        code, output = await sender._run("push", "origin", f"HEAD:refs/{ref}")
+
+        assert code != 0
+        assert f"DENIED: the name {ref.split('/', 1)[1]} is reserved" in output
+        assert sentinel_api.requests == []
+
     async def test_tag_is_reviewed(self, sender: GitStore, hook_env: None, sentinel_api: SentinelStub) -> None:
         code, output = await sender._run("push", "origin", "HEAD:refs/tags/v1")
 
@@ -672,6 +692,44 @@ class TestGitStoreRemoteStatus:
         await store.add_remote(str(bare.resolve()))
         await store.pull_from_remote()
         assert await store.remote_status() == (0, 0)
+
+    async def test_lookalike_branches_and_tags_do_not_change_the_sync(self, tmp_path: Path) -> None:
+        bare = await self._seeded_bare(tmp_path)
+        repo = tmp_path / "knowledge"
+        store = GitStore(repo, remote_branch="main")
+        await store.ensure_repo()
+        await store.add_remote(str(bare.resolve()))
+        await store.pull_from_remote()
+        seeded = await store.head_sha()
+        assert seeded is not None
+        # What a sandbox may push: a commit that is on neither main, under names that shadow the store's refs.
+        _, other = await store._run("commit-tree", f"{seeded}^{{tree}}", "-p", seeded, "-m", "lookalike")
+        for ref in ("tags/origin/main", "heads/origin/main", "tags/main", "tags/HEAD", "heads/HEAD"):
+            assert (await store._run("update-ref", f"refs/{ref}", other))[0] == 0
+
+        assert await store.head_sha() == seeded
+        assert await store.pull_from_remote() == "Already up to date."
+        assert await store.head_sha() == seeded
+        (repo / "local.txt").write_text("y")
+        await store.commit(["local.txt"], "local change")
+        assert await store.remote_status() == (1, 0)
+        assert await store.push_to_remote()
+        pushed = subprocess.run(["git", "rev-parse", "refs/heads/main"], cwd=bare, check=True, capture_output=True)
+        assert pushed.stdout.decode().strip() == await store.head_sha()
+
+    async def test_first_pull_adopts_upstream_despite_a_lookalike(self, tmp_path: Path) -> None:
+        bare = await self._seeded_bare(tmp_path)
+        store = GitStore(tmp_path / "knowledge", remote_branch="main")
+        await store.ensure_repo()
+        await store.add_remote(str(bare.resolve()))
+        _, tree = await store._run("write-tree")
+        _, other = await store._run("commit-tree", tree, "-m", "lookalike")
+        assert (await store._run("update-ref", "refs/tags/origin/main", other))[0] == 0
+
+        await store.pull_from_remote()
+
+        upstream = subprocess.run(["git", "rev-parse", "refs/heads/main"], cwd=bare, check=True, capture_output=True)
+        assert await store.head_sha() == upstream.stdout.decode().strip()
 
     async def test_ahead_after_local_commit(self, tmp_path: Path) -> None:
         bare = await self._seeded_bare(tmp_path)
