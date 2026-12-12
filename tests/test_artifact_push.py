@@ -81,6 +81,7 @@ def test_push_limits_each_artifact_tree_before_sentinel(
         env={
             **os.environ,
             "CARAPACE_API_PORT": str(port),
+            "CARAPACE_PUSH_ID": "push-1",
             "CARAPACE_SESSION_ID": "test",
             "CARAPACE_DEFAULT_BRANCH": "main",
         },

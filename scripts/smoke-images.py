@@ -76,6 +76,8 @@ def assert_push_gated(container: str) -> None:
             "docker",
             "exec",
             "-e",
+            "CARAPACE_PUSH_ID=smoke",
+            "-e",
             "CARAPACE_SESSION_ID=smoke-no-session",
             "-e",
             "CARAPACE_DEFAULT_BRANCH=main",

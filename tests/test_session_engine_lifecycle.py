@@ -91,6 +91,34 @@ def test_deactivate_removes_session(tmp_path: Path, db_factory):
         assert engine.get_active(sid) is None
 
 
+def test_deactivate_denies_an_open_push_request(tmp_path: Path, db_factory):
+    """Nobody can answer it any more, and without a turn (the UI's push button) nothing else would end the wait."""
+    with _patch_sentinel():
+        engine = _make_engine(tmp_path, session_factory=db_factory)
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
+        active = engine.get_or_activate(sid)
+        push = {
+            "kind": "git_push",
+            "command": "git push",
+            "explanation": "big",
+            "ref": "refs/heads/main",
+            "changed_files": [],
+            "changed_files_left_out": [],
+        }
+
+        async def _run() -> object:
+            waiter = asyncio.create_task(engine._make_escalation_cb(active)(sid, "git push", push))
+            await _until(lambda: bool(active.pending_escalations))
+            engine.deactivate(sid)
+            return await asyncio.wait_for(waiter, 5)
+
+        assert asyncio.run(_run()) is None
+        answers = [event for event in engine.session_mgr.load_events(sid) if event.get("decision") is not None]
+        assert [(event["role"], event["decision"], event["message"]) for event in answers] == [
+            ("git_push_approval", "deny", "Session was closed before a decision was made.")
+        ]
+
+
 def test_deactivate_idempotent(tmp_path: Path, db_factory):
     """Deactivating an already-deactivated session does not raise."""
     engine = _make_engine(tmp_path, session_factory=db_factory)
