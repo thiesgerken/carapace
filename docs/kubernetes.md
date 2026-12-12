@@ -351,7 +351,7 @@ extraEnv:
     value: "NO"
 ```
 
-`LOGURU_BACKTRACE: "NO"` also drops the frames above the one that caught the exception.
+The same entry with `name: LOGURU_BACKTRACE` also drops the frames above the one that caught the exception.
 
 ## Networking
 
