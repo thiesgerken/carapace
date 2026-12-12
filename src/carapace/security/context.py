@@ -77,7 +77,7 @@ def escalation_subject_for_agent(pending: dict[str, Any]) -> str:
 
 def format_denied_notice(domain: str, reason: str) -> str:
     because = f": {_as_sentence(reason)}" if reason.strip() else "."
-    return f"Access to {domain} was denied by the security sentinel{because} Do not retry the same request."
+    return f"Access to {domain} was denied by the security sentinel{because} Do not retry it unchanged."
 
 
 def format_unanswered_notice(subject: str) -> str:

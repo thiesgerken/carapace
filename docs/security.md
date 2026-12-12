@@ -50,7 +50,7 @@ An output validator rejects a comment on any other verdict, and on proxy domain,
 
 The same channel carries what the agent would otherwise not learn about an `exec`'s boundary requests. A command often sees only a failed or timed-out connection: most clients drop the proxy's 403 body, and a client timeout ends the command while the user still has to answer. So when an `exec` ends, carapace sends one system message for it, one line per request, after that `exec`'s result:
 
-- **Denied domain** (the sentinel decided while the command ran): `Access to X was denied by the security sentinel: <reason> Do not retry the same request.`
+- **Denied domain** (the sentinel decided while the command ran): `Access to X was denied by the security sentinel: <reason> Do not retry it unchanged.`
 - **Unanswered escalation** (domain, credential, up-front request or git push, see [When the exec ends](#when-the-exec-ends)): `Access to X needed the user's approval, and the command ended before they answered. This was not a network failure. If you still need it, retry with a longer client timeout so the user has time to answer.` The domains of an escalated batch that never got their own question count as unanswered too.
 - **Late verdict** (domains only; the sentinel was still reviewing when the command ended): `Access to X was still under security review when the command ended; it would have been approved. Retry if you still need it.`, or `it would have been denied: <reason>`, or `it would have needed the user's approval. Retry with a longer client timeout …`.
 
