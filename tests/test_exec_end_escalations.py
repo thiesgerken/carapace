@@ -95,7 +95,7 @@ def _session(tmp_path: Path, db_factory: Any, verdict: SentinelVerdict | None = 
         exec_end_cbs={session_id: engine._make_exec_end_cb(active, security)},
         exec_locks={},
         exec_notified_domains={},
-        exec_notified_credentials={},
+        exec_policy_denied_credentials={},
         running_execs={},
     )
     coordinator = SandboxExecCoordinator(runtime=runtime, state=state, profile_sync=SkillProfileSync(runtime))

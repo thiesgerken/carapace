@@ -174,9 +174,15 @@ async def _credential_limit(active: ActiveSession) -> frozenset[str] | None:
 
 
 def _record_policy_denial(active: ActiveSession, vault_paths: list[str], explanation: str, operation: str) -> None:
-    """A hard deny by a rule the user set beforehand, logged like a reviewed one: nobody was asked."""
+    """A hard deny by a rule the user set beforehand, logged like a reviewed one: nobody was asked.
+
+    Once per exec and set of vault paths: the denial grants nothing, so a command that asks in a loop
+    would fill the logs with the same entry.
+    """
     if active.security is None:
         raise RuntimeError(f"Session {active.state.session_id} has no security state")
+    if server._engine.sandbox_mgr.credential_policy_denial_repeats(active.state.session_id, vault_paths):
+        return
     active.security.record_credential_access(
         vault_paths=vault_paths,
         decision="denied",

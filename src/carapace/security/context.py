@@ -401,7 +401,6 @@ class SessionSecurity:
         self._credential_info_callback: (
             Callable[[str, str, str, ApprovalSource | None, ApprovalVerdict | None, str | None], None] | None
         ) = None
-        self._credential_notify_suppress: Callable[[str], bool] | None = None
         # Sentinel comments and exec reports, until the agent's next model request carries them.
         self._messages_for_agent: list[str] = []
         # What the running exec's boundary requests came to, where the command that asked may not have learned it.
@@ -762,20 +761,6 @@ class SessionSecurity:
         """
         self._credential_info_callback = callback
 
-    def set_credential_notify_suppress(
-        self,
-        suppress: Callable[[str], bool] | None,
-    ) -> None:
-        """Set per-exec duplicate suppression for credential UI + logs.
-
-        When set, *suppress* is called with the same vault-path key used for UI
-        (single path or ``\"<list>\"`` for batched list operations). If it
-        returns True, ``record_credential_access`` and ``notify_credential_decision``
-        skip all side effects for that key (action log, audit, session events,
-        websocket). Typically wired to ``SandboxManager.mark_credential_notified``.
-        """
-        self._credential_notify_suppress = suppress
-
     def _emit_credential_ui(
         self,
         vault_path: str,
@@ -796,27 +781,6 @@ class SessionSecurity:
                 approval_explanation,
             )
 
-    def notify_credential_decision(
-        self,
-        vault_path: str,
-        detail: str,
-        *,
-        name: str = "",
-        approval_source: ApprovalSource | None = None,
-        approval_verdict: ApprovalVerdict | None = None,
-        approval_explanation: str | None = None,
-    ) -> None:
-        if self._credential_notify_suppress is not None and self._credential_notify_suppress(vault_path):
-            return
-        self._emit_credential_ui(
-            vault_path,
-            detail,
-            name=name,
-            approval_source=approval_source,
-            approval_verdict=approval_verdict,
-            approval_explanation=approval_explanation,
-        )
-
     def notify_credential_review(
         self,
         vault_path: str,
@@ -827,7 +791,7 @@ class SessionSecurity:
         approval_verdict: ApprovalVerdict | None = None,
         approval_explanation: str | None = None,
     ) -> None:
-        """Emit a provisional credential UI event without triggering duplicate suppression."""
+        """Show that a credential request is under review; `record_credential_access` finishes the row."""
         self._emit_credential_ui(
             vault_path,
             detail,
@@ -852,10 +816,12 @@ class SessionSecurity:
         audit_args: dict[str, Any] | None = None,
         sentinel_verdict: SentinelVerdict | None = None,
     ) -> None:
-        """Record a credential access in action log, audit log, and UI notification."""
+        """Record a decision on a credential request in the action log, the audit log and the UI.
+
+        Every decision is recorded: a credential that is asked for again in the same exec gets here only
+        when it was decided again.
+        """
         display_path = vault_paths[0] if len(vault_paths) == 1 else CREDENTIAL_LISTING_PATH
-        if self._credential_notify_suppress is not None and self._credential_notify_suppress(display_path):
-            return
         self.append(CredentialAccessEntry(vault_paths=vault_paths, decision=decision, explanation=explanation))
         self.write_audit(
             AuditEntry.now(

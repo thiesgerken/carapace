@@ -9,7 +9,7 @@ from pydantic_ai.exceptions import UsageLimitExceeded
 from pydantic_ai.usage import UsageLimits
 
 from ..models.git import PushedChange
-from ..usage import UsageTracker
+from ..usage import SessionBudgetExceededError, UsageTracker
 from .context import (
     CREDENTIAL_LISTING_PATH,
     EXEC_ENDED_EXPLANATION,
@@ -668,9 +668,14 @@ async def _evaluate_credential_request(
     session.notify_credential_review(vault_path, "[sentinel] reviewing", name=name, approval_source="sentinel")
 
     exec_generation = session.exec_generation
+    try:
+        verdict = await review()
+    except (SessionBudgetExceededError, UsageLimitExceeded) as exc:
+        _record_credential_not_reviewed(session, exc, vault_path=vault_path, name=name, audit_args=audit_args)
+        raise
     outcome = await _decide_boundary_request(
         session,
-        await review(),
+        verdict,
         exec_generation,
         subject=vault_path,
         what="credential access",
@@ -719,15 +724,28 @@ async def evaluate_upfront_request_with(
                 credential.vault_path, "[sentinel] reviewing", name=credential.name, approval_source="sentinel"
             )
         exec_generation = session.exec_generation
-        verdict = await sentinel.evaluate_upfront_request(
-            session,
-            request,
-            command,
-            follow_up=follow_up,
-            usage_tracker=usage_tracker,
-            assert_llm_budget_available=assert_llm_budget_available,
-            usage_limits=usage_limits,
-        )
+        try:
+            verdict = await sentinel.evaluate_upfront_request(
+                session,
+                request,
+                command,
+                follow_up=follow_up,
+                usage_tracker=usage_tracker,
+                assert_llm_budget_available=assert_llm_budget_available,
+                usage_limits=usage_limits,
+            )
+        except (SessionBudgetExceededError, UsageLimitExceeded) as exc:
+            for domain in [*request.domains, *request.tunnels]:
+                _record_domain_not_reviewed(session, exc, domain)
+            for credential in credentials:
+                _record_credential_not_reviewed(
+                    session,
+                    exc,
+                    vault_path=credential.vault_path,
+                    name=credential.name,
+                    audit_args={"operation": "upfront_request", "vault_path": credential.vault_path},
+                )
+            raise
         outcome = await _decide_boundary_request(
             session,
             verdict,
@@ -870,6 +888,50 @@ async def _decide_boundary_request(
                 rejection=rejection,
                 ui_explanation=message,
             )
+
+
+def _record_credential_not_reviewed(
+    session: SessionSecurity,
+    refusal: SessionBudgetExceededError | UsageLimitExceeded,
+    *,
+    vault_path: str,
+    name: str,
+    audit_args: dict[str, Any] | None,
+) -> None:
+    """A review that was refused before the sentinel decided (the session's budget, a usage limit).
+
+    The caller answers the request with the refusal, so it is a denial like any other: recorded, and its row
+    does not stay on "reviewing". The source is the sentinel's, which is what finishes that row.
+    """
+    explanation = str(refusal)
+    session.record_credential_access(
+        vault_paths=[vault_path],
+        names=[name],
+        decision="denied",
+        explanation=explanation,
+        ui_label=f"[not reviewed] {explanation}",
+        approval_source="sentinel",
+        approval_verdict="deny",
+        audit_final="denied",
+        audit_args=audit_args,
+    )
+
+
+def _record_domain_not_reviewed(
+    session: SessionSecurity, refusal: SessionBudgetExceededError | UsageLimitExceeded, domain: str
+) -> None:
+    """The same for a domain or tunnel of an up-front request."""
+    explanation = str(refusal)
+    session.notify_domain_decision(
+        domain,
+        f"[not reviewed] {explanation}",
+        approval_source="sentinel",
+        approval_verdict="deny",
+        approval_explanation=explanation,
+    )
+    session.write_audit(
+        AuditEntry.now(kind="proxy_domain", domain=domain, final_decision="denied", explanation=explanation)
+    )
 
 
 def _record_credential_outcome(
