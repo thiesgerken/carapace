@@ -64,13 +64,7 @@ The web UI uses the same origin for frontend and API requests, so it only prompt
 
 Set `CARAPACE_IMAGE_TAG` to a matching release or PR tag when you need a version other than `latest`. All images are built with Nix, not Dockerfiles. This Compose file is the production path; for development from source use the [dev stack](development.md#dev-stack), and for locally built images see [testing images locally](development.md#testing-images-locally).
 
-The frontend listens on 8080 internally. If your API is on another origin, mount a one-line nginx snippet instead of setting an environment variable:
-
-```nginx
-set $csp_img_src "img-src 'self' data: blob: https://api.example.com";
-```
-
-Mount it read-only at `/etc/nginx/csp.d/img-src.conf` in the frontend service (see the commented Compose example). No snippet is needed for the default same-origin deployment.
+The frontend listens on 8080 internally.
 
 See [auth.md](auth.md) for users, the admin API, and session-cookie behavior.
 

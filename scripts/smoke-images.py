@@ -341,8 +341,6 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="carapace-smoke-") as directory:
         state = Path(directory)
         state.chmod(0o755)
-        snippet = state / "img-src.conf"
-        snippet.write_text("set $csp_img_src \"img-src 'self' data: blob: https://images.example.invalid\";\n")
         compose_file = state / "compose.json"
         compose_file.write_text(
             json.dumps(
@@ -374,12 +372,6 @@ def main() -> None:
                             "networks": ["default", "carapace-sandbox-smoke"],
                         },
                         "frontend": {**hardened, "image": "carapace-frontend:local", "ports": ["127.0.0.1::8080"]},
-                        "frontend-extra": {
-                            **hardened,
-                            "image": "carapace-frontend:local",
-                            "ports": ["127.0.0.1::8080"],
-                            "volumes": [f"{snippet}:/etc/nginx/csp.d/img-src.conf:ro"],
-                        },
                         "postgres": {
                             "image": (
                                 "postgres:18-alpine@sha256:"
@@ -420,21 +412,17 @@ def main() -> None:
             assert json.loads(body)["user"]["username"] == "admin", body
             assert "Sandbox egress self-test passed" in run(*compose, "logs", "--no-color", "server")
             assert_push_gated(run(*compose, "ps", "-q", "server"))
-            for service, policy in (
-                ("frontend", "img-src 'self' data: blob:"),
-                ("frontend-extra", "img-src 'self' data: blob: https://images.example.invalid"),
-            ):
-                frontend = "http://" + run(*compose, "port", service, "8080")
-                html, csp = eventually(lambda frontend=frontend: request(frontend + "/"))
-                assert b"<html" in html, service
-                assert csp == policy, (service, csp)
-            for service in ("server", "frontend", "frontend-extra"):
+            frontend = "http://" + run(*compose, "port", "frontend", "8080")
+            html, csp = eventually(lambda: request(frontend + "/"))
+            assert b"<html" in html
+            assert csp.startswith("default-src 'self';"), csp
+            for service in ("server", "frontend"):
                 assert_hardened(run(*compose, "ps", "-q", service))
             version = assert_bitwarden()
             assert_sandbox()
             assert_builder()
             print(
-                f"PASS {expected}: authenticated server readiness, sandbox egress self-test, default/override CSP, "
+                f"PASS {expected}: authenticated server readiness, sandbox egress self-test, frontend CSP, "
                 f"effective UID 999, read-only roots, Bitwarden CLI {version} offline commands and serve rejection, "
                 "sandbox python-build-standalone, native wheels and npm addons, nix-ld, offline nixpkgs, "
                 "builder sandbox probe, build and stored result with the API unprivileged, signed builder cache"

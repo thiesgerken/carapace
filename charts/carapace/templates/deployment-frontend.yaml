@@ -16,8 +16,6 @@ spec:
       app.kubernetes.io/component: frontend
   template:
     metadata:
-      annotations:
-        checksum/csp: {{ include (print $.Template.BasePath "/configmap-frontend-csp.yaml") . | sha256sum }}
       labels:
         app.kubernetes.io/name: carapace
         app.kubernetes.io/instance: {{ .Release.Name }}
@@ -41,11 +39,6 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
-          {{- if .Values.frontend.csp.imgSrcExtra }}
-            - name: csp
-              mountPath: /etc/nginx/csp.d
-              readOnly: true
-          {{- end }}
           {{- with .Values.frontend.resources }}
           resources:
             {{- toYaml . | nindent 12 }}
@@ -59,9 +52,4 @@ spec:
       volumes:
         - name: tmp
           emptyDir: {}
-      {{- if .Values.frontend.csp.imgSrcExtra }}
-        - name: csp
-          configMap:
-            name: {{ .Release.Name }}-frontend-csp
-      {{- end }}
 {{- end }}
