@@ -25,9 +25,12 @@ type _Inputs = dict[str, _Input | tuple[str, ...]]  # a locked input, or the pat
 # Real locks are small trees joined by `follows`. The walk enumerates paths, not nodes, so a crafted lock
 # of diamonds would have exponentially many; past this many the sentinel gets the raw diff instead.
 _MAX_INPUTS = 500
+# Every path repeats the names above it, so a deep chain of long names multiplies into far more text than the
+# lock itself has.
+_MAX_INPUT_CHARS = 100_000
 
 
-class _TooManyInputsError(Exception):
+class _TooLargeError(Exception):
     pass
 
 
@@ -76,17 +79,30 @@ def _inputs(text: str | None) -> _Inputs | str:
     if text is None:
         return {}
     found: _Inputs = {}
+    visited = chars = 0
+
+    def add(path: tuple[str, ...], entry: _Input | tuple[str, ...]) -> None:
+        nonlocal chars
+        # Counted before the path is joined: that is the copy a crafted lock would blow up.
+        chars += sum(map(len, path))
+        chars += sum(map(len, entry)) if isinstance(entry, tuple) else len(entry.source) + len(entry.revision)
+        if chars > _MAX_INPUT_CHARS:
+            raise _TooLargeError
+        found["/".join(path)] = entry
 
     def walk(node: dict, prefix: tuple[str, ...], seen: frozenset[str]) -> None:
+        nonlocal visited
         for name, target in node.get("inputs", {}).items():
+            # Inputs that lead back to a node above count too: they are not listed, but a lock can have any number.
+            visited += 1
+            if visited > _MAX_INPUTS:
+                raise _TooLargeError
             path = (*prefix, name)
-            if len(found) >= _MAX_INPUTS:
-                raise _TooManyInputsError
             if isinstance(target, list):
-                found["/".join(path)] = tuple(target)
+                add(path, tuple(target))
             elif target not in seen:
                 child = lock["nodes"][target]
-                found["/".join(path)] = _locked(child.get("locked", {}))
+                add(path, _locked(child.get("locked", {})))
                 walk(child, path, seen | {target})
 
     # A lock is whatever the push brings: the sentinel hears that it is malformed instead of the push failing.
@@ -95,8 +111,8 @@ def _inputs(text: str | None) -> _Inputs | str:
         walk(lock["nodes"][lock["root"]], (), frozenset({lock["root"]}))
     except (json.JSONDecodeError, KeyError, TypeError, AttributeError) as exc:
         return f"flake.lock could not be read ({type(exc).__name__}); review the raw diff"
-    except _TooManyInputsError:
-        return f"flake.lock has more than {_MAX_INPUTS} inputs; review the raw diff"
+    except _TooLargeError:
+        return f"flake.lock has more than {_MAX_INPUTS} inputs or too much text in them; review the raw diff"
     return found
 
 

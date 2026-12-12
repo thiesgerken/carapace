@@ -106,7 +106,27 @@ def test_a_lock_of_diamonds_is_cut_off_instead_of_walked() -> None:
     nodes["root"] = {"inputs": {"top": "n0"}}
 
     assert summarize_lock_change(_PATH, None, json.dumps({"nodes": nodes, "root": "root"})) == [
-        f"{_P}: flake.lock has more than 500 inputs; review the raw diff"
+        f"{_P}: flake.lock has more than 500 inputs or too much text in them; review the raw diff"
+    ]
+
+
+def test_a_deep_chain_of_long_names_is_cut_off() -> None:
+    nodes: dict = {
+        f"n{i}": {"locked": {"type": "path", "path": "/"}, "inputs": {"x" * 1000: f"n{i + 1}"}} for i in range(400)
+    }
+    nodes["n400"] = {"locked": {"type": "path", "path": "/"}}
+    nodes["root"] = {"inputs": {"top": "n0"}}
+
+    assert summarize_lock_change(_PATH, None, json.dumps({"nodes": nodes, "root": "root"})) == [
+        f"{_P}: flake.lock has more than 500 inputs or too much text in them; review the raw diff"
+    ]
+
+
+def test_inputs_that_lead_back_up_are_counted() -> None:
+    nodes = {"root": {"inputs": {f"input{i}": "root" for i in range(501)}}}
+
+    assert summarize_lock_change(_PATH, None, json.dumps({"nodes": nodes, "root": "root"})) == [
+        f"{_P}: flake.lock has more than 500 inputs or too much text in them; review the raw diff"
     ]
 
 

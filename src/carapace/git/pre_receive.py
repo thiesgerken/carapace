@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import resource
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -29,6 +30,10 @@ _MAX_FLAKE_LOCK_BYTES = 2 * 1024 * 1024
 _MAX_SKIPPED_LOCK_CHARS = 4 * 1024
 # A record is one path with its metadata, and PATH_MAX is 4096: no checkout could hold a longer path.
 _MAX_RECORD_BYTES = 4096
+
+# For the hook and each git process it starts. Git keeps the messages of all commits it walks, so many large ones add
+# up although each stays below the allocation limit of `git/http.py`.
+_MAX_MEMORY_BYTES = 256 * 1024 * 1024
 
 # A `.gitmodules` in the repo can otherwise make git leave out changed submodules.
 _DIFF = ("diff", "--ignore-submodules=none")
@@ -88,9 +93,14 @@ def _new_branch_base(new: str) -> str | None:
     branch's own change under the whole repo, session archives included, and hold all of it in memory.
     """
     default_ref = f"refs/heads/{os.environ['CARAPACE_DEFAULT_BRANCH']}"
-    # Fails for an unrelated history and for the first push to an empty repo: there, all content is new.
-    done = subprocess.run(["git", "merge-base", default_ref, new], capture_output=True, encoding="utf-8")
-    return done.stdout.strip() if done.returncode == 0 else None
+    # For the first push to an empty repo, all content is new.
+    if subprocess.run(["git", "show-ref", "--verify", "--quiet", default_ref]).returncode != 0:
+        return None
+    done = subprocess.run(["git", "merge-base", default_ref, new], stdout=subprocess.PIPE, encoding="utf-8")
+    # 1 stands for an unrelated history, anything else for a failure, e.g. at the memory limit.
+    if done.returncode not in (0, 1):
+        raise subprocess.CalledProcessError(done.returncode, done.args)
+    return done.stdout.strip() or None
 
 
 @dataclass
@@ -232,6 +242,14 @@ def _named(paths: list[str], budget: int) -> list[str]:
     return named
 
 
+def _printable(text: str) -> str:
+    """*text* with control characters replaced: a commit subject must not forge a line or reorder the text around it.
+
+    Line breaks separate the commits, and the zero-width joiner is part of many emoji.
+    """
+    return "".join(char if char.isprintable() or char in "\n\u200d" else "\ufffd" for char in text)
+
+
 def _pushed_change(base: str | None, new: str) -> dict[str, object]:
     """What the server needs to review *new* against *base* (None: against nothing)."""
     commit_range = new if base is None else f"{base}..{new}"
@@ -244,7 +262,7 @@ def _pushed_change(base: str | None, new: str) -> dict[str, object]:
     flake_locks, skipped_locks = _flake_locks(base, new, touched.flake_locks)
     named_locks = _named(skipped_locks, _MAX_SKIPPED_LOCK_CHARS)
     return {
-        "commits": commits.rstrip("\n"),
+        "commits": _printable(commits.rstrip("\n")),
         # A last line that was cut has no newline and counts as left out.
         "commits_left_out": int(_git("rev-list", "--count", commit_range)) - commits.count("\n"),
         "paths": [asdict(touched) for touched in paths],
@@ -271,6 +289,9 @@ def _moved_refs(updates: list[tuple[str, str]]) -> list[str]:
 
 
 def main() -> int:
+    # macOS refuses a limit this low and would not enforce it.
+    if sys.platform == "linux":
+        resource.setrlimit(resource.RLIMIT_DATA, (_MAX_MEMORY_BYTES, _MAX_MEMORY_BYTES))
     null_sha = "0" * 40
     updates: list[tuple[str, str]] = []
     # The Git HTTP handler supplies the session, default branch, and API port.

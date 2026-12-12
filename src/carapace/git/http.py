@@ -21,11 +21,19 @@ _STOP_GRACE_SECONDS = 5
 
 # Options for the git commands of a push, the hook's included. They are not in the repo's config, because clones and the
 # repack need the opposite: with this threshold, they would send and store every version of a large file in full.
+# The last two bound what unpacking keeps in memory: by default, every thread has its own cache of up to 96 MiB.
 _PUSH_GIT_OPTIONS = (
     # Larger files count as binary in the hook's review, so git does not load them whole to diff them.
     "-c",
     "core.bigFileThreshold=10m",
+    "-c",
+    "pack.threads=1",
+    "-c",
+    "core.deltaBaseCacheLimit=16m",
 )
+# The largest single allocation of a git process of a push, the hook's included; git fails above it. The pack limit
+# counts compressed bytes, so a few KiB can hold an object of any size, and git unpacks it before the hook runs.
+_PUSH_ALLOC_LIMIT = "64m"
 
 
 @dataclass(frozen=True, slots=True)
@@ -291,6 +299,8 @@ class GitHttpHandler:
             # The client reads git's messages, e.g. the pack limit, which some translations do not name.
             "LC_ALL": "C",
         }
+        if is_push:
+            cgi_env["GIT_ALLOC_LIMIT"] = _PUSH_ALLOC_LIMIT
 
         if not is_push:
             return await self._respond(principal, cgi_env, body, (), asyncio.timeout(_BACKEND_TIMEOUT_SECONDS))

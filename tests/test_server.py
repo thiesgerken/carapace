@@ -73,7 +73,7 @@ from carapace.models.credentials import (
     CredentialMetadata,
     FileCredentialBackendConfig,
 )
-from carapace.models.git import SessionArtifactChange
+from carapace.models.git import PushedChange, SessionArtifactChange
 from carapace.models.session import SessionBudget, SessionOwner, SessionStatus, TurnTrigger
 from carapace.models.skills import SkillInfo
 from carapace.models.user import UserConfig
@@ -98,6 +98,7 @@ from carapace.security.context import (
     SkillCommandOrigin,
 )
 from carapace.server import app, internal_app, sandbox_app
+from carapace.server.internal_api import _flake_input_changes
 from carapace.server.runtime import KnowledgeGitRuntime
 from carapace.server.session_events import hub as session_events_hub
 from carapace.server.session_events import publish_run_change, publish_session_change
@@ -6188,6 +6189,22 @@ def test_internal_push_review_shows_flake_input_changes(monkeypatch: pytest.Monk
         '- "skills/\\nbig/flake.lock": too large or one of too many locks to render, so its input changes are unknown\n'
         "- 2 more flake.lock files change, and their input changes are unknown\n"
     ) in prompts[-1]
+
+
+def test_flake_input_changes_of_a_push_are_capped() -> None:
+    inputs = {f"input{i}": f"n{i}" for i in range(400)}
+    nodes: dict = {node: {"locked": {"type": "path", "path": f"/{'p' * 100}"}} for node in inputs.values()}
+    lock = {
+        "path": "flake.lock",
+        "old": None,
+        "new": json.dumps({"nodes": nodes | {"root": {"inputs": inputs}}, "root": "root"}),
+    }
+    change = PushedChange.model_validate(pushed_change("flake.lock").model_dump() | {"flake_locks": [lock]})
+
+    *lines, last = _flake_input_changes(change)
+
+    assert sum(map(len, lines)) <= 20_000
+    assert last == f"{400 - len(lines)} more input changes are left out here; review the raw diff"
 
 
 def _make_skill(name: str, *, under_skills: bool = True) -> Path:
