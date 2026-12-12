@@ -5,10 +5,11 @@ import { NextIntlClientProvider } from "next-intl";
 import de from "../../messages/de.json";
 import en from "../../messages/en.json";
 import { installDom, renderReact, runInAct } from "../../test/react-test-utils";
+import type { TortoisePose } from "@/components/tortoise";
 import type { ExecStep, RunningStep } from "@/lib/tool-call-status";
 import type { LlmActivity } from "@/lib/types";
 
-import { GENERATING_POSES, PHRASES, STALL_MS, WaitingIndicator, act } from "./waiting-indicator";
+import { GENERATING_POSES, PHRASES, STALL_MS, TOOL_CALL_POSES, WaitingIndicator, act } from "./waiting-indicator";
 
 // The clock is frozen at NOW, so the elapsed time does not depend on how long the test runs.
 const NOW = Date.parse("2026-01-01T12:00:00Z");
@@ -75,11 +76,14 @@ test("WaitingIndicator acts out the phase and counts time and approximate tokens
     assert.equal(thinking.pose, phraseIn(thinking.text, "thinking").pose);
     assert.ok((await shown(THINKING, "de")).text.endsWith("1 min 18s · 1,8k Tokens"));
 
-    // While the answer streams, the tortoise works without a phrase; a tool call being written is the same.
+    // While the answer streams, the tortoise works without a phrase; a tool call being written is the same,
+    // with tools of its own.
     const generating = await shown(GENERATING);
     assert.equal(generating.text, "1 min 18s · 1.8k tokens");
-    assert.ok(GENERATING_POSES.includes(generating.pose as (typeof GENERATING_POSES)[number]), String(generating.pose));
-    assert.deepEqual(await shown({ ...GENERATING, phase: "tool_call", tool_name: "exec" }), generating);
+    assert.ok(GENERATING_POSES.includes(generating.pose as TortoisePose), String(generating.pose));
+    const toolCall = await shown({ ...GENERATING, phase: "tool_call", tool_name: "exec" });
+    assert.equal(toolCall.text, generating.text);
+    assert.ok(TOOL_CALL_POSES.includes(toolCall.pose as TortoisePose), String(toolCall.pose));
 
     // The sentinel's requests get their own phrases and no counter.
     const sentinel = await shown({ ...GENERATING, source: "sentinel" });
@@ -93,7 +97,7 @@ test("WaitingIndicator acts out the phase and counts time and approximate tokens
   }
 });
 
-test("WaitingIndicator keeps its phrases for the whole turn, across requests and while hidden", async (t) => {
+test("WaitingIndicator keeps a request's phrase while it streams and while hidden, and its seed for the whole turn", async (t) => {
   const restore = setUp(t);
   try {
     const view = await renderReact(node(THINKING));
@@ -101,14 +105,38 @@ test("WaitingIndicator keeps its phrases for the whole turn, across requests and
     const first = label();
 
     t.mock.method(Math, "random", () => 0.99);
-    await view.rerender(node(null, { hidden: true }));
+    await view.rerender(node(THINKING, { hidden: true }));
     assert.equal(view.container.firstElementChild?.hasAttribute("hidden"), true);
-    await view.rerender(node({ ...THINKING, request_id: "r2" }));
+    await view.rerender(node({ ...THINKING, streamed_chars: 9_000 }));
     assert.equal(label(), first);
+
+    // The next request rolls again, still with the seed the turn started with.
+    const seed = Math.floor(0.42 * 2 ** 32);
+    const next = { ...THINKING, request_id: "r2" };
+    await view.rerender(node(next));
+    const texts: Record<string, string> = en.chatView.waiting.phrases;
+    assert.equal(label(), texts[act(false, next, null, seed).phrase ?? ""]);
     await view.unmount();
   } finally {
     restore();
   }
+});
+
+test("every request and every step rolls its own phrase", () => {
+  const phrases = (acts: { phrase?: string }[]) => new Set(acts.map(({ phrase }) => phrase)).size;
+  const sentinel = (requestId: string, seed = 7) => act(false, { ...GENERATING, source: "sentinel", request_id: requestId }, null, seed);
+  const requests = Array.from({ length: 10 }, (_, i) => `r${i}`);
+  assert.ok(phrases(requests.map((id) => sentinel(id))) > 1);
+  // Turns roll apart even for the same request ids.
+  assert.ok(phrases(Array.from({ length: 10 }, (_, seed) => sentinel("r1", seed))) > 1);
+
+  const exec = (startedAt: number): ExecStep => ({ spanId: "e", kind: "exec", name: "exec", startedAt });
+  assert.ok(phrases(requests.map((_, i) => act(false, null, exec(NOW - i * 1_000), 7))) > 1);
+
+  // A step counts from its outermost span, so its nested stages keep its phrase.
+  const sandbox: RunningStep = { spanId: "s1", kind: "sandbox", name: "start", startedAt: NOW - 5_000 };
+  const stages = ["pull", "create", "probe"].map((name, i) => act(false, null, { ...sandbox, spanId: `s${i + 2}`, name }, 7));
+  assert.equal(phrases([act(false, null, sandbox, 7), ...stages]), 1);
 });
 
 test("WaitingIndicator dozes off without progress and wakes on the next token", async (t) => {
@@ -204,8 +232,9 @@ test("WaitingIndicator names a wait for the user without a counter, and a long c
     assert.deepEqual(approval, { text: "Waits for your go…", pose: "hourglass" });
 
     const exec: ExecStep = { spanId: "e", kind: "exec", name: "exec", startedAt: NOW - 42_000 };
-    const command = await shown(null, "de", exec);
-    assert.equal(command.text, "Führt den Befehl aus…42s");
+    const command = await shown(null, "en", exec);
+    assert.ok(command.text.endsWith("…42s"), command.text);
+    assert.equal(command.pose, phraseIn(command.text, "exec").pose);
   } finally {
     restore();
   }

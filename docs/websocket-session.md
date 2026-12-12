@@ -140,7 +140,10 @@ from spans: the turn's approval `wait` span belongs to no call, and a user wait'
 answer for a moment, so the line skips those spans. Otherwise it shows the newest running card's step;
 nested steps of one kind (a sandbox start's stages, the sentinel reviewing a domain check) count from
 the outermost one, so the counter doesn't restart with each. A card that names no step but runs an
-`exec` span gets "Runs the command…" there; the card itself keeps its spinner. The card labels and a
+`exec` span gets a phrase for a running command there ("Runs the command…" and the like); the card
+itself keeps its spinner. The line picks its phrase once per LLM request (by `request_id`) or step (by
+its outermost span's start), so a request or step keeps its phrase while it runs and the next one rolls
+again; a sentinel request inside a domain check keeps the check's. The card labels and a
 collapsed group's header still name a user wait's span, ranked above a newer card's step.
 
 #### Span names clients match on

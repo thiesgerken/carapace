@@ -64,16 +64,37 @@ export const PHRASES: Record<"processing_prompt" | "thinking" | StepBucket | "ex
     ...EITHER_PHASE,
   ],
   // The sentinel's own requests: it is reviewing something that crosses the sandbox boundary.
-  sentinel: [KNOCKING, PEEKS_OUT],
+  sentinel: [
+    KNOCKING,
+    PEEKS_OUT,
+    { key: "smellsARat", pose: "glass" },
+    { key: "checksPapers", pose: "glass" },
+    { key: "shellForAReason", pose: "pulse" },
+    { key: "ducksAgain", pose: "peek" },
+    { key: "notJustAnyone", pose: "peek" },
+    { key: "asksWhereTo", pose: "think" },
+    { key: "overTheRim", pose: "periscope" },
+    { key: "shinesIntoParcel", pose: "flashlight" },
+    { key: "stampsExitPapers", pose: "stamp" },
+    { key: "barrierStaysDown", pose: "barrier" },
+    { key: "notGettingOut", pose: "shades" },
+  ],
   credential: [
     { key: "rummagesForKey", pose: "glass" },
+    { key: "keyUnderShell", pose: "glass" },
+    { key: "whereWasIt", pose: "think" },
     PEEKS_OUT,
   ],
   sandbox: [
     { key: "buildsHouse", pose: "wrench" },
     { key: "movesIn", pose: "walk" },
+    { key: "makesItselfAtHome", pose: "wrench" },
+    { key: "bringsItsHouse", pose: "walk" },
   ],
-  skill: [{ key: "studiesSkill", pose: "glass" }],
+  skill: [
+    { key: "studiesSkill", pose: "glass" },
+    { key: "readsManual", pose: "book" },
+  ],
   skillBuild: [
     { key: "tinkersTools", pose: "wrench" },
     { key: "awaitsBuild", pose: "hourglass" },
@@ -83,18 +104,33 @@ export const PHRASES: Record<"processing_prompt" | "thinking" | StepBucket | "ex
     { key: "stowsCommands", pose: "munch" },
   ],
   wait: [AWAITS_YOUR_GO],
-  execLock: [{ key: "waitsItsTurn", pose: "hourglass" }, PLENTY_OF_TIME],
+  execLock: [
+    { key: "waitsItsTurn", pose: "hourglass" },
+    { key: "joinsTheQueue", pose: "walk" },
+    PLENTY_OF_TIME,
+  ],
   // A command that runs long without a step of its own, like `pip install`.
-  exec: [{ key: "runsCommand", pose: "wrench" }],
+  exec: [
+    { key: "runsCommand", pose: "wrench" },
+    { key: "hitEnter", pose: "hourglass" },
+    { key: "watchesProgressBar", pose: "glass" },
+    { key: "machineRattles", pose: "wrench" },
+    { key: "watchesItRun", pose: "walk" },
+    { key: "oneClaw", pose: "terminal" },
+    { key: "makesTea", pose: "tea" },
+    { key: "cranksByHand", pose: "crank" },
+  ],
 };
 
 // While the answer streams, the text itself shows the work, so the tortoise acts without a phrase.
-// A tool call being written counts too: its live card replaces this line once it arrives.
 export const GENERATING_POSES: readonly TortoisePose[] = ["walk", "scribble", "wrench"];
+// A tool call being written, too: its live card replaces this line once it arrives.
+export const TOOL_CALL_POSES: readonly TortoisePose[] = ["wrench", "terminal", "crank", "toolbox"];
 
 /**
  * What the tortoise does while the user has to answer (*awaitsUser*), for *activity*, or for the tool
- * call's *step* between model requests, and the phrase that goes with it, if any. One pick per turn and bucket.
+ * call's *step* between model requests, and the phrase that goes with it, if any. One pick per request or
+ * step, so ten sentinel checks in a turn don't all say the same; *turnSeed* sets turns apart.
  */
 export function act(
   awaitsUser: boolean,
@@ -103,16 +139,18 @@ export function act(
   turnSeed: number,
 ): { pose: TortoisePose; phrase?: string } {
   if (awaitsUser) return { pose: AWAITS_YOUR_GO.pose, phrase: AWAITS_YOUR_GO.key };
-  const bucket = activity
-    ? (activity.source === "sentinel" ? "sentinel" : activity.phase)
-    : step ? (step.kind === "exec" ? "exec" : stepBucket(step)) : null;
+  const ofStep = step ? (step.kind === "exec" ? "exec" : stepBucket(step)) : null;
+  const bucket = activity ? (activity.source === "sentinel" ? "sentinel" : activity.phase) : ofStep;
   if (bucket === null) return { pose: "pulse" };
-  if (bucket === "generating" || bucket === "tool_call") return { pose: pick(GENERATING_POSES, turnSeed, "generating") };
-  const { key, pose } = pick(PHRASES[bucket], turnSeed, bucket);
+  // A request within a step of its own bucket, like the sentinel reviewing a domain check, is part of that step.
+  const roll = `${turnSeed}:${bucket}:${step && bucket === ofStep ? step.startedAt : activity?.request_id}`;
+  if (bucket === "generating") return { pose: pick(GENERATING_POSES, roll) };
+  if (bucket === "tool_call") return { pose: pick(TOOL_CALL_POSES, roll) };
+  const { key, pose } = pick(PHRASES[bucket], roll);
   return { pose, phrase: key };
 }
 
-const pick = <T,>(items: readonly T[], turnSeed: number, bucket: string): T => items[fnv1a(`${turnSeed}:${bucket}`) % items.length];
+const pick = <T,>(items: readonly T[], roll: string): T => items[fnv1a(roll) % items.length];
 
 function fnv1a(text: string): number {
   let hash = 0x811c9dc5;
@@ -158,7 +196,7 @@ export function ActivityCounter({ activity }: { activity: LlmActivity }) {
  * What the agent's request is doing, acted out by the tortoise, with how long it has run and roughly
  * how many tokens it has written. Between requests it acts out the *step* a tool call waits on, with how
  * long that has run. While an approval or escalation card waits for the user (*awaitsUser*), it says so
- * and nothing else. Mount it once per turn and *hide* it rather than unmounting it, so the phrases,
+ * and nothing else. Mount it once per turn and *hide* it rather than unmounting it, so the turn's seed,
  * the stall clock and the shimmer hold for the whole turn instead of re-rolling.
  */
 export function WaitingIndicator({
