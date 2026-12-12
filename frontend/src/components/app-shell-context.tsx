@@ -21,7 +21,7 @@ import {
 import { type NewSessionOptions } from "@/components/new-session-button";
 import { useBackgroundSessions, type BackgroundSessions } from "@/hooks/use-background-sessions";
 import { overlayArchiving, useDelayedArchive, type DelayedArchive } from "@/hooks/use-delayed-archive";
-import { useWebSocket, useWebSocketTicket } from "@/hooks/use-websocket";
+import { useWebSocket } from "@/hooks/use-websocket";
 import {
   clearChatDraft,
   clearConnection,
@@ -450,7 +450,6 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
 
   // Status changes of every session (a reply, a turn starting, an approval) arrive here. Every open of
   // the socket reloads the list: whatever was pushed before it opened, or while it was down, is lost.
-  const sessionEventsTicket = useWebSocketTicket(server, token, connected);
   const background = useBackgroundSessions(server, token, connected);
   const { noteSession: noteBackgroundSession, refresh: refreshBackground, hideAll: hideAllBackground } = background;
   const automationRunListenersRef = useRef(new Set<AutomationRunListener>());
@@ -483,7 +482,9 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
     for (const listener of automationRunListenersRef.current) listener.onSession?.(event.session);
   }, [onSessionUpserted]);
   useWebSocket<SessionUpserted | AutomationRunNotice>(
-    connected && sessionEventsTicket ? sessionEventsUrl(server, sessionEventsTicket) : null,
+    server,
+    token,
+    connected ? sessionEventsUrl(server) : null,
     onSessionEvent,
     undefined,
     undefined,

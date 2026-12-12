@@ -20,7 +20,7 @@ import { useAppLocale } from "@/components/locale-provider";
 import { useAppShell } from "@/components/app-shell-context";
 import { useSessionPresence } from "@/hooks/use-session-presence";
 import { useNow } from "@/hooks/use-now";
-import { useWebSocket, useWebSocketTicket } from "@/hooks/use-websocket";
+import { useWebSocket } from "@/hooks/use-websocket";
 import {
   answerApproval,
   type AvailableModelInfo,
@@ -1848,9 +1848,8 @@ export function ChatView({
       });
   }, [server, token, sessionId]);
   const presenceClientId = useRef(getPresenceClientId()).current;
-  const webSocketTicket = useWebSocketTicket(server, token);
-  const url = webSocketTicket ? wsUrl(server, sessionId, token, presenceClientId, webSocketTicket) : null;
-  const { status } = useWebSocket(url, onMessage, onWsDisconnect, onWsReconnect);
+  const url = wsUrl(server, sessionId, token, presenceClientId);
+  const { status } = useWebSocket(server, token, url, onMessage, onWsDisconnect, onWsReconnect);
   useSessionPresence(server, token, sessionId, status, presenceClientId);
 
   const terminalIndices = completedTurnMessageIndices(messages);

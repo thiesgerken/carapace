@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from unittest.mock import MagicMock
 
 import pytest
 from pydantic import ValidationError
@@ -297,6 +298,39 @@ def test_websocket_token_is_scoped_to_session_and_revocation(db_factory, tmp_pat
     assert store.validate_session_token(websocket_token) is None
     store.revoke_token(session_token)
     assert store.validate_websocket_token(websocket_token) is None
+
+
+def test_websocket_ticket_expires_after_a_minute_and_never_outlives_its_session(
+    db_factory, tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = AuthStore(db_factory, AuthConfig(cookie=JwtCookieConfig(ttl_seconds=3600)), tmp_path)
+    store.create_user(username="thies", password="secret")
+    session = store.create_session(username="thies")
+    session_token = store.issue_session_token(session)
+    start = datetime.now(tz=UTC)
+
+    def at(moment: datetime) -> None:
+        clock = MagicMock(wraps=datetime)
+        clock.now.return_value = moment
+        monkeypatch.setattr("carapace.auth.datetime", clock)
+
+    at(start)
+    ticket = store.issue_websocket_token(session_token)
+    assert ticket is not None
+    at(start + timedelta(seconds=50))
+    assert store.validate_websocket_token(ticket) is not None
+    at(start + timedelta(seconds=61))
+    assert store.validate_websocket_token(ticket) is None
+    assert store.validate_session_token(session_token) is not None
+
+    at(session.expires_at - timedelta(seconds=10))
+    last_ticket = store.issue_websocket_token(session_token)
+    assert last_ticket is not None
+    claims = store._decode_token_claims(last_ticket, expected_type="websocket")
+    assert claims is not None
+    assert claims.exp == int(session.expires_at.timestamp())
+    at(session.expires_at + timedelta(seconds=1))
+    assert store.validate_websocket_token(last_ticket) is None
 
 
 def test_password_change_increments_token_version_and_invalidates_old_tokens(db_factory, tmp_path) -> None:

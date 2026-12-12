@@ -12,12 +12,20 @@ const RECONNECT_DELAYS = [500, 1000, 2000, 4000];
 // accepts the socket then immediately drops it (half-ready after a restart).
 const STABLE_CONNECTION_MS = 5000;
 
+function withTicket(url: string, ticket: string): string {
+  return `${url}${url.includes("?") ? "&" : "?"}${new URLSearchParams({ ticket })}`;
+}
+
 /**
- * A session WebSocket that reconnects on its own. It only receives: actions go over REST. *onReconnect* runs when a connection opens after an
- * earlier one dropped: whatever the server sent in between is lost, so the caller catches up then.
+ * A WebSocket to *server* that reconnects on its own; none while *url* is null. Each attempt gets a ticket of its
+ * own, since tickets expire after a minute. The socket only receives: actions go over REST.
+ * *onReconnect* runs when a connection opens after an earlier one dropped: whatever the server sent in between is
+ * lost, so the caller catches up then.
  * *onOpen* runs on every open, the first one included.
  */
 export function useWebSocket<Message = ServerMessage>(
+  server: string,
+  token: string,
   url: string | null,
   onMessage: (msg: Message) => void,
   onDisconnect?: () => void,
@@ -36,12 +44,15 @@ export function useWebSocket<Message = ServerMessage>(
   useEffect(() => { onOpenRef.current = onOpen; }, [onOpen]);
   const everOpenedRef = useRef(false);
   const retriesRef = useRef(0);
-  const unmountedRef = useRef(false);
+  // The running connection attempt. One that finds another here after its ticket arrived has been replaced.
+  const attemptRef = useRef<symbol | null>(null);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const connectRef = useRef<() => void>(() => {});
 
-  const connect = useCallback(() => {
-    if (!url || unmountedRef.current) return;
+  const connect = useCallback(async () => {
+    if (!url) return;
+    const attempt = Symbol();
+    attemptRef.current = attempt;
     let opened = false;
     let openedAt = 0;
 
@@ -58,8 +69,30 @@ export function useWebSocket<Message = ServerMessage>(
       reconnectTimerRef.current = null;
     }
 
+    const reconnectLater = () => {
+      setStatus("connecting");
+      const delay =
+        RECONNECT_DELAYS[
+          Math.min(retriesRef.current, RECONNECT_DELAYS.length - 1)
+        ];
+      retriesRef.current++;
+      reconnectTimerRef.current = setTimeout(() => {
+        reconnectTimerRef.current = null;
+        connectRef.current();
+      }, delay);
+    };
+
     setStatus("connecting");
-    const ws = new WebSocket(url);
+    let ticket: string;
+    try {
+      ticket = await getWebSocketTicket(server, token);
+    } catch {
+      // The server is away, like a socket that does not open.
+      if (attempt === attemptRef.current) reconnectLater();
+      return;
+    }
+    if (attempt !== attemptRef.current) return;
+    const ws = new WebSocket(withTicket(url, ticket));
     wsRef.current = ws;
 
     ws.onopen = () => {
@@ -85,18 +118,7 @@ export function useWebSocket<Message = ServerMessage>(
           retriesRef.current = 0;
         }
       }
-
-      if (unmountedRef.current) return;
-      setStatus("connecting");
-      const delay =
-        RECONNECT_DELAYS[
-          Math.min(retriesRef.current, RECONNECT_DELAYS.length - 1)
-        ];
-      retriesRef.current++;
-      reconnectTimerRef.current = setTimeout(() => {
-        reconnectTimerRef.current = null;
-        if (!unmountedRef.current) connectRef.current();
-      }, delay);
+      reconnectLater();
     };
 
     ws.onerror = () => {
@@ -112,19 +134,18 @@ export function useWebSocket<Message = ServerMessage>(
         // ignore unparseable messages
       }
     };
-  }, [url]);
+  }, [server, token, url]);
   useEffect(() => { connectRef.current = connect; }, [connect]);
 
   useEffect(() => {
-    unmountedRef.current = false;
     retriesRef.current = 0;
     everOpenedRef.current = false;
     // Defer to avoid synchronous setState in effect body
-    const timer = setTimeout(() => connect(), 0);
+    const timer = setTimeout(() => void connect(), 0);
 
     return () => {
       clearTimeout(timer);
-      unmountedRef.current = true;
+      attemptRef.current = null;
       if (reconnectTimerRef.current !== null) {
         clearTimeout(reconnectTimerRef.current);
         reconnectTimerRef.current = null;
@@ -138,29 +159,4 @@ export function useWebSocket<Message = ServerMessage>(
   }, [connect]);
 
   return { status };
-}
-
-/**
- * A fresh ticket for opening a session WebSocket; null while it loads, when the request fails, or while
- * not *enabled*.
- */
-export function useWebSocketTicket(server: string, token: string, enabled = true): string | null {
-  const key = `${server}\n${token}`;
-  const [issued, setIssued] = useState<{ key: string; ticket: string | null } | null>(null);
-  useEffect(() => {
-    if (!enabled) return;
-    let cancelled = false;
-    getWebSocketTicket(server, token)
-      .then((ticket) => {
-        if (!cancelled) setIssued({ key, ticket });
-      })
-      .catch(() => {
-        if (!cancelled) setIssued({ key, ticket: null });
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [enabled, server, token, key]);
-  // A ticket for another server or token reads as still loading.
-  return enabled && issued?.key === key ? issued.ticket : null;
 }

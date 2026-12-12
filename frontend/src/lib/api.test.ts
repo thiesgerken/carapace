@@ -280,16 +280,16 @@ test("getWebSocketTicket posts with cookie credentials", async () => {
   );
 });
 
-test("wsUrl includes client id and websocket ticket", () => {
+test("wsUrl includes the client id and the observer flag", () => {
   assert.equal(
     wsUrl(
       "https://carapace.example.test",
       "session-1",
       "",
       "web tab",
-      "ticket.1",
+      true,
     ),
-    "wss://carapace.example.test/api/chat/session-1?client_id=web+tab&ticket=ticket.1",
+    "wss://carapace.example.test/api/chat/session-1?client_id=web+tab&observe=true",
   );
 });
 

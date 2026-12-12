@@ -29,7 +29,7 @@ import { SessionHeader } from "@/components/session-header";
 import { CATEGORY_CLASS, TurnTimelineView } from "@/components/turn-timeline-view";
 import { useDebounced } from "@/hooks/use-debounced";
 import { useKeyedFetch } from "@/hooks/use-keyed-fetch";
-import { useWebSocket, useWebSocketTicket } from "@/hooks/use-websocket";
+import { useWebSocket } from "@/hooks/use-websocket";
 import { fetchLlmContext, fetchLlmRequests, fetchTurns, wsUrl } from "@/lib/api";
 import { formatUsd } from "@/lib/memory";
 import { fencedCodeBlock } from "@/lib/sandbox-read";
@@ -103,8 +103,7 @@ export function DebugView({
     if (msg.type !== "llm_context") return;
     setNotifications((current) => ({ ...current, [msg.role]: { requestId: msg.request_id, status: msg.status } }));
   }, []);
-  const ticket = useWebSocketTicket(server, token);
-  const { status } = useWebSocket(ticket ? wsUrl(server, sessionId, token, undefined, ticket, true) : null, onMessage);
+  const { status } = useWebSocket(server, token, wsUrl(server, sessionId, token, undefined, true), onMessage);
   // Notifications sent while the socket was down are lost, so every (re)connect refetches too.
   const connected = status === "connected";
   // A busy turn sends bursts of notifications: one refetch per burst, but at least one per second while it lasts.

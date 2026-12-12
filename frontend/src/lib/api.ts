@@ -1922,7 +1922,6 @@ export function wsUrl(
   sessionId: string,
   _session: string,
   clientId?: string,
-  ticket?: string,
   observe = false,
 ): string {
   void _session;
@@ -1931,9 +1930,6 @@ export function wsUrl(
   if (clientId) {
     params.set("client_id", clientId);
   }
-  if (ticket) {
-    params.set("ticket", ticket);
-  }
   if (observe) {
     params.set("observe", "true");
   }
@@ -1941,9 +1937,9 @@ export function wsUrl(
   return `${base}/api/chat/${sessionId}${query ? `?${query}` : ""}`;
 }
 
-export function sessionEventsUrl(server: string, ticket: string): string {
+export function sessionEventsUrl(server: string): string {
   const base = server.replace("http://", "ws://").replace("https://", "wss://");
-  return `${base}/api/sessions/events?${new URLSearchParams({ ticket })}`;
+  return `${base}/api/sessions/events`;
 }
 
 export interface KnowledgeEntry {
