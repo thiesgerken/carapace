@@ -86,6 +86,10 @@ The pre-receive hook uses the server's Python interpreter and standard library, 
 
 The standalone source lives in `src/carapace/git/pre_receive.py` and must not import the carapace package. It connects directly to the loopback sentinel API without proxy lookup or redirects and requires an HTTP 200 response before inspecting the verdict.
 
+A sandbox can push branches and tags only. The hook refuses every other ref before the sentinel sees it, because some namespaces change what Git shows the server: a ref under `refs/replace/` swaps a commit's content while its hash stays the same. The server also sets `core.useReplaceRefs=false` in each knowledge repo, so every Git command it runs there ignores replace refs.
+
+Branches and tags named `HEAD`, `origin/...` or `refs/...` are refused as well, and so is a tag named like the default branch: Git would resolve the short name to them instead of its own ref, on the server and in every clone. The server itself reads and syncs branches by their full names (`refs/remotes/origin/main`).
+
 ### Size limits
 
 Git and the hook run in the server's container, so a push is limited in what it can take there:
