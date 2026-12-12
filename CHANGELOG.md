@@ -1,6 +1,22 @@
 # CHANGELOG
 
 
+## v0.235.0 (2026-12-12)
+
+### ✨ Introduce new features
+
+- feat: bound the memory of a sandbox push
+
+### 🐛 Fix a bug
+
+- fix: a review the budget refuses is recorded, policy denials dedupe by path set
+- fix: every credential review is recorded, also the second one of an exec
+- fix: limit the push options to pushes, count only processed pushes as accepted
+
+### ♻️ Refactor code
+
+- refactor: share the path list between directories, keep limits to the push
+
 ## v0.234.3 (2026-12-12)
 
 ### 🐛 Fix a bug
