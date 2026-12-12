@@ -262,6 +262,25 @@ class TestPreReceiveHook:
             }
         ]
 
+    async def test_new_branch_sends_the_flake_lock_of_its_fork_point(
+        self,
+        sender: GitStore,
+        hook_env: None,
+        sentinel_api: SentinelStub,
+    ) -> None:
+        lock = sender.repo_dir / "flake.lock"
+        lock.write_text('{"version": 7}\n')
+        await sender.commit(["flake.lock"], "add lock")
+        assert (await sender._run("push", "origin", "HEAD:refs/heads/main"))[0] == 0
+        lock.write_text('{"version": 7, "changed": true}\n')
+        await sender.commit(["flake.lock"], "bump lock")
+        sentinel_api.responses.append((200, b'{"verdict": "allow"}'))
+        assert (await sender._run("push", "origin", "HEAD:refs/heads/feature"))[0] == 0
+
+        assert sentinel_api.requests[1]["flake_locks"] == [
+            {"path": "flake.lock", "old": '{"version": 7}\n', "new": '{"version": 7, "changed": true}\n'}
+        ]
+
     async def test_oversized_artifact_rejected_before_sentinel(
         self,
         sender: GitStore,
