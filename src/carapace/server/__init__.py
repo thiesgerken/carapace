@@ -976,8 +976,8 @@ def _setup_logging(level: str = "INFO") -> None:
         write_redacted,
         colorize=True,
         level=level.upper(),
-        backtrace=True,
-        diagnose=True,
+        # backtrace and diagnose keep loguru's defaults, which are on: LOGURU_BACKTRACE and LOGURU_DIAGNOSE
+        # turn them off per deployment (docs/kubernetes.md#logging).
         format=(
             "<green>{time:YYYY-MM-DD HH:mm:ss.SSS}</green> | "
             "<level>{level: <8}</level> | "
