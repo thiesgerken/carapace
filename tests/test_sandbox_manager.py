@@ -8,17 +8,15 @@ from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from sqlalchemy import select
 
 from carapace.builder.client import BuilderUnavailableError
-from carapace.database.models import SessionAuditRow
 from carapace.git.store import GitStore
 from carapace.knowledge import KnowledgeRepoHandle
 from carapace.sandbox.manager import SandboxManager
 from carapace.sandbox.runtime import DuplicateSandboxError, ExecResult, SandboxListing
 from carapace.sandbox.session_lifecycle import SessionContainer
 from carapace.sandbox.state import load_sandbox_snapshot
-from carapace.security.context import ApprovalSource, CredentialAccessEntry, SessionSecurity
+from carapace.security.context import ApprovalSource
 from carapace.session.manager import SessionManager
 from tests.runtime_mocks import make_runtime_mock, sandbox_listing
 from tests.session_helpers import owned_session
@@ -753,57 +751,23 @@ class TestExecNotificationDedupe:
 
     # -- credential dedupe --
 
-    def test_mark_credential_notified_outside_exec(self, tmp_path: Path, db_factory):
-        """Outside an exec, mark_credential_notified returns False (no-op)."""
+    def test_a_policy_denial_outside_an_exec_never_counts_as_a_repeat(self, tmp_path: Path, db_factory):
         mgr = self._make_manager(tmp_path, db_factory)
-        assert mgr.mark_credential_notified("s1", "dev/token") is False
-        assert mgr.mark_credential_notified("s1", "dev/token") is False
+        assert mgr.credential_policy_denial_repeats("s1", ["dev/token"]) is False
+        assert mgr.credential_policy_denial_repeats("s1", ["dev/token"]) is False
 
-    def test_mark_credential_notified_during_exec(self, tmp_path: Path, db_factory):
-        """During an exec, first call returns False, subsequent True."""
+    def test_a_policy_denial_repeats_for_the_same_vault_paths_of_an_exec(self, tmp_path: Path, db_factory):
         mgr = self._make_manager(tmp_path, db_factory)
-        mgr._exec_notified_credentials["s1"] = set()
-        assert mgr.mark_credential_notified("s1", "dev/token") is False
-        assert mgr.mark_credential_notified("s1", "dev/token") is True
-        # Different path still works
-        assert mgr.mark_credential_notified("s1", "dev/other") is False
-
-    def test_record_credential_access_dedupe_skips_action_audit_and_ui(self, tmp_path: Path, db_factory):
-        """Second in-exec record for the same UI key must not touch action log, audit, or UI."""
-        mgr = self._make_manager(tmp_path, db_factory)
-        owned_session(SessionManager(db_factory, tmp_path), "s1", "thies")
-        sec = SessionSecurity("s1", session_factory=db_factory)
-        mgr._exec_notified_credentials["s1"] = set()
-        sec.set_credential_notify_suppress(lambda vp: mgr.mark_credential_notified("s1", vp))
-        ui_calls: list[tuple] = []
-        sec.set_credential_info_callback(lambda *a: ui_calls.append(a))
-
-        kwargs = {
-            "vault_paths": ["dev/token"],
-            "decision": "approved",
-            "explanation": "e1",
-            "ui_label": "l1",
-            "approval_source": "skill",
-            "approval_verdict": "allow",
-            "audit_final": "auto_allowed",
-            "audit_args": {"operation": "fetch"},
-        }
-        sec.record_credential_access(**kwargs)
-        sec.record_credential_access(**kwargs)
-
-        assert len(sec.action_log) == 1
-        assert isinstance(sec.action_log[0], CredentialAccessEntry)
-        assert len(ui_calls) == 1
-        with db_factory() as db:
-            audit_rows = db.scalars(
-                select(SessionAuditRow).where(SessionAuditRow.session_id == "s1").order_by(SessionAuditRow.id)
-            ).all()
-        assert len(audit_rows) == 1
+        mgr._exec_policy_denied_credentials["s1"] = set()
+        assert mgr.credential_policy_denial_repeats("s1", ["dev/token"]) is False
+        assert mgr.credential_policy_denial_repeats("s1", ["dev/token"]) is True
+        assert mgr.credential_policy_denial_repeats("s1", ["dev/other"]) is False
+        assert mgr.credential_policy_denial_repeats("s1", ["dev/token", "dev/other"]) is False
 
     def test_cleanup_clears_notified_sets(self, tmp_path: Path, db_factory):
         mgr = self._make_manager(tmp_path, db_factory)
         mgr._exec_notified_domains["s1"] = {"a.com"}
-        mgr._exec_notified_credentials["s1"] = {"dev/token"}
+        mgr._exec_policy_denied_credentials["s1"] = {"dev/token"}
         mgr._cleanup_tracking("s1")
         assert "s1" not in mgr._exec_notified_domains
-        assert "s1" not in mgr._exec_notified_credentials
+        assert "s1" not in mgr._exec_policy_denied_credentials

@@ -270,7 +270,7 @@ def _exec_coordinator() -> SandboxExecCoordinator:
         exec_end_cbs={},
         exec_locks={},
         exec_notified_domains={},
-        exec_notified_credentials={},
+        exec_policy_denied_credentials={},
         running_execs={},
     )
     return SandboxExecCoordinator(runtime=runtime, state=state, profile_sync=SkillProfileSync(runtime))
