@@ -1,6 +1,16 @@
 # CHANGELOG
 
 
+## v0.236.0 (2026-12-12)
+
+### ✨ Introduce new features
+
+- feat: more tortoise phrases and poses, rolled per request and step
+
+### 💄 Add or update the UI and style files
+
+- style: keep the tortoise's dark props visible in dark mode
+
 ## v0.235.5 (2026-12-12)
 
 ### 🔧 Add or update configuration files
