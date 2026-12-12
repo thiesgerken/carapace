@@ -419,6 +419,7 @@ This map describes the Python modules under `src/carapace/`. It is meant as a na
 | `session/compaction_summarizer.py` | LLM summaries for compaction (folded turns, large tool outputs).                                                           |
 | `session/engine.py`          | Public session engine facade, lifecycle management, dependency wiring, subscribers, retry/reset/fork APIs, and title generation. |
 | `session/escalation_waiters.py` | Routes escalation answers to the callbacks waiting for them.                                                                  |
+| `session/live_stream.py`  | What the running model request has streamed and no event holds yet, replayed to a client that connects.                               |
 | `session/manager.py`         | Database-backed session persistence for state, history, events, usage, spans, sandbox snapshots, and LLM activity.               |
 | `session/model_selection.py` | Available model catalog and per-session model override logic.                                                                    |
 | `session/open_approvals.py`  | Detection and system denial of approval requests whose turn ended without a decision.                                            |

@@ -10,6 +10,7 @@ from loguru import logger
 from ..models.session import SessionBudget, TurnTrigger
 from ..models.tooling import ToolResult, normalize_tool_call_args
 from ..security.context import ApprovalSource, ApprovalVerdict
+from ..session.types import ActiveSession
 from ..spans import SpanNotice
 from ..usage import LlmContextStatus, LlmRequestState, LlmSource
 from ..ws_models import (
@@ -74,12 +75,50 @@ class WebSocketSubscriber:
 
     def __init__(self, ws: WebSocket) -> None:
         self._ws = ws
+        # Live messages wait here during the connect handshake: sent before its snapshot of the running
+        # request's stream, a chunk the snapshot does not hold would be overwritten by it.
+        self._held_back: list[ServerEnvelope] | None = None
 
     async def _safe_send(self, msg: ServerEnvelope) -> None:
+        if self._held_back is not None:
+            self._held_back.append(msg)
+            return
         try:
             await _send(self._ws, msg)
         except Exception as exc:
             logger.warning(f"WebSocket send failed: {exc}")
+
+    def begin_handshake(self, active: ActiveSession) -> list[ServerEnvelope]:
+        """Hold live messages back and return what the running model request has streamed so far.
+
+        Not a coroutine, and called right after subscribing with no await in between: the snapshot is then
+        exactly what the socket has not been sent, and the first live chunk after it continues where it ends.
+        """
+        self._held_back = []
+        stream = active.live_stream
+        snapshot: list[ServerEnvelope] = []
+        if stream.text:
+            snapshot.append(TokenChunk(content=stream.text, replayed=True))
+        # Thinking that is still the open bubble came after the text, if there is any.
+        if thinking := active.llm_request_thinking.get(stream.open_thinking_request_id or ""):
+            snapshot.append(ThinkingChunk(content=thinking, replayed=True))
+        snapshot.extend(stream.open_call_messages())
+        return snapshot
+
+    async def finish_handshake(self, snapshot: list[ServerEnvelope]) -> None:
+        """Send *snapshot*, then the live messages that came since `begin_handshake`, and stop holding back."""
+        held_back = self._held_back
+        assert held_back is not None, "finish_handshake follows begin_handshake"
+        try:
+            for msg in snapshot:
+                await _send(self._ws, msg)
+            # Messages keep arriving while these are sent; the loop ends with none left and no await after it.
+            while held_back:
+                await _send(self._ws, held_back.pop(0))
+        except Exception as exc:
+            logger.warning(f"WebSocket send failed: {exc}")
+        finally:
+            self._held_back = None
 
     async def on_queue(self, messages: list[QueuedMessage]) -> None:
         await self._safe_send(QueueUpdate(messages=messages))
@@ -341,6 +380,7 @@ async def chat_ws(
 
     sub = WebSocketSubscriber(websocket)
     active = server._engine.subscribe(session_id, sub)
+    live_stream = sub.begin_handshake(active)
 
     agent_running = active.agent_task is not None and not active.agent_task.done()
     usage = server._engine._turn_usage_payload(active)
@@ -401,6 +441,7 @@ async def chat_ws(
                         command=pp.get("command", ""),
                     ),
                 )
+    await sub.finish_handshake(live_stream)
 
     try:
         # The socket only sends: actions go over REST. Anything a client sends ends the connection.
