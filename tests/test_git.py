@@ -194,13 +194,47 @@ class TestPreReceiveHook:
         assert payload["ref"] == f"refs/heads/{branch}"
         assert payload["is_default_branch"] is (branch == "main")
         assert "incoming change" in str(payload["commits"])
-        assert ("initial" in str(payload["commits"])) is (branch == "feature")
+        assert "initial" not in str(payload["commits"])
         assert '+incoming "quoted" content' in str(payload["diff"])
-        assert ("-initial" in str(payload["diff"])) is (branch == "main")
+        assert "-initial" in str(payload["diff"])
         assert payload["flake_locks"] == []
         receiver = GitStore(sender.repo_dir.parent / "receiver")
         _, pushed_sha = await receiver._run("rev-parse", f"refs/heads/{branch}")
         assert pushed_sha == await sender.head_sha()
+
+    async def test_new_branch_is_reviewed_from_its_fork_point(
+        self,
+        sender: GitStore,
+        hook_env: None,
+        sentinel_api: SentinelStub,
+    ) -> None:
+        receiver = GitStore(sender.repo_dir.parent / "receiver")
+        (receiver.repo_dir / "later.md").write_text("another session\n")
+        await receiver.commit(["later.md"], "default branch moved on")
+
+        code, output = await sender._run("push", "origin", "HEAD:refs/heads/feature")
+
+        assert code == 0, output
+        [payload] = sentinel_api.requests
+        assert "later.md" not in str(payload["diff"])
+        assert '+incoming "quoted" content' in str(payload["diff"])
+
+    async def test_new_branch_without_shared_history_is_reviewed_whole(
+        self,
+        sender: GitStore,
+        hook_env: None,
+        sentinel_api: SentinelStub,
+    ) -> None:
+        await sender._run("checkout", "--orphan", "unrelated")
+        await sender.commit(["note.md"], "unrelated root")
+
+        code, output = await sender._run("push", "origin", "HEAD:refs/heads/unrelated")
+
+        assert code == 0, output
+        [payload] = sentinel_api.requests
+        assert "unrelated root" in str(payload["commits"])
+        assert '+incoming "quoted" content' in str(payload["diff"])
+        assert "-initial" not in str(payload["diff"])
 
     async def test_push_sends_both_sides_of_each_changed_flake_lock(
         self,
