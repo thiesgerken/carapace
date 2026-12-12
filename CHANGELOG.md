@@ -1,6 +1,22 @@
 # CHANGELOG
 
 
+## v0.234.0 (2026-12-12)
+
+### ✨ Introduce new features
+
+- feat(sentinel): the exec report tells the agent not to retry a denied domain unchanged
+- feat(sentinel): say who reads a denial and keep the batch rule in the fixed instructions
+- feat(sentinel): deny an unclear proxy domain with a question before escalating
+
+### 🐛 Fix a bug
+
+- fix: review a new branch from its fork point, not from the empty tree
+
+### ✅ Add, update, or pass tests
+
+- test: cover the flake.lock base of a new branch, document empty reviews
+
 ## v0.233.5 (2026-12-12)
 
 ### ⬆️ Upgrade dependencies
