@@ -75,6 +75,17 @@ def main() -> int:
     for line in sys.stdin:
         old_sha, new_sha, ref = line.split()
         evaluated = True
+        # Other namespaces can change what Git shows here (refs/replace) or what the server compares
+        # against (refs/remotes), so accepting them would undermine the review of later pushes.
+        if not ref.startswith(("refs/heads/", "refs/tags/")):
+            print(f"DENIED: {ref} is neither a branch nor a tag", file=sys.stderr)
+            return 1
+        # Git resolves a short name to a tag or branch before a remote's branch, here and in every clone.
+        name = ref.split("/", 2)[2]
+        is_default_tag = ref == f"refs/tags/{os.environ['CARAPACE_DEFAULT_BRANCH']}"
+        if is_default_tag or name == "HEAD" or name.startswith(("refs/", "origin/")):
+            print(f"DENIED: the name {name} is reserved, choose another one", file=sys.stderr)
+            return 1
         if new_sha != null_sha:
             oversized = _oversized_artifacts(new_sha)
             for artifact in oversized:
