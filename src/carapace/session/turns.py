@@ -531,7 +531,6 @@ class SessionTurnMixin(SessionTurnHost):
             active.agent_task = None
 
     def _save_turn_progress(self, session_id: str, active: ActiveSession) -> None:
-        self._session_mgr.save_usage(session_id, active.usage_tracker)
         self._session_mgr.save_llm_request_log(session_id, active.llm_request_log)
 
     async def _prepare_turn_execution(

@@ -341,6 +341,8 @@ class SessionEngine(
             ),
         )
         usage_tracker = self._session_mgr.load_usage(session_id)
+        # After every model request of every role: a killed server loses at most the one that was running.
+        usage_tracker.observe(lambda: self._session_mgr.save_usage(session_id, usage_tracker))
         llm_log = self._session_mgr.load_llm_request_log(session_id)
         stale_llm_state = self._session_mgr.load_llm_request_state(session_id)
         if stale_llm_state is not None:
@@ -508,7 +510,6 @@ class SessionEngine(
             # When all subscribers disconnect and no task is running we can
             # flush usage to disk, but keep the active session alive.
             if not active.subscribers and (active.agent_task is None or active.agent_task.done()):
-                self._session_mgr.save_usage(session_id, active.usage_tracker)
                 self._session_mgr.save_llm_request_log(session_id, active.llm_request_log)
                 if active.llm_request_state is not None:
                     self._session_mgr.save_llm_request_state(session_id, active.llm_request_state)
@@ -1252,7 +1253,6 @@ class SessionEngine(
             if title:
                 active.state.title = title
                 self._session_mgr.save_state(active.state)
-                self._session_mgr.save_usage(session_id, active.usage_tracker)
                 await self._broadcast(active, "on_title_update", title, self._turn_usage_payload(active))
                 return title
         except Exception as exc:

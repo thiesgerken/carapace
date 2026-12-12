@@ -447,7 +447,6 @@ class SessionCompactionMixin:
             _annotate_folded_events(events, fold.plan.foldable, node.id)
         self._session_mgr.save_compaction(session_id, tree)
         self._session_mgr.save_events(session_id, events)
-        self._session_mgr.save_usage(session_id, active.usage_tracker)
 
     async def run_uncompaction(self, active: ActiveSession) -> UncompactionReport:
         """Debug aid: rebuild the uncompacted model history from events and drop all compaction state.

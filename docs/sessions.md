@@ -212,6 +212,8 @@ Status changes reach the web UI over `/api/sessions/events`, a WebSocket per use
 
 `SessionBudget` caps a session's totals: input tokens, output tokens, actual and equivalent cost in USD (see below), and tool calls. It also holds the autonomy limit (see below). A new session starts from the user's default budget (**Settings** -> **Account**) if it sets any limit, otherwise from the platform default (**Admin** -> **Models**). Once one of the totals is reached, the next LLM call ends the turn with a "Session budget reached" error.
 
+The totals count every model request as soon as its response arrives, including those of a running agent turn, and are saved right then (`session_usage`). So the checks before the sentinel's, compaction's and the sandbox's LLM calls already see what the running turn spent so far, and a server killed during a turn loses at most the request that was running (for the request count, the last finished one too; its tokens and cost are in). A turn that fails keeps its finished requests in the totals as well. The agent's own run checks the budget when it starts and after each approval pause, not before each of its requests; only the output limit is enforced per request, by pydantic-ai.
+
 Per session, limits change in two places, which share one parser (`parse_budget_limit`) and one setter (`SessionEngine.update_session_budget`):
 
 - `/budget input N`, `/budget output N`, `/budget cost N`, `/budget equivalent_cost N`, `/budget tools N`, `/budget autonomy N`. `N` accepts `k`/`M` suffixes for counts; `0` clears a limit.
