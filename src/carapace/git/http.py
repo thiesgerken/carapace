@@ -49,6 +49,11 @@ async def _feed(stdin: asyncio.StreamWriter, body: AsyncIterable[bytes]) -> None
         stdin.close()
 
 
+# The largest single allocation of a git process that serves a sandbox; git fails above it. The pack limit counts
+# compressed bytes, so a pack of a few KiB can hold an object of any size, and git unpacks it before the hook runs.
+_GIT_ALLOC_LIMIT = "128m"
+
+
 async def _run_backend(env: dict[str, str], body: AsyncIterable[bytes] | None) -> tuple[bytes, bytes]:
     """Run ``git http-backend``, streaming *body* into it; returns its stdout and stderr."""
     proc = await asyncio.create_subprocess_exec(
@@ -188,6 +193,7 @@ class GitHttpHandler:
             "CARAPACE_DEFAULT_BRANCH": self._default_branch,
             "CARAPACE_API_PORT": str(self._api_port),
             "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+            "GIT_ALLOC_LIMIT": _GIT_ALLOC_LIMIT,
             # The client reads git's messages, e.g. the pack limit, which some translations do not name.
             "LC_ALL": "C",
         }

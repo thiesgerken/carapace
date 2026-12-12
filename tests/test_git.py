@@ -1306,6 +1306,22 @@ class TestGitHttpPush:
         assert await receiver.head_sha() == before
         assert (await sender._run("fetch", "origin"))[0] == 0
 
+    async def test_a_small_pack_that_unpacks_to_a_huge_object_is_refused(
+        self, sender: GitStore, receiver: GitStore, sentinel_api: SentinelStub, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr("carapace.git.http._GIT_ALLOC_LIMIT", "8m")
+        before = await receiver.head_sha()
+        message = sender.repo_dir / "message"
+        message.write_text("x" * 10 * 1024 * 1024)
+        _, huge = await sender._run("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-F", str(message))
+
+        code, output = await sender._run("push", "origin", f"{huge}:refs/heads/main")
+
+        assert code != 0
+        assert "attempting to allocate" in output
+        assert sentinel_api.requests == []
+        assert await receiver.head_sha() == before
+
     async def _push_body(self, handler: GitHttpHandler, body: AsyncIterator[bytes]) -> int:
         status, _headers, _body = await handler.handle(
             principal=GitPrincipal(name="sess-1", repo_name="thies", session_id="sess-1"),

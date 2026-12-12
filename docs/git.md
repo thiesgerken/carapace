@@ -95,6 +95,7 @@ Branches and tags named `HEAD`, `origin/...` or `refs/...` are refused as well, 
 Git and the hook run in the server's container, so a push is limited in what it can take there:
 
 - The request body is streamed from the sandbox into `git http-backend`, never held in memory.
+- Git processes that serve a sandbox fail on a single allocation above **128 MiB** (`GIT_ALLOC_LIMIT`). The pack limit below counts compressed bytes, so a tiny pack could otherwise unpack to an object that takes the server down.
 - Git refuses a pack over **50 MiB** (`receive.maxInputSize`). The agent reads the limit in git's output: `fatal: pack exceeds maximum allowed size (50.00 MiB)`. A push of many commits can be split: `git push origin <commit>:main` sends the history up to that commit. Every accepted pack is kept as it is (`receive.unpackLimit=1`), because only then does git name the limit, until the periodic repack folds it in.
 - Files over 10 MiB count as binary (`core.bigFileThreshold`), so git does not load them whole to diff them.
 - The hook reads git's output as a stream and sends at most this much of it:
