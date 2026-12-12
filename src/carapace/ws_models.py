@@ -5,6 +5,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from .models.git import LeftOutPaths
 from .models.session import (
     SessionAutomationRunContext,
     SessionBudget,
@@ -119,11 +120,16 @@ class EscalationResponse(BaseModel):
 class TokenChunk(BaseModel):
     type: Literal["token"] = "token"
     content: str
+    # Sent on connect: everything the running request wrote that no saved message holds yet. It replaces
+    # what the client's open bubble has, where a live chunk is appended.
+    replayed: bool = False
 
 
 class ThinkingChunk(BaseModel):
     type: Literal["thinking"] = "thinking"
     content: str
+    # Sent on connect: the running request's thinking so far, replacing what the client's open bubble has.
+    replayed: bool = False
 
 
 class ToolCallInfo(BaseModel):
@@ -219,6 +225,8 @@ class GitPushApprovalRequest(BaseModel):
     ref: str
     explanation: str
     changed_files: list[str]
+    # Files missing from `changed_files`, which is capped.
+    changed_files_left_out: list[LeftOutPaths]
 
 
 class CredentialApprovalRequest(BaseModel):

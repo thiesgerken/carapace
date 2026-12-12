@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from carapace.models.git import LeftOutPaths
 from carapace.sandbox.exec_flow import EXEC_ENDED_REJECTION, SandboxExecCoordinator, SandboxExecState
 from carapace.sandbox.runtime import ContainerGoneError, ExecResult
 from carapace.sandbox.session_lifecycle import SessionContainer
@@ -250,7 +251,14 @@ async def test_credential_and_push_escalations_open_at_exec_end_are_closed_and_r
         "domains": [],
         "explanation": "unclear",
     }
-    push = {"kind": "git_push", "command": "git push", "explanation": "big", "ref": "refs/heads/main"}
+    push = {
+        "kind": "git_push",
+        "command": "git push",
+        "explanation": "big",
+        "ref": "refs/heads/main",
+        "changed_files": [],
+        "changed_files_left_out": [],
+    }
     waiters: list[asyncio.Task[Any]] = []
 
     async def command_is_killed() -> None:
@@ -425,13 +433,15 @@ async def test_a_push_escalation_nobody_answered_is_not_the_users_denial() -> No
     assert (evaluation.allowed, evaluation.rejection) == (False, "Denied: the request closed before the user answered.")
 
 
-async def test_a_push_escalation_tells_the_user_that_files_are_missing_from_the_list() -> None:
+async def test_a_push_escalation_tells_the_user_where_files_are_missing_from_the_list() -> None:
     security = SessionSecurity("s")
     escalate = AsyncMock(return_value=None)
     security.set_user_escalation_callback(escalate)
     sentinel = MagicMock(spec=Sentinel)
     sentinel.evaluate_push = AsyncMock(return_value=SentinelVerdict(decision="escalate", explanation="big change"))
-    change = pushed_change("a.md", "b.md").model_copy(update={"paths_left_out": 3000})
+    change = pushed_change("a.md", "b.md").model_copy(
+        update={"paths_left_out": [LeftOutPaths(directory="artifacts", count=3000)]}
+    )
 
     await evaluate_push_with(
         security, sentinel, "refs/heads/main", True, change, shared_artifacts=set(), flake_input_changes=[]
@@ -439,4 +449,5 @@ async def test_a_push_escalation_tells_the_user_that_files_are_missing_from_the_
 
     assert escalate.await_args is not None
     context = next(arg for arg in escalate.await_args.args if isinstance(arg, dict))
-    assert context["changed_files"] == ["a.md", "b.md", "... and 3000 more"]
+    assert context["changed_files"] == ["a.md", "b.md"]
+    assert context["changed_files_left_out"] == [{"directory": "artifacts", "count": 3000}]

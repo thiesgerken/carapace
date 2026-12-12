@@ -9,10 +9,11 @@ def pushed_change(*paths: str) -> PushedChange:
         commits="abc fix",
         commits_left_out=0,
         paths=[TouchedPath(path=path, added=1, removed=1) for path in paths],
-        paths_left_out=0,
+        paths_left_out=[],
         artifacts=[],
         diff="diff",
         diff_truncated=False,
         flake_locks=[],
-        flake_locks_left_out=0,
+        skipped_flake_locks=[],
+        more_skipped_flake_locks=0,
     )

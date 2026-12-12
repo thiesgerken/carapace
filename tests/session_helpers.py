@@ -19,6 +19,7 @@ from carapace.git.store import GitStore
 from carapace.knowledge import KnowledgeRepoHandle
 from carapace.models.config import Config
 from carapace.models.credentials import CredentialRegistryProtocol
+from carapace.models.git import LeftOutPaths
 from carapace.models.session import SessionBudget, SessionState, TurnTrigger
 from carapace.models.tooling import ToolResult
 from carapace.sandbox.manager import SandboxManager
@@ -139,6 +140,7 @@ class _FakeSubscriber(SessionSubscriber):
         ref: str,
         explanation: str,
         changed_files: list[str],
+        changed_files_left_out: list[LeftOutPaths],
     ) -> None:
         pass
 

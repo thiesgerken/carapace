@@ -52,7 +52,14 @@ After `subscribe` succeeds:
    - `credential_approval_request` if `kind == "credential_access"`
    - otherwise `domain_access_approval_request` (domain / proxy escalation)
 
-If an agent turn was already in progress, new subscribers keep receiving **broadcast** events (`token`, `tool_call`, etc.) as they occur.
+5. **The running request's stream (zero or more)**: what the agent's model request has streamed so far and no saved message holds yet, so a client that connects in the middle does not start with the tail:
+   - `token` with `replayed: true`: the whole text written since the last saved assistant message (the narration before a tool call is saved when that call starts, the final answer at the turn's end).
+   - `thinking` with `replayed: true`: the request's thinking so far, only while thinking is what the model writes right now (no text or tool call has followed it).
+   - `tool_call_start` and one `tool_call_delta` with the args written so far, for every call the model is still writing.
+
+   A replayed `token` or `thinking` replaces the text of the client's open bubble (or opens one); live chunks are appended. The web UI also drops its open text and thinking bubbles when the socket reconnects, before the first message: what was saved while it was down comes with the history, the rest with this replay. So a socket that reconnects without a reload shows nothing twice.
+
+If an agent turn was already in progress, new subscribers then receive **broadcast** events (`token`, `tool_call`, etc.) as they occur. Broadcasts that happen during the handshake are held back and sent after it, in order: the first live chunk continues exactly where the replayed text ends.
 
 ## Client → server
 
@@ -67,8 +74,8 @@ Each message is one JSON object with a `type` field.
 | `status`                         | On connect and after a session budget change        | `agent_running`, `usage`, `llm_activity`, `budget`                                               |
 | `queue`                          | On connect, right after `status`, and on every change of the session's queue | `messages`: the whole queue in order, each `id`, `content`, `attachments`, `trigger`, `send_now`, `created_at` (see [sessions.md](sessions.md#message-queue)) |
 | `llm_activity`                   | LLM request phase changed, or its output grew       | `activity` or `null`                                                                             |
-| `token`                          | Streaming assistant text                            | `content`                                                                                        |
-| `thinking`                       | Streaming reasoning text                            | `content`                                                                                        |
+| `token`                          | Streaming assistant text; on connect, the unsaved text so far | `content`, `replayed` (true: replaces the open bubble's text, see the connect sequence) |
+| `thinking`                       | Streaming reasoning text; on connect, the open thinking so far | `content`, `replayed`                                                                 |
 | `tool_call_start`                | Agent model started writing a tool call             | `tool_call_id`, `tool` (see [Streaming tool calls](#streaming-tool-calls))                       |
 | `tool_call_delta`                | Next piece of that call's args                      | `tool_call_id`, `args_delta` (raw JSON text, append in order)                                    |
 | `tool_call_end`                  | Model stopped writing the call                      | `tool_call_id`, `aborted`                                                                        |
@@ -76,7 +83,7 @@ Each message is one JSON object with a `type` field.
 | `tool_result`                    | Tool finished                                       | `tool`, `result`, `exit_code`; optional `files` (sent files), `duration_ms`, `streams`, `skill_icon` |
 | `approval_request`               | A **tool** call is held at the autonomy limit       | `tool_call_id`, `tool`, `args`, `explanation`                                                    |
 | `domain_access_approval_request` | Sentinel escalated **proxy domain** access          | `request_id`, `domain`, `command`                                                                |
-| `git_push_approval_request`      | Sentinel escalated **git push**                     | `request_id`, `ref`, `explanation`, `changed_files`                                              |
+| `git_push_approval_request`      | Sentinel escalated **git push**                     | `request_id`, `ref`, `explanation`, `changed_files`, `changed_files_left_out` (per top-level directory, how many files the capped list misses) |
 | `credential_approval_request`    | Sentinel escalated **credential** access or an up-front request | `request_id`, `vault_paths`, `names`, `descriptions`, `domains`, `explanation`       |
 | `done`                           | Agent turn finished                                 | `content` (final assistant text, empty when an attended turn ends without an answer), `turn_id`, optional `thinking`, `usage`, `final_status` |
 | `error`                          | The failure that ended a turn, or another one the running turn reports | `detail`, `turn_terminal`; on the error that ended a turn also its `turn_id`; optional `traceback` |
@@ -228,7 +235,7 @@ Present when something decided about the call. An agent tool call that just runs
 ## Reconnect behaviour
 
 - Pending **tool** approvals and **escalations** are **re-sent** on every new subscription so a refreshed browser can answer them.
-- Ongoing streaming and tool events only arrive while connected; there is no backfill of missed `token` chunks over the socket (rely on history API for past transcript).
+- Ongoing streaming and tool events only arrive while connected. On connect the socket replays what the running model request has streamed and no saved message holds yet (see the connect sequence); everything saved comes from the history API.
 - A reconnect with the same `client_id` marks the session active again in the presence registry, which can clear any pending push notifications for that session.
 
 ## Related code

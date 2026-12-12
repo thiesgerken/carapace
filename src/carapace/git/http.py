@@ -4,6 +4,7 @@ import asyncio
 import base64
 import contextlib
 import os
+from collections import defaultdict
 from collections.abc import AsyncIterable, Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,8 +12,23 @@ from urllib.parse import parse_qs
 
 from loguru import logger
 
-_push_lock = asyncio.Lock()
 _BACKEND_TIMEOUT_SECONDS = 120
+
+# Options for the git commands of a push, the hook's included. They are not in the repo's config, because clones and the
+# repack need the opposite: with this threshold, they would send and store every version of a large file in full.
+# The last two bound what unpacking keeps in memory: by default, every thread has its own cache of up to 96 MiB.
+_PUSH_GIT_OPTIONS = (
+    # Larger files count as binary in the hook's review, so git does not load them whole to diff them.
+    "-c",
+    "core.bigFileThreshold=10m",
+    "-c",
+    "pack.threads=1",
+    "-c",
+    "core.deltaBaseCacheLimit=16m",
+)
+# The largest single allocation of a git process of a push, the hook's included; git fails above it. The pack limit
+# counts compressed bytes, so a few KiB can hold an object of any size, and git unpacks it before the hook runs.
+_PUSH_ALLOC_LIMIT = "64m"
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,20 +60,18 @@ async def _feed(stdin: asyncio.StreamWriter, body: AsyncIterable[bytes]) -> None
             with contextlib.suppress(BrokenPipeError, ConnectionResetError):
                 await stdin.drain()
     finally:
-        # Also when the client left or the time is up: git then finds the request incomplete, refuses it and removes
-        # what it has unpacked. It would leave that behind if it was killed.
+        # Also when the time is up: git then finds the request incomplete, refuses it and removes what it has
+        # unpacked. It would leave that behind if it was killed.
         stdin.close()
 
 
-# The largest single allocation of a git process that serves a sandbox; git fails above it. The pack limit counts
-# compressed bytes, so a pack of a few KiB can hold an object of any size, and git unpacks it before the hook runs.
-_GIT_ALLOC_LIMIT = "128m"
-
-
-async def _run_backend(env: dict[str, str], body: AsyncIterable[bytes] | None) -> tuple[bytes, bytes]:
+async def _run_backend(
+    git_options: tuple[str, ...], env: dict[str, str], body: AsyncIterable[bytes] | None
+) -> tuple[bytes, bytes]:
     """Run ``git http-backend``, streaming *body* into it; returns its stdout and stderr."""
     proc = await asyncio.create_subprocess_exec(
         "git",
+        *git_options,
         "http-backend",
         stdin=asyncio.subprocess.DEVNULL if body is None else asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
@@ -101,6 +115,8 @@ class GitHttpHandler:
         self._repo_for_pre_session = repo_for_pre_session
         self._on_push_success = on_push_success
         self._owner_for_session = owner_for_session
+        # One per repo: a client that stalls during its upload must not hold up the pushes to the others.
+        self._push_locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
 
     def _repo_name_for_session(self, session_id: str) -> str:
         return self._owner_for_session(session_id)
@@ -147,8 +163,8 @@ class GitHttpHandler:
     ) -> tuple[int, dict[str, str], bytes]:
         """Handle a Git HTTP request and return ``(status_code, headers, body)``.
 
-        *body* is streamed into git, so a push takes no memory here. If it raises, git sees the request end there,
-        and the error gets through.
+        *body* is streamed into git, so a push takes no memory here. It may end early if the client leaves: git
+        refuses an incomplete request, but finishes a push whose pack had arrived.
         """
 
         # Strip /git/ prefix to get the PATH_INFO for git-http-backend
@@ -193,16 +209,19 @@ class GitHttpHandler:
             "CARAPACE_DEFAULT_BRANCH": self._default_branch,
             "CARAPACE_API_PORT": str(self._api_port),
             "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-            "GIT_ALLOC_LIMIT": _GIT_ALLOC_LIMIT,
             # The client reads git's messages, e.g. the pack limit, which some translations do not name.
             "LC_ALL": "C",
         }
+        if is_push:
+            cgi_env["GIT_ALLOC_LIMIT"] = _PUSH_ALLOC_LIMIT
 
-        lock: contextlib.AbstractAsyncContextManager[object] = _push_lock if is_push else contextlib.nullcontext()
+        lock: contextlib.AbstractAsyncContextManager[object] = (
+            self._push_locks[repo_name] if is_push else contextlib.nullcontext()
+        )
         async with lock:
             try:
                 async with asyncio.timeout(_BACKEND_TIMEOUT_SECONDS):
-                    stdout, stderr = await _run_backend(cgi_env, body)
+                    stdout, stderr = await _run_backend(_PUSH_GIT_OPTIONS if is_push else (), cgi_env, body)
             except TimeoutError:
                 logger.error(f"git http-backend timed out for {principal.name}")
                 return 504, {}, b""
@@ -220,7 +239,9 @@ class GitHttpHandler:
         # git http-backend returns HTTP 200 and exits 0 even when the
         # pre-receive hook rejects the push; the actual rejection appears as
         # "ng refs/…" in the Git report-status inside the response body.
-        if is_push and 200 <= status_code < 300 and b"ng refs/" not in response_body and self._on_push_success:
+        # Without "unpack ok" there was no push: the upload broke off, or the client only probed the connection.
+        accepted = b"unpack ok" in response_body and b"ng refs/" not in response_body
+        if is_push and 200 <= status_code < 300 and accepted and self._on_push_success:
             try:
                 await self._on_push_success(repo_name)
             except Exception as exc:

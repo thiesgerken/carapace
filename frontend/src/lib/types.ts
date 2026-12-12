@@ -480,6 +480,8 @@ export interface HistoryMessage {
   explanation?: string;
   ref?: string;
   changed_files?: string[];
+  /** With `changed_files`: what is missing from it. Older push approvals have none. */
+  changed_files_left_out?: LeftOutPaths[];
   vault_paths?: string[];
   names?: string[];
   descriptions?: string[];
@@ -531,11 +533,15 @@ export interface CompactionReport {
 export interface TokenChunk {
   type: "token";
   content: string;
+  /** Sent on connect: all the running request wrote that no saved message holds; it replaces the open bubble's text. */
+  replayed?: boolean;
 }
 
 export interface ThinkingChunk {
   type: "thinking";
   content: string;
+  /** Sent on connect: the running request's thinking so far; it replaces the open bubble's text. */
+  replayed?: boolean;
 }
 
 export type LlmActivityPhase = "processing_prompt" | "thinking" | "generating" | "tool_call";
@@ -659,12 +665,20 @@ export interface DomainAccessApprovalRequest {
   command: string;
 }
 
+/** How many changed files below one top-level directory are missing from a list. */
+export interface LeftOutPaths {
+  /** "" for files at the top level, null for all directories that are not told apart. */
+  directory: string | null;
+  count: number;
+}
+
 export interface GitPushApprovalRequest {
   type: "git_push_approval_request";
   request_id: string;
   ref: string;
   explanation: string;
   changed_files: string[];
+  changed_files_left_out: LeftOutPaths[];
 }
 
 export interface CredentialApprovalRequest {

@@ -79,19 +79,24 @@ def _inputs(text: str | None) -> _Inputs | str:
     if text is None:
         return {}
     found: _Inputs = {}
-    chars = 0
+    visited = chars = 0
 
     def add(path: tuple[str, ...], entry: _Input | tuple[str, ...]) -> None:
         nonlocal chars
         # Counted before the path is joined: that is the copy a crafted lock would blow up.
         chars += sum(map(len, path))
         chars += sum(map(len, entry)) if isinstance(entry, tuple) else len(entry.source) + len(entry.revision)
-        if len(found) >= _MAX_INPUTS or chars > _MAX_INPUT_CHARS:
+        if chars > _MAX_INPUT_CHARS:
             raise _TooLargeError
         found["/".join(path)] = entry
 
     def walk(node: dict, prefix: tuple[str, ...], seen: frozenset[str]) -> None:
+        nonlocal visited
         for name, target in node.get("inputs", {}).items():
+            # Inputs that lead back to a node above count too: they are not listed, but a lock can have any number.
+            visited += 1
+            if visited > _MAX_INPUTS:
+                raise _TooLargeError
             path = (*prefix, name)
             if isinstance(target, list):
                 add(path, tuple(target))

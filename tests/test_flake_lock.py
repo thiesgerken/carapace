@@ -122,6 +122,14 @@ def test_a_deep_chain_of_long_names_is_cut_off() -> None:
     ]
 
 
+def test_inputs_that_lead_back_up_are_counted() -> None:
+    nodes = {"root": {"inputs": {f"input{i}": "root" for i in range(501)}}}
+
+    assert summarize_lock_change(_PATH, None, json.dumps({"nodes": nodes, "root": "root"})) == [
+        f"{_P}: flake.lock has more than 500 inputs or too much text in them; review the raw diff"
+    ]
+
+
 def test_an_unreadable_lock_says_so() -> None:
     assert summarize_lock_change(_PATH, _BEFORE, "{not json") == [
         f"{_P}: flake.lock could not be read (JSONDecodeError); review the raw diff"

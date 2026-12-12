@@ -5,6 +5,8 @@ Served on 127.0.0.1 only, so sandbox containers cannot reach it; that is why its
 
 from __future__ import annotations
 
+import json
+
 from fastapi import FastAPI
 from pydantic import BaseModel
 from pydantic_ai.exceptions import UsageLimitExceeded
@@ -44,10 +46,13 @@ def _flake_input_changes(change: PushedChange) -> list[str]:
                 left_out += 1
     if left_out:
         lines.append(f"{left_out} more input changes are left out here; review the raw diff")
-    if change.flake_locks_left_out:
+    lines += [
+        f"{json.dumps(path)}: too large or one of too many locks to render, so its input changes are unknown"
+        for path in change.skipped_flake_locks
+    ]
+    if change.more_skipped_flake_locks:
         lines.append(
-            f"{change.flake_locks_left_out} more flake.lock files change but are too large or too many to render; "
-            "review the raw diff"
+            f"{change.more_skipped_flake_locks} more flake.lock files change, and their input changes are unknown"
         )
     return lines
 

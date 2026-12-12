@@ -100,6 +100,7 @@ import {
   startStreamedCall,
   streamingCallIndex,
 } from "@/lib/live-tool-calls";
+import { dropLiveText, streamText, streamThinking } from "@/lib/live-text";
 import { Message } from "./message";
 import { ToolCallGroup, groupRenderItems } from "./tool-call-group";
 import { hasSessionArtifacts, SessionArtifactsSection, useSessionArtifacts } from "./session-artifacts-section";
@@ -925,6 +926,7 @@ export function projectHistoryToMessages(history: HistoryMessage[]): ChatMessage
               ref: entry.ref ?? "",
               explanation: entry.explanation ?? "",
               changed_files: normalizeStringList(entry.changed_files) ?? [],
+              changed_files_left_out: entry.changed_files_left_out ?? [],
             },
             decision,
           });
@@ -1409,7 +1411,9 @@ export function ChatView({
     fetchHistory(server, token, sessionId)
       .then((history) => {
         if (cancelled) return;
-        setMessages(applySpansToToolCalls(projectHistoryToMessages(history), runningSpansRef.current.values()));
+        // What the socket already streamed stays: it can connect, and replay the running request, before
+        // the history arrives.
+        setMessages((prev) => catchUpFromHistory(prev, history, runningSpansRef.current.values()));
       })
       .catch(() => {
         // history fetch can fail for new sessions - that's fine
@@ -1805,42 +1809,11 @@ export function ChatView({
           break;
         case "token":
           setWaiting(true);
-          setMessages((prev) => {
-            const updated = finalizeThinkingMessages(prev);
-            const lastIdx = updated.length - 1;
-            if (lastIdx >= 0 && updated[lastIdx].kind === "streaming") {
-              updated[lastIdx] = {
-                kind: "streaming",
-                content: (updated[lastIdx] as { content: string }).content + msg.content,
-              };
-            } else {
-              updated.push({ kind: "streaming", content: msg.content });
-            }
-            return updated;
-          });
+          setMessages((prev) => streamText(finalizeThinkingMessages(prev), msg.content, msg.replayed === true));
           break;
         case "thinking":
           setWaiting(true);
-          setMessages((prev) => {
-            if (prev.length > 0 && prev[prev.length - 1].kind === "thinking_streaming") {
-              const last = prev[prev.length - 1] as {
-                kind: "thinking_streaming";
-                content: string;
-                reasoningDurationMs?: number;
-                reasoningTokens?: number;
-              };
-              return [
-                ...prev.slice(0, -1),
-                {
-                  kind: "thinking_streaming",
-                  content: last.content + msg.content,
-                  reasoningDurationMs: last.reasoningDurationMs,
-                  reasoningTokens: last.reasoningTokens,
-                },
-              ];
-            }
-            return [...prev, { kind: "thinking_streaming", content: msg.content }];
-          });
+          setMessages((prev) => streamThinking(prev, msg.content, msg.replayed === true));
           break;
       }
     },
@@ -1852,7 +1825,8 @@ export function ChatView({
     lastThinkingStartedAtRef.current = null;
     // The server sends the spans still running again on the reconnect; one that ends meanwhile must not stay.
     runningSpansRef.current.clear();
-    // The server keeps writing and running these calls; after the reconnect they arrive as tool_call.
+    // The server keeps writing and running these calls; after the reconnect it sends the ones still being
+    // written again, and the others arrive as tool_call.
     setMessages((prev) => dropRunningSpans(dropOpenCalls(prev)));
     clearToolLoading();
     setWaiting(false);
@@ -1860,6 +1834,9 @@ export function ChatView({
   // The server doesn't resend what it broadcast while the socket was down (a call's result, a finished
   // turn), so the chat catches up from the saved history. The same sequence guard as `done`'s refetch.
   const onWsReconnect = useCallback(() => {
+    // Here and not at the disconnect, so the text stays readable while the socket is down. This runs when
+    // the socket opens, before its first message, so the replayed text lands after the drop.
+    setMessages(dropLiveText);
     const refetchSeq = ++doneRefetchSeqRef.current;
     fetchHistory(server, token, sessionId)
       .then((history) => {

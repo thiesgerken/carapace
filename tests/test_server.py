@@ -104,10 +104,18 @@ from carapace.server.session_events import publish_run_change, publish_session_c
 from carapace.server.sessions import session_info
 from carapace.session import SessionEngine, SessionManager, sent_files
 from carapace.session.archive import SessionArchiveResult, SessionArchiveService
+from carapace.session.live_stream import LiveStream
 from carapace.skill_usage import SkillUsageStore
 from carapace.spans import Span, TurnTrace
 from carapace.usage import CostSplit, LlmRequestLog, LlmRequestRecord, LlmRequestState, RequestCost
-from carapace.ws_models import ApprovalResponse, EscalationResponse, MessageStarted, TurnMessage
+from carapace.ws_models import (
+    ApprovalResponse,
+    EscalationResponse,
+    MessageStarted,
+    ToolCallDelta,
+    ToolCallStart,
+    TurnMessage,
+)
 from tests.fake_bitwarden import FakeBitwardenClient, FakeResponse
 from tests.pushed_change import pushed_change
 from tests.session_helpers import _drain_background_tasks, _until
@@ -5060,6 +5068,42 @@ def test_ws_connect_mid_turn_replays_the_running_spans(client, auth_headers):
     active.turn_trace = None
 
 
+def test_ws_connect_mid_stream_replays_what_the_request_streamed_after_the_handshake(client, auth_headers):
+    sid = client.post("/api/sessions", headers=auth_headers).json()["session_id"]
+    active = srv._engine.get_or_activate(sid)
+    active.agent_task = MagicMock()
+    active.agent_task.done.return_value = False
+    active.live_stream.add_text("Let me look")
+    active.live_stream.track_call(ToolCallStart(tool_call_id="toolu_1", tool="exec"))
+    active.live_stream.track_call(ToolCallDelta(tool_call_id="toolu_1", args_delta='{"command": "l'))
+
+    with client.websocket_connect(f"/api/chat/{sid}", headers=auth_headers) as ws:
+        assert _consume_connect(ws)["agent_running"] is True
+        replayed = [ws.receive_json() for _ in range(3)]
+
+    assert replayed == [
+        {"type": "token", "content": "Let me look", "replayed": True},
+        {"type": "tool_call_start", "tool_call_id": "toolu_1", "tool": "exec"},
+        {"type": "tool_call_delta", "tool_call_id": "toolu_1", "args_delta": '{"command": "l'},
+    ]
+    active.live_stream = LiveStream()
+
+
+def test_ws_handshake_that_fails_ends_the_subscription(client, auth_headers, monkeypatch):
+    sid = client.post("/api/sessions", headers=auth_headers).json()["session_id"]
+    active = srv._engine.get_or_activate(sid)
+    monkeypatch.setattr(srv._engine.session_mgr, "load_queue", MagicMock(side_effect=RuntimeError("queue unreadable")))
+
+    with client.websocket_connect(f"/api/chat/{sid}", headers=auth_headers) as ws:
+        assert ws.receive_json()["type"] == "status"
+        with pytest.raises(WebSocketDisconnect) as closed:
+            ws.receive_json()
+
+    assert closed.value.code == 1011
+    # Left subscribed, it would hold back every later broadcast for good.
+    assert active.subscribers == []
+
+
 def test_history_tool_call_carries_the_provider_call_id(client, auth_headers):
     create_resp = client.post("/api/sessions", headers=auth_headers)
     sid = create_resp.json()["session_id"]
@@ -6027,7 +6071,8 @@ def test_internal_push_review_shows_flake_input_changes(monkeypatch: pytest.Monk
         "flake_locks": [
             {"path": "skills/demo/flake.lock", "old": lock("NixOS", "a" * 40), "new": lock("other", "b" * 40)}
         ],
-        "flake_locks_left_out": 2,
+        "skipped_flake_locks": ["skills/\nbig/flake.lock"],
+        "more_skipped_flake_locks": 2,
     }
     body = {"session_id": sid, "ref": "refs/heads/main", "is_default_branch": True, "change": change}
 
@@ -6038,7 +6083,8 @@ def test_internal_push_review_shows_flake_input_changes(monkeypatch: pytest.Monk
         "Flake input changes (rendered by Carapace from flake.lock):\n"
         '- "skills/demo/flake.lock": input "nixpkgs" moved to another source: '
         f'"github:NixOS/nixpkgs" at "{"a" * 12}" -> "github:other/nixpkgs" at "{"b" * 12}"\n'
-        "- 2 more flake.lock files change but are too large or too many to render; review the raw diff\n"
+        '- "skills/\\nbig/flake.lock": too large or one of too many locks to render, so its input changes are unknown\n'
+        "- 2 more flake.lock files change, and their input changes are unknown\n"
     ) in prompts[-1]
 
 
