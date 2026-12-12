@@ -30,8 +30,22 @@ class PushEvalRequest(BaseModel):
     change: PushedChange
 
 
+# Several times what updating every input of a large lock takes.
+_MAX_FLAKE_CHANGE_CHARS = 20_000
+
+
 def _flake_input_changes(change: PushedChange) -> list[str]:
-    lines = [line for lock in change.flake_locks for line in summarize_lock_change(lock.path, lock.old, lock.new)]
+    lines: list[str] = []
+    chars = left_out = 0
+    for lock in change.flake_locks:
+        for line in summarize_lock_change(lock.path, lock.old, lock.new):
+            chars += len(line)
+            if chars <= _MAX_FLAKE_CHANGE_CHARS:
+                lines.append(line)
+            else:
+                left_out += 1
+    if left_out:
+        lines.append(f"{left_out} more input changes are left out here; review the raw diff")
     lines += [
         f"{json.dumps(path)}: too large or one of too many locks to render, so its input changes are unknown"
         for path in change.skipped_flake_locks

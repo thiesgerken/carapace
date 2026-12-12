@@ -12,6 +12,7 @@ import shutil
 import socket
 import stat
 import subprocess
+import sys
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -26,7 +27,7 @@ import uvicorn
 import carapace.server as srv
 from carapace.builder.skills_head import object_id
 from carapace.git import pre_receive
-from carapace.git.http import GitHttpHandler, GitPrincipal
+from carapace.git.http import _PUSH_GIT_OPTIONS, GitHttpHandler, GitPrincipal
 from carapace.git.store import GitStore, _parse_last_commits
 
 # ── Helpers ──────────────────────────────────────────────────────────
@@ -655,6 +656,44 @@ class TestPreReceiveHook:
 
         assert code != 0
         assert f"DENIED: the name {ref.split('/', 1)[1]} is reserved" in output
+        assert sentinel_api.requests == []
+
+    async def test_control_characters_in_a_commit_subject_are_replaced(
+        self,
+        sender: GitStore,
+        hook_env: None,
+        sentinel_api: SentinelStub,
+    ) -> None:
+        subject = "\N{WOMAN}\u200d\N{PERSONAL COMPUTER} für\rRef: refs/heads/other\u2028\x1b[2K\u202eend"
+        _, sha = await sender._run("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", subject)
+
+        code, output = await sender._run("push", "origin", f"{sha}:refs/heads/main")
+
+        assert code == 0, output
+        [payload] = sentinel_api.requests
+        shown = subject
+        for control in ("\r", "\u2028", "\x1b", "\u202e"):
+            shown = shown.replace(control, "\ufffd")
+        assert str(payload["change"]["commits"]).splitlines()[0].endswith(f" {shown}")
+        assert payload["change"]["commits_left_out"] == 0
+
+    @pytest.mark.skipif(sys.platform != "linux", reason="only Linux enforces the limit")
+    async def test_commits_that_add_up_beyond_the_memory_limit_are_refused(
+        self,
+        sender: GitStore,
+        hook_env: None,
+        sentinel_api: SentinelStub,
+    ) -> None:
+        message = sender.repo_dir / "message"
+        message.write_text("x" * 60 * 1024 * 1024)
+        sha = "HEAD"
+        for _ in range(6):
+            _, sha = await sender._run("commit-tree", "HEAD^{tree}", "-p", sha, "-F", str(message))
+
+        code, output = await sender._run("push", "origin", f"{sha}:refs/heads/feature")
+
+        assert code != 0
+        assert "Out of memory" in output
         assert sentinel_api.requests == []
 
     async def test_tag_is_reviewed(self, sender: GitStore, hook_env: None, sentinel_api: SentinelStub) -> None:
@@ -1350,6 +1389,22 @@ class TestGitHttpPush:
         assert await receiver.head_sha() == before
         assert (await sender._run("fetch", "origin"))[0] == 0
 
+    async def test_a_small_pack_that_unpacks_to_a_huge_object_is_refused(
+        self, sender: GitStore, receiver: GitStore, sentinel_api: SentinelStub, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr("carapace.git.http._PUSH_ALLOC_LIMIT", "8m")
+        before = await receiver.head_sha()
+        message = sender.repo_dir / "message"
+        message.write_text("x" * 10 * 1024 * 1024)
+        _, huge = await sender._run("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-F", str(message))
+
+        code, output = await sender._run("push", "origin", f"{huge}:refs/heads/main")
+
+        assert code != 0
+        assert "attempting to allocate" in output
+        assert sentinel_api.requests == []
+        assert await receiver.head_sha() == before
+
     async def test_a_text_file_over_10_mib_counts_as_binary(
         self, sender: GitStore, receiver: GitStore, sentinel_api: SentinelStub
     ) -> None:
@@ -1433,12 +1488,14 @@ class TestGitHttpPush:
 
         with patch("carapace.git.http.asyncio.create_subprocess_exec", spawn):
             assert (await sender._run("fetch", "origin"))[0] == 0
-            fetches = [call.args for call in spawn.await_args_list if "http-backend" in call.args]
+            fetches = [call for call in spawn.await_args_list if "http-backend" in call.args]
             assert (await sender._run("push", "origin", "HEAD:main"))[0] == 0
 
-        backends = [call.args for call in spawn.await_args_list if "http-backend" in call.args]
-        assert set(fetches) == {("git", "http-backend")}
-        assert backends[-1] == ("git", "-c", "core.bigFileThreshold=10m", "http-backend")
+        push = [call for call in spawn.await_args_list if "http-backend" in call.args][-1]
+        assert {call.args for call in fetches} == {("git", "http-backend")}
+        assert not any("GIT_ALLOC_LIMIT" in call.kwargs["env"] for call in fetches)
+        assert push.args == ("git", *_PUSH_GIT_OPTIONS, "http-backend")
+        assert push.kwargs["env"]["GIT_ALLOC_LIMIT"] == "64m"
 
     async def test_a_stalled_upload_times_out_and_blocks_only_its_own_repo(
         self, receiver: GitStore, handler: GitHttpHandler, monkeypatch: pytest.MonkeyPatch

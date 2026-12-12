@@ -97,6 +97,7 @@ Git and the hook run in the server's container, so a push is limited in what it 
 - The request body is streamed from the sandbox into `git http-backend`, never held in memory.
 - Git refuses a pack over **50 MiB** (`receive.maxInputSize`). The agent reads the limit in git's output: `fatal: pack exceeds maximum allowed size (50.00 MiB)`. A push of many commits can be split: `git push origin <commit>:main` sends the history up to that commit. Every accepted pack is kept as it is (`receive.unpackLimit=1`), because only then does git name the limit, until the periodic repack folds it in.
 - During a push, files over 10 MiB count as binary, so git does not load them whole to diff them. `core.bigFileThreshold` is set for the push only: the periodic repack still delta-compresses such files.
+- The pack limit counts compressed bytes, and a pack of a few KiB can unpack to gigabytes. So git's processes fail during a push on a single allocation above **64 MiB** (`GIT_ALLOC_LIMIT`) and unpack in one thread with a small cache, and each git process of the hook gets at most **256 MiB** of memory (`RLIMIT_DATA`, on Linux only). Two ordinary pushes hit these limits as well: an edit of a text file over 64 MiB that is in the repo already (git then misleadingly calls the object corrupt), and a text file below 10 MiB with more than about a million very short lines, because git's line table for the diff gets too large.
 - The hook reads git's output as a stream and sends at most this much of it:
 
 | Part | Limit | Beyond it |
