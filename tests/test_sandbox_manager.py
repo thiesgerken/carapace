@@ -763,11 +763,13 @@ class TestExecNotificationDedupe:
         assert mgr.credential_policy_denial_repeats("s1", ["dev/token"]) is True
         assert mgr.credential_policy_denial_repeats("s1", ["dev/other"]) is False
         assert mgr.credential_policy_denial_repeats("s1", ["dev/token", "dev/other"]) is False
+        # The same set of paths, whatever order the request names them in.
+        assert mgr.credential_policy_denial_repeats("s1", ["dev/other", "dev/token"]) is True
 
     def test_cleanup_clears_notified_sets(self, tmp_path: Path, db_factory):
         mgr = self._make_manager(tmp_path, db_factory)
         mgr._exec_notified_domains["s1"] = {"a.com"}
-        mgr._exec_policy_denied_credentials["s1"] = {"dev/token"}
+        mgr._exec_policy_denied_credentials["s1"] = {frozenset({"dev/token"})}
         mgr._cleanup_tracking("s1")
         assert "s1" not in mgr._exec_notified_domains
         assert "s1" not in mgr._exec_policy_denied_credentials

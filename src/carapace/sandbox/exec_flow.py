@@ -84,7 +84,7 @@ class SandboxExecState:
     exec_end_cbs: dict[str, ExecEndCallback]
     exec_locks: dict[str, asyncio.Lock]
     exec_notified_domains: dict[str, set[str]]
-    exec_policy_denied_credentials: dict[str, set[str]]
+    exec_policy_denied_credentials: dict[str, set[frozenset[str]]]
     # One per running exec; what it was granted needs no further review until it ends.
     running_execs: dict[str, RunningExec]
 
@@ -310,7 +310,7 @@ class SandboxExecCoordinator:
         denied = self._state.exec_policy_denied_credentials.get(session_id)
         if denied is None:
             return False
-        key = "\n".join(vault_paths)
+        key = frozenset(vault_paths)
         if key in denied:
             return True
         denied.add(key)

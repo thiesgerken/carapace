@@ -67,7 +67,7 @@ class SandboxSessionLifecycleState:
     exec_locks: dict[str, asyncio.Lock]
     stashed_session_env: dict[str, dict[str, str]]
     exec_notified_domains: dict[str, set[str]]
-    exec_policy_denied_credentials: dict[str, set[str]]
+    exec_policy_denied_credentials: dict[str, set[frozenset[str]]]
 
 
 @dataclass(frozen=True)

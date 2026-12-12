@@ -4299,7 +4299,7 @@ def test_a_repeated_policy_denial_in_one_exec_is_recorded_once(client, auth_head
     mock_reg.fetch_metadata = AsyncMock(side_effect=HiddenCredentialError("bw/id-1"))
     _running_exec("while true; do ccred get bw/id-1; done")
     # What the exec coordinator answers for the first and the second denial of an exec.
-    srv._engine.sandbox_mgr.credential_policy_denial_repeats.side_effect = [False, True]
+    monkeypatch.setattr(srv._engine.sandbox_mgr.credential_policy_denial_repeats, "side_effect", [False, True])
     headers = _sandbox_basic_auth(sid)
     sb_client = TestClient(sandbox_app)
 
@@ -4311,7 +4311,6 @@ def test_a_repeated_policy_denial_in_one_exec_is_recorded_once(client, auth_head
     assert [(source, verdict) for source, verdict, _detail in rows] == [("policy", "deny")]
     assert logged == ["denied"]
     assert audited == ["denied"]
-    srv._engine.sandbox_mgr.credential_policy_denial_repeats.side_effect = None
 
 
 def test_sandbox_fetch_credential_approved_after_its_exec_ended_is_refused(client, auth_headers, monkeypatch):
