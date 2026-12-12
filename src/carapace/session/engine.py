@@ -366,9 +366,6 @@ class SessionEngine(
         security.set_domain_info_callback(self._make_domain_info_cb(active))
         security.set_push_info_callback(self._make_push_info_cb(active))
         security.set_credential_info_callback(self._make_credential_info_cb(active))
-        security.set_credential_notify_suppress(
-            lambda vp: self._sandbox_mgr.mark_credential_notified(state.session_id, vp),
-        )
 
         # Register a domain-approval callback so the sandbox proxy can
         # evaluate domain requests through the per-session sentinel.
