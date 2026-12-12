@@ -173,8 +173,6 @@ class GitStore:
             "receive.maxInputSize": "50m",
             # Keeps every pushed pack instead of unpacking small ones: only then does a refusal name the limit.
             "receive.unpackLimit": "1",
-            # Larger files count as binary, so git does not load them whole to diff them.
-            "core.bigFileThreshold": "10m",
         }
         for key, value in settings.items():
             code, out = await self._run("config", key, value)

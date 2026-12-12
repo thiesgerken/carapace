@@ -4,6 +4,7 @@ import asyncio
 import base64
 import contextlib
 import os
+from collections import defaultdict
 from collections.abc import AsyncIterable, Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,7 +12,6 @@ from urllib.parse import parse_qs
 
 from loguru import logger
 
-_push_lock = asyncio.Lock()
 _BACKEND_TIMEOUT_SECONDS = 120
 
 
@@ -44,8 +44,8 @@ async def _feed(stdin: asyncio.StreamWriter, body: AsyncIterable[bytes]) -> None
             with contextlib.suppress(BrokenPipeError, ConnectionResetError):
                 await stdin.drain()
     finally:
-        # Also when the client left or the time is up: git then finds the request incomplete, refuses it and removes
-        # what it has unpacked. It would leave that behind if it was killed.
+        # Also when the time is up: git then finds the request incomplete, refuses it and removes what it has
+        # unpacked. It would leave that behind if it was killed.
         stdin.close()
 
 
@@ -53,6 +53,10 @@ async def _run_backend(env: dict[str, str], body: AsyncIterable[bytes] | None) -
     """Run ``git http-backend``, streaming *body* into it; returns its stdout and stderr."""
     proc = await asyncio.create_subprocess_exec(
         "git",
+        # Larger files count as binary in the hook's review, so git does not load them whole to diff them. Not in the
+        # repo's config: the repack would then store every version of such a file in full.
+        "-c",
+        "core.bigFileThreshold=10m",
         "http-backend",
         stdin=asyncio.subprocess.DEVNULL if body is None else asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
@@ -96,6 +100,8 @@ class GitHttpHandler:
         self._repo_for_pre_session = repo_for_pre_session
         self._on_push_success = on_push_success
         self._owner_for_session = owner_for_session
+        # One per repo: a client that stalls during its upload must not hold up the pushes to the others.
+        self._push_locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
 
     def _repo_name_for_session(self, session_id: str) -> str:
         return self._owner_for_session(session_id)
@@ -142,8 +148,8 @@ class GitHttpHandler:
     ) -> tuple[int, dict[str, str], bytes]:
         """Handle a Git HTTP request and return ``(status_code, headers, body)``.
 
-        *body* is streamed into git, so a push takes no memory here. If it raises, git sees the request end there,
-        and the error gets through.
+        *body* is streamed into git, so a push takes no memory here. It may end early if the client leaves: git
+        refuses an incomplete request, but finishes a push whose pack had arrived.
         """
 
         # Strip /git/ prefix to get the PATH_INFO for git-http-backend
@@ -192,7 +198,9 @@ class GitHttpHandler:
             "LC_ALL": "C",
         }
 
-        lock: contextlib.AbstractAsyncContextManager[object] = _push_lock if is_push else contextlib.nullcontext()
+        lock: contextlib.AbstractAsyncContextManager[object] = (
+            self._push_locks[repo_name] if is_push else contextlib.nullcontext()
+        )
         async with lock:
             try:
                 async with asyncio.timeout(_BACKEND_TIMEOUT_SECONDS):

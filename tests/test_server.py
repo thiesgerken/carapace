@@ -6026,7 +6026,8 @@ def test_internal_push_review_shows_flake_input_changes(monkeypatch: pytest.Monk
         "flake_locks": [
             {"path": "skills/demo/flake.lock", "old": lock("NixOS", "a" * 40), "new": lock("other", "b" * 40)}
         ],
-        "flake_locks_left_out": 2,
+        "skipped_flake_locks": ["skills/\nbig/flake.lock"],
+        "more_skipped_flake_locks": 2,
     }
     body = {"session_id": sid, "ref": "refs/heads/main", "is_default_branch": True, "change": change}
 
@@ -6037,7 +6038,8 @@ def test_internal_push_review_shows_flake_input_changes(monkeypatch: pytest.Monk
         "Flake input changes (rendered by Carapace from flake.lock):\n"
         '- "skills/demo/flake.lock": input "nixpkgs" moved to another source: '
         f'"github:NixOS/nixpkgs" at "{"a" * 12}" -> "github:other/nixpkgs" at "{"b" * 12}"\n'
-        "- 2 more flake.lock files change but are too large or too many to render; review the raw diff\n"
+        '- "skills/\\nbig/flake.lock": too large or one of too many locks to render, so its input changes are unknown\n'
+        "- 2 more flake.lock files change, and their input changes are unknown\n"
     ) in prompts[-1]
 
 

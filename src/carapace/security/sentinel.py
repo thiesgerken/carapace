@@ -292,10 +292,24 @@ def _format_action_log(entries: Sequence[ActionLogEntry], *, earlier: Sequence[A
     return "\n".join(lines)
 
 
+def _place(directory: str | None) -> str:
+    match directory:
+        case None:
+            return "in other top-level directories"
+        case "":
+            return "at the top level"
+        case _:
+            return f"in {json.dumps(directory + '/')}"
+
+
 def _touched_paths_prompt(change: PushedChange) -> list[str]:
     """One line per path the push touches, quoted so that a newline in a path cannot forge a line."""
-    cut = f", {change.paths_left_out} more are not listed" if change.paths_left_out else ""
+    left_out = sum(missing.count for missing in change.paths_left_out)
+    cut = f", {left_out} more are not listed" if left_out else ""
     lines = [f"Touched paths ({len(change.paths)} with added and removed lines{cut}; a rename lists both paths):"]
+    if left_out:
+        missing = ", ".join(f"{missing.count} {_place(missing.directory)}" for missing in change.paths_left_out)
+        lines.append(f"Not listed: {missing}")
     for touched in change.paths:
         counts = "binary or large" if touched.added is None else f"+{touched.added} -{touched.removed}"
         lines.append(f"- {json.dumps(touched.path)} {counts}")
@@ -995,9 +1009,7 @@ class Sentinel:
                 prompt_parts.extend(f"- {line}" for line in flake_input_changes)
             prompt_parts.extend(_touched_paths_prompt(change))
             diff_cut = (
-                f" (cut after {len(change.diff)} characters; the touched paths show how much is missing)"
-                if change.diff_truncated
-                else ""
+                f" (cut after {len(change.diff)} characters, the rest is missing)" if change.diff_truncated else ""
             )
             prompt_parts.append(f"Diff{diff_cut}:\n{change.diff}")
 

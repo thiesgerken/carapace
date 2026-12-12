@@ -76,7 +76,7 @@ Each message is one JSON object with a `type` field.
 | `tool_result`                    | Tool finished                                       | `tool`, `result`, `exit_code`; optional `files` (sent files), `duration_ms`, `streams`, `skill_icon` |
 | `approval_request`               | A **tool** call is held at the autonomy limit       | `tool_call_id`, `tool`, `args`, `explanation`                                                    |
 | `domain_access_approval_request` | Sentinel escalated **proxy domain** access          | `request_id`, `domain`, `command`                                                                |
-| `git_push_approval_request`      | Sentinel escalated **git push**                     | `request_id`, `ref`, `explanation`, `changed_files`                                              |
+| `git_push_approval_request`      | Sentinel escalated **git push**                     | `request_id`, `ref`, `explanation`, `changed_files`, `changed_files_left_out` (per top-level directory, how many files the capped list misses) |
 | `credential_approval_request`    | Sentinel escalated **credential** access or an up-front request | `request_id`, `vault_paths`, `names`, `descriptions`, `domains`, `explanation`       |
 | `done`                           | Agent turn finished                                 | `content` (final assistant text, empty when an attended turn ends without an answer), `turn_id`, optional `thinking`, `usage`, `final_status` |
 | `error`                          | The failure that ended a turn, or another one the running turn reports | `detail`, `turn_terminal`; on the error that ended a turn also its `turn_id`; optional `traceback` |

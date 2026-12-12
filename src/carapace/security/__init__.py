@@ -496,9 +496,6 @@ async def evaluate_push_with(
         detail = f"[sentinel: deny] {verdict.explanation}"
         rejection = format_denial_message("sentinel", verdict.explanation)
     else:
-        changed_files = [touched.path for touched in change.paths]
-        if change.paths_left_out:
-            changed_files.append(f"... and {change.paths_left_out} more")
         user_decision = await session.escalate_to_user(
             f"git push {ref}",
             {
@@ -506,7 +503,8 @@ async def evaluate_push_with(
                 "explanation": verdict.explanation,
                 "kind": "git_push",
                 "ref": ref,
-                "changed_files": changed_files,
+                "changed_files": [touched.path for touched in change.paths],
+                "changed_files_left_out": [missing.model_dump() for missing in change.paths_left_out],
             },
             exec_generation=exec_generation,
         )

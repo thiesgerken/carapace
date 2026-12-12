@@ -96,18 +96,20 @@ Git and the hook run in the server's container, so a push is limited in what it 
 
 - The request body is streamed from the sandbox into `git http-backend`, never held in memory.
 - Git refuses a pack over **50 MiB** (`receive.maxInputSize`). The agent reads the limit in git's output: `fatal: pack exceeds maximum allowed size (50.00 MiB)`. A push of many commits can be split: `git push origin <commit>:main` sends the history up to that commit. Every accepted pack is kept as it is (`receive.unpackLimit=1`), because only then does git name the limit, until the periodic repack folds it in.
-- Files over 10 MiB count as binary (`core.bigFileThreshold`), so git does not load them whole to diff them.
+- During a push, files over 10 MiB count as binary, so git does not load them whole to diff them. `core.bigFileThreshold` is set for the push only: the periodic repack still delta-compresses such files.
 - The hook reads git's output as a stream and sends at most this much of it:
 
 | Part | Limit | Beyond it |
 | --- | --- | --- |
-| Diff | 8192 characters | The sentinel is told that it is cut; the touched paths still show the size of every change. |
+| Diff | 8192 characters | The sentinel is told that the rest is missing. The listed paths still show how many lines changed, except for files that count as binary. |
 | Commits | 8192 characters of `git log --oneline`, newest first | The number of missing commits. |
-| Touched paths | 16 KiB of names, in path order | The number of missing paths, for the sentinel and in the user's approval request. |
+| Touched paths | 16 KiB of names, shared evenly between the top-level directories, so that many changes in one do not hide those in another | The number of missing paths per top-level directory (20 directories are told apart), for the sentinel and in the user's approval request. |
 | Touched artifacts | 1000 | They are collected over all paths, also the ones not listed. With more than 1000, every [publicly shared artifact](artifacts.md#sharing) counts as touched. |
-| `flake.lock` files | 50 files, 2 MiB together | The number of locks that were not rendered. |
+| `flake.lock` files | 50 files, 2 MiB together | The paths of the locks that were not rendered, up to 4 KiB, then their number. |
 
-A push with a path longer than 4 KiB is refused. The limits are set at startup, also for existing repos.
+A push with a path longer than 4 KiB is refused. The pack limit is set at startup, also for existing repos.
+
+Each repo takes one push at a time, from the upload to the end of the review. If the client leaves during the upload, git discards the push. If it leaves after the whole pack has arrived, the push is reviewed and completed like any other.
 
 ### Git identity
 

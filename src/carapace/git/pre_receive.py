@@ -11,7 +11,7 @@ import os
 import subprocess
 import sys
 from collections.abc import Iterator
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from http.client import HTTPConnection, HTTPException
 from io import TextIOWrapper
 
@@ -20,10 +20,13 @@ from io import TextIOWrapper
 _MAX_DIFF_CHARS = 8192
 _MAX_COMMITS_CHARS = 8192
 _MAX_PATHS_CHARS = 16 * 1024
+_MAX_DIRECTORIES = 20
 _MAX_ARTIFACTS = 1000
 _MAX_FLAKE_LOCKS = 50
+_MAX_FLAKE_LOCK_PATHS = 200
 # Both sides of all locks together; a lock with hundreds of inputs takes a few hundred KiB.
 _MAX_FLAKE_LOCK_BYTES = 2 * 1024 * 1024
+_MAX_SKIPPED_LOCK_CHARS = 4 * 1024
 # A record is one path with its metadata, and PATH_MAX is 4096: no checkout could hold a longer path.
 _MAX_RECORD_BYTES = 4096
 
@@ -91,30 +94,59 @@ def _new_branch_base(new: str) -> str | None:
 
 
 @dataclass
+class _TouchedPath:
+    path: str
+    # None for a file that git treats as binary.
+    added: int | None
+    removed: int | None
+
+    @property
+    def chars(self) -> int:
+        return len(json.dumps(self.path))
+
+
+@dataclass
+class _Directory:
+    """The touched paths below one top-level directory; *kept* holds no more than the whole list could."""
+
+    kept: list[_TouchedPath] = field(default_factory=list)
+    kept_chars: int = 0
+    total: int = 0
+
+    def add(self, touched: _TouchedPath) -> None:
+        self.total += 1
+        if self.kept_chars + touched.chars <= _MAX_PATHS_CHARS:
+            self.kept.append(touched)
+            self.kept_chars += touched.chars
+
+
+@dataclass
 class _Touched:
-    paths: list[dict[str, str | int | None]] = field(default_factory=list)
-    paths_left_out: int = 0
-    # Over all touched paths, also those left out above; None once there are too many to list.
+    # By name; "" holds the files at the top level, None what is in none of the directories told apart.
+    directories: dict[str | None, _Directory] = field(default_factory=dict)
+    # Over all touched paths; None once there are too many to list.
     artifacts: set[str] | None = field(default_factory=set)
     flake_locks: list[bytes] = field(default_factory=list)
-    flake_locks_left_out: int = 0
+    more_flake_locks: int = 0
+
+    def directory_of(self, path: str) -> _Directory:
+        top_level, separator, _ = path.partition("/")
+        name = top_level if separator else ""
+        # 255 bytes is the longest name that file systems take.
+        if name not in self.directories and (len(self.directories) >= _MAX_DIRECTORIES or len(name) > 255):
+            return self.directories.setdefault(None, _Directory())
+        return self.directories.setdefault(name, _Directory())
 
 
 def _touched(base: str, new: str) -> _Touched:
     touched = _Touched()
-    paths_chars = 0
     # Without rename detection, a rename lists both of its paths.
     for record in _records(*_DIFF, "--numstat", "-z", "--no-renames", base, new):
         added, removed, raw_path = record.split(b"\t", 2)
         path = raw_path.decode(errors="replace")
-
-        paths_chars += len(json.dumps(path))
-        if paths_chars <= _MAX_PATHS_CHARS:
-            # Git prints "-" for a file it treats as binary.
-            counts = [None if count == b"-" else int(count) for count in (added, removed)]
-            touched.paths.append({"path": path, "added": counts[0], "removed": counts[1]})
-        else:
-            touched.paths_left_out += 1
+        # Git prints "-" for a file it treats as binary.
+        counts = [None if count == b"-" else int(count) for count in (added, removed)]
+        touched.directory_of(path).add(_TouchedPath(path, *counts))
 
         if path.startswith("artifacts/") and touched.artifacts is not None:
             touched.artifacts.add(path.split("/", 2)[1])
@@ -122,11 +154,37 @@ def _touched(base: str, new: str) -> _Touched:
                 touched.artifacts = None
 
         if raw_path == b"flake.lock" or raw_path.endswith(b"/flake.lock"):
-            if len(touched.flake_locks) < _MAX_FLAKE_LOCKS:
+            if len(touched.flake_locks) < _MAX_FLAKE_LOCK_PATHS:
                 touched.flake_locks.append(raw_path)
             else:
-                touched.flake_locks_left_out += 1
+                touched.more_flake_locks += 1
     return touched
+
+
+def _listed_paths(
+    directories: dict[str | None, _Directory],
+) -> tuple[list[_TouchedPath], list[dict[str, object]]]:
+    """The touched paths to list, and per directory how many are not.
+
+    The directories share the list evenly, so many changes in one cannot hide those in another.
+    """
+    listed: list[_TouchedPath] = []
+    left_out: list[dict[str, object]] = []
+    budget = _MAX_PATHS_CHARS
+    # The smallest first: what they leave of their share goes to the larger ones.
+    by_size = sorted(directories.items(), key=lambda item: item[1].kept_chars)
+    for position, (name, directory) in enumerate(by_size):
+        share = budget // (len(by_size) - position)
+        fitting = 0
+        for touched in directory.kept:
+            if touched.chars <= share:
+                share -= touched.chars
+                budget -= touched.chars
+                listed.append(touched)
+                fitting += 1
+        if fitting < directory.total:
+            left_out.append({"directory": name, "count": directory.total - fitting})
+    return sorted(listed, key=lambda touched: touched.path), left_out
 
 
 def _file_at(commit: str | None, path: bytes) -> tuple[str, int] | None:
@@ -140,24 +198,38 @@ def _file_at(commit: str | None, path: bytes) -> tuple[str, int] | None:
     return (object_id, int(byte_size)) if object_type == "blob" else None
 
 
-def _flake_locks(old: str | None, new: str, paths: list[bytes]) -> tuple[list[dict[str, str | None]], int]:
-    """Both sides of the changed locks at *paths* for the server to render, and how many did not fit.
+def _flake_locks(old: str | None, new: str, paths: list[bytes]) -> tuple[list[dict[str, str | None]], list[str]]:
+    """Both sides of the changed locks at *paths* for the server to render, and the paths of those that did not fit.
 
     The incoming objects are only visible inside this hook, so the hook has to send the contents.
     """
     locks: list[dict[str, str | None]] = []
-    left_out = 0
+    skipped: list[str] = []
     budget = _MAX_FLAKE_LOCK_BYTES
-    for path in paths:
-        before, after = _file_at(old, path), _file_at(new, path)
+    for raw_path in paths:
+        path = raw_path.decode(errors="replace")
+        if len(locks) == _MAX_FLAKE_LOCKS:
+            skipped.append(path)
+            continue
+        before, after = _file_at(old, raw_path), _file_at(new, raw_path)
         byte_size = sum(side[1] for side in (before, after) if side is not None)
         if byte_size > budget:
-            left_out += 1
+            skipped.append(path)
             continue
         budget -= byte_size
         contents = [None if side is None else _git("cat-file", "blob", side[0]) for side in (before, after)]
-        locks.append({"path": path.decode(errors="replace"), "old": contents[0], "new": contents[1]})
-    return locks, left_out
+        locks.append({"path": path, "old": contents[0], "new": contents[1]})
+    return locks, skipped
+
+
+def _named(paths: list[str], budget: int) -> list[str]:
+    named: list[str] = []
+    for path in paths:
+        budget -= len(json.dumps(path))
+        if budget < 0:
+            break
+        named.append(path)
+    return named
 
 
 def _pushed_change(base: str | None, new: str) -> dict[str, object]:
@@ -168,18 +240,21 @@ def _pushed_change(base: str | None, new: str) -> dict[str, object]:
     commits, _ = _head(_MAX_COMMITS_CHARS, "log", "--oneline", commit_range)
     diff, diff_truncated = _head(_MAX_DIFF_CHARS, *_DIFF, base_tree, new)
     touched = _touched(base_tree, new)
-    flake_locks, oversized_locks = _flake_locks(base, new, touched.flake_locks)
+    paths, paths_left_out = _listed_paths(touched.directories)
+    flake_locks, skipped_locks = _flake_locks(base, new, touched.flake_locks)
+    named_locks = _named(skipped_locks, _MAX_SKIPPED_LOCK_CHARS)
     return {
         "commits": commits.rstrip("\n"),
         # A last line that was cut has no newline and counts as left out.
         "commits_left_out": int(_git("rev-list", "--count", commit_range)) - commits.count("\n"),
-        "paths": touched.paths,
-        "paths_left_out": touched.paths_left_out,
+        "paths": [asdict(touched) for touched in paths],
+        "paths_left_out": paths_left_out,
         "artifacts": None if touched.artifacts is None else sorted(touched.artifacts),
         "diff": diff,
         "diff_truncated": diff_truncated,
         "flake_locks": flake_locks,
-        "flake_locks_left_out": touched.flake_locks_left_out + oversized_locks,
+        "skipped_flake_locks": named_locks,
+        "more_skipped_flake_locks": touched.more_flake_locks + len(skipped_locks) - len(named_locks),
     }
 
 

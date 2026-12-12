@@ -7,6 +7,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, Query, WebSocket, WebSocketDisconnect
 from loguru import logger
 
+from ..models.git import LeftOutPaths
 from ..models.session import SessionBudget, TurnTrigger
 from ..models.tooling import ToolResult, normalize_tool_call_args
 from ..security.context import ApprovalSource, ApprovalVerdict
@@ -204,10 +205,21 @@ class WebSocketSubscriber:
         await self._safe_send(DomainAccessApprovalRequest(request_id=request_id, domain=domain, command=command))
 
     async def on_git_push_approval_request(
-        self, request_id: str, ref: str, explanation: str, changed_files: list[str]
+        self,
+        request_id: str,
+        ref: str,
+        explanation: str,
+        changed_files: list[str],
+        changed_files_left_out: list[LeftOutPaths],
     ) -> None:
         await self._safe_send(
-            GitPushApprovalRequest(request_id=request_id, ref=ref, explanation=explanation, changed_files=changed_files)
+            GitPushApprovalRequest(
+                request_id=request_id,
+                ref=ref,
+                explanation=explanation,
+                changed_files=changed_files,
+                changed_files_left_out=changed_files_left_out,
+            )
         )
 
     async def on_title_update(self, title: str, usage: TurnUsage | None = None) -> None:
@@ -378,6 +390,7 @@ async def chat_ws(
                         ref=pp.get("ref", ""),
                         explanation=pp.get("explanation", ""),
                         changed_files=pp.get("changed_files", []),
+                        changed_files_left_out=pp["changed_files_left_out"],
                     ),
                 )
             elif pp.get("kind") == "credential_access":

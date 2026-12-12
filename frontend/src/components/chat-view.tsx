@@ -925,6 +925,7 @@ export function projectHistoryToMessages(history: HistoryMessage[]): ChatMessage
               ref: entry.ref ?? "",
               explanation: entry.explanation ?? "",
               changed_files: normalizeStringList(entry.changed_files) ?? [],
+              changed_files_left_out: entry.changed_files_left_out ?? [],
             },
             decision,
           });

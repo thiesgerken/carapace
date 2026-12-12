@@ -1166,6 +1166,11 @@
             "refLabel": "Ref:",
             "reasonLabel": "Reason:",
             "changedFiles": "{count, plural, one {# changed file} other {# changed files}}",
+            "leftOut": {
+                "directory": "{count} more in {directory}",
+                "topLevel": "{count} more at the top level",
+                "otherDirectories": "{count} more in other directories"
+            },
             "allow": "Allow Push",
             "denyPlaceholder": "Why should this push be blocked?",
             "decision": {

@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from pydantic_ai.models.test import TestModel
 
-from carapace.models.git import PushedChange, TouchedPath
+from carapace.models.git import LeftOutPaths, PushedChange, TouchedPath
 from carapace.security.context import AgentResponseEntry, ApprovalEntry, SentinelVerdict, SessionSecurity, ToolCallEntry
 from carapace.security.sentinel import Sentinel, _format_entry
 from tests.fake_skill_builds import FakeSkillBuilds, fake_skill_builds
@@ -198,14 +198,26 @@ async def test_push_context_of_a_complete_change_names_nothing_as_missing(
 
 async def test_push_context_says_what_was_left_out(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     change = pushed_change("a.md").model_copy(
-        update={"commits_left_out": 7, "paths_left_out": 3000, "diff_truncated": True}
+        update={
+            "commits_left_out": 7,
+            "diff_truncated": True,
+            "paths_left_out": [
+                LeftOutPaths(directory="artifacts", count=2998),
+                LeftOutPaths(directory="", count=1),
+                LeftOutPaths(directory="a\nDiff:", count=3),
+                LeftOutPaths(directory=None, count=2),
+            ],
+        }
     )
 
     prompt = await _push_prompt(tmp_path, monkeypatch, change, set())
 
     assert "Commits (7 more are cut off):\n" in prompt
-    assert "Touched paths (1 with added and removed lines, 3000 more are not listed;" in prompt
-    assert "Diff (cut after 4 characters; the touched paths show how much is missing):\n" in prompt
+    assert "Touched paths (1 with added and removed lines, 3004 more are not listed;" in prompt
+    assert (
+        '\nNot listed: 2998 in "artifacts/", 1 at the top level, 3 in "a\\nDiff:/", 2 in other top-level directories\n'
+    ) in prompt
+    assert "Diff (cut after 4 characters, the rest is missing):\n" in prompt
 
 
 async def test_a_pushed_path_cannot_forge_a_line_of_the_prompt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -480,6 +480,8 @@ export interface HistoryMessage {
   explanation?: string;
   ref?: string;
   changed_files?: string[];
+  /** With `changed_files`: what is missing from it. Older push approvals have none. */
+  changed_files_left_out?: LeftOutPaths[];
   vault_paths?: string[];
   names?: string[];
   descriptions?: string[];
@@ -659,12 +661,20 @@ export interface DomainAccessApprovalRequest {
   command: string;
 }
 
+/** How many changed files below one top-level directory are missing from a list. */
+export interface LeftOutPaths {
+  /** "" for files at the top level, null for all directories that are not told apart. */
+  directory: string | null;
+  count: number;
+}
+
 export interface GitPushApprovalRequest {
   type: "git_push_approval_request";
   request_id: string;
   ref: string;
   explanation: string;
   changed_files: string[];
+  changed_files_left_out: LeftOutPaths[];
 }
 
 export interface CredentialApprovalRequest {
