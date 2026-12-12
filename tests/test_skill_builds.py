@@ -22,7 +22,7 @@ from carapace.builder.client import BuilderClient
 from carapace.builder.models import BuildResult, FetchCredential, SettingDeclaration, SkillDeclarations, UpdatedLocks
 from carapace.builder.skill_builds import SkillBuilds, is_skill_icon
 from carapace.builder.skill_updates import UpdateCheck, no_fetch_credentials
-from carapace.spans import TurnTrace, attach
+from carapace.spans import SpanNotice, TurnTrace, attach
 from tests.skills_flake import write_skills_flake
 
 _METADATA = {
@@ -431,17 +431,33 @@ def _held(builder: FakeBuilder) -> asyncio.Event:
     return release
 
 
+def _trace_of_waiters(count: int) -> tuple[TurnTrace, asyncio.Event]:
+    """A trace, and an event set once *count* waiters are in their "build wait" span."""
+    all_waiting = asyncio.Event()
+    waiting = 0
+
+    def on_change(notice: SpanNotice) -> None:
+        nonlocal waiting
+        if notice.name == "build wait" and notice.status == "running":
+            waiting += 1
+            if waiting == count:
+                all_waiting.set()
+
+    return TurnTrace("t1", on_change=on_change), all_waiting
+
+
 @pytest.mark.anyio
 async def test_waiting_for_a_build_returns_its_result_and_is_a_span(repo: Path) -> None:
     builder = FakeBuilder()
     release = _held(builder)
     builds = SkillBuilds(cast(BuilderClient, builder), no_fetch_credentials)
-    trace = TurnTrace("t1", on_change=lambda _span: None)
+    trace, in_wait_span = _trace_of_waiters(1)
     root = trace.start("turn", "turn", parent_id=None, attrs={})
 
     with attach(trace, root.span_id):
         waiting = asyncio.create_task(builds.wait_built(repo, "weather"))
-        await asyncio.sleep(0.05)
+        await in_wait_span.wait()
+        # The build is held, so the waiter cannot be through yet.
         assert not waiting.done()
         release.set()
         weather = await waiting
@@ -555,13 +571,12 @@ async def test_a_cancelled_waiter_leaves_the_build_running_for_the_others(repo: 
     builder = FakeBuilder()
     release = _held(builder)
     builds = SkillBuilds(cast(BuilderClient, builder), no_fetch_credentials)
-    trace = TurnTrace("t1", on_change=lambda _span: None)
+    trace, both_waiting = _trace_of_waiters(2)
     root = trace.start("turn", "turn", parent_id=None, attrs={})
     with attach(trace, root.span_id):
         stopped = asyncio.create_task(builds.wait_built(repo, "weather"))
         waiting = asyncio.create_task(builds.wait_built(repo, "weather"))
-    while sum(span.name == "build wait" for span in trace.spans.values()) < 2:
-        await asyncio.sleep(0.01)
+    await both_waiting.wait()
 
     stopped.cancel()
     await asyncio.sleep(0)
@@ -570,6 +585,8 @@ async def test_a_cancelled_waiter_leaves_the_build_running_for_the_others(repo: 
 
     assert stopped.cancelled()
     assert weather is not None and weather.state == "succeeded"
+    # The waiter only waits for its own skill: the repo's other build may still be on its way to the builder.
+    assert await _settled(builds, repo) == {"weather": "succeeded", "notes": "succeeded"}
     assert len(builder.built) == 2
 
 

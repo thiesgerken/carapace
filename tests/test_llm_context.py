@@ -51,11 +51,6 @@ def _fail(_messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
     raise RuntimeError("boom")
 
 
-async def _hang(_messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
-    await asyncio.sleep(10)
-    raise AssertionError("unreachable")
-
-
 async def _overload_mid_stream(_messages: list[ModelMessage], _info: AgentInfo) -> AsyncIterator[str | DeltaToolCalls]:
     yield "Checking the"
     raise RuntimeError("overloaded")
@@ -77,7 +72,7 @@ def _agent(model: FunctionModel, model_id: str = "test:model") -> Agent[None, st
     return agent
 
 
-def _sentinel(tmp_path: Path, model: FunctionModel, *, timeout: timedelta = timedelta(seconds=0.05)) -> Sentinel:
+def _sentinel(tmp_path: Path, model: FunctionModel, *, timeout: timedelta) -> Sentinel:
     (tmp_path / "skills").mkdir(exist_ok=True)
     return Sentinel(
         model="test:model",
@@ -150,9 +145,23 @@ async def test_failed_request_keeps_its_context_with_the_error(tmp_path: Path, d
 
 
 @pytest.mark.asyncio
-async def test_sentinel_timeout_marks_its_context_failed(tmp_path: Path, db_factory) -> None:
+async def test_sentinel_timeout_marks_its_context_failed(
+    tmp_path: Path, db_factory, monkeypatch: pytest.MonkeyPatch
+) -> None:
     engine, active, _subscriber = _session(tmp_path, db_factory)
-    sentinel = _sentinel(tmp_path, ReplayStreamModel(_hang))
+    deadline = asyncio.timeout(None)
+
+    async def _hang_past_the_deadline(_messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
+        # The request expires the deadline itself, so it is in flight for sure. A short real deadline
+        # fires before the request has started when the runner is busy, and then there is no context.
+        deadline.reschedule(asyncio.get_running_loop().time())
+        await asyncio.Event().wait()
+        raise AssertionError("unreachable")
+
+    sentinel = _sentinel(tmp_path, ReplayStreamModel(_hang_past_the_deadline), timeout=timedelta(hours=1))
+    # This reaches every `asyncio.timeout` call while the test runs. Only the evaluation makes one; a second
+    # caller would fail loudly on entering the same deadline again.
+    monkeypatch.setattr("carapace.security.sentinel.asyncio.timeout", lambda _delay: deadline)
 
     with engine.llm_request_recording(active):
         verdict = await sentinel.evaluate_domain_access(
