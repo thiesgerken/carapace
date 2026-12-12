@@ -9,13 +9,14 @@ against the host surface provided by session.engine.
 from __future__ import annotations
 
 import asyncio
+import secrets
 import sys
 import time
 import traceback
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from typing import Any, Protocol
 
@@ -49,7 +50,7 @@ from ..security.context import (
     format_denial_message,
     normalize_optional_message,
 )
-from ..spans import SpanNotice, TurnTrace, attach, span
+from ..spans import Span, SpanNotice, TurnTrace, attach, span
 from ..usage import (
     BudgetGauge,
     SessionBudgetExceededError,
@@ -57,6 +58,8 @@ from ..usage import (
 )
 from ..ws_models import ApprovalRequest, ApprovalResponse, FinalStatus, ToolCallStream, TurnMessage, TurnUsage
 from .attachments import augment_prompt
+from .compaction import is_fold_message
+from .compaction_engine import history_with_cut_off_turn
 from .live_stream import LiveStream
 from .manager import SessionManager
 from .open_approvals import closing_events_for_open_approvals
@@ -65,6 +68,14 @@ from .types import TURN_FAILED, TURN_INTERRUPTED, ActiveSession, RunningToolCall
 
 _TURN_CANCELLED_TOOL_MESSAGE = "Tool call was canceled because the turn ended before it completed."
 TURN_INTERRUPTED_MESSAGE = "The previous turn was interrupted before completion."
+# Both the user and the agent read these.
+SERVER_RESTARTED_MESSAGE = "The server restarted during this turn and ended it before completion."
+_SERVER_RESTARTED_TOOL_MESSAGE = (
+    "The server restarted while this call was running. It may have taken effect, fully or in part: check before you "
+    "repeat it."
+)
+# A turn cut off longer ago than this is closed without marking its session unread.
+_CUT_OFF_TURN_NEWS = timedelta(days=1)
 
 
 def _error_summary(exc: Exception) -> str:
@@ -72,6 +83,15 @@ def _error_summary(exc: Exception) -> str:
     # request, and the full message may carry server internals (the traceback goes to the UI only).
     first_line = str(exc).splitlines()[0][:200] if str(exc) else ""
     return f"{type(exc).__name__}: {first_line}"
+
+
+def _saved_since(history: list[ModelMessage], turn_started_at: datetime) -> bool:
+    """Whether *history* was already saved with the turn that started then: the server died right after."""
+    return any(
+        isinstance(part, UserPromptPart) and not is_fold_message(message) and part.timestamp >= turn_started_at
+        for message in history
+        for part in message.parts
+    )
 
 
 def _truncate_for_log(text: str, limit: int = 160) -> str:
@@ -620,6 +640,53 @@ class SessionTurnMixin(SessionTurnHost):
         self._record_reply(session_id)
         self._session_changed(session_id)
 
+    def _close_cut_off_turn(self, session_id: str) -> None:
+        """End the session's last turn if the server died during it: in the transcript, in the agent's history
+        (rebuilt from the events, which lack only the thinking) and in the session's status."""
+        events = self._session_mgr.load_events(session_id)
+        turn_start = turn_start_indexes(events)[-1]
+        turn = events[turn_start:]
+        if any(is_turn_terminal_event(event) for event in turn):
+            return
+        started_at, cut_off_at = (datetime.fromisoformat(event["timestamp"]) for event in (turn[0], turn[-1]))
+        history = self._session_mgr.load_history(session_id)
+
+        # The provider's compaction went with the process; the next request sends the originals, and it compacts anew.
+        kept = [event for event in turn if event.get("role") != "compaction" or event.get("failed")]
+        closed = self._complete_cancelled_events(
+            [*events[:turn_start], *kept], turn_start, _SERVER_RESTARTED_TOOL_MESSAGE
+        )
+        turn_id = turn[0].get("turn_id")
+        error = {"role": "error", "content": SERVER_RESTARTED_MESSAGE, "turn_id": turn_id}
+        closed.append(error)
+        for event in closed[turn_start + len(kept) :]:
+            event["timestamp"] = cut_off_at.isoformat()
+
+        if not _saved_since(history, started_at):
+            history = history_with_cut_off_turn(
+                history, self._session_mgr.load_compaction(session_id), closed, turn_start
+            )
+        now = datetime.now(tz=UTC)
+        self._session_mgr.clear_llm_request_state(session_id)
+        self._session_mgr.save_cut_off_turn(
+            session_id,
+            events=closed,
+            history=history,
+            turn_id=turn_id,
+            root_span=Span(
+                span_id=secrets.token_hex(8),
+                parent_id=None,
+                kind="turn",
+                name="turn",
+                started_at=started_at,
+                ended_at=cut_off_at,
+                status="error",
+                attrs={"prompt": _truncate_for_log(turn[0]["content"], 60)},
+            ),
+            replied_at=now if now - cut_off_at < _CUT_OFF_TURN_NEWS else None,
+        )
+        logger.warning(f"Closed a turn that a server restart cut off at {cut_off_at}: session={session_id}")
+
     def _join_turn(self, active: ActiveSession, messages: Sequence[TurnMessage], turn_id: str) -> None:
         """Count *messages* into the running turn *turn_id* and start the runs among them."""
         active.turn_messages += len(messages)
@@ -823,7 +890,6 @@ class SessionTurnMixin(SessionTurnHost):
     ) -> None:
         self._close_turn_approvals(active, session_id)
         await self.requests_closed(active)
-        self._session_mgr.save_history(session_id, messages)
         self._session_mgr.save_state(active.state)
         self._save_turn_progress(session_id, active)
         await self._refresh_sandbox_snapshot_after_turn(session_id)
@@ -843,6 +909,8 @@ class SessionTurnMixin(SessionTurnHost):
                 "ttft_ms": stats["ttft_ms"],
                 "generation_ms": stats["generation_ms"],
             }
+        # With nothing to wait for in between: a kill would leave an answer that only the agent knows.
+        self._session_mgr.save_history(session_id, messages)
         self._session_mgr.append_events(session_id, [assistant_event])
         assistant_event_index = len(self._session_mgr.load_events(session_id)) - 1
 
@@ -1124,6 +1192,8 @@ class SessionTurnMixin(SessionTurnHost):
             tool_id = pending_call.get("tool_id")
             if isinstance(tool_id, str) and tool_id:
                 synthetic_result["tool_id"] = tool_id
+            if model_tool_call_id := pending_call.get("model_tool_call_id"):
+                synthetic_result["model_tool_call_id"] = model_tool_call_id
             completed.append(synthetic_result)
 
         return completed

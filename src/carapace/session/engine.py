@@ -298,6 +298,18 @@ class SessionEngine(
             if state is not None and state.latest_move == _SYSTEM_FORWARD:
                 self._record_move(state, "background", actor="system")
 
+    def close_cut_off_turns(self) -> None:
+        """End the turns that died with the previous server process. Only valid at startup, like
+        ``close_orphaned_approval_requests``, whose closing events belong inside these turns: call it first."""
+        if self._active:
+            raise RuntimeError("Cut-off turns can only be closed before any session is active")
+        for session_id in self._session_mgr.session_ids_with_cut_off_turn():
+            try:
+                self._close_cut_off_turn(session_id)
+            except Exception:
+                # One session with events nobody foresaw must not keep the server from starting for all others.
+                logger.exception(f"Could not close the cut-off turn of session {session_id}")
+
     def _ensure_active(self, session_id: str) -> ActiveSession:
         """Return or create the in-memory ``ActiveSession`` for *session_id*."""
         if session_id in self._active:

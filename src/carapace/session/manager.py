@@ -827,6 +827,55 @@ class SessionManager:
         with self._session_factory() as db:
             return list(db.scalars(stmt).all())
 
+    def session_ids_with_cut_off_turn(self) -> list[str]:
+        """Sessions whose last turn has no end in the event log: the last event that starts or ends a turn
+        (see ``transcript.is_turn_terminal_event``) is a user message.
+
+        Reads each session's log from its end, so it does not get slower with the length of the logs.
+        """
+        role = SessionEventRow.data["role"].as_string()
+        partial = SessionEventRow.data["partial"].as_boolean()
+        last_role = (
+            select(role)
+            .where(
+                SessionEventRow.session_id == SessionRow.session_id,
+                or_(role.in_(["user", "error"]), and_(role == "assistant", partial.is_not(True))),
+            )
+            .order_by(SessionEventRow.seq.desc())
+            .limit(1)
+            .correlate(SessionRow)
+            .scalar_subquery()
+        )
+        with self._session_factory() as db:
+            return list(db.scalars(select(SessionRow.session_id).where(last_role == "user")))
+
+    def save_cut_off_turn(
+        self,
+        session_id: str,
+        *,
+        events: list[dict[str, Any]],
+        history: list[ModelMessage],
+        turn_id: str | None,
+        root_span: Span,
+        replied_at: datetime | None,
+    ) -> None:
+        """Write what closes a cut-off turn at once: a server that dies in between must not find half of it.
+
+        Without *replied_at* the session's read tracking stays as it is; without *turn_id* (events from before
+        turns had one) there is no span to write.
+        """
+        with self._events_lock, self._session_factory.begin() as db:
+            db.execute(delete(SessionEventRow).where(SessionEventRow.session_id == session_id))
+            db.add_all(self._event_row(session_id, seq, event) for seq, event in enumerate(events))
+            db.merge(SessionHistoryRow(session_id=session_id, messages=history))
+            if turn_id is not None:
+                db.add(SessionSpanRow(session_id=session_id, turn_id=turn_id, **root_span.model_dump()))
+            if replied_at is not None:
+                db.execute(
+                    update(SessionRow).where(SessionRow.session_id == session_id).values(last_reply_at=replied_at)
+                )
+        self._notify_change()
+
     # --- Audit log (append-only) ---
 
     def append_audit(self, session_id: str, entry: dict[str, Any]) -> None:
