@@ -1,6 +1,15 @@
 # CHANGELOG
 
 
+## v0.234.1 (2026-12-12)
+
+### 🔒️ Fix security or privacy issues
+
+- fix: refuse a tag named like the default branch
+- fix: refuse pushed branches and tags that shadow Git's own names
+- fix: sync the knowledge repo by full ref names
+- fix: accept only branches and tags from sandboxes and ignore replace refs
+
 ## v0.234.0 (2026-12-12)
 
 ### ✨ Introduce new features
