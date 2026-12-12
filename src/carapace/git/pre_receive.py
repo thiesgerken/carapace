@@ -82,8 +82,9 @@ def main() -> int:
             return 1
         # Git resolves a short name to a tag or branch before a remote's branch, here and in every clone.
         name = ref.split("/", 2)[2]
-        if name == "HEAD" or name.startswith(("refs/", "origin/")):
-            print(f"DENIED: {name} is a name Git uses itself, choose another one", file=sys.stderr)
+        is_default_tag = ref == f"refs/tags/{os.environ['CARAPACE_DEFAULT_BRANCH']}"
+        if is_default_tag or name == "HEAD" or name.startswith(("refs/", "origin/")):
+            print(f"DENIED: the name {name} is reserved, choose another one", file=sys.stderr)
             return 1
         if new_sha != null_sha:
             oversized = _oversized_artifacts(new_sha)

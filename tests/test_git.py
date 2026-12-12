@@ -392,20 +392,24 @@ class TestPreReceiveHook:
         receiver = GitStore(sender.repo_dir.parent / "receiver")
         assert (await receiver._run("rev-parse", "--verify", ref))[0] != 0
 
-    @pytest.mark.parametrize("kind", ["heads", "tags"])
-    @pytest.mark.parametrize("name", ["HEAD", "origin/main", "refs/heads/main"])
-    async def test_names_git_uses_itself_are_refused(
+    @pytest.mark.parametrize(
+        "ref",
+        [
+            *(f"{kind}/{name}" for kind in ("heads", "tags") for name in ("HEAD", "origin/main", "refs/heads/main")),
+            "tags/main",
+        ],
+    )
+    async def test_reserved_names_are_refused(
         self,
         sender: GitStore,
         hook_env: None,
         sentinel_api: SentinelStub,
-        kind: str,
-        name: str,
+        ref: str,
     ) -> None:
-        code, output = await sender._run("push", "origin", f"HEAD:refs/{kind}/{name}")
+        code, output = await sender._run("push", "origin", f"HEAD:refs/{ref}")
 
         assert code != 0
-        assert f"DENIED: {name} is a name Git uses itself" in output
+        assert f"DENIED: the name {ref.split('/', 1)[1]} is reserved" in output
         assert sentinel_api.requests == []
 
     async def test_tag_is_reviewed(self, sender: GitStore, hook_env: None, sentinel_api: SentinelStub) -> None:
