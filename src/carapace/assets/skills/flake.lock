@@ -11,11 +11,11 @@
       },
       "locked": {
         "dir": "src/carapace/assets/skills/artifacts",
-        "lastModified": 1796032575,
-        "narHash": "sha256-6yGAQFcbwLWsWypv3UxqhGW7G3fwez3Hf+ZzRzKhyFo=",
+        "lastModified": 1797074544,
+        "narHash": "sha256-48xtbB/iyVPNh5TreQ3/2JPe5stOED5AO102ZgY/irg=",
         "owner": "thiesgerken",
         "repo": "carapace",
-        "rev": "fa7cc56ee3d701cf29022752735efee148aef33f",
+        "rev": "b66695452f0cd7664bcce51116a65d7f33f8eba2",
         "type": "github"
       },
       "original": {
@@ -36,11 +36,11 @@
       },
       "locked": {
         "dir": "nix/skills",
-        "lastModified": 1796032575,
-        "narHash": "sha256-6yGAQFcbwLWsWypv3UxqhGW7G3fwez3Hf+ZzRzKhyFo=",
+        "lastModified": 1797074544,
+        "narHash": "sha256-48xtbB/iyVPNh5TreQ3/2JPe5stOED5AO102ZgY/irg=",
         "owner": "thiesgerken",
         "repo": "carapace",
-        "rev": "fa7cc56ee3d701cf29022752735efee148aef33f",
+        "rev": "b66695452f0cd7664bcce51116a65d7f33f8eba2",
         "type": "github"
       },
       "original": {
@@ -61,11 +61,11 @@
       },
       "locked": {
         "dir": "src/carapace/assets/skills/create-skill",
-        "lastModified": 1796032575,
-        "narHash": "sha256-6yGAQFcbwLWsWypv3UxqhGW7G3fwez3Hf+ZzRzKhyFo=",
+        "lastModified": 1797074544,
+        "narHash": "sha256-48xtbB/iyVPNh5TreQ3/2JPe5stOED5AO102ZgY/irg=",
         "owner": "thiesgerken",
         "repo": "carapace",
-        "rev": "fa7cc56ee3d701cf29022752735efee148aef33f",
+        "rev": "b66695452f0cd7664bcce51116a65d7f33f8eba2",
         "type": "github"
       },
       "original": {
@@ -86,11 +86,11 @@
       },
       "locked": {
         "dir": "src/carapace/assets/skills/credentials",
-        "lastModified": 1796032575,
-        "narHash": "sha256-6yGAQFcbwLWsWypv3UxqhGW7G3fwez3Hf+ZzRzKhyFo=",
+        "lastModified": 1797074544,
+        "narHash": "sha256-48xtbB/iyVPNh5TreQ3/2JPe5stOED5AO102ZgY/irg=",
         "owner": "thiesgerken",
         "repo": "carapace",
-        "rev": "fa7cc56ee3d701cf29022752735efee148aef33f",
+        "rev": "b66695452f0cd7664bcce51116a65d7f33f8eba2",
         "type": "github"
       },
       "original": {
@@ -111,11 +111,11 @@
       },
       "locked": {
         "dir": "src/carapace/assets/skills/ferret",
-        "lastModified": 1796032575,
-        "narHash": "sha256-6yGAQFcbwLWsWypv3UxqhGW7G3fwez3Hf+ZzRzKhyFo=",
+        "lastModified": 1797074544,
+        "narHash": "sha256-48xtbB/iyVPNh5TreQ3/2JPe5stOED5AO102ZgY/irg=",
         "owner": "thiesgerken",
         "repo": "carapace",
-        "rev": "fa7cc56ee3d701cf29022752735efee148aef33f",
+        "rev": "b66695452f0cd7664bcce51116a65d7f33f8eba2",
         "type": "github"
       },
       "original": {
@@ -136,11 +136,11 @@
       },
       "locked": {
         "dir": "src/carapace/assets/skills/matrix",
-        "lastModified": 1796486586,
-        "narHash": "sha256-lj0RuOTGrApNCrrjUie3zZXUZkb46oUl8ytjfj5q8PI=",
+        "lastModified": 1797074544,
+        "narHash": "sha256-48xtbB/iyVPNh5TreQ3/2JPe5stOED5AO102ZgY/irg=",
         "owner": "thiesgerken",
         "repo": "carapace",
-        "rev": "ba91ff91ef8086bd03e57a962f492e7212b1cc28",
+        "rev": "b66695452f0cd7664bcce51116a65d7f33f8eba2",
         "type": "github"
       },
       "original": {
@@ -161,11 +161,11 @@
       },
       "locked": {
         "dir": "src/carapace/assets/skills/mermaid",
-        "lastModified": 1796032575,
-        "narHash": "sha256-6yGAQFcbwLWsWypv3UxqhGW7G3fwez3Hf+ZzRzKhyFo=",
+        "lastModified": 1797074544,
+        "narHash": "sha256-48xtbB/iyVPNh5TreQ3/2JPe5stOED5AO102ZgY/irg=",
         "owner": "thiesgerken",
         "repo": "carapace",
-        "rev": "fa7cc56ee3d701cf29022752735efee148aef33f",
+        "rev": "b66695452f0cd7664bcce51116a65d7f33f8eba2",
         "type": "github"
       },
       "original": {
@@ -177,11 +177,11 @@
     },
     "nixpkgs": {
       "locked": {
-        "lastModified": 1795963614,
-        "narHash": "sha256-n1a5xx+EsopmJXtW7iCKm/ZdWxndx4FJT8ZFpGbvkXo=",
+        "lastModified": 1796799557,
+        "narHash": "sha256-rrW2cA6jM5VYd2NOOsqf+MhcY+SbEPWKqzGN5HQ7pIY=",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "9aa1957a97793db1ac0df0b9f6a9d1da286a24f9",
+        "rev": "1a679097240bd2402722c2ee3340320ee9b770c5",
         "type": "github"
       },
       "original": {
@@ -291,11 +291,11 @@
       },
       "locked": {
         "dir": "src/carapace/assets/skills/web",
-        "lastModified": 1796032575,
-        "narHash": "sha256-6yGAQFcbwLWsWypv3UxqhGW7G3fwez3Hf+ZzRzKhyFo=",
+        "lastModified": 1797074544,
+        "narHash": "sha256-48xtbB/iyVPNh5TreQ3/2JPe5stOED5AO102ZgY/irg=",
         "owner": "thiesgerken",
         "repo": "carapace",
-        "rev": "fa7cc56ee3d701cf29022752735efee148aef33f",
+        "rev": "b66695452f0cd7664bcce51116a65d7f33f8eba2",
         "type": "github"
       },
       "original": {
@@ -316,11 +316,11 @@
       },
       "locked": {
         "dir": "src/carapace/assets/skills/wikipedia",
-        "lastModified": 1796032575,
-        "narHash": "sha256-6yGAQFcbwLWsWypv3UxqhGW7G3fwez3Hf+ZzRzKhyFo=",
+        "lastModified": 1797074544,
+        "narHash": "sha256-48xtbB/iyVPNh5TreQ3/2JPe5stOED5AO102ZgY/irg=",
         "owner": "thiesgerken",
         "repo": "carapace",
-        "rev": "fa7cc56ee3d701cf29022752735efee148aef33f",
+        "rev": "b66695452f0cd7664bcce51116a65d7f33f8eba2",
         "type": "github"
       },
       "original": {
