@@ -152,6 +152,12 @@ class GitStore:
             # Ensure updateInstead is set even on existing repos
             await self._run("config", "receive.denyCurrentBranch", "updateInstead")
 
+        # A replace ref makes Git show another object's content under a commit's hash. Reviews, the
+        # working tree and skill builds must all see what a clone gets.
+        code, out = await self._run("config", "core.useReplaceRefs", "false")
+        if code != 0:
+            raise RuntimeError(f"could not disable replace refs: {out}")
+
         self._install_hook()
 
     def _install_hook(self) -> None:

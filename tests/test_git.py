@@ -115,6 +115,17 @@ class TestGitStoreEnsureRepo:
         _, out = await store._run("config", "receive.denyCurrentBranch")
         assert out == "updateInstead"
 
+    async def test_replace_refs_are_ignored(self, repo_dir: Path):
+        store = GitStore(repo_dir)
+        await store.ensure_repo()
+        for content in ("shown", "real"):
+            (repo_dir / "note.md").write_text(content)
+            await store.commit(["note.md"], content)
+        await store._run("replace", "HEAD", "HEAD~1")
+
+        _, out = await store._run("show", "HEAD:note.md")
+        assert out == "real"
+
 
 @dataclass
 class SentinelStub:
@@ -309,6 +320,31 @@ class TestPreReceiveHook:
 
         assert code != 0
         assert "DENIED: failed to reach sentinel API" in output
+
+    @pytest.mark.parametrize("namespace", ["refs/replace", "refs/remotes/origin", "refs/notes"])
+    async def test_only_branches_and_tags_are_accepted(
+        self,
+        sender: GitStore,
+        hook_env: None,
+        sentinel_api: SentinelStub,
+        namespace: str,
+    ) -> None:
+        ref = f"{namespace}/{await sender.head_sha()}"
+
+        code, output = await sender._run("push", "origin", f"HEAD:{ref}")
+
+        assert code != 0
+        assert f"DENIED: {ref} is neither a branch nor a tag" in output
+        assert sentinel_api.requests == []
+        receiver = GitStore(sender.repo_dir.parent / "receiver")
+        assert (await receiver._run("rev-parse", "--verify", ref))[0] != 0
+
+    async def test_tag_is_reviewed(self, sender: GitStore, hook_env: None, sentinel_api: SentinelStub) -> None:
+        code, output = await sender._run("push", "origin", "HEAD:refs/tags/v1")
+
+        assert code == 0, output
+        [payload] = sentinel_api.requests
+        assert payload["ref"] == "refs/tags/v1"
 
     async def test_empty_input_is_denied(self, sender: GitStore, hook_env: None) -> None:
         hook = sender.repo_dir.parent / "receiver" / ".git" / "hooks" / "pre-receive"

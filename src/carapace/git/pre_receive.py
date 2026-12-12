@@ -63,6 +63,11 @@ def main() -> int:
     for line in sys.stdin:
         old_sha, new_sha, ref = line.split()
         evaluated = True
+        # Other namespaces can change what Git shows here (refs/replace) or what the server compares
+        # against (refs/remotes), so accepting them would undermine the review of later pushes.
+        if not ref.startswith(("refs/heads/", "refs/tags/")):
+            print(f"DENIED: {ref} is neither a branch nor a tag", file=sys.stderr)
+            return 1
         if new_sha != null_sha:
             oversized = _oversized_artifacts(new_sha)
             for artifact in oversized:
