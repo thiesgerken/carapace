@@ -5087,6 +5087,21 @@ def test_ws_connect_mid_stream_replays_what_the_request_streamed_after_the_hands
     active.live_stream = LiveStream()
 
 
+def test_ws_handshake_that_fails_ends_the_subscription(client, auth_headers, monkeypatch):
+    sid = client.post("/api/sessions", headers=auth_headers).json()["session_id"]
+    active = srv._engine.get_or_activate(sid)
+    monkeypatch.setattr(srv._engine.session_mgr, "load_queue", MagicMock(side_effect=RuntimeError("queue unreadable")))
+
+    with client.websocket_connect(f"/api/chat/{sid}", headers=auth_headers) as ws:
+        assert ws.receive_json()["type"] == "status"
+        with pytest.raises(WebSocketDisconnect) as closed:
+            ws.receive_json()
+
+    assert closed.value.code == 1011
+    # Left subscribed, it would hold back every later broadcast for good.
+    assert active.subscribers == []
+
+
 def test_history_tool_call_carries_the_provider_call_id(client, auth_headers):
     create_resp = client.post("/api/sessions", headers=auth_headers)
     sid = create_resp.json()["session_id"]

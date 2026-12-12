@@ -18,3 +18,13 @@ export function streamThinking(messages: ChatMessage[], content: string, replaye
   if (last?.kind !== "thinking_streaming") return [...messages, { kind: "thinking_streaming", content }];
   return messages.with(-1, { ...last, content: replayed ? content : last.content + content });
 }
+
+/**
+ * Without the bubbles still being written. For a socket that has just reconnected: the server sends what
+ * the running request wrote and no saved message holds again, and what was saved meanwhile comes with the
+ * history, so a bubble kept from before would show its text a second time.
+ */
+export function dropLiveText(messages: ChatMessage[]): ChatMessage[] {
+  const isLiveText = (m: ChatMessage) => m.kind === "streaming" || m.kind === "thinking_streaming";
+  return messages.some(isLiveText) ? messages.filter((m) => !isLiveText(m)) : messages;
+}

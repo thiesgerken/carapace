@@ -349,39 +349,8 @@ class WebSocketSubscriber:
         )
 
 
-@router.websocket("/chat/{session_id}")
-async def chat_ws(
-    websocket: WebSocket,
-    session_id: str,
-    ctx: Annotated[AuthContext, Depends(verify_ws_context)],
-    client_id: Annotated[str | None, Query()] = None,
-    observe: Annotated[bool, Query()] = False,
-) -> None:
-    current_state = server._engine.session_mgr.load_state(session_id)
-    if current_state is None or not server._engine.session_mgr.is_owned_by(session_id, ctx.identity.username):
-        logger.warning(f"WebSocket rejected — session {session_id} not found")
-        await websocket.close(code=4004, reason="Session not found")
-        return
-
-    await websocket.accept()
-    logger.info(f"WebSocket connected for session {session_id}")
-
-    # Presence keeps push notifications from the user, so only the user reading along registers it: a browser
-    # session that is not an observer (the debug view shows no approvals). An API key that follows the stream
-    # (a script, a bot) is not the user watching and must not silence their notifications.
-    reads_along = ctx.grants is None and not observe
-    ws_source_id = ((client_id.strip() if client_id else "") or f"ws:{uuid.uuid4().hex}") if reads_along else None
-    if ws_source_id is not None:
-        await _set_notification_presence(
-            session_id=session_id,
-            source_id=ws_source_id,
-            focus_state="visible",
-        )
-
-    sub = WebSocketSubscriber(websocket)
-    active = server._engine.subscribe(session_id, sub)
-    live_stream = sub.begin_handshake(active)
-
+async def _send_session_state(websocket: WebSocket, session_id: str, active: ActiveSession) -> None:
+    """The first part of the connect handshake: what a client needs to show the session as it is right now."""
     agent_running = active.agent_task is not None and not active.agent_task.done()
     usage = server._engine._turn_usage_payload(active)
     with contextlib.suppress(Exception):
@@ -441,9 +410,43 @@ async def chat_ws(
                         command=pp.get("command", ""),
                     ),
                 )
-    await sub.finish_handshake(live_stream)
 
+
+@router.websocket("/chat/{session_id}")
+async def chat_ws(
+    websocket: WebSocket,
+    session_id: str,
+    ctx: Annotated[AuthContext, Depends(verify_ws_context)],
+    client_id: Annotated[str | None, Query()] = None,
+    observe: Annotated[bool, Query()] = False,
+) -> None:
+    current_state = server._engine.session_mgr.load_state(session_id)
+    if current_state is None or not server._engine.session_mgr.is_owned_by(session_id, ctx.identity.username):
+        logger.warning(f"WebSocket rejected — session {session_id} not found")
+        await websocket.close(code=4004, reason="Session not found")
+        return
+
+    await websocket.accept()
+    logger.info(f"WebSocket connected for session {session_id}")
+
+    # Presence keeps push notifications from the user, so only the user reading along registers it: a browser
+    # session that is not an observer (the debug view shows no approvals). An API key that follows the stream
+    # (a script, a bot) is not the user watching and must not silence their notifications.
+    reads_along = ctx.grants is None and not observe
+    ws_source_id = ((client_id.strip() if client_id else "") or f"ws:{uuid.uuid4().hex}") if reads_along else None
+    if ws_source_id is not None:
+        await _set_notification_presence(
+            session_id=session_id,
+            source_id=ws_source_id,
+            focus_state="visible",
+        )
+
+    sub = WebSocketSubscriber(websocket)
+    active = server._engine.subscribe(session_id, sub)
+    live_stream = sub.begin_handshake(active)
     try:
+        await _send_session_state(websocket, session_id, active)
+        await sub.finish_handshake(live_stream)
         # The socket only sends: actions go over REST. Anything a client sends ends the connection.
         message = await websocket.receive()
         if message["type"] == "websocket.disconnect":

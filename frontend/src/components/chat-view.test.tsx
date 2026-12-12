@@ -18,6 +18,8 @@ import {
   sendAfterUnarchive,
 } from "./chat-view";
 import { turnTimelineHref } from "./message";
+import { dropLiveText } from "@/lib/live-text";
+import { startStreamedCall } from "@/lib/live-tool-calls";
 import type { ChatMessage, HistoryMessage } from "@/lib/types";
 
 test("countSubmittedUserMessages counts user messages, a slash line included, but no shorthand card", () => {
@@ -343,6 +345,38 @@ test("a reconnect in the middle of a reply keeps what the model has written so f
   assert.equal(caughtUp[1].kind === "tool_call" && caughtUp[1].result, "# weather");
   // Last, so the next token appends to it rather than starting a new reply with only the tail.
   assert.deepEqual(caughtUp.at(-1), { kind: "streaming", content: "The weather skill gives you" });
+});
+
+test("narration saved while the socket was down shows once after the reconnect", () => {
+  const live: ChatMessage[] = [
+    { kind: "user", content: "summarize the skill" },
+    { kind: "streaming", content: "Let me read" },
+  ];
+  // The model finished the sentence and started a tool call while the socket was down: the server
+  // has nothing unsaved to replay.
+  const history: HistoryMessage[] = [
+    { role: "user", content: "summarize the skill" },
+    { role: "assistant", content: "Let me read the skill first.", partial: true },
+    { role: "tool_call", content: "", tool: "read_skill", args: { skill_name: "weather" }, detail: "", tool_id: "tool-1" },
+  ];
+
+  const caughtUp = catchUpFromHistory(dropLiveText(live), history, []);
+  assert.deepEqual(caughtUp.map((m) => m.kind), ["user", "assistant", "tool_call"]);
+  assert.equal(caughtUp[1].kind === "assistant" && caughtUp[1].content, "Let me read the skill first.");
+});
+
+test("the first history load keeps what the socket replayed before it arrived", () => {
+  // The socket connected and replayed the running request before the history response came back.
+  const live: ChatMessage[] = startStreamedCall([{ kind: "streaming", content: "Let me read the skill" }], "call_2", "exec");
+  const history: HistoryMessage[] = [
+    { role: "user", content: "summarize the skill" },
+    { role: "tool_call", content: "", tool: "read_skill", args: { skill_name: "weather" }, detail: "", tool_id: "tool-1" },
+    { role: "tool_result", content: "", tool: "read_skill", tool_id: "tool-1", result: "# weather" },
+  ];
+
+  const loaded = catchUpFromHistory(live, history, []);
+  assert.deepEqual(loaded.map((m) => m.kind), ["user", "tool_call", "streaming", "tool_call"]);
+  assert.deepEqual(loaded.slice(2), live);
 });
 
 test("a send into an archived session unarchives it before the message goes out", async () => {

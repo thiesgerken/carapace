@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { streamText, streamThinking } from "./live-text";
+import { dropLiveText, streamText, streamThinking } from "./live-text";
 import type { ChatMessage } from "./types";
 
 const user: ChatMessage = { kind: "user", content: "hi" };
@@ -30,4 +30,10 @@ test("thinking streams the same way and keeps the bubble's reasoning figures", (
   assert.deepEqual(streamThinking([user, open], "er", false), [user, { kind: "thinking_streaming", content: "the user", reasoningTokens: 12 }]);
   assert.deepEqual(streamThinking([user, open], "Hm, the user", true), [user, { kind: "thinking_streaming", content: "Hm, the user", reasoningTokens: 12 }]);
   assert.deepEqual(streamThinking([user], "Hm", true), [user, { kind: "thinking_streaming", content: "Hm" }]);
+});
+
+test("a reconnect drops the bubbles still being written and leaves the rest alone", () => {
+  const settled: ChatMessage[] = [user, { kind: "assistant", content: "Done." }];
+  assert.equal(dropLiveText(settled), settled);
+  assert.deepEqual(dropLiveText([user, { kind: "thinking_streaming", content: "Hm" }, { kind: "streaming", content: "Let me" }]), [user]);
 });

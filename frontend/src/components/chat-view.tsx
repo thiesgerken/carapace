@@ -100,7 +100,7 @@ import {
   startStreamedCall,
   streamingCallIndex,
 } from "@/lib/live-tool-calls";
-import { streamText, streamThinking } from "@/lib/live-text";
+import { dropLiveText, streamText, streamThinking } from "@/lib/live-text";
 import { Message } from "./message";
 import { ToolCallGroup, groupRenderItems } from "./tool-call-group";
 import { hasSessionArtifacts, SessionArtifactsSection, useSessionArtifacts } from "./session-artifacts-section";
@@ -1833,6 +1833,9 @@ export function ChatView({
   // The server doesn't resend what it broadcast while the socket was down (a call's result, a finished
   // turn), so the chat catches up from the saved history. The same sequence guard as `done`'s refetch.
   const onWsReconnect = useCallback(() => {
+    // Here and not at the disconnect, so the text stays readable while the socket is down. This runs when
+    // the socket opens, before its first message, so the replayed text lands after the drop.
+    setMessages(dropLiveText);
     const refetchSeq = ++doneRefetchSeqRef.current;
     fetchHistory(server, token, sessionId)
       .then((history) => {

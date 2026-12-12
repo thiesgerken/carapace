@@ -57,7 +57,7 @@ After `subscribe` succeeds:
    - `thinking` with `replayed: true`: the request's thinking so far, only while thinking is what the model writes right now (no text or tool call has followed it).
    - `tool_call_start` and one `tool_call_delta` with the args written so far, for every call the model is still writing.
 
-   A replayed `token` or `thinking` replaces the text of the client's open bubble (or opens one); live chunks are appended. So a socket that reconnects without a reload shows nothing twice.
+   A replayed `token` or `thinking` replaces the text of the client's open bubble (or opens one); live chunks are appended. The web UI also drops its open text and thinking bubbles when the socket reconnects, before the first message: what was saved while it was down comes with the history, the rest with this replay. So a socket that reconnects without a reload shows nothing twice.
 
 If an agent turn was already in progress, new subscribers then receive **broadcast** events (`token`, `tool_call`, etc.) as they occur. Broadcasts that happen during the handshake are held back and sent after it, in order: the first live chunk continues exactly where the replayed text ends.
 
