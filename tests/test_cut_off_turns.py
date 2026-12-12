@@ -54,11 +54,14 @@ def _first_turn_history() -> list[ModelMessage]:
     ]
 
 
-def _session(engine: SessionEngine, events: list[dict[str, Any]], *, ago: timedelta = timedelta(minutes=5)) -> str:
-    """A session whose process died after *events*, the last of them written *ago*."""
+def _session(engine: SessionEngine, events: list[dict[str, Any]], *, running: str | None = "t2") -> str:
+    """A session whose process died after *events*, during the turn *running*."""
     mgr = engine.session_mgr
-    sid = mgr.create_session("user", user="thies").session_id
-    last = datetime.now(tz=UTC) - ago
+    state = mgr.create_session("user", user="thies")
+    state.running_turn_id = running
+    mgr.save_state(state)
+    sid = state.session_id
+    last = datetime.now(tz=UTC) - timedelta(minutes=5)
     mgr.append_events(
         sid,
         [
@@ -117,6 +120,7 @@ def test_a_cut_off_turn_ends_in_the_transcript_the_history_and_the_status(engine
     assert len(completed_model_turn_end_indexes(history)) == len(completed_event_turns(events)) == 2
 
     assert mgr.unread_sessions([sid]) == mgr.failed_sessions([sid]) == {sid}
+    assert mgr.load_state(sid).running_turn_id is None
 
 
 def test_a_second_start_changes_nothing(engine: SessionEngine) -> None:
@@ -131,34 +135,45 @@ def test_a_second_start_changes_nothing(engine: SessionEngine) -> None:
     assert engine.session_mgr.load_history(sid) == history
 
 
-def test_only_sessions_whose_last_turn_has_no_end_are_found(engine: SessionEngine) -> None:
-    cut_off = [
-        _session(engine, _CUT_OFF_TURN),
-        _session(engine, [*_FIRST_TURN, _CUT_OFF_TURN[0]]),
-        _session(engine, [*_FIRST_TURN, *_CUT_OFF_TURN, {"role": "user", "content": "handed over", "turn_id": "t2"}]),
+def test_only_sessions_whose_state_names_a_running_turn_are_found(engine: SessionEngine) -> None:
+    running = _session(engine, [*_FIRST_TURN, *_CUT_OFF_TURN])
+    # An open turn alone is no evidence: a reset or a fork may have cut inside it on purpose.
+    _session(engine, [*_FIRST_TURN, *_CUT_OFF_TURN], running=None)
+    _session(engine, _FIRST_TURN, running=None)
+
+    assert engine.session_mgr.session_ids_with_cut_off_turn() == [running]
+
+
+def test_fork_and_reset_inside_a_turn_are_not_cut_off(engine: SessionEngine) -> None:
+    events = [
+        *_FIRST_TURN,
+        {"role": "user", "content": "more", "turn_id": "t2"},
+        {"role": "assistant", "content": "thinking", "partial": True, "turn_id": "t2"},
+        {"role": "assistant", "content": "sure", "turn_id": "t2"},
     ]
-    for events in (
-        [],
-        _FIRST_TURN,
-        [*_FIRST_TURN, {"role": "visibility", "visibility": "background"}],
-        [*_CUT_OFF_TURN, {"role": "error", "content": "boom", "turn_id": "t2"}],
-        # An earlier turn without an end is history: the user has gone on since.
-        [*_CUT_OFF_TURN, {"role": "user", "content": "go on", "turn_id": "t3"}, {"role": "assistant", "content": "ok"}],
-    ):
-        _session(engine, events)
+    sid, other = _session(engine, events, running=None), _session(engine, events, running=None)
+    with _patch_sentinel():
+        at_prompt = engine.fork_session(sid, event_index=2).session_id
+        at_partial = engine.fork_session(sid, event_index=3).session_id
+        asyncio.run(engine.reset_to_turn(other, 2))
+    engine._active.clear()
 
-    assert set(engine.session_mgr.session_ids_with_cut_off_turn()) == set(cut_off)
+    assert engine.session_mgr.session_ids_with_cut_off_turn() == []
+    for session_id in (at_prompt, at_partial, other):
+        assert engine.session_mgr.load_events(session_id)[-1].get("content") != SERVER_RESTARTED_MESSAGE
 
 
-def test_a_turn_cut_off_long_ago_is_closed_without_news(engine: SessionEngine) -> None:
-    sid = _session(engine, [*_FIRST_TURN, *_CUT_OFF_TURN], ago=timedelta(days=30))
+def test_a_marker_whose_turn_ended_or_never_began_is_only_cleared(engine: SessionEngine) -> None:
+    ended = _session(engine, [*_FIRST_TURN, *_CUT_OFF_TURN, {"role": "error", "content": "boom", "turn_id": "t2"}])
+    never_began = _session(engine, _FIRST_TURN, running="t3")
+    events = {sid: engine.session_mgr.load_events(sid) for sid in (ended, never_began)}
 
     engine.close_cut_off_turns()
 
-    error = engine.session_mgr.load_events(sid)[-1]
-    assert error["content"] == SERVER_RESTARTED_MESSAGE
-    assert datetime.now(tz=UTC) - datetime.fromisoformat(error["timestamp"]) > timedelta(days=29)
-    assert engine.session_mgr.unread_sessions([sid]) == set()
+    for sid in (ended, never_began):
+        assert engine.session_mgr.load_events(sid) == events[sid]
+        assert engine.session_mgr.load_state(sid).running_turn_id is None
+    assert engine.session_mgr.unread_sessions([ended, never_began]) == set()
 
 
 def test_messages_handed_to_the_turn_and_attachments_reach_the_history(engine: SessionEngine) -> None:
@@ -389,5 +404,57 @@ def test_the_agent_continues_after_a_server_that_died_during_a_tool_call(tmp_pat
         assert _prompts(sent) == ["read both", "please continue"]
         assert _returns(sent)["c1"] == "content of a"
         assert "The server restarted" in str(_returns(sent)["c2"])
+
+    asyncio.run(_run())
+
+
+def _gated_engine(tmp_path: Path, db_factory) -> tuple[SessionEngine, asyncio.Event]:
+    """An engine whose model answers each request only once the returned gate is set."""
+    gate = asyncio.Event()
+
+    async def respond(_messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
+        await gate.wait()
+        return ModelResponse(parts=[TextPart("done")])
+
+    engine = _make_engine(tmp_path, session_factory=db_factory)
+    engine._model_factory = lambda _name, *, user: ReplayStreamModel(respond)
+    return engine, gate
+
+
+def test_the_marker_names_the_running_turn_from_its_first_event_to_its_end(tmp_path: Path, db_factory) -> None:
+    async def _run() -> None:
+        with _patch_sentinel():
+            engine, gate = _gated_engine(tmp_path, db_factory)
+            mgr = engine.session_mgr
+            sid = mgr.create_session("user", user="thies").session_id
+            active = engine.get_or_activate(sid)
+
+            await engine.send_message(sid, TurnMessage(content="first"))
+            running = mgr.load_state(sid).running_turn_id
+            assert running is not None and mgr.load_events(sid)[0]["turn_id"] == running
+
+            # Queued while it runs: the answer's end hands the marker to the turn the queue starts.
+            await engine.send_message(sid, TurnMessage(content="second"))
+            gate.set()
+            await _until(lambda: len([e for e in mgr.load_events(sid) if e["role"] == "assistant"]) == 2)
+            await _until(lambda: active.agent_task is None or active.agent_task.done())
+            await asyncio.sleep(0)
+            assert mgr.load_state(sid).running_turn_id is None
+            second = next(e for e in mgr.load_events(sid) if e.get("content") == "second")
+            assert second["turn_id"] != running
+
+            # Stopped while it waits for the model.
+            gate.clear()
+            await engine.send_message(sid, TurnMessage(content="third"))
+            assert mgr.load_state(sid).running_turn_id is not None
+            await engine.submit_cancel(sid)
+            assert mgr.load_state(sid).running_turn_id is None
+
+            # Cancelled before its task ever ran.
+            await engine.send_message(sid, TurnMessage(content="fourth"))
+            assert active.agent_task is not None
+            active.agent_task.cancel()
+            await _until(lambda: mgr.load_state(sid).running_turn_id is None)
+            assert mgr.load_events(sid)[-1]["role"] == "error"
 
     asyncio.run(_run())

@@ -16,7 +16,7 @@ import traceback
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from functools import partial
 from typing import Any, Protocol
 
@@ -75,8 +75,6 @@ _SERVER_RESTARTED_TOOL_MESSAGE = (
     "repeat it."
 )
 _SERVER_RESTARTED_REVIEW_MESSAGE = "The server restarted before the review ended."
-# A turn cut off longer ago than this is closed without marking its session unread.
-_CUT_OFF_TURN_NEWS = timedelta(days=1)
 
 
 def _error_summary(exc: Exception) -> str:
@@ -660,13 +658,18 @@ class SessionTurnMixin(SessionTurnHost):
         self._session_changed(session_id)
 
     def _close_cut_off_turn(self, session_id: str) -> None:
-        """End the session's last turn if the server died during it: in the transcript, in the agent's history
-        (rebuilt from the events, which lack only the thinking) and in the session's status."""
+        """End the turn the session's state names as running, which the server's death cut off: in the transcript,
+        in the agent's history (rebuilt from the events, which lack only the thinking) and in the session's status."""
+        state = self._session_mgr.load_state(session_id)
+        assert state is not None and state.running_turn_id is not None, f"Session {session_id} runs no turn"
+        idle = state.model_copy(update={"running_turn_id": None})
         events = self._session_mgr.load_events(session_id)
-        turn_start = turn_start_indexes(events)[-1]
-        turn = events[turn_start:]
-        if any(is_turn_terminal_event(event) for event in turn):
+        turn_start = next((i for i, e in enumerate(events) if e.get("turn_id") == state.running_turn_id), None)
+        # The process died right after claiming the turn, or right after its end.
+        if turn_start is None or any(is_turn_terminal_event(event) for event in events[turn_start:]):
+            self._session_mgr.save_state(idle)
             return
+        turn = events[turn_start:]
         started_at, cut_off_at = (datetime.fromisoformat(event["timestamp"]) for event in (turn[0], turn[-1]))
         history = self._session_mgr.load_history(session_id)
 
@@ -675,9 +678,7 @@ class SessionTurnMixin(SessionTurnHost):
         closed = self._complete_cancelled_events(
             [*events[:turn_start], *kept], turn_start, _SERVER_RESTARTED_TOOL_MESSAGE
         )
-        turn_id = turn[0].get("turn_id")
-        error = {"role": "error", "content": SERVER_RESTARTED_MESSAGE, "turn_id": turn_id}
-        closed.append(error)
+        closed.append({"role": "error", "content": SERVER_RESTARTED_MESSAGE, "turn_id": state.running_turn_id})
         for event in closed[turn_start + len(kept) :]:
             event["timestamp"] = cut_off_at.isoformat()
 
@@ -685,13 +686,11 @@ class SessionTurnMixin(SessionTurnHost):
             history = history_with_cut_off_turn(
                 history, self._session_mgr.load_compaction(session_id), closed, turn_start
             )
-        now = datetime.now(tz=UTC)
         self._session_mgr.clear_llm_request_state(session_id)
         self._session_mgr.save_cut_off_turn(
-            session_id,
+            idle,
             events=closed,
             history=history,
-            turn_id=turn_id,
             root_span=Span(
                 span_id=secrets.token_hex(8),
                 parent_id=None,
@@ -702,7 +701,7 @@ class SessionTurnMixin(SessionTurnHost):
                 status="error",
                 attrs={"prompt": _truncate_for_log(turn[0]["content"], 60)},
             ),
-            replied_at=now if now - cut_off_at < _CUT_OFF_TURN_NEWS else None,
+            replied_at=datetime.now(tz=UTC),
         )
         logger.warning(f"Closed a turn that a server restart cut off at {cut_off_at}: session={session_id}")
 

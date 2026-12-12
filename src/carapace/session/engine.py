@@ -722,6 +722,9 @@ class SessionEngine(
             end = TURN_FAILED
         else:
             end = task.result()
+        # Its end is in the events now; before the queue's flush claims the next turn.
+        active.state.running_turn_id = None
+        self._session_mgr.save_state(active.state)
         answered = end.answered
         # A run whose turn was stopped is already cancelled (submit_cancel): one that ends interrupted here was cut
         # off (shutdown, delete), which the run counts as failed.
@@ -763,6 +766,8 @@ class SessionEngine(
             self._session_mgr.save_state(active.state)
 
         turn_id = secrets.token_hex(4)
+        active.state.running_turn_id = turn_id
+        self._session_mgr.save_state(active.state)
         # Before the task can be cancelled: whatever stops it, the messages are in the transcript.
         first_event = self._record_user_messages(active, messages, turn_id)
         active.turn_messages = 0
