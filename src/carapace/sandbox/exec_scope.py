@@ -34,3 +34,7 @@ class RunningExec:
     tunnels: dict[Tunnel, str] = field(default_factory=dict)
     # Opening and closing tunnels both edit /etc/hosts in the sandbox, so they take turns.
     tunnel_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    # Credential and up-front reviews of the exec take turns, each looking at what is granted only once it
+    # holds this: parallel processes asking for the same thing (`cmd & cmd & wait`) then cost one review, not
+    # one each, which the sentinel would read as the agent asking again and again.
+    review_lock: asyncio.Lock = field(default_factory=asyncio.Lock)

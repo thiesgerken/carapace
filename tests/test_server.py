@@ -8,12 +8,12 @@ import contextlib
 import dataclasses
 import json
 import subprocess
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any, Literal, cast
 from unittest.mock import AsyncMock, MagicMock
 from urllib.parse import parse_qs, urlsplit
 
@@ -108,7 +108,7 @@ from carapace.spans import Span, TurnTrace
 from carapace.usage import CostSplit, LlmRequestLog, LlmRequestRecord, LlmRequestState, RequestCost
 from carapace.ws_models import ApprovalResponse, EscalationResponse, MessageStarted, TurnMessage
 from tests.fake_bitwarden import FakeBitwardenClient, FakeResponse
-from tests.session_helpers import _drain_background_tasks
+from tests.session_helpers import _drain_background_tasks, _until
 from tests.skills_flake import write_skills_flake
 from tests.test_skill_installs import FakeBuilder as FakeInstallBuilder
 from tests.test_skill_installs import preview_skill, with_input, without_input
@@ -4556,6 +4556,144 @@ def test_gate_request_after_its_exec_ended_grants_nothing(client, auth_headers, 
 
     assert (resp.status_code, resp.text) == (403, EXEC_ENDED_REJECTION)
     assert running is not None and running.domains == set()
+
+
+class _CountingLock(asyncio.Lock):
+    """A lock that knows how many callers came for it, so a test can wait until all of them queue."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.callers = 0
+
+    async def acquire(self) -> Literal[True]:
+        self.callers += 1
+        return await super().acquire()
+
+
+async def _parallel_sandbox_requests(
+    running: RunningExec,
+    count: int,
+    send: Callable[[httpx.AsyncClient], Awaitable[httpx.Response]],
+    release: asyncio.Event,
+) -> list[httpx.Response]:
+    """Send *count* requests of *running*'s parallel processes; *release* is set once all of them wait for review."""
+    running.review_lock = queue = _CountingLock()
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=sandbox_app), base_url="http://sandbox") as http:
+        requests = [asyncio.create_task(send(http)) for _ in range(count)]
+        await _until(lambda: queue.callers == count)
+        release.set()
+        return list(await asyncio.gather(*requests))
+
+
+def _held_back(verdicts: list[SentinelVerdict], release: asyncio.Event) -> AsyncMock:
+    """A sentinel review that answers with the next of *verdicts* once *release* is set."""
+    remaining = iter(verdicts)
+
+    async def review(*_args: object, **_kwargs: object) -> SentinelVerdict:
+        await release.wait()
+        return next(remaining)
+
+    return AsyncMock(side_effect=review)
+
+
+_ALLOW = SentinelVerdict(decision="allow", explanation="fits")
+_GATE_BODY = {"credentials": ["demo/api-key"], "tunnels": ["imap.example.com:993"]}
+
+
+async def test_parallel_identical_gate_requests_of_an_exec_are_reviewed_once(client, auth_headers, monkeypatch):
+    sid = client.post("/api/sessions", headers=auth_headers).json()["session_id"]
+    sentinel, _, running = _gate_setup(monkeypatch, sid, _ALLOW)
+    release = asyncio.Event()
+    sentinel.evaluate_upfront_request = _held_back([_ALLOW], release)
+    open_tunnels = srv._engine.sandbox_mgr.open_tunnels
+    open_tunnels.side_effect = None
+    open_tunnels.return_value = None
+    headers = _sandbox_basic_auth(sid)
+
+    responses = await _parallel_sandbox_requests(
+        running, 4, lambda http: http.post("/gate", json=_GATE_BODY, headers=headers), release
+    )
+
+    assert [resp.status_code for resp in responses] == [200] * 4
+    sentinel.evaluate_upfront_request.assert_awaited_once()
+    assert running.credentials == {("demo/api-key", "password")}
+    assert open_tunnels.await_count == 4
+
+
+async def test_a_denied_gate_request_leaves_the_parallel_one_its_own_review(client, auth_headers, monkeypatch):
+    sid = client.post("/api/sessions", headers=auth_headers).json()["session_id"]
+    sentinel, _, running = _gate_setup(monkeypatch, sid, _ALLOW)
+    release = asyncio.Event()
+    denied = SentinelVerdict(decision="deny", explanation="Say what it is for.")
+    sentinel.evaluate_upfront_request = _held_back([denied, _ALLOW], release)
+    headers = _sandbox_basic_auth(sid)
+
+    responses = await _parallel_sandbox_requests(
+        running, 2, lambda http: http.post("/gate", json={"credentials": ["demo/api-key"]}, headers=headers), release
+    )
+
+    assert sorted(resp.status_code for resp in responses) == [200, 403]
+    assert sentinel.evaluate_upfront_request.await_count == 2
+    assert running.credentials == {("demo/api-key", "password")}
+
+
+async def test_gate_requests_queued_behind_a_review_are_refused_once_their_exec_ended(
+    client, auth_headers, monkeypatch
+):
+    sid = client.post("/api/sessions", headers=auth_headers).json()["session_id"]
+    sentinel, _, running = _gate_setup(monkeypatch, sid, _ALLOW)
+    release = asyncio.Event()
+
+    async def review_outlives_the_exec(*_args: object, **_kwargs: object) -> SentinelVerdict:
+        await release.wait()
+        srv._engine.sandbox_mgr.is_running.side_effect = lambda _running: False
+        return _ALLOW
+
+    sentinel.evaluate_upfront_request = AsyncMock(side_effect=review_outlives_the_exec)
+    headers = _sandbox_basic_auth(sid)
+
+    responses = await _parallel_sandbox_requests(
+        running, 3, lambda http: http.post("/gate", json={"credentials": ["demo/api-key"]}, headers=headers), release
+    )
+
+    assert [(resp.status_code, resp.text) for resp in responses] == [(403, EXEC_ENDED_REJECTION)] * 3
+    sentinel.evaluate_upfront_request.assert_awaited_once()
+    assert running.credentials == set()
+
+
+async def test_a_granted_credential_does_not_wait_behind_another_requests_review(client, auth_headers, monkeypatch):
+    sid = client.post("/api/sessions", headers=auth_headers).json()["session_id"]
+    sentinel, _ = _gated_credential(monkeypatch, sid, _ALLOW)
+    running = _running_exec("./sync.sh", approved={("bw/id-1", "password")})
+    assert running is not None
+    headers = _sandbox_basic_auth(sid)
+
+    # Another request of the exec is under review, e.g. waiting for the user.
+    async with (
+        running.review_lock,
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=sandbox_app), base_url="http://sandbox") as http,
+    ):
+        resp = await asyncio.wait_for(http.get("/credentials/bw/id-1", headers=headers), timeout=5)
+
+    assert (resp.status_code, resp.text) == (200, "s3cret-value")
+    sentinel.evaluate_credential_access.assert_not_awaited()
+
+
+async def test_parallel_fetches_of_one_credential_are_reviewed_once(client, auth_headers, monkeypatch):
+    sid = client.post("/api/sessions", headers=auth_headers).json()["session_id"]
+    sentinel, _ = _gated_credential(monkeypatch, sid, _ALLOW)
+    release = asyncio.Event()
+    sentinel.evaluate_credential_access = _held_back([_ALLOW], release)
+    running = _running_exec("./sync.sh & ./sync.sh & wait")
+    assert running is not None
+    headers = _sandbox_basic_auth(sid)
+
+    responses = await _parallel_sandbox_requests(
+        running, 3, lambda http: http.get("/credentials/bw/id-1", headers=headers), release
+    )
+
+    assert [(resp.status_code, resp.text) for resp in responses] == [(200, "s3cret-value")] * 3
+    sentinel.evaluate_credential_access.assert_awaited_once()
 
 
 @pytest.mark.parametrize(
