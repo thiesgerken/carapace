@@ -68,7 +68,8 @@ async def evaluate_push(req: PushEvalRequest) -> dict[str, str]:
         return {"verdict": "deny", "reason": "Session not initialized"}
     rules = session_rules(active.state, server._automations_store.get_automation)
     if rules is not None and (refusal := push_refusal(rules)) is not None:
-        evaluation = await deny_push_by_policy(active.security, req.ref, refusal)
+        with server._engine.attach_sandbox_call(req.session_id):
+            evaluation = await deny_push_by_policy(active.security, req.ref, refusal)
         return {"verdict": "deny", "reason": evaluation.rejection}
 
     # The pre-receive hook runs in its own request, outside the git push that triggered it.

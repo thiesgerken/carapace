@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import secrets
+from collections.abc import Generator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 
 from ..models.credentials import CredentialValueKind, OAuthAccessTokenKind
@@ -38,3 +41,25 @@ class RunningExec:
     # holds this: parallel processes asking for the same thing (`cmd & cmd & wait`) then cost one review, not
     # one each, which the sentinel would read as the agent asking again and again.
     review_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+
+_asking: ContextVar[RunningExec | None] = ContextVar("asking_exec", default=None)
+
+
+@contextmanager
+def asking_exec(running: RunningExec | None) -> Generator[None]:
+    """Name *running* as the exec a request from inside the sandbox comes from, for the code in this block.
+
+    Captured when the request arrives: its review can outlive that exec, and whatever it records then
+    still belongs to it, not to the exec that runs by then. None for a request no exec is running for.
+    """
+    token = _asking.set(running)
+    try:
+        yield
+    finally:
+        _asking.reset(token)
+
+
+def current_asking_exec() -> RunningExec | None:
+    """The exec the request being handled came from; None outside `asking_exec`."""
+    return _asking.get()

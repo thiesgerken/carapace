@@ -22,7 +22,7 @@ from pydantic_ai.messages import (
 import carapace.usage as usage_mod
 from carapace.models.session import SessionFork, SessionOwner, TurnTrigger, VisibilityMove
 from carapace.notifications.router import NotificationDeliveryResult
-from carapace.sandbox.exec_scope import RunningExec
+from carapace.sandbox.exec_scope import RunningExec, asking_exec
 from carapace.sandbox.state import SessionSandboxSnapshot
 from carapace.session import SessionEngine
 from carapace.session.turns import BACKGROUND_NOTE
@@ -40,96 +40,57 @@ from tests.session_helpers import (
 )
 
 
-def test_record_tool_call_event_reuses_sentinel_row_for_user_decision(tmp_path: Path, db_factory) -> None:
+def _domain_rows(engine: SessionEngine, sid: str) -> list[dict[str, Any]]:
+    return [e for e in _without_timestamps(engine.session_mgr.load_events(sid)) if e.get("tool") == "proxy_domain"]
+
+
+def test_a_domain_reviews_notices_and_the_users_decision_share_one_row(tmp_path: Path, db_factory) -> None:
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
-
     sid = engine.session_mgr.create_session("user", user="thies").session_id
+    active = engine.get_or_activate(sid)
+    active.running_tool_calls["call-exec"] = RunningToolCall(tool_id="tool-1", started=0.0)
+    notify = engine._make_domain_info_cb(active)
+    running = RunningExec(session_id=sid, command="curl", domains=set(), credentials=set(), tool_call_id="call-exec")
 
-    initial_tool_id = engine._record_tool_call_event(
-        sid,
-        tool="proxy_domain",
-        args={"domain": "example.com", "command": "curl https://example.com"},
-        detail="[sentinel] reviewing",
-        approval_source="sentinel",
-    )
-    updated_tool_id = engine._record_tool_call_event(
-        sid,
-        tool="proxy_domain",
-        args={"domain": "example.com", "command": "curl https://example.com"},
-        detail="[user: allow]",
-        approval_source="user",
-        approval_verdict="allow",
-    )
+    async def _review() -> None:
+        with asking_exec(running):
+            notify("example.com", "[sentinel] queued for batched review", "sentinel")
+            notify("example.com", "[sentinel] reviewing", "sentinel")
+            notify("example.com", "[user: allow]", "user", "allow", "go ahead")
 
-    assert updated_tool_id == initial_tool_id
-    events = engine.session_mgr.load_events(sid)
-    assert all("timestamp" in event for event in events)
-    assert _without_timestamps(events) == [
-        {
-            "role": "tool_call",
-            "tool": "proxy_domain",
-            "args": {"domain": "example.com", "command": "curl https://example.com"},
-            "detail": "[user: allow]",
-            "approval_source": "user",
-            "approval_verdict": "allow",
-            "approval_explanation": None,
-            "tool_id": initial_tool_id,
-        },
-    ]
+    asyncio.run(_review())
+
+    [row] = _domain_rows(engine, sid)
+    assert row == {
+        "role": "tool_call",
+        "tool": "proxy_domain",
+        "args": {"domain": "example.com"},
+        "detail": "[user: allow]",
+        "approval_source": "user",
+        "approval_verdict": "allow",
+        "approval_explanation": "go ahead",
+        "parent_tool_id": "tool-1",
+        "tool_id": row["tool_id"],
+    }
 
 
-def test_record_tool_call_event_reuses_proxy_domain_row_for_queued_reviewing_and_final(
-    tmp_path: Path, db_factory
-) -> None:
+def test_a_second_review_of_a_domain_gets_its_own_row(tmp_path: Path, db_factory) -> None:
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
-
     sid = engine.session_mgr.create_session("user", user="thies").session_id
+    notify = engine._make_domain_info_cb(engine.get_or_activate(sid))
 
-    queued_tool_id = engine._record_tool_call_event(
-        sid,
-        tool="proxy_domain",
-        args={"domain": "example.com"},
-        detail="[sentinel] queued for batched review",
-        approval_source="sentinel",
-        parent_tool_id="tool-1",
-    )
-    reviewing_tool_id = engine._record_tool_call_event(
-        sid,
-        tool="proxy_domain",
-        args={"domain": "example.com"},
-        detail="[sentinel] reviewing",
-        approval_source="sentinel",
-        parent_tool_id="tool-1",
-    )
-    approved_tool_id = engine._record_tool_call_event(
-        sid,
-        tool="proxy_domain",
-        args={"domain": "example.com"},
-        detail="[sentinel: allow] looks fine",
-        approval_source="sentinel",
-        approval_verdict="allow",
-        approval_explanation="looks fine",
-        parent_tool_id="tool-1",
-    )
+    async def _reviews() -> None:
+        for _exec in range(2):
+            running = RunningExec(session_id=sid, command="curl", domains=set(), credentials=set(), tool_call_id=None)
+            with asking_exec(running):
+                notify("example.com", "[sentinel] reviewing", "sentinel")
+                notify("example.com", "[sentinel: allow] fits", "sentinel", "allow", "fits")
 
-    assert queued_tool_id == reviewing_tool_id == approved_tool_id
-    events = engine.session_mgr.load_events(sid)
-    assert all("timestamp" in event for event in events)
-    assert _without_timestamps(events) == [
-        {
-            "role": "tool_call",
-            "tool": "proxy_domain",
-            "args": {"domain": "example.com"},
-            "detail": "[sentinel: allow] looks fine",
-            "approval_source": "sentinel",
-            "approval_verdict": "allow",
-            "approval_explanation": "looks fine",
-            "parent_tool_id": "tool-1",
-            "tool_id": queued_tool_id,
-        },
-    ]
+    asyncio.run(_reviews())
+
+    assert [row["approval_verdict"] for row in _domain_rows(engine, sid)] == ["allow", "allow"]
 
 
 def test_domain_verdict_after_its_exec_ended_finishes_the_pending_card(tmp_path: Path, db_factory) -> None:
@@ -143,11 +104,11 @@ def test_domain_verdict_after_its_exec_ended_finishes_the_pending_card(tmp_path:
     running = RunningExec(session_id=sid, command="curl", domains=set(), credentials=set(), tool_call_id="call-exec")
 
     async def _review() -> None:
-        engine.sandbox_mgr.running_exec.return_value = running
-        notify("example.com", "[sentinel] reviewing", "sentinel")
-        # The exec timed out during the review: the verdict finds no running exec.
-        engine.sandbox_mgr.running_exec.return_value = None
-        notify("example.com", "[sentinel: allow] looks fine", "sentinel", "allow", "looks fine")
+        with asking_exec(running):
+            notify("example.com", "[sentinel] reviewing", "sentinel")
+            # The exec timed out during the review: its agent call is over when the verdict comes.
+            active.running_tool_calls.clear()
+            notify("example.com", "[sentinel: allow] looks fine", "sentinel", "allow", "looks fine")
 
     asyncio.run(_review())
 
@@ -604,6 +565,7 @@ def test_truncate_incomplete_events_keeps_completed_user_approved_exec(tmp_path:
         approval_source="sentinel",
         approval_verdict="escalate",
         approval_explanation="needs approval",
+        update_tool_id=reviewing_tool_id,
     )
     approved_tool_id = engine._record_tool_call_event(
         sid,
@@ -613,6 +575,7 @@ def test_truncate_incomplete_events_keeps_completed_user_approved_exec(tmp_path:
         approval_source="user",
         approval_verdict="allow",
         approval_explanation="user approved",
+        update_tool_id=reviewing_tool_id,
     )
 
     assert reviewing_tool_id == escalated_tool_id == approved_tool_id

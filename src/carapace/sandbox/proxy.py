@@ -460,7 +460,9 @@ class ProxyServer:
         except DestinationRefusedError as exc:
             logger.warning(f"Proxy refused internal destination {domain}:{port} (session={session_id}): {exc}")
             if self._notify_domain_access:
-                self._notify_domain_access(session_id, domain, False, str(exc))
+                # The denial's row belongs under the exec that asked, like a reviewed domain's.
+                with self._attach_sandbox_call(session_id):
+                    self._notify_domain_access(session_id, domain, False, str(exc))
             writer.write(_denied_response(str(exc)))
         except OSError as exc:
             logger.debug(f"Proxy: cannot resolve {domain} — {exc}")

@@ -170,6 +170,14 @@ class RunningToolCall:
     started: float
 
 
+@dataclass(frozen=True, slots=True)
+class ReviewRow:
+    """The tool call row a boundary review writes to, and the card it was opened under."""
+
+    tool_id: str
+    parent_tool_id: str | None
+
+
 @dataclass
 class ActiveSession:
     """In-memory state for a currently active session."""
@@ -221,6 +229,11 @@ class ActiveSession:
     # Parallel calls run at once, so a result or an exec's boundary decision finds its own call's card
     # only through this.
     running_tool_calls: dict[str, RunningToolCall] = field(default_factory=dict)
+    # The UI row of every boundary review that awaits its decision, by the exec that asked (None for a
+    # request outside one, such as a push from the UI), the tool and what was asked for. Every review ends
+    # with a decision, a refused one included; one that is cancelled leaves its entry, which only a
+    # request without an exec for the same subject could find again.
+    rows_under_review: dict[tuple[str | None, str, str], ReviewRow] = field(default_factory=dict)
     _pending_sends: set[asyncio.Task[Any]] = field(default_factory=set)
 
 
