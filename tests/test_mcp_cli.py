@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import importlib.machinery
+import importlib.util
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -11,6 +14,7 @@ import textwrap
 import time
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -19,6 +23,7 @@ MCP = Path(__file__).resolve().parents[1] / "sandbox" / "mcp"
 _SERVER = textwrap.dedent(
     """
     import json
+    from enum import Enum
     from mcp.server.mcpserver import MCPServer
 
     mcp = MCPServer("demo")
@@ -38,6 +43,15 @@ _SERVER = textwrap.dedent(
     def describe(schema: str, help: str = "") -> str:
         "Properties named like the bridge's own flags."
         return f"{schema}|{help}"
+
+    class Mode(str, Enum):
+        hybrid = "hybrid"
+        keyword = "keyword"
+
+    @mcp.tool()
+    def search(query: str, mode: Mode | None = None, limit: int | None = None) -> str:
+        "Optional arguments, one of them a named enum."
+        return json.dumps({"query": query, "mode": mode, "limit": limit})
 
     @mcp.tool()
     def fail() -> str:
@@ -74,6 +88,7 @@ def test_list_tools_shows_names_and_first_description_lines(server: str) -> None
         "echo\tEcho text a number of times.",
         "tag\tShow what arrived.",
         "describe\tProperties named like the bridge's own flags.",
+        "search\tOptional arguments, one of them a named enum.",
         "fail\tAlways fails.",
     ]
 
@@ -236,3 +251,116 @@ def test_a_property_named_like_a_bridge_flag_is_passed_with_json(server: str) ->
 
     assert "Without a flag, because the name is taken: schema, help" in " ".join(help_text.split())
     assert (done.returncode, done.stdout) == (0, "s|h\n")
+
+
+# Python versions differ in whether they quote the choices.
+_NAMES_THE_CHOICES = re.compile(r"argument --mode: invalid choice: 'fuzzy' \(choose from '?hybrid'?, '?keyword'?\)")
+
+
+def test_an_optional_enum_and_an_optional_scalar_are_plain_flags(server: str) -> None:
+    done = _mcp(server, "search", "--query", "tax", "--mode", "keyword", "--limit", "3")
+
+    # The server gets a string and a number, as it would from a JSON flag.
+    assert json.loads(done.stdout) == {"query": "tax", "mode": "keyword", "limit": 3}
+
+    refused = _mcp(server, "search", "--query", "tax", "--mode", "fuzzy")
+
+    assert refused.returncode == 2
+    assert _NAMES_THE_CHOICES.search(refused.stderr)
+    assert "--mode {hybrid,keyword}" in _mcp(server, "search", "--help").stdout
+
+
+def _bridge() -> Any:
+    """The bridge as a module: it has no `.py` suffix, so it cannot be imported by name."""
+    loader = importlib.machinery.SourceFileLoader("mcp_bridge", str(MCP))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None
+    module = importlib.util.module_from_spec(spec)
+    # Dataclasses look their module up while they are defined.
+    sys.modules[loader.name] = module
+    loader.exec_module(module)
+    return module
+
+
+def _parse(properties: dict[str, Any], *argv: str, **root: Any) -> dict[str, Any]:
+    tool = {"name": "search", "description": "", "input_schema": {"type": "object", "properties": properties, **root}}
+    parsed = _bridge()._tool_parser("ferret", tool).parse_args(list(argv))
+    return {key.removeprefix("arg:"): value for key, value in vars(parsed).items() if key.startswith("arg:")}
+
+
+_NULL = {"type": "null"}
+# What schemars publishes for `mode: Option<SearchMode>`, by version and by whether the variants have doc comments.
+_OPTIONAL_ENUMS: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {
+    "schemars 1, documented variants": (
+        {"description": "Which halves run.", "anyOf": [{"$ref": "#/$defs/SearchMode"}, _NULL]},
+        {
+            "$defs": {
+                "SearchMode": {
+                    "description": "Which halves of a search run.",
+                    "oneOf": [
+                        {"description": "Both.", "type": "string", "const": "hybrid"},
+                        {"description": "BM25 alone.", "type": "string", "const": "keyword"},
+                    ],
+                }
+            }
+        },
+    ),
+    "schemars 1, plain variants": (
+        {"anyOf": [{"$ref": "#/$defs/SearchMode"}, _NULL]},
+        {"$defs": {"SearchMode": {"type": "string", "enum": ["hybrid", "keyword"]}}},
+    ),
+    "schemars 0.8, documented variants": (
+        {"anyOf": [{"$ref": "#/definitions/SearchMode"}, _NULL]},
+        {
+            "definitions": {
+                "SearchMode": {
+                    "oneOf": [
+                        {"description": "Both.", "type": "string", "enum": ["hybrid"]},
+                        {"description": "BM25 alone.", "type": "string", "enum": ["keyword"]},
+                    ]
+                }
+            }
+        },
+    ),
+    "schemars 0.8, required with a description": (
+        {"description": "Which halves run.", "allOf": [{"$ref": "#/definitions/SearchMode"}]},
+        {"definitions": {"SearchMode": {"type": "string", "enum": ["hybrid", "keyword"]}}},
+    ),
+    "inlined": ({"type": ["string", "null"], "enum": ["hybrid", "keyword", None]}, {}),
+    "inlined, one const per variant": ({"oneOf": [{"const": "hybrid"}, {"const": "keyword"}, {"const": None}]}, {}),
+}
+
+
+@pytest.mark.parametrize("shape", _OPTIONAL_ENUMS)
+def test_an_enum_is_a_plain_flag_however_its_schema_spells_it(shape: str, capsys: pytest.CaptureFixture[str]) -> None:
+    prop, root = _OPTIONAL_ENUMS[shape]
+
+    assert _parse({"mode": prop}, "--mode", "keyword", **root) == {"mode": "keyword"}
+    with pytest.raises(SystemExit):
+        _parse({"mode": prop}, "--mode", "fuzzy", **root)
+    assert _NAMES_THE_CHOICES.search(capsys.readouterr().err)
+
+
+def test_an_array_of_a_named_enum_repeats_its_flag() -> None:
+    kinds = {"type": "array", "items": {"$ref": "#/$defs/Kind"}}
+    root = {"$defs": {"Kind": {"type": "string", "enum": ["mail", "note"]}}}
+
+    assert _parse({"kinds": kinds}, "--kinds", "mail", "--kinds", "note", **root) == {"kinds": ["mail", "note"]}
+
+
+@pytest.mark.parametrize(
+    "prop",
+    [
+        {"anyOf": [{"type": "string"}, {"type": "integer"}]},
+        {"anyOf": [{"$ref": "#/$defs/Filter"}, _NULL]},
+        {"$ref": "#/$defs/Loop"},
+        {"$ref": "#/$defs/Missing"},
+        {"$ref": "https://example.com/schema.json#/$defs/SearchMode"},
+        {},
+    ],
+    ids=["two scalar types", "an object", "a ref to itself", "a ref to nothing", "a remote ref", "anything"],
+)
+def test_what_does_not_come_to_one_scalar_still_takes_json(prop: dict[str, Any]) -> None:
+    root = {"$defs": {"Filter": {"type": "object"}, "Loop": {"$ref": "#/$defs/Loop"}}}
+
+    assert _parse({"value": prop}, "--value", '{"state": "open"}', **root) == {"value": {"state": "open"}}
