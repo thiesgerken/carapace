@@ -38,7 +38,7 @@ const STEEL = "#8a96a3";
 const RED = "#c4473a";
 const RED_DARK = "#8f2f26";
 const LIGHT = "#ffe27a";
-// Sunglasses and the terminal's screen.
+// Sunglass lenses and the terminal's screen.
 const DARK_GLASS = "#1f2630";
 const PHOSPHOR = "#7ee787";
 const TEA = "#b5651d";
@@ -174,7 +174,7 @@ const PROPS: Partial<Record<TortoisePose, ReactNode>> = {
     <g className="flashlight">
       <path fill={LIGHT} fillOpacity="0.85" d="M173 69 216 49 216 89Z" />
       {enlarged(156, 72, 1.6,
-        <g stroke={GRAPHITE} strokeLinecap="round">
+        <g className="stroke-muted-foreground" strokeLinecap="round">
           <line x1="156" y1="72" x2="164" y2="70.5" strokeWidth="4" />
           <line x1="164" y1="70.5" x2="166.5" y2="70" strokeWidth="6" />
         </g>,
@@ -195,7 +195,7 @@ const PROPS: Partial<Record<TortoisePose, ReactNode>> = {
   ),
   barrier: (
     <>
-      <rect fill={GRAPHITE} x="166" y="72" width="7" height="32" rx="1" />
+      <rect className="fill-muted-foreground" x="166" y="72" width="7" height="32" rx="1" />
       {/* Pivots about its left end, the middle of its box's left edge. */}
       <g className="boom">
         <rect fill={PAPER} stroke={PAPER_EDGE} strokeWidth="1" x="170" y="73" width="46" height="6" rx="1" />
@@ -205,17 +205,20 @@ const PROPS: Partial<Record<TortoisePose, ReactNode>> = {
     </>
   ),
   shades: (
-    <g fill="none" stroke={DARK_GLASS} strokeWidth="2" strokeLinecap="round">
+    <g className="stroke-muted-foreground" fill="none" strokeWidth="2" strokeLinecap="round">
       <path d="M139 53 129 55M157 53 159.5 53.5" />
-      <path fill={DARK_GLASS} stroke="none" d="M139 51H157Q158.5 51 158 53.5L156 60Q155 63 151.5 63H144.5Q141 63 140 60L138 53.5Q137.5 51 139 51Z" />
+      {/* The rim keeps the dark lenses apart from a dark background. */}
+      <path fill={DARK_GLASS} strokeWidth="1.4" d="M139 51H157Q158.5 51 158 53.5L156 60Q155 63 151.5 63H144.5Q141 63 140 60L138 53.5Q137.5 51 139 51Z" />
       <path className="glint" stroke="#fff" strokeWidth="1.8" d="M150 54 154 58" />
     </g>
   ),
   terminal: (
     <>
-      <rect fill={GRAPHITE} x="187" y="82" width="8" height="18" />
-      <rect fill={GRAPHITE} x="179" y="99" width="24" height="5" rx="1.5" />
-      <rect fill={GRAPHITE} x="166" y="46" width="50" height="38" rx="3" />
+      <g className="fill-muted-foreground">
+        <rect x="187" y="82" width="8" height="18" />
+        <rect x="179" y="99" width="24" height="5" rx="1.5" />
+        <rect x="166" y="46" width="50" height="38" rx="3" />
+      </g>
       <rect fill={DARK_GLASS} x="169" y="49" width="44" height="32" rx="1.5" />
       <g stroke={PHOSPHOR} strokeWidth="3" strokeLinecap="round" fill="none">
         <path strokeOpacity="0.55" d="M174 57H204" />
@@ -243,9 +246,9 @@ const PROPS: Partial<Record<TortoisePose, ReactNode>> = {
     <>
       <rect fill={STEEL} x="174" y="70" width="30" height="34" rx="3" />
       <rect fill={GRAPHITE} x="179" y="77" width="20" height="6" rx="1" />
-      <path stroke={GRAPHITE} strokeWidth="3" d="M164 87H174" />
+      <path className="stroke-muted-foreground" strokeWidth="3" d="M164 87H174" />
       {/* Everything stays inside the rim, so the box's centre is the axle the CSS turns it about. */}
-      <g className="handwheel" stroke={GRAPHITE}>
+      <g className="handwheel stroke-muted-foreground">
         <circle cx="164" cy="87" r="11" fill="none" strokeWidth="3" />
         <path strokeWidth="2" d="M153 87H175M164 76V98" />
         <circle fill={WOOD} stroke="none" cx="164" cy="79" r="3.5" />
@@ -266,7 +269,7 @@ const PROPS: Partial<Record<TortoisePose, ReactNode>> = {
       {/* Hinged at its right end, the bottom right of its box. */}
       <g className="lid">
         <rect fill={RED_DARK} x="158" y="79" width="44" height="6" rx="1.5" />
-        <path d="M173 79V75H187V79" fill="none" stroke={GRAPHITE} strokeWidth="2.5" />
+        <path className="stroke-muted-foreground" d="M173 79V75H187V79" fill="none" strokeWidth="2.5" />
       </g>
     </>,
   ),
