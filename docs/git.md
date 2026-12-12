@@ -88,6 +88,8 @@ The standalone source lives in `src/carapace/git/pre_receive.py` and must not im
 
 A sandbox can push branches and tags only. The hook refuses every other ref before the sentinel sees it, because some namespaces change what Git shows the server: a ref under `refs/replace/` swaps a commit's content while its hash stays the same. The server also sets `core.useReplaceRefs=false` in each knowledge repo, so every Git command it runs there ignores replace refs.
 
+Branches and tags named `HEAD`, `origin/...` or `refs/...` are refused as well: Git would resolve the short name to them instead of its own ref, on the server and in every clone. The server itself reads and syncs branches by their full names (`refs/remotes/origin/main`).
+
 ### Git identity
 
 Commits made inside a sandbox use an identity filled from the owning user's `author` template, with `%h` set to the sandbox's hostname (the short container id on Docker, the pod name on Kubernetes) and `%s` to the session ID. With the default template that is:

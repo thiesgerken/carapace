@@ -392,6 +392,22 @@ class TestPreReceiveHook:
         receiver = GitStore(sender.repo_dir.parent / "receiver")
         assert (await receiver._run("rev-parse", "--verify", ref))[0] != 0
 
+    @pytest.mark.parametrize("kind", ["heads", "tags"])
+    @pytest.mark.parametrize("name", ["HEAD", "origin/main", "refs/heads/main"])
+    async def test_names_git_uses_itself_are_refused(
+        self,
+        sender: GitStore,
+        hook_env: None,
+        sentinel_api: SentinelStub,
+        kind: str,
+        name: str,
+    ) -> None:
+        code, output = await sender._run("push", "origin", f"HEAD:refs/{kind}/{name}")
+
+        assert code != 0
+        assert f"DENIED: {name} is a name Git uses itself" in output
+        assert sentinel_api.requests == []
+
     async def test_tag_is_reviewed(self, sender: GitStore, hook_env: None, sentinel_api: SentinelStub) -> None:
         code, output = await sender._run("push", "origin", "HEAD:refs/tags/v1")
 
@@ -696,6 +712,20 @@ class TestGitStoreRemoteStatus:
         assert await store.push_to_remote()
         pushed = subprocess.run(["git", "rev-parse", "refs/heads/main"], cwd=bare, check=True, capture_output=True)
         assert pushed.stdout.decode().strip() == await store.head_sha()
+
+    async def test_first_pull_adopts_upstream_despite_a_lookalike(self, tmp_path: Path) -> None:
+        bare = await self._seeded_bare(tmp_path)
+        store = GitStore(tmp_path / "knowledge", remote_branch="main")
+        await store.ensure_repo()
+        await store.add_remote(str(bare.resolve()))
+        _, tree = await store._run("write-tree")
+        _, other = await store._run("commit-tree", tree, "-m", "lookalike")
+        assert (await store._run("update-ref", "refs/tags/origin/main", other))[0] == 0
+
+        await store.pull_from_remote()
+
+        upstream = subprocess.run(["git", "rev-parse", "refs/heads/main"], cwd=bare, check=True, capture_output=True)
+        assert await store.head_sha() == upstream.stdout.decode().strip()
 
     async def test_ahead_after_local_commit(self, tmp_path: Path) -> None:
         bare = await self._seeded_bare(tmp_path)
