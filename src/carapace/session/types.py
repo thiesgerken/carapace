@@ -17,6 +17,7 @@ from pydantic_ai.models import Model
 
 from ..agent.autonomy import AutonomyStreak
 from ..credentials.redaction import VendedCredentials
+from ..models.git import LeftOutPaths
 from ..models.session import SessionBudget, SessionState, TurnTrigger
 from ..models.tooling import ToolResult
 from ..security.context import ApprovalSource, ApprovalVerdict, SessionSecurity
@@ -109,7 +110,12 @@ class SessionSubscriber(Protocol):
     async def on_approval_request(self, req: ApprovalRequest) -> None: ...
     async def on_domain_access_approval_request(self, request_id: str, domain: str, command: str) -> None: ...
     async def on_git_push_approval_request(
-        self, request_id: str, ref: str, explanation: str, changed_files: list[str]
+        self,
+        request_id: str,
+        ref: str,
+        explanation: str,
+        changed_files: list[str],
+        changed_files_left_out: list[LeftOutPaths],
     ) -> None: ...
     async def on_title_update(self, title: str, usage: TurnUsage | None = None) -> None: ...
     async def on_visibility_changed(self, change: VisibilityChanged) -> None: ...

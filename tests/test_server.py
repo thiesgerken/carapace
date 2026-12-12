@@ -116,6 +116,7 @@ from carapace.ws_models import (
     TurnMessage,
 )
 from tests.fake_bitwarden import FakeBitwardenClient, FakeResponse
+from tests.pushed_change import pushed_change
 from tests.session_helpers import _drain_background_tasks, _until
 from tests.skills_flake import write_skills_flake
 from tests.test_skill_installs import FakeBuilder as FakeInstallBuilder
@@ -5927,9 +5928,7 @@ def test_internal_push_review_uses_live_owner_scoped_sharing(
                 "session_id": sid,
                 "ref": "refs/heads/main",
                 "is_default_branch": True,
-                "commits": "Update artifact",
-                "diff": f"--- a/artifacts/{slug}/index.html\n+++ /dev/null",
-                "flake_locks": [],
+                "change": pushed_change().model_copy(update={"artifacts": [slug]}).model_dump(),
             },
         )
         assert response.status_code == 200
@@ -6148,16 +6147,14 @@ def test_internal_push_review_shows_flake_input_changes(monkeypatch: pytest.Monk
         nixpkgs = {"locked": {"type": "github", "owner": owner, "repo": "nixpkgs", "rev": rev}}
         return json.dumps({"nodes": {"root": {"inputs": {"nixpkgs": "n"}}, "n": nixpkgs}, "root": "root"})
 
-    body = {
-        "session_id": sid,
-        "ref": "refs/heads/main",
-        "is_default_branch": True,
-        "commits": "bump",
-        "diff": "",
+    change = pushed_change("skills/demo/flake.lock").model_dump() | {
         "flake_locks": [
             {"path": "skills/demo/flake.lock", "old": lock("NixOS", "a" * 40), "new": lock("other", "b" * 40)}
         ],
+        "skipped_flake_locks": ["skills/\nbig/flake.lock"],
+        "more_skipped_flake_locks": 2,
     }
+    body = {"session_id": sid, "ref": "refs/heads/main", "is_default_branch": True, "change": change}
 
     response = TestClient(internal_app).post("/internal/sentinel/evaluate-push", json=body)
 
@@ -6165,7 +6162,9 @@ def test_internal_push_review_shows_flake_input_changes(monkeypatch: pytest.Monk
     assert (
         "Flake input changes (rendered by Carapace from flake.lock):\n"
         '- "skills/demo/flake.lock": input "nixpkgs" moved to another source: '
-        f'"github:NixOS/nixpkgs" at "{"a" * 12}" -> "github:other/nixpkgs" at "{"b" * 12}"'
+        f'"github:NixOS/nixpkgs" at "{"a" * 12}" -> "github:other/nixpkgs" at "{"b" * 12}"\n'
+        '- "skills/\\nbig/flake.lock": too large or one of too many locks to render, so its input changes are unknown\n'
+        "- 2 more flake.lock files change, and their input changes are unknown\n"
     ) in prompts[-1]
 
 
@@ -7762,9 +7761,7 @@ def _push_review(sid: str) -> tuple[dict[str, str], AsyncMock]:
         "session_id": sid,
         "ref": "refs/heads/main",
         "is_default_branch": True,
-        "commits": "change",
-        "diff": "",
-        "flake_locks": [],
+        "change": pushed_change().model_dump(),
     }
     return TestClient(internal_app).post("/internal/sentinel/evaluate-push", json=body).json(), review
 

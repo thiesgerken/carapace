@@ -12,6 +12,7 @@ from loguru import logger
 from pydantic_ai.exceptions import UsageLimitExceeded
 
 from .. import security as security_mod
+from ..models.git import LeftOutPaths
 from ..models.tooling import normalize_tool_call_args
 from ..notifications.router import NotificationRouter, build_escalation_notification_id
 from ..sandbox.exec_flow import ExecEndCallback
@@ -275,7 +276,8 @@ class SessionApprovalMixin:
         if kind == "git_push":
             ref = context.get("ref", subject)
             explanation = context.get("explanation", "")
-            changed_files: list[str] = context.get("changed_files", [])
+            changed_files: list[str] = context["changed_files"]
+            left_out: list[dict[str, Any]] = context["changed_files_left_out"]
             self._session_mgr.append_events(
                 session_id,
                 [
@@ -285,6 +287,7 @@ class SessionApprovalMixin:
                         "ref": ref,
                         "explanation": explanation,
                         "changed_files": changed_files,
+                        "changed_files_left_out": left_out,
                     }
                 ],
             )
@@ -295,9 +298,18 @@ class SessionApprovalMixin:
                     "ref": ref,
                     "explanation": explanation,
                     "changed_files": changed_files,
+                    "changed_files_left_out": left_out,
                 }
             )
-            await self._broadcast(active, "on_git_push_approval_request", request_id, ref, explanation, changed_files)
+            await self._broadcast(
+                active,
+                "on_git_push_approval_request",
+                request_id,
+                ref,
+                explanation,
+                changed_files,
+                [LeftOutPaths.model_validate(missing) for missing in left_out],
+            )
         elif kind == "credential_access":
             # Credentials and, for an up-front request, the domains it declared next to them.
             vault_paths: list[str] = context["vault_paths"]

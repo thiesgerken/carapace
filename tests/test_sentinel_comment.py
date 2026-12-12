@@ -37,6 +37,7 @@ from carapace.security.context import SENTINEL_VERDICT_TOOL, SentinelVerdict, Se
 from carapace.security.sentinel import Sentinel
 from carapace.usage import UsageTracker
 
+from .pushed_change import pushed_change
 from .streaming_model import ReplayStreamModel
 
 _COMMENTED = SentinelVerdict(
@@ -59,8 +60,7 @@ async def test_commented_push_is_allowed_and_leaves_the_comment() -> None:
         _sentinel_returning(_COMMENTED),
         "refs/heads/main",
         True,
-        "abc fix",
-        "diff",
+        pushed_change(),
         shared_artifacts=set(),
         flake_input_changes=[],
     )
@@ -142,8 +142,7 @@ async def test_sentinel_comments_only_on_allows_the_agent_reads(
             SessionSecurity("s"),
             "refs/heads/main",
             True,
-            "abc fix",
-            "diff",
+            pushed_change(),
             shared_artifacts=set(),
             flake_input_changes=[],
         )

@@ -267,7 +267,6 @@ This map describes the Python modules under `src/carapace/`. It is meant as a na
 | Module            | Responsibility                                                           |
 | ----------------- | ------------------------------------------------------------------------ |
 | `git/__init__.py` | Git integration facade.                                                  |
-| `git/diff.py`     | Paths a push touches.                                                    |
 | `git/flake_lock.py` | Plain-text summary of the inputs a push changes in a `flake.lock`, for the sentinel. |
 | `git/http.py`     | Sandbox-facing Git Smart HTTP backend wrapper around `git http-backend`. |
 | `git/pre_receive.py` | The pre-receive hook, run standalone by Git with only the standard library. |

@@ -5,6 +5,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from .models.git import LeftOutPaths
 from .models.session import (
     SessionAutomationRunContext,
     SessionBudget,
@@ -224,6 +225,8 @@ class GitPushApprovalRequest(BaseModel):
     ref: str
     explanation: str
     changed_files: list[str]
+    # Files missing from `changed_files`, which is capped.
+    changed_files_left_out: list[LeftOutPaths]
 
 
 class CredentialApprovalRequest(BaseModel):

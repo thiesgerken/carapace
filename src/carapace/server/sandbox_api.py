@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import base64
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
+from loguru import logger
 from pydantic import BaseModel
 from pydantic_ai.exceptions import UsageLimitExceeded
+from starlette.requests import ClientDisconnect
 
 from ..automation_access import allowed_skills, allowed_vault_paths, resolve_access, session_rules
 from ..builder.skill_builds import unbound_slot_hint
@@ -54,6 +56,19 @@ async def attach_sandbox_call_to_turn(
         return await call_next(request)
 
 
+async def _body_until_disconnect(request: Request) -> AsyncIterator[bytes]:
+    """The request body, ending where the client left.
+
+    Git completes a push once it has the whole pack, even if the client leaves before the end of the request.
+    Such a push must be handled like any other, so leaving is no error here.
+    """
+    try:
+        async for chunk in request.stream():
+            yield chunk
+    except ClientDisconnect:
+        logger.info("Git client disconnected while sending its request")
+
+
 @sandbox_app.api_route("/git/{path:path}", methods=["GET", "POST"])
 async def git_http_backend(request: Request, path: str) -> Response:
     """Proxy Git HTTP Smart Protocol requests to ``git http-backend``."""
@@ -67,7 +82,6 @@ async def git_http_backend(request: Request, path: str) -> Response:
 
     full_path = f"/git/{path}"
     query = str(request.query_params)
-    body = await request.body()
 
     status_code, headers, response_body = await server._git_handler.handle(
         principal=principal,
@@ -76,7 +90,7 @@ async def git_http_backend(request: Request, path: str) -> Response:
         query_string=query,
         content_type=request.headers.get("content-type"),
         content_encoding=request.headers.get("content-encoding"),
-        body=body,
+        body=_body_until_disconnect(request) if request.method == "POST" else None,
     )
     return Response(content=response_body, status_code=status_code, headers=headers)
 

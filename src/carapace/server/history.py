@@ -16,6 +16,7 @@ from pydantic_ai.messages import (
 
 from ..api_keys import Access, Scope
 from ..auth import UserIdentity
+from ..models.git import LeftOutPaths
 from ..models.session import SessionVisibility, TurnTrigger, VisibilityActor, VisibilityCause
 from ..models.tooling import ExecStreams, SentFileInfo, normalize_tool_call_args
 from ..security.context import ApprovalSource, ApprovalVerdict
@@ -82,6 +83,8 @@ class HistoryMessage(BaseModel):
     risk_level: str | None = None
     ref: str | None = None
     changed_files: list[str] | None = None
+    # Older push approvals have none.
+    changed_files_left_out: list[LeftOutPaths] | None = None
     vault_paths: list[str] | None = None
     names: list[str] | None = None
     descriptions: list[str] | None = None

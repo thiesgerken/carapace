@@ -4,21 +4,28 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import gzip
 import json
 import os
 import shutil
+import socket
 import stat
 import subprocess
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock, patch
+from urllib.parse import urlsplit
 
 import pytest
+import uvicorn
 
+import carapace.server as srv
 from carapace.builder.skills_head import object_id
+from carapace.git import pre_receive
 from carapace.git.http import GitHttpHandler, GitPrincipal
 from carapace.git.store import GitStore, _parse_last_commits
 
@@ -28,6 +35,11 @@ from carapace.git.store import GitStore, _parse_last_commits
 def _has_git() -> bool:
     """Return True if git CLI is available."""
     return os.system("git --version >/dev/null 2>&1") == 0
+
+
+async def _stream(*chunks: bytes) -> AsyncIterator[bytes]:
+    for chunk in chunks:
+        yield chunk
 
 
 needs_git = pytest.mark.skipif(not _has_git(), reason="git not available")
@@ -115,6 +127,17 @@ class TestGitStoreEnsureRepo:
         _, out = await store._run("config", "receive.denyCurrentBranch")
         assert out == "updateInstead"
 
+    async def test_limits_what_a_push_may_take_also_in_an_existing_repo(self, repo_dir: Path):
+        store = GitStore(repo_dir)
+        await store.ensure_repo()
+        await store._run("config", "receive.maxInputSize", "1g")
+        await store.ensure_repo()
+
+        limits = {}
+        for key in ("receive.maxInputSize", "receive.unpackLimit"):
+            _, limits[key] = await store._run("config", key)
+        assert limits == {"receive.maxInputSize": "50m", "receive.unpackLimit": "1"}
+
     async def test_replace_refs_are_ignored(self, repo_dir: Path):
         store = GitStore(repo_dir)
         await store.ensure_repo()
@@ -130,13 +153,13 @@ class TestGitStoreEnsureRepo:
 @dataclass
 class SentinelStub:
     server: asyncio.Server
-    requests: list[dict[str, object]]
+    requests: list[dict[str, Any]]
     responses: list[tuple[int, bytes]]
 
 
 @pytest.fixture
 async def sentinel_api() -> AsyncIterator[SentinelStub]:
-    requests: list[dict[str, object]] = []
+    requests: list[dict[str, Any]] = []
     responses = [(200, b'{"verdict": "allow"}')]
 
     async def respond(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
@@ -204,11 +227,11 @@ class TestPreReceiveHook:
         assert payload["session_id"] == "session-test"
         assert payload["ref"] == f"refs/heads/{branch}"
         assert payload["is_default_branch"] is (branch == "main")
-        assert "incoming change" in str(payload["commits"])
-        assert "initial" not in str(payload["commits"])
-        assert '+incoming "quoted" content' in str(payload["diff"])
-        assert "-initial" in str(payload["diff"])
-        assert payload["flake_locks"] == []
+        assert "incoming change" in payload["change"]["commits"]
+        assert "initial" not in payload["change"]["commits"]
+        assert '+incoming "quoted" content' in payload["change"]["diff"]
+        assert "-initial" in payload["change"]["diff"]
+        assert payload["change"]["flake_locks"] == []
         receiver = GitStore(sender.repo_dir.parent / "receiver")
         _, pushed_sha = await receiver._run("rev-parse", f"refs/heads/{branch}")
         assert pushed_sha == await sender.head_sha()
@@ -227,8 +250,8 @@ class TestPreReceiveHook:
 
         assert code == 0, output
         [payload] = sentinel_api.requests
-        assert "later.md" not in str(payload["diff"])
-        assert '+incoming "quoted" content' in str(payload["diff"])
+        assert "later.md" not in payload["change"]["diff"]
+        assert '+incoming "quoted" content' in payload["change"]["diff"]
 
     async def test_new_branch_without_shared_history_is_reviewed_whole(
         self,
@@ -243,9 +266,9 @@ class TestPreReceiveHook:
 
         assert code == 0, output
         [payload] = sentinel_api.requests
-        assert "unrelated root" in str(payload["commits"])
-        assert '+incoming "quoted" content' in str(payload["diff"])
-        assert "-initial" not in str(payload["diff"])
+        assert "unrelated root" in payload["change"]["commits"]
+        assert '+incoming "quoted" content' in payload["change"]["diff"]
+        assert "-initial" not in payload["change"]["diff"]
 
     async def test_push_sends_both_sides_of_each_changed_flake_lock(
         self,
@@ -263,7 +286,7 @@ class TestPreReceiveHook:
         sentinel_api.responses.append((200, b'{"verdict": "allow"}'))
         assert (await sender._run("push", "origin", "HEAD:refs/heads/main"))[0] == 0
 
-        added, bumped = (payload["flake_locks"] for payload in sentinel_api.requests)
+        added, bumped = (payload["change"]["flake_locks"] for payload in sentinel_api.requests)
         assert added == [{"path": "skills/demo/flake.lock", "old": None, "new": '{"version": 7}\n'}]
         assert bumped == [
             {
@@ -288,7 +311,7 @@ class TestPreReceiveHook:
         sentinel_api.responses.append((200, b'{"verdict": "allow"}'))
         assert (await sender._run("push", "origin", "HEAD:refs/heads/feature"))[0] == 0
 
-        assert sentinel_api.requests[1]["flake_locks"] == [
+        assert sentinel_api.requests[1]["change"]["flake_locks"] == [
             {"path": "flake.lock", "old": '{"version": 7}\n', "new": '{"version": 7, "changed": true}\n'}
         ]
 
@@ -312,6 +335,222 @@ class TestPreReceiveHook:
         assert "DENIED: artifact oversized exceeds the 10 MiB directory limit" in output
         assert sentinel_api.requests == []
         assert await receiver.head_sha() == before
+
+    async def _push_change(self, sender: GitStore, sentinel_api: SentinelStub, *new_paths: str) -> dict[str, Any]:
+        """What the hook sends for a push that adds *new_paths*, which need not fit a file system."""
+        _, blob = await sender._run("rev-parse", "HEAD:note.md")
+        entries = b"".join(f"100644 {blob}\t{path}\0".encode() for path in new_paths)
+        subprocess.run(["git", "update-index", "-z", "--index-info"], cwd=sender.repo_dir, input=entries, check=True)
+        await sender._run("commit", "-q", "-m", "add paths")
+        code, output = await sender._run("push", "origin", "HEAD:refs/heads/feature")
+        assert code == 0, output
+        [payload] = sentinel_api.requests
+        return payload["change"]
+
+    async def test_push_names_every_touched_path(
+        self,
+        sender: GitStore,
+        hook_env: None,
+        sentinel_api: SentinelStub,
+    ) -> None:
+        files = {
+            "artifacts/removed/index.html": b"gone\n",
+            "notes/report.html": b"one\ntwo\nthree\n",
+            "artifacts/moved/index.html": b"four\nfive\nsix\n",
+        }
+        for name, content in files.items():
+            (sender.repo_dir / name).parent.mkdir(parents=True, exist_ok=True)
+            (sender.repo_dir / name).write_bytes(content)
+        await sender.commit(list(files), "base")
+        assert (await sender._run("push", "origin", "HEAD:main"))[0] == 0
+        sentinel_api.requests.clear()
+        sentinel_api.responses.append((200, b'{"verdict": "allow"}'))
+
+        await sender._run("rm", "-q", "artifacts/removed/index.html")
+        (sender.repo_dir / "artifacts" / "report").mkdir()
+        await sender._run("mv", "notes/report.html", "artifacts/report/index.html")
+        await sender._run("mv", "artifacts/moved/index.html", "notes.html")
+        odd = sender.repo_dir / "artifacts" / "über uns" / 'a\n"b"\t.png'
+        odd.parent.mkdir()
+        odd.write_bytes(b"\0\1")
+        await sender._run("add", "artifacts")
+        await sender._run("commit", "-m", "touch artifacts")
+        code, output = await sender._run("push", "origin", "HEAD:main")
+
+        assert code == 0, output
+        [payload] = sentinel_api.requests
+        assert {(path["path"], path["added"], path["removed"]) for path in payload["change"]["paths"]} == {
+            ("artifacts/moved/index.html", 0, 3),
+            ("artifacts/removed/index.html", 0, 1),
+            ("artifacts/report/index.html", 3, 0),
+            ('artifacts/über uns/a\n"b"\t.png', None, None),
+            ("notes.html", 3, 0),
+            ("notes/report.html", 0, 3),
+        }
+        assert payload["change"]["artifacts"] == ["moved", "removed", "report", "über uns"]
+        assert payload["change"]["paths_left_out"] == []
+
+    async def test_push_says_how_much_of_a_large_change_it_left_out(
+        self,
+        sender: GitStore,
+        hook_env: None,
+        sentinel_api: SentinelStub,
+    ) -> None:
+        (sender.repo_dir / "note.md").write_text("line\rwith a carriage return\n" + "ü" * 5_000_000 + "\n")
+        await sender.commit(["note.md"], "large change")
+        for number in range(3):
+            await sender._run("commit", "--allow-empty", "-m", f"{number} " + "x" * 5000)
+
+        change = await self._push_change(sender, sentinel_api, "z.md")
+
+        assert len(change["diff"]) == 8192
+        assert "+line\rwith a carriage return\n+üüü" in change["diff"]
+        assert change["diff_truncated"] is True
+        assert {path["path"] for path in change["paths"]} == {"note.md", "z.md"}
+        # Newest first: "add paths" and "2 xxx" fit, "1 xxx" is cut.
+        assert len(change["commits"]) == 8192
+        assert change["commits"].count("\n") == 2
+        assert change["commits_left_out"] == 4
+
+    async def test_small_push_leaves_nothing_out(
+        self,
+        sender: GitStore,
+        hook_env: None,
+        sentinel_api: SentinelStub,
+    ) -> None:
+        change = await self._push_change(sender, sentinel_api, "z.md")
+
+        assert change["diff_truncated"] is False
+        assert change["commits_left_out"] == 0
+        assert change["paths_left_out"] == []
+        assert (change["skipped_flake_locks"], change["more_skipped_flake_locks"]) == ([], 0)
+
+    async def test_gitmodules_cannot_hide_a_submodule_change(
+        self,
+        sender: GitStore,
+        hook_env: None,
+        sentinel_api: SentinelStub,
+    ) -> None:
+        async def commit_submodule_at(sha: str | None) -> None:
+            await sender._run("update-index", "--add", "--cacheinfo", f"160000,{sha},sub")
+            await sender._run("commit", "-m", "submodule")
+
+        (sender.repo_dir / ".gitmodules").write_text('[submodule "sub"]\npath = sub\nurl = x\nignore = all\n')
+        await sender.commit([".gitmodules"], "hide submodule changes")
+        await commit_submodule_at(await sender.head_sha())
+        assert (await sender._run("push", "origin", "HEAD:main"))[0] == 0
+        sentinel_api.requests.clear()
+        sentinel_api.responses.append((200, b'{"verdict": "allow"}'))
+        new_sha = await sender.head_sha()
+        await commit_submodule_at(new_sha)
+
+        code, output = await sender._run("push", "origin", "HEAD:main")
+
+        assert code == 0, output
+        [payload] = sentinel_api.requests
+        assert [path["path"] for path in payload["change"]["paths"]] == ["sub"]
+        assert f"+Subproject commit {new_sha}" in payload["change"]["diff"]
+
+    async def test_many_paths_in_one_directory_do_not_push_out_the_others(
+        self,
+        sender: GitStore,
+        hook_env: None,
+        sentinel_api: SentinelStub,
+    ) -> None:
+        change = await self._push_change(
+            sender,
+            sentinel_api,
+            *(f"artifacts/report/{n:04}.png" for n in range(3000)),
+            "USER.md",
+            "skills/x/SKILL.md",
+        )
+
+        listed = [path["path"] for path in change["paths"]]
+        assert {"USER.md", "note.md", "skills/x/SKILL.md"} < set(listed)
+        assert listed == sorted(listed)
+        # The large directory gets what the others leave of the list.
+        artifacts = [path for path in listed if path.startswith("artifacts/")]
+        assert 15_000 < sum(len(json.dumps(path)) for path in listed) <= 16 * 1024
+        assert change["paths_left_out"] == [{"directory": "artifacts", "count": 3000 - len(artifacts)}]
+
+    async def test_an_artifact_that_is_not_listed_is_still_named(
+        self,
+        sender: GitStore,
+        hook_env: None,
+        sentinel_api: SentinelStub,
+    ) -> None:
+        change = await self._push_change(
+            sender, sentinel_api, *(f"artifacts/a/{n:04}.png" for n in range(3000)), "artifacts/report/index.html"
+        )
+
+        assert change["artifacts"] == ["a", "report"]
+        assert "artifacts/report/index.html" not in {path["path"] for path in change["paths"]}
+
+    async def test_directories_beyond_the_ones_told_apart_are_counted_together(
+        self,
+        sender: GitStore,
+        hook_env: None,
+        sentinel_api: SentinelStub,
+    ) -> None:
+        change = await self._push_change(
+            sender, sentinel_api, *(f"{d:02}/{'x' * 100}{n:03}.md" for d in range(30) for n in range(100))
+        )
+
+        # 20 directories are told apart; note.md at the top level comes after them.
+        assert {left_out["directory"] for left_out in change["paths_left_out"]} == {
+            None,
+            *(f"{d:02}" for d in range(20)),
+        }
+        assert sum(left_out["count"] for left_out in change["paths_left_out"]) + len(change["paths"]) == 3001
+
+    async def test_too_many_artifacts_are_not_listed_at_all(
+        self,
+        sender: GitStore,
+        hook_env: None,
+        sentinel_api: SentinelStub,
+    ) -> None:
+        change = await self._push_change(sender, sentinel_api, *(f"artifacts/{n}/index.html" for n in range(1001)))
+
+        assert change["artifacts"] is None
+
+    async def test_flake_locks_that_are_too_large_or_too_many_are_named_or_counted(
+        self,
+        sender: GitStore,
+        hook_env: None,
+        sentinel_api: SentinelStub,
+    ) -> None:
+        (sender.repo_dir / "flake.lock").write_bytes(b" " * (2 * 1024 * 1024 + 1))
+        await sender.commit(["flake.lock"], "padded lock")
+
+        change = await self._push_change(sender, sentinel_api, *(f"skills/{n:03}/flake.lock" for n in range(300)))
+
+        # flake.lock is over the size limit; the locks after the first 50 others are over the count.
+        assert [lock["path"] for lock in change["flake_locks"]] == [f"skills/{n:03}/flake.lock" for n in range(50)]
+        skipped = change["skipped_flake_locks"]
+        assert skipped[:2] == ["flake.lock", "skills/050/flake.lock"]
+        assert len(json.dumps(skipped)) < 5000
+        assert 50 + len(skipped) + change["more_skipped_flake_locks"] == 301
+
+    async def test_a_path_no_file_system_takes_is_denied(
+        self,
+        sender: GitStore,
+        hook_env: None,
+        sentinel_api: SentinelStub,
+    ) -> None:
+        with pytest.raises(AssertionError, match="DENIED: the push contains a path longer than 4 KiB"):
+            await self._push_change(sender, sentinel_api, "/".join(["d" * 200] * 25))
+
+        assert sentinel_api.requests == []
+
+    def test_a_failing_git_is_not_taken_for_a_small_change(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+
+        with pytest.raises(subprocess.CalledProcessError):
+            pre_receive._head(8192, "diff", "0" * 40, "1" * 40)
+        with pytest.raises(subprocess.CalledProcessError):
+            list(pre_receive._records("ls-tree", "-z", "HEAD"))
 
     @pytest.mark.parametrize(
         ("status", "body"),
@@ -899,7 +1138,7 @@ class TestGitHttpHandlerHandle:
             query_string="",
             content_type=None,
             content_encoding=None,
-            body=b"",
+            body=None,
         )
         assert status == 403
 
@@ -915,7 +1154,7 @@ class TestGitHttpHandlerHandle:
             query_string="service=git-upload-pack",
             content_type=None,
             content_encoding=None,
-            body=b"",
+            body=None,
         )
         assert status != 403
 
@@ -937,7 +1176,7 @@ class TestGitHttpHandlerHandle:
                 query_string="service=git-upload-pack",
                 content_type=None,
                 content_encoding=None,
-                body=b"",
+                body=None,
             )
 
         assert status == 200
@@ -975,7 +1214,7 @@ class TestGitHttpHandlerHandle:
             query_string="",
             content_type="application/x-git-upload-pack-request",
             content_encoding="gzip",
-            body=gzip.compress(negotiation),
+            body=_stream(gzip.compress(negotiation)),
         )
 
         assert status == 200
@@ -991,7 +1230,7 @@ class TestGitHttpHandlerHandle:
             query_string="",
             content_type=None,
             content_encoding=None,
-            body=b"",
+            body=None,
         )
         assert status == 403
 
@@ -1005,7 +1244,7 @@ class TestGitHttpHandlerHandle:
             query_string="",
             content_type=None,
             content_encoding=None,
-            body=b"",
+            body=None,
         )
         assert status == 403
 
@@ -1023,10 +1262,214 @@ class TestGitHttpHandlerHandle:
             query_string="service=git-upload-pack",
             content_type=None,
             content_encoding=None,
-            body=b"",
+            body=None,
         )
 
         assert status == 403
+
+
+@needs_git
+class TestGitHttpPush:
+    """Pushes of a real git client through the sandbox API, with the pre-receive hook's review stubbed."""
+
+    @pytest.fixture
+    async def receiver(self, tmp_path: Path) -> GitStore:
+        receiver = GitStore(tmp_path / "thies")
+        await receiver.ensure_repo()
+        (receiver.repo_dir / "note.md").write_text("initial\n")
+        await receiver.commit(["note.md"], "initial")
+        return receiver
+
+    @pytest.fixture
+    def handler(self, tmp_path: Path, sentinel_api: SentinelStub) -> GitHttpHandler:
+        return GitHttpHandler(
+            knowledge_root=tmp_path,
+            owner_for_session=lambda _session_id: "thies",
+            default_branch="main",
+            api_port=sentinel_api.server.sockets[0].getsockname()[1],
+            verify_session_token=lambda _session_id, _token: True,
+            on_push_success=AsyncMock(),
+        )
+
+    @pytest.fixture
+    async def sender(
+        self, tmp_path: Path, receiver: GitStore, handler: GitHttpHandler, monkeypatch: pytest.MonkeyPatch
+    ) -> AsyncIterator[GitStore]:
+        """A clone that talks to the sandbox API over HTTP."""
+        engine = MagicMock()
+        engine.attach_sandbox_call.return_value = contextlib.nullcontext()
+        monkeypatch.setattr(srv, "_engine", engine, raising=False)
+        monkeypatch.setattr(srv, "_git_handler", handler, raising=False)
+        # No credential helper or proxy of the machine that runs the tests.
+        monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+        monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+        monkeypatch.setenv("no_proxy", "127.0.0.1")
+        with socket.create_server(("127.0.0.1", 0)) as listener:
+            server = uvicorn.Server(uvicorn.Config(srv.sandbox_app, log_config=None))
+            serving = asyncio.create_task(server.serve(sockets=[listener]))
+            sender = GitStore(tmp_path / "sender")
+            url = f"http://sess-1:token@127.0.0.1:{listener.getsockname()[1]}/git/thies"
+            code, output = await sender._run("clone", url, str(sender.repo_dir), cwd=tmp_path)
+            assert code == 0, output
+            await sender._run("config", "user.name", "Test")
+            await sender._run("config", "user.email", "test@example.com")
+            yield sender
+            server.should_exit = True
+            await serving
+
+    async def _commit_random(self, sender: GitStore, size: int) -> None:
+        (sender.repo_dir / "data.bin").write_bytes(os.urandom(size))
+        await sender.commit(["data.bin"], "add data")
+
+    async def test_a_chunked_push_arrives(
+        self, sender: GitStore, receiver: GitStore, sentinel_api: SentinelStub
+    ) -> None:
+        # Over http.postBuffer (1 MiB), the client sends the pack chunked.
+        await self._commit_random(sender, 3 * 1024 * 1024)
+
+        code, output = await sender._run("push", "origin", "HEAD:main")
+
+        assert code == 0, output
+        assert await receiver.head_sha() == await sender.head_sha()
+        [payload] = sentinel_api.requests
+        assert payload["change"]["paths"] == [{"path": "data.bin", "added": None, "removed": None}]
+
+    @pytest.mark.parametrize("post_buffer", ["1m", "10m"], ids=["chunked", "with_content_length"])
+    async def test_a_pack_over_the_limit_is_refused_with_the_limit(
+        self, sender: GitStore, receiver: GitStore, sentinel_api: SentinelStub, post_buffer: str
+    ) -> None:
+        before = await receiver.head_sha()
+        await receiver._run("config", "receive.maxInputSize", "100k")
+        await self._commit_random(sender, 3 * 1024 * 1024)
+
+        code, output = await sender._run("-c", f"http.postBuffer={post_buffer}", "push", "origin", "HEAD:main")
+
+        assert code != 0
+        assert "pack exceeds maximum allowed size (100.00 KiB)" in output
+        assert sentinel_api.requests == []
+        assert await receiver.head_sha() == before
+        assert (await sender._run("fetch", "origin"))[0] == 0
+
+    async def test_a_text_file_over_10_mib_counts_as_binary(
+        self, sender: GitStore, receiver: GitStore, sentinel_api: SentinelStub
+    ) -> None:
+        (sender.repo_dir / "large.txt").write_bytes(b"line\n" * (11 * 1024 * 1024 // 5))
+        (sender.repo_dir / "small.txt").write_bytes(b"line\n")
+        await sender.commit(["large.txt", "small.txt"], "add text")
+
+        code, output = await sender._run("push", "origin", "HEAD:main")
+
+        assert code == 0, output
+        [payload] = sentinel_api.requests
+        assert payload["change"]["paths"] == [
+            {"path": "large.txt", "added": None, "removed": None},
+            {"path": "small.txt", "added": 1, "removed": 0},
+        ]
+        # In the repo's config it would keep the repack from delta-compressing large files.
+        assert (await receiver._run("config", "core.bigFileThreshold")) == (1, "")
+
+    async def _send_and_leave(self, sender: GitStore, share: float) -> None:
+        """Push the sender's HEAD by hand, and leave after *share* of the body, without ending the request."""
+        old, new = [(await sender._run("rev-parse", rev))[1] for rev in ("origin/main", "HEAD")]
+        pack = subprocess.run(
+            ["git", "pack-objects", "--stdout", "--revs", "-q"],
+            cwd=sender.repo_dir,
+            input=f"{new}\n^{old}\n".encode(),
+            stdout=subprocess.PIPE,
+            check=True,
+        ).stdout
+        command = f"{old} {new} refs/heads/main\0report-status".encode()
+        body = f"{len(command) + 4:04x}".encode() + command + b"0000" + pack
+        sent = body[: int(len(body) * share)]
+        _, url = await sender._run("remote", "get-url", "origin")
+        _reader, writer = await asyncio.open_connection("127.0.0.1", urlsplit(url).port)
+        writer.write(
+            b"POST /git/thies/git-receive-pack HTTP/1.1\r\nHost: carapace\r\n"
+            b"Authorization: Basic " + base64.b64encode(b"sess-1:token") + b"\r\n"
+            b"Content-Type: application/x-git-receive-pack-request\r\nTransfer-Encoding: chunked\r\n\r\n"
+            + f"{len(sent):x}\r\n".encode()
+            + sent
+            + b"\r\n"
+        )
+        await writer.drain()
+        writer.close()
+        await writer.wait_closed()
+
+    async def test_a_push_lands_as_usual_if_the_client_leaves_after_the_pack(
+        self, sender: GitStore, receiver: GitStore, handler: GitHttpHandler
+    ) -> None:
+        pushed = asyncio.Event()
+        handler._on_push_success = AsyncMock(side_effect=lambda _repo: pushed.set())
+        await self._commit_random(sender, 100_000)
+
+        await self._send_and_leave(sender, 1)
+
+        async with asyncio.timeout(10):
+            await pushed.wait()
+        assert await receiver.head_sha() == await sender.head_sha()
+        assert not handler._push_locks["thies"].locked()
+
+    async def test_a_client_that_leaves_during_the_upload_leaves_nothing_behind(
+        self, sender: GitStore, receiver: GitStore, handler: GitHttpHandler, sentinel_api: SentinelStub
+    ) -> None:
+        before = await receiver.head_sha()
+        await self._commit_random(sender, 100_000)
+
+        await self._send_and_leave(sender, 0.5)
+        # The next push waits for the lock, so git is done with the first one when it is reviewed.
+        code, output = await sender._run("push", "origin", "HEAD~1:refs/heads/other")
+
+        assert code == 0, output
+        assert [payload["ref"] for payload in sentinel_api.requests] == ["refs/heads/other"]
+        assert await receiver.head_sha() == before
+        assert not list((receiver.repo_dir / ".git" / "objects").glob("tmp_objdir-incoming-*"))
+        # Once for the second push, not for the one that broke off.
+        assert isinstance(handler._on_push_success, AsyncMock)
+        handler._on_push_success.assert_awaited_once_with("thies")
+
+    async def test_the_options_of_a_push_do_not_apply_to_a_fetch(self, sender: GitStore) -> None:
+        await self._commit_random(sender, 1000)
+        spawn = AsyncMock(wraps=asyncio.create_subprocess_exec)
+
+        with patch("carapace.git.http.asyncio.create_subprocess_exec", spawn):
+            assert (await sender._run("fetch", "origin"))[0] == 0
+            fetches = [call.args for call in spawn.await_args_list if "http-backend" in call.args]
+            assert (await sender._run("push", "origin", "HEAD:main"))[0] == 0
+
+        backends = [call.args for call in spawn.await_args_list if "http-backend" in call.args]
+        assert set(fetches) == {("git", "http-backend")}
+        assert backends[-1] == ("git", "-c", "core.bigFileThreshold=10m", "http-backend")
+
+    async def test_a_stalled_upload_times_out_and_blocks_only_its_own_repo(
+        self, receiver: GitStore, handler: GitHttpHandler, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        await GitStore(receiver.repo_dir.parent / "ada").ensure_repo()
+        uploading = asyncio.Event()
+
+        async def stalled() -> AsyncIterator[bytes]:
+            yield b"00"
+            uploading.set()
+            await asyncio.Event().wait()
+
+        async def push(repo: str, body: AsyncIterator[bytes]) -> int:
+            status, _headers, _body = await handler.handle(
+                principal=GitPrincipal(name="sess-1", repo_name=repo, session_id="sess-1"),
+                method="POST",
+                path=f"/git/{repo}/git-receive-pack",
+                query_string="",
+                content_type="application/x-git-receive-pack-request",
+                content_encoding=None,
+                body=body,
+            )
+            return status
+
+        monkeypatch.setattr("carapace.git.http._BACKEND_TIMEOUT_SECONDS", 2)
+        stalled_push = asyncio.create_task(push("thies", stalled()))
+        await uploading.wait()
+
+        assert await push("ada", _stream(b"0000")) == 200
+        assert not stalled_push.done()
+        assert await stalled_push == 504
 
 
 def _bare_repo_with_a_commit(root: Path, name: str) -> Path:
@@ -1080,7 +1523,9 @@ class TestPreSessionGitAccess:
         assert h.authenticate(self._basic("pool-bb", "pre-token")) is None
         assert h.authenticate(self._basic("pool-aa", "session-token")) is None
 
-    async def _request(self, h: GitHttpHandler, method: str, path: str, query: str = "", body: bytes = b"") -> int:
+    async def _request(
+        self, h: GitHttpHandler, method: str, path: str, query: str = "", body: bytes | None = None
+    ) -> int:
         principal = h.authenticate(self._basic("pool-aa", "pre-token"))
         assert principal is not None
         status, _headers, _body = await h.handle(
@@ -1090,7 +1535,7 @@ class TestPreSessionGitAccess:
             query_string=query,
             content_type=None,
             content_encoding=None,
-            body=body,
+            body=None if body is None else _stream(body),
         )
         return status
 

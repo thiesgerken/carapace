@@ -1,7 +1,7 @@
 import { useTranslations } from "next-intl";
 import { cn } from "@/lib/utils";
 import { GitBranch } from "lucide-react";
-import type { EscalationDecision, GitPushApprovalRequest } from "@/lib/types";
+import type { EscalationDecision, GitPushApprovalRequest, LeftOutPaths } from "@/lib/types";
 import { DenialNoteActions } from "./denial-note-actions";
 
 interface GitPushApprovalCardProps {
@@ -17,6 +17,15 @@ export function GitPushApprovalCard({
 }: GitPushApprovalCardProps) {
   const t = useTranslations("approval.gitPush");
   const resolved = decision !== undefined;
+  const changedFileCount = request.changed_files_left_out.reduce(
+    (total, { count }) => total + count,
+    request.changed_files.length,
+  );
+  const leftOutText = ({ directory, count }: LeftOutPaths) => {
+    if (directory === null) return t("leftOut.otherDirectories", { count });
+    if (directory === "") return t("leftOut.topLevel", { count });
+    return t("leftOut.directory", { count, directory: `${directory}/` });
+  };
   const decisionLabels: Record<EscalationDecision, string> = {
     allow: t("decision.allow"),
     deny: t("decision.deny"),
@@ -47,14 +56,19 @@ export function GitPushApprovalCard({
             <span className="text-foreground/80">{request.explanation}</span>
           </div>
         )}
-        {request.changed_files.length > 0 && (
+        {changedFileCount > 0 && (
           <details className="mt-1">
             <summary className="cursor-pointer text-xs text-muted-foreground hover:text-foreground">
-              {t("changedFiles", { count: request.changed_files.length })}
+              {t("changedFiles", { count: changedFileCount })}
             </summary>
             <ul className="mt-1 space-y-0.5 pl-3 font-mono text-xs text-foreground/80">
               {request.changed_files.map((f) => (
                 <li key={f}>{f}</li>
+              ))}
+              {request.changed_files_left_out.map((leftOut) => (
+                <li key={`left-out:${leftOut.directory}`} className="font-sans text-muted-foreground">
+                  {leftOutText(leftOut)}
+                </li>
               ))}
             </ul>
           </details>

@@ -8,6 +8,8 @@ from carapace.security import evaluate_push_with
 from carapace.security.context import GitPushEntry, SessionSecurity
 from carapace.security.sentinel import Sentinel
 
+from .pushed_change import pushed_change
+
 
 @pytest.mark.anyio
 async def test_ask_mode_denies_git_push_without_sentinel_review(tmp_path) -> None:
@@ -20,8 +22,7 @@ async def test_ask_mode_denies_git_push_without_sentinel_review(tmp_path) -> Non
         sentinel,
         "origin/main",
         True,
-        "abc123 test commit",
-        "diff --git a/README.md b/README.md",
+        pushed_change("README.md"),
         shared_artifacts=set(),
         flake_input_changes=[],
     )

@@ -163,15 +163,21 @@ class GitStore:
             # Ensure updateInstead is set even on existing repos
             await self._run("config", "receive.denyCurrentBranch", "updateInstead")
 
-        # A replace ref makes Git show another object's content under a commit's hash. Reviews, the
-        # working tree and skill builds must all see what a clone gets.
-        code, out = await self._run("config", "core.useReplaceRefs", "false")
-        if code != 0:
-            raise RuntimeError(f"could not disable replace refs: {out}")
-        # A pushed branch or tag named HEAD would otherwise add a warning to the output _run() returns.
-        code, out = await self._run("config", "core.warnAmbiguousRefs", "false")
-        if code != 0:
-            raise RuntimeError(f"could not disable ambiguity warnings: {out}")
+        settings = {
+            # A replace ref makes Git show another object's content under a commit's hash. Reviews, the
+            # working tree and skill builds must all see what a clone gets.
+            "core.useReplaceRefs": "false",
+            # A pushed branch or tag named HEAD would otherwise add a warning to the output _run() returns.
+            "core.warnAmbiguousRefs": "false",
+            # Git handles a push in the server's container, so what it takes is limited.
+            "receive.maxInputSize": "50m",
+            # Keeps every pushed pack instead of unpacking small ones: only then does a refusal name the limit.
+            "receive.unpackLimit": "1",
+        }
+        for key, value in settings.items():
+            code, out = await self._run("config", key, value)
+            if code != 0:
+                raise RuntimeError(f"could not set {key}: {out}")
 
         self._install_hook()
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
@@ -17,7 +18,6 @@ from pydantic_ai.usage import UsageLimits
 
 from ..builder.skill_builds import SkillBuild, SkillBuilds
 from ..builder.skill_dir import SkillFileError
-from ..git.diff import touched_paths
 from ..llm import (
     ModelFactory,
     ProviderCompaction,
@@ -25,6 +25,7 @@ from ..llm import (
     SlotLimitedModel,
     with_prompt_cache,
 )
+from ..models.git import PushedChange
 from ..spans import ToolSpanCapability, span
 from ..usage import (
     LlmRequestLogCapability,
@@ -289,6 +290,30 @@ def _format_action_log(entries: Sequence[ActionLogEntry], *, earlier: Sequence[A
                 continue
         lines.append(_format_entry(entry))
     return "\n".join(lines)
+
+
+def _place(directory: str | None) -> str:
+    match directory:
+        case None:
+            return "in other top-level directories"
+        case "":
+            return "at the top level"
+        case _:
+            return f"in {json.dumps(directory + '/')}"
+
+
+def _touched_paths_prompt(change: PushedChange) -> list[str]:
+    """One line per path the push touches, quoted so that a newline in a path cannot forge a line."""
+    left_out = sum(missing.count for missing in change.paths_left_out)
+    cut = f", {left_out} more are not listed" if left_out else ""
+    lines = [f"Touched paths ({len(change.paths)} with added and removed lines{cut}; a rename lists both paths):"]
+    if left_out:
+        missing = ", ".join(f"{missing.count} {_place(missing.directory)}" for missing in change.paths_left_out)
+        lines.append(f"Not listed: {missing}")
+    for touched in change.paths:
+        counts = "binary or large" if touched.added is None else f"+{touched.added} -{touched.removed}"
+        lines.append(f"- {json.dumps(touched.path)} {counts}")
+    return lines
 
 
 def _action_log_prompt(session: SessionSecurity) -> list[str]:
@@ -942,8 +967,7 @@ class Sentinel:
         session: SessionSecurity,
         ref: str,
         is_default_branch: bool,
-        commits: str,
-        diff: str,
+        change: PushedChange,
         *,
         shared_artifacts: set[str],
         flake_input_changes: list[str],
@@ -961,16 +985,19 @@ class Sentinel:
             prompt_parts.append("\nEVALUATE git_push:")
             prompt_parts.append(f"Ref: {ref}")
             prompt_parts.append(f"Is default branch: {is_default_branch}")
-            prompt_parts.append(f"Commits:\n{commits}")
-            paths = touched_paths(diff)
-            if any(path.startswith("artifacts/") for path in paths):
+            # What a cap left out is said in the headings: they come before text the push could have written.
+            commits_cut = f" ({change.commits_left_out} more are cut off)" if change.commits_left_out else ""
+            prompt_parts.append(f"Commits{commits_cut}:\n{change.commits}")
+            if change.artifacts is None or change.artifacts:
                 prompt_parts.append(
                     "Artifact security notice: Artifact scripts run in the user's browser outside the sandbox "
                     "egress proxy. Treat external navigation (location, window.open, meta refresh, or auto-clicked "
                     "links) carrying embedded private data as exfiltration. CSP does not prevent self-navigation."
                 )
-            public_slugs = shared_artifacts.intersection(
-                path.split("/", 2)[1] for path in paths if path.startswith("artifacts/") and path.count("/") >= 2
+            if change.artifacts is None:
+                prompt_parts.append("The push touches too many artifacts to list; assume that it touches every one.")
+            public_slugs = (
+                shared_artifacts if change.artifacts is None else shared_artifacts.intersection(change.artifacts)
             )
             if public_slugs:
                 prompt_parts.append(
@@ -980,10 +1007,11 @@ class Sentinel:
             if flake_input_changes:
                 prompt_parts.append("Flake input changes (rendered by Carapace from flake.lock):")
                 prompt_parts.extend(f"- {line}" for line in flake_input_changes)
-            # Truncate large diffs to avoid exceeding context limits
-            if len(diff) > 8192:
-                diff = diff[:8192] + "\n... (diff truncated)"
-            prompt_parts.append(f"Diff:\n{diff}")
+            prompt_parts.extend(_touched_paths_prompt(change))
+            diff_cut = (
+                f" (cut after {len(change.diff)} characters, the rest is missing)" if change.diff_truncated else ""
+            )
+            prompt_parts.append(f"Diff{diff_cut}:\n{change.diff}")
 
             prompt = "\n".join(prompt_parts)
             return await self._run_evaluation(

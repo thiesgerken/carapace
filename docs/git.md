@@ -78,7 +78,7 @@ Sandbox /workspace  <->  carapace /git/<owner>  <->  owner's upstream remote
 1. Clone on creation. When a sandbox starts, `git clone $GIT_REPO_URL /workspace` pulls the latest state for the session owner from the server. The server keeps each repo in a single pack with a reachability bitmap (repacked at startup and, when its refs moved, every 15 minutes), so a clone sends stored deltas instead of computing them anew.
 2. Agent commits and pushes. The agent can run `git add`, `git commit`, and `git push` inside the sandbox. Pushes go to the server's Git HTTP backend.
 3. Owner validation. The Git HTTP backend validates that the session token may only access the repo for that session's owner and rejects cross-user paths.
-4. Security gate. Every push from a sandbox triggers a pre-receive hook that sends the diff to the sentinel agent for evaluation, together with both sides of every `flake.lock` it changes. The server renders those as one line per changed flake input for the sentinel (see [security.md](security.md#git-push-evaluation)). The diff of a new branch starts where it forked off the default branch, so it holds only what the branch adds; a branch without shared history is sent whole. A new branch or tag on a commit the default branch already contains is reviewed with an empty diff, even if that commit holds content that was added and removed again within one push and so never showed in a review. A session an automation created is refused before the sentinel unless the automation may push ([automations.md](automations.md#access)). The hook has to send the contents itself: the incoming objects are only visible inside the hook until the push is accepted.
+4. Security gate. Every push from a sandbox triggers a pre-receive hook that sends the commits, the touched paths with their line counts, and the diff to the sentinel agent for evaluation, together with both sides of every `flake.lock` it changes. Each part is capped, and the sentinel is told what is missing (see [size limits](#size-limits)). The server renders those as one line per changed flake input for the sentinel (see [security.md](security.md#git-push-evaluation)). The diff of a new branch starts where it forked off the default branch, so it holds only what the branch adds; a branch without shared history is sent whole. A new branch or tag on a commit the default branch already contains is reviewed with an empty diff, even if that commit holds content that was added and removed again within one push and so never showed in a review. A session an automation created is refused before the sentinel unless the automation may push ([automations.md](automations.md#access)). The hook has to send the contents itself: the incoming objects are only visible inside the hook until the push is accepted.
    Commits the server makes in the repo directly are not pushes and skip it: session archives, the memory mirror, and what a user does in the UI, such as [applying a skill update](skills.md#updates). They do not come from the agent.
 5. Upstream propagation. If the push is accepted and that user has an upstream remote configured, the server pushes only that user's repo upstream.
 
@@ -89,6 +89,27 @@ The standalone source lives in `src/carapace/git/pre_receive.py` and must not im
 A sandbox can push branches and tags only. The hook refuses every other ref before the sentinel sees it, because some namespaces change what Git shows the server: a ref under `refs/replace/` swaps a commit's content while its hash stays the same. The server also sets `core.useReplaceRefs=false` in each knowledge repo, so every Git command it runs there ignores replace refs.
 
 Branches and tags named `HEAD`, `origin/...` or `refs/...` are refused as well, and so is a tag named like the default branch: Git would resolve the short name to them instead of its own ref, on the server and in every clone. Names are compared without case, because refs are files: on a file system that ignores case, a branch `MAIN` is the same file as `main`. The server itself reads and syncs branches by their full names (`refs/remotes/origin/main`).
+
+### Size limits
+
+Git and the hook run in the server's container, so a push is limited in what it can take there:
+
+- The request body is streamed from the sandbox into `git http-backend`, never held in memory.
+- Git refuses a pack over **50 MiB** (`receive.maxInputSize`). The agent reads the limit in git's output: `fatal: pack exceeds maximum allowed size (50.00 MiB)`. A push of many commits can be split: `git push origin <commit>:main` sends the history up to that commit. Every accepted pack is kept as it is (`receive.unpackLimit=1`), because only then does git name the limit, until the periodic repack folds it in.
+- During a push, files over 10 MiB count as binary, so git does not load them whole to diff them. `core.bigFileThreshold` is set for the push only: the periodic repack still delta-compresses such files.
+- The hook reads git's output as a stream and sends at most this much of it:
+
+| Part | Limit | Beyond it |
+| --- | --- | --- |
+| Diff | 8192 characters | The sentinel is told that the rest is missing. The listed paths still show how many lines changed, except for files that count as binary. |
+| Commits | 8192 characters of `git log --oneline`, newest first | The number of missing commits. |
+| Touched paths | 16 KiB of names, shared evenly between the top-level directories, so that many changes in one do not hide those in another | The number of missing paths per top-level directory (20 directories are told apart), for the sentinel and in the user's approval request. |
+| Touched artifacts | 1000 | They are collected over all paths, also the ones not listed. With more than 1000, every [publicly shared artifact](artifacts.md#sharing) counts as touched. |
+| `flake.lock` files | 50 files, 2 MiB together | The paths of the locks that were not rendered, up to 4 KiB, then their number. |
+
+A push with a path longer than 4 KiB is refused. The pack limit is set at startup, also for existing repos.
+
+Each repo takes one push at a time, from the upload to the end of the review. If the client leaves during the upload, git discards the push. If it leaves after the whole pack has arrived, the push is reviewed and completed like any other.
 
 ### Git identity
 
