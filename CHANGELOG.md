@@ -1,6 +1,16 @@
 # CHANGELOG
 
 
+## v0.235.1 (2026-12-12)
+
+### 🔒️ Fix security or privacy issues
+
+- fix: bound git's allocations and the rendered flake.lock changes of a push
+
+### 📝 Add or update documentation
+
+- docs: name the ordinary pushes that hit the memory limits
+
 ## v0.235.0 (2026-12-12)
 
 ### ✨ Introduce new features
