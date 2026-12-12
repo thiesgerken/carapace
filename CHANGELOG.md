@@ -1,6 +1,24 @@
 # CHANGELOG
 
 
+## v0.233.5 (2026-12-12)
+
+### ⬆️ Upgrade dependencies
+
+- chore: Lock file maintenance
+
+### 🔒️ Fix security or privacy issues
+
+- feat: send a full Content-Security-Policy from the web UI
+
+### 📝 Add or update documentation
+
+- docs: explain that other sites can no longer embed the web UI
+
+### ✅ Add, update, or pass tests
+
+- test: ignore response timing in the streamed request shape test
+
 ## v0.233.4 (2026-12-12)
 
 ### 🐛 Fix a bug
