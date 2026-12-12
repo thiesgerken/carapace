@@ -27,13 +27,13 @@ from pydantic_ai.messages import (
     ThinkingPartDelta,
     ToolCallPart,
 )
-from pydantic_ai.usage import RunUsage, UsageLimits
+from pydantic_ai.usage import UsageLimits
 
 from ..security.context import (
     AgentResponseEntry,
     UserMessageEntry,
 )
-from ..usage import ProviderCostCapability, split_provider_compaction_usage
+from ..usage import RunUsageRecorder
 from ..ws_models import ApprovalRequest, FinalStatus, ToolCallStream
 from .autonomy import resolve_user_approvals
 from .deps import Deps, TaskDone, TaskFailed
@@ -129,7 +129,7 @@ async def run_agent_turn(
     current_thinking_parts.clear()
     current_text_parts.clear()
     usage_limits = get_usage_limits() if get_usage_limits is not None else None
-    provider_cost = ProviderCostCapability()
+    usage_recorder = RunUsageRecorder(deps.usage_tracker, deps.agent_model_id, "agent")
     with _snapshot_on_failure(on_messages_snapshot):
         result = await agent.run(
             first_prompt,
@@ -137,10 +137,10 @@ async def run_agent_turn(
             message_history=message_history or None,
             event_stream_handler=_stream_handler,
             usage_limits=usage_limits,
-            capabilities=[provider_cost],
+            capabilities=[usage_recorder],
         )
     last_thinking = "".join(current_thinking_parts)
-    _record_usage(deps, result.usage, provider_cost)
+    usage_recorder.record_growth(result.usage)
     messages = result.all_messages()
     if on_messages_snapshot is not None:
         on_messages_snapshot(list(messages))
@@ -179,7 +179,7 @@ async def run_agent_turn(
         # it before the next run instead of dropping it.
         await _flush_text_segment()
         usage_limits = get_usage_limits() if get_usage_limits is not None else None
-        provider_cost = ProviderCostCapability()
+        usage_recorder = RunUsageRecorder(deps.usage_tracker, deps.agent_model_id, "agent")
         with _snapshot_on_failure(on_messages_snapshot):
             result = await agent.run(
                 deps=deps,
@@ -187,10 +187,10 @@ async def run_agent_turn(
                 deferred_tool_results=deferred_results,
                 event_stream_handler=_stream_handler,
                 usage_limits=usage_limits,
-                capabilities=[provider_cost],
+                capabilities=[usage_recorder],
             )
         last_thinking = "".join(current_thinking_parts)
-        _record_usage(deps, result.usage, provider_cost)
+        usage_recorder.record_growth(result.usage)
         messages = result.all_messages()
         if on_messages_snapshot is not None:
             on_messages_snapshot(list(messages))
@@ -215,13 +215,6 @@ async def run_agent_turn(
 
     output = f"Unexpected agent output type: {type(result.output).__name__}"
     return messages, output, last_thinking, None
-
-
-def _record_usage(deps: Deps, usage: RunUsage, provider_cost: ProviderCostCapability) -> None:
-    own, compaction = split_provider_compaction_usage(usage)
-    deps.usage_tracker.record(deps.agent_model_id, "agent", own, cost_usd=provider_cost.total_usd)
-    if compaction is not None:
-        deps.usage_tracker.record(deps.agent_model_id, "compaction", compaction)
 
 
 @contextmanager

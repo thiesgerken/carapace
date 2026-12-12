@@ -17,12 +17,13 @@ from pydantic_ai.messages import (
     ToolReturnPart,
     UserPromptPart,
 )
+from pydantic_ai.usage import RunUsage
 
 import carapace.usage as usage_mod
 from carapace.security.context import ApprovalEntry
 from carapace.session.errors import SessionConflictError, UnknownTargetError
 from carapace.session.open_approvals import ORPHANED_APPROVAL_MESSAGE
-from carapace.usage import LlmContext, LlmRequestState, ModelUsage
+from carapace.usage import LlmContext, LlmRequestState
 from carapace.ws_models import ApprovalRequest, EscalationResponse, TurnMessage
 from tests.session_helpers import (
     _FakeSubscriber,
@@ -153,24 +154,18 @@ def test_unsubscribe_nonexistent_is_safe(tmp_path: Path, db_factory):
         engine.unsubscribe(sid, _FakeSubscriber())
 
 
-def test_unsubscribe_saves_usage_when_last(tmp_path: Path, db_factory):
-    """Usage is persisted to disk when the last subscriber disconnects."""
+def test_recorded_usage_is_saved_at_once(tmp_path: Path, db_factory):
+    """Every change of an active session's usage reaches the database right away, not with the turn's end."""
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
-        state = engine.session_mgr.create_session("user", user="thies")
-        sid = state.session_id
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
+        active = engine.get_or_activate(sid)
 
-        sub = _FakeSubscriber()
-        engine.subscribe(sid, sub)
-
-        active = engine.get_active(sid)
-        assert active is not None
-        active.usage_tracker.models["test-model"] = ModelUsage(input_tokens=42)
-
-        engine.unsubscribe(sid, sub)
+        active.usage_tracker.record("test-model", "sentinel", RunUsage(requests=1, input_tokens=42))
+        active.usage_tracker.record_tool_call()
 
         reloaded = engine.session_mgr.load_usage(sid)
-        assert reloaded.total_input == 42
+        assert (reloaded.total_input, reloaded.tool_calls) == (42, 1)
 
 
 def test_submit_cancel_stops_task(tmp_path: Path, db_factory):

@@ -6,6 +6,7 @@ import secrets
 from collections.abc import Callable
 from contextlib import contextmanager
 from contextvars import ContextVar
+from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
@@ -16,7 +17,7 @@ import tiktoken
 from genai_prices import Usage as PriceUsage
 from genai_prices import calc_price
 from loguru import logger
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, PrivateAttr
 from pydantic_ai import AgentRunResult
 from pydantic_ai.capabilities.abstract import AbstractCapability, WrapModelRequestHandler
 from pydantic_ai.messages import (
@@ -189,22 +190,40 @@ def split_provider_compaction_usage(usage: RunUsage) -> tuple[RunUsage, RunUsage
     return own, compaction
 
 
-@dataclass
-class ProviderCostCapability(AbstractCapability[Any]):
-    """Sums the provider-reported cost of every response of one run.
+@dataclass(init=False)
+class RunUsageRecorder(AbstractCapability[Any]):
+    """Records a run's usage into *tracker* response by response, as the run's own count grows, instead of once
+    at its end: a run cut off by a kill or a failure still leaves its finished requests counted.
 
-    Counting responses as they arrive, not from the run's messages afterwards: compaction inside the
-    run may have folded some of them away by then.
+    It records the growth of ``ctx.usage``, so the parts add up to the run's total whatever the run counts in it
+    (attempts, provider compaction). The provider-reported cost is taken from each response as it arrives, not
+    from the run's messages afterwards: compaction inside the run may have folded some of them away by then.
     """
 
-    total_usd: Decimal | None = None
+    def __init__(self, tracker: UsageTracker, model_id: str, category: str) -> None:
+        self._tracker = tracker
+        self._model_id = model_id
+        self._category = category
+        self._recorded = RunUsage()
 
     async def after_model_request(
         self, ctx: RunContext[Any], *, request_context: ModelRequestContext, response: ModelResponse
     ) -> ModelResponse:
-        if (cost := provider_cost_usd_from_messages([response])) is not None:
-            self.total_usd = (self.total_usd or Decimal(0)) + cost
+        self.record_growth(ctx.usage, cost_usd=provider_cost_usd_from_messages([response]))
         return response
+
+    def record_growth(self, usage: RunUsage, *, cost_usd: Decimal | None = None) -> None:
+        """Record what *usage*, the run's count so far, added since the last call; call it with the run's final
+        usage once the run is done."""
+        grown = usage - self._recorded
+        # A deep copy: ``incr`` adds to the ``details`` dict in place, which a shallow copy would share.
+        self._recorded = deepcopy(usage)
+        if not grown.has_values() and cost_usd is None:
+            return
+        own, compaction = split_provider_compaction_usage(grown)
+        self._tracker.record(self._model_id, self._category, own, cost_usd=cost_usd)
+        if compaction is not None:
+            self._tracker.record(self._model_id, "compaction", compaction)
 
 
 class RequestCost(BaseModel):
@@ -236,6 +255,15 @@ class UsageTracker(BaseModel):
     categories: dict[str, ModelUsage] = {}
     category_by_model: dict[str, dict[str, ModelUsage]] = {}
     tool_calls: int = 0
+    _on_change: Callable[[], None] | None = PrivateAttr(default=None)
+
+    def observe(self, on_change: Callable[[], None]) -> None:
+        """Call *on_change* after every change of the totals."""
+        self._on_change = on_change
+
+    def _changed(self) -> None:
+        if self._on_change is not None:
+            self._on_change()
 
     def record(self, model: str, category: str, usage: RunUsage, *, cost_usd: Decimal | None = None) -> None:
         for bucket in (
@@ -248,9 +276,11 @@ class UsageTracker(BaseModel):
         m_bucket = cm.setdefault(model, ModelUsage())
         _merge_run_usage_into_bucket(m_bucket, usage)
         _merge_cost_into_bucket(m_bucket, cost_usd)
+        self._changed()
 
     def record_tool_call(self) -> None:
         self.tool_calls += 1
+        self._changed()
 
     @property
     def total_input(self) -> int:

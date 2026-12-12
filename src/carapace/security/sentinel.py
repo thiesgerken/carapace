@@ -30,9 +30,9 @@ from ..spans import ToolSpanCapability, span
 from ..usage import (
     LlmRequestLogCapability,
     LlmSource,
+    RunUsageRecorder,
     UsageTracker,
     fail_llm_context,
-    provider_cost_usd_from_messages,
     split_provider_compaction_usage,
 )
 from .context import (
@@ -628,6 +628,9 @@ class Sentinel:
         completed = False
         # The timeout covers compaction too; the debug view marks whichever request it cut short.
         in_flight: LlmSource = "compaction"
+        # Response by response: an evaluation that times out, raises or dies with the server still counts the
+        # requests it finished, e.g. those that read skill files.
+        usage_recorder = RunUsageRecorder(usage_tracker, self._model, "sentinel") if usage_tracker else None
 
         try:
             if assert_llm_budget_available is not None:
@@ -645,6 +648,7 @@ class Sentinel:
                     deps=SentinelDeps(agent_reads_verdict=agent_reads_verdict),
                     message_history=session.sentinel_messages or None,
                     usage_limits=usage_limits,
+                    capabilities=[usage_recorder] if usage_recorder else None,
                 )
             completed = True
         except TimeoutError:
@@ -669,17 +673,13 @@ class Sentinel:
                 self._skill_file_cache = skill_file_cache
 
         stats = self._end_eval_logging()
-        own, compaction = split_provider_compaction_usage(result.usage)
+        _own, compaction = split_provider_compaction_usage(result.usage)
         # The provider compacts inside the run, so only now does it show that the next prompt needs the reads.
         session.record_sentinel_evaluation(
             result.all_messages(), synced_entries=synced_entries, provider_compacted=compaction is not None
         )
-        if usage_tracker:
-            usage_tracker.record(
-                self._model, "sentinel", own, cost_usd=provider_cost_usd_from_messages(result.new_messages())
-            )
-            if compaction is not None:
-                usage_tracker.record(self._model, "compaction", compaction)
+        if usage_recorder:
+            usage_recorder.record_growth(result.usage)
 
         usage = result.usage
         output = self._normalize_verdict(result.output)

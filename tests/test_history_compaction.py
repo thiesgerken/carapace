@@ -11,7 +11,7 @@ from pydantic_ai.models.function import AgentInfo
 
 from carapace.agent.history_compaction import HistoryCompactionCapability
 from carapace.session.compaction import fold_summary_text, is_fold_message, make_fold_message
-from carapace.usage import ProviderCostCapability
+from carapace.usage import RunUsageRecorder, UsageTracker
 
 from .streaming_model import ReplayStreamModel
 
@@ -39,8 +39,8 @@ async def test_compacted_history_reaches_the_request_and_the_rest_of_the_run() -
     def work(n: int) -> str:
         return f"worked {n}"
 
-    provider_cost = ProviderCostCapability()
-    result = await agent.run("start", capabilities=[provider_cost])
+    tracker = UsageTracker()
+    result = await agent.run("start", capabilities=[RunUsageRecorder(tracker, "test:m", "agent")])
 
     assert result.output == "done"
     fourth_request = seen[3]
@@ -52,4 +52,4 @@ async def test_compacted_history_reaches_the_request_and_the_rest_of_the_run() -
     assert is_fold_message(history[0])
     assert sum(isinstance(m, ModelRequest) and is_fold_message(m) for m in history) == 1
     # Four responses were billed, two of them folded away before the run ended.
-    assert provider_cost.total_usd == Decimal("0.04")
+    assert tracker.categories["agent"].cost_usd == Decimal("0.04")
