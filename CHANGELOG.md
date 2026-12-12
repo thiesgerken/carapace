@@ -1,6 +1,17 @@
 # CHANGELOG
 
 
+## v0.234.3 (2026-12-12)
+
+### 🐛 Fix a bug
+
+- fix: a failed handshake ends the subscription, a reconnect drops the open bubbles
+- fix: a client that connects mid-stream gets what the model request wrote so far
+
+### ✅ Add, update, or pass tests
+
+- test: two tests no longer race the runner
+
 ## v0.234.2 (2026-12-12)
 
 ### 🔒️ Fix security or privacy issues
