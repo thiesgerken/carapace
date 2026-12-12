@@ -24,6 +24,7 @@ import subprocess
 import sys
 from collections.abc import AsyncIterator, Generator
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from typing import Any, NoReturn
 
 import httpx2
@@ -103,15 +104,73 @@ def _json_value(raw: str) -> Any:
         raise argparse.ArgumentTypeError(f"not valid JSON: {e}") from None
 
 
-def _scalar_type(schema: dict[str, Any]) -> str | None:
-    """The scalar JSON type a flag can parse, or None when the value needs JSON."""
+@dataclass(frozen=True)
+class _Scalar:
+    """What a flag parses: a scalar JSON type, and the values it may take if the schema lists them."""
+
+    kind: str
+    choices: tuple[Any, ...] | None = None
+
+
+_JSON_TYPE_OF = {str: "string", bool: "boolean", int: "integer", float: "number"}
+_NULL = _Scalar("null")
+
+
+def _scalar(schema: Any, root: dict[str, Any], seen: frozenset[str] = frozenset()) -> _Scalar | None:
+    """The scalar a flag for *schema* can parse, or None when the value needs JSON.
+
+    A schema that names its `type`, `enum` or `const` is decided by that alone. One that does not is seen
+    through where schema generators write an optional or a named scalar that way (pydantic, schemars): a
+    `$ref` into *root*'s own definitions, alternatives (`anyOf`, `oneOf`) of which all but `null` agree on
+    one type, an enum as one alternative per value, and an `allOf` of exactly one schema. Not a JSON Schema
+    engine: anything else stays JSON, such as a ref that points outside the tool's schema or an `allOf` of
+    several schemas, which would have to be intersected.
+    """
+    if not isinstance(schema, dict):
+        return None
+    if isinstance(ref := schema.get("$ref"), str):
+        section, _, name = ref.removeprefix("#/").partition("/")
+        if not ref.startswith("#/") or section not in ("$defs", "definitions") or ref in seen:
+            return None
+        return _scalar(root.get(section, {}).get(name), root, seen | {ref})
+    if not {"type", "enum", "const"} & schema.keys():
+        if isinstance(wrapped := schema.get("allOf"), list):
+            return _scalar(wrapped[0], root, seen) if len(wrapped) == 1 else None
+        for keyword in ("anyOf", "oneOf"):
+            if isinstance(branches := schema.get(keyword), list):
+                return _agreed([_scalar(branch, root, seen) for branch in branches])
+    values = [schema["const"]] if "const" in schema else schema.get("enum")
+    choices = tuple(value for value in values if value is not None) if isinstance(values, list) else None
     types = schema.get("type")
-    candidates = [t for t in (types if isinstance(types, list) else [types]) if t != "null"]
-    return candidates[0] if len(candidates) == 1 and candidates[0] in (*_SCALARS, "boolean") else None
+    declared = [t for t in (types if isinstance(types, list) else [types]) if t is not None]
+    kinds = {t for t in declared if t != "null"} or {_JSON_TYPE_OF.get(type(choice)) for choice in choices or ()}
+    if not kinds:
+        # Nothing but null, by type or by value.
+        return _NULL if declared or choices == () else None
+    [kind] = kinds if len(kinds) == 1 else [None]
+    return _Scalar(kind, choices or None) if kind in (*_SCALARS, "boolean") else None
+
+
+def _agreed(branches: list[_Scalar | None]) -> _Scalar | None:
+    """The one scalar that alternatives come to, `null` aside; their listed values together."""
+    scalars = [branch for branch in branches if branch != _NULL]
+    if not scalars or None in scalars or len({scalar.kind for scalar in scalars}) != 1:
+        return None
+    if any(scalar.choices is None for scalar in scalars):
+        return _Scalar(scalars[0].kind)
+    return _Scalar(scalars[0].kind, tuple(choice for scalar in scalars for choice in scalar.choices))
+
+
+def _typed(scalar: _Scalar) -> dict[str, Any]:
+    """The argparse options of a typed flag; listed values show in its help in place of the type's name."""
+    typed: dict[str, Any] = {"type": _SCALARS[scalar.kind]}
+    return typed | ({"choices": scalar.choices} if scalar.choices else {"metavar": scalar.kind.upper()})
 
 
 def _tool_parser(prog: str, tool: dict[str, Any]) -> argparse.ArgumentParser:
     """One flag per top-level property: typed for scalars, repeatable for arrays of scalars, JSON otherwise.
+
+    An optional scalar and a named enum are scalars too, see `_scalar`.
 
     Flags keep the property's exact name, so `--page_size` and `--pageSize` cannot collide.
     """
@@ -123,18 +182,20 @@ def _tool_parser(prog: str, tool: dict[str, Any]) -> argparse.ArgumentParser:
     parser.add_argument("--schema", action="store_true", help="print the tool's input JSON Schema and exit")
     parser.add_argument("--json", type=_json_value, metavar="BODY", help="the whole argument object as JSON")
     properties = parser.add_argument_group("arguments")
-    required = set(tool["input_schema"].get("required", []))
+    schema = tool["input_schema"]
+    required = set(schema.get("required", []))
     colliding: list[str] = []
-    for name, prop in tool["input_schema"].get("properties", {}).items():
+    for name, prop in schema.get("properties", {}).items():
         description = (prop.get("description") or "") + (" (required)" if name in required else "")
         options: dict[str, Any] = {"dest": f"arg:{name}", "help": description}
-        kind = _scalar_type(prop)
-        if kind == "boolean":
+        scalar = _scalar(prop, schema)
+        item = _scalar(prop.get("items"), schema) if prop.get("type") == "array" else None
+        if scalar is not None and scalar.kind == "boolean":
             options |= {"action": argparse.BooleanOptionalAction}
-        elif kind is not None:
-            options |= {"type": _SCALARS[kind], "choices": prop.get("enum"), "metavar": kind.upper()}
-        elif prop.get("type") == "array" and (item_kind := _scalar_type(prop.get("items", {}))) in _SCALARS:
-            options |= {"type": _SCALARS[item_kind], "action": "append", "metavar": item_kind.upper()}
+        elif scalar is not None and scalar.kind in _SCALARS:
+            options |= _typed(scalar)
+        elif item is not None and item.kind in _SCALARS:
+            options |= _typed(item) | {"action": "append"}
         else:
             options |= {"type": _json_value, "metavar": "JSON"}
         try:
