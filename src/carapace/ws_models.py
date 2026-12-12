@@ -120,11 +120,16 @@ class EscalationResponse(BaseModel):
 class TokenChunk(BaseModel):
     type: Literal["token"] = "token"
     content: str
+    # Sent on connect: everything the running request wrote that no saved message holds yet. It replaces
+    # what the client's open bubble has, where a live chunk is appended.
+    replayed: bool = False
 
 
 class ThinkingChunk(BaseModel):
     type: Literal["thinking"] = "thinking"
     content: str
+    # Sent on connect: the running request's thinking so far, replacing what the client's open bubble has.
+    replayed: bool = False
 
 
 class ToolCallInfo(BaseModel):

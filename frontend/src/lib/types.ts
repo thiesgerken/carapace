@@ -533,11 +533,15 @@ export interface CompactionReport {
 export interface TokenChunk {
   type: "token";
   content: string;
+  /** Sent on connect: all the running request wrote that no saved message holds; it replaces the open bubble's text. */
+  replayed?: boolean;
 }
 
 export interface ThinkingChunk {
   type: "thinking";
   content: string;
+  /** Sent on connect: the running request's thinking so far; it replaces the open bubble's text. */
+  replayed?: boolean;
 }
 
 export type LlmActivityPhase = "processing_prompt" | "thinking" | "generating" | "tool_call";

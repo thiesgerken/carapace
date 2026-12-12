@@ -34,6 +34,7 @@ from ..ws_models import (
     VisibilityChanged,
 )
 from .escalation_waiters import EscalationWaiters
+from .live_stream import LiveStream
 
 
 @dataclass(frozen=True, slots=True)
@@ -199,6 +200,7 @@ class ActiveSession:
     # the latest tracked one): the timeline draws a running bar for each.
     llm_requests_in_flight: dict[str, LlmRequestState] = field(default_factory=dict)
     llm_request_thinking: dict[str, str] = field(default_factory=dict)
+    live_stream: LiveStream = field(default_factory=LiveStream)
     # Spans of the running turn; flushed to the database when it ends.
     turn_trace: TurnTrace | None = None
     agent_model: Model | None = None

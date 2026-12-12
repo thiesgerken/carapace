@@ -273,9 +273,12 @@ def main() -> int:
             print(f"DENIED: {ref} is neither a branch nor a tag", file=sys.stderr)
             return 1
         # Git resolves a short name to a tag or branch before a remote's branch, here and in every clone.
+        # Refs are files, so on a file system that ignores case `MAIN` would also be `main`.
         name = ref.split("/", 2)[2]
-        is_default_tag = ref == f"refs/tags/{os.environ['CARAPACE_DEFAULT_BRANCH']}"
-        if is_default_tag or name == "HEAD" or name.startswith(("refs/", "origin/")):
+        folded = name.casefold()
+        default_branch = os.environ["CARAPACE_DEFAULT_BRANCH"]
+        shadows_default = folded == default_branch.casefold() and ref != f"refs/heads/{default_branch}"
+        if shadows_default or folded == "head" or folded.startswith(("refs/", "origin/")):
             print(f"DENIED: the name {name} is reserved, choose another one", file=sys.stderr)
             return 1
         if new_sha != null_sha:

@@ -634,8 +634,10 @@ class TestPreReceiveHook:
     @pytest.mark.parametrize(
         "ref",
         [
-            *(f"{kind}/{name}" for kind in ("heads", "tags") for name in ("HEAD", "origin/main", "refs/heads/main")),
+            *(f"{kind}/{name}" for kind in ("heads", "tags") for name in ("HEAD", "Origin/main", "refs/heads/main")),
+            "heads/MAIN",
             "tags/main",
+            "tags/ref\u017f/heads/main",
         ],
     )
     async def test_reserved_names_are_refused(
@@ -645,6 +647,10 @@ class TestPreReceiveHook:
         sentinel_api: SentinelStub,
         ref: str,
     ) -> None:
+        # Next to a loose `main`, Git itself refuses `MAIN` on a file system that ignores case.
+        receiver = GitStore(sender.repo_dir.parent / "receiver")
+        assert (await receiver._run("pack-refs", "--all"))[0] == 0
+
         code, output = await sender._run("push", "origin", f"HEAD:refs/{ref}")
 
         assert code != 0

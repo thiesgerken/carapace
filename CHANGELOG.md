@@ -1,6 +1,13 @@
 # CHANGELOG
 
 
+## v0.234.2 (2026-12-12)
+
+### 🔒️ Fix security or privacy issues
+
+- fix: case-fold reserved ref names instead of lowercasing them
+- fix: compare reserved ref names without case
+
 ## v0.234.1 (2026-12-12)
 
 ### 🔒️ Fix security or privacy issues
