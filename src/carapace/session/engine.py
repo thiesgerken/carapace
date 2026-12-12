@@ -473,6 +473,9 @@ class SessionEngine(
         active = self._active.pop(session_id, None)
         if active and active.agent_task and not active.agent_task.done():
             active.agent_task.cancel()
+        if active:
+            # Nobody can answer them any more; a push from the UI would otherwise wait forever.
+            active.escalation_waiters.release_all()
         self._sandbox_mgr.set_domain_approval_callback(session_id, None)
         self._sandbox_mgr.set_domain_notify_callback(session_id, None)
         self._sandbox_mgr.set_exec_end_callback(session_id, None)

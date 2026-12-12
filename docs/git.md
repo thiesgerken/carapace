@@ -82,7 +82,7 @@ Sandbox /workspace  <->  carapace /git/<owner>  <->  owner's upstream remote
    Commits the server makes in the repo directly are not pushes and skip it: session archives, the memory mirror, and what a user does in the UI, such as [applying a skill update](skills.md#updates). They do not come from the agent.
 5. Upstream propagation. If the push is accepted and that user has an upstream remote configured, the server pushes only that user's repo upstream.
 
-The pre-receive hook uses the server's Python interpreter and standard library, plus Git. It does not require a shell, `jq`, or `curl`. Startup rewrites the hook with the current interpreter path so image updates cannot leave a stale shebang. Sentinel connections have a 10-second connect timeout and no read timeout, since user approval can take arbitrarily long. An unreachable sentinel or a hook invocation with no refs rejects the push.
+The pre-receive hook uses the server's Python interpreter and standard library, plus Git. It does not require a shell, `jq`, or `curl`. Startup rewrites the hook with the current interpreter path so image updates cannot leave a stale shebang. Sentinel connections have a 10-second connect timeout and no read timeout, since user approval can take arbitrarily long (see [long reviews](#long-reviews)). An unreachable sentinel or a hook invocation with no refs rejects the push.
 
 The standalone source lives in `src/carapace/git/pre_receive.py` and must not import the carapace package. It connects directly to the loopback sentinel API without proxy lookup or redirects and requires an HTTP 200 response before inspecting the verdict.
 
@@ -109,7 +109,24 @@ Git and the hook run in the server's container, so a push is limited in what it 
 
 A push with a path longer than 4 KiB is refused. The pack limit is set at startup, also for existing repos.
 
-Each repo takes one push at a time, from the upload to the end of the review. If the client leaves during the upload, git discards the push. If it leaves after the whole pack has arrived, the push is reviewed and completed like any other.
+### Long reviews
+
+A review can wait for the user for as long as the agent's `git push` runs. Two limits are paused meanwhile:
+
+- **Time.** The upload and Git's own work get 120 seconds, which start anew after each review. A client that stalls during the upload is cut off with HTTP 504. Git is stopped before the push gives up its turn, so nothing lands after such an answer.
+- **Turns.** Each repo takes one push at a time, so that they do not change its branches and working tree at once. A push gives up its turn for the review and waits for it again afterwards. So an open question to the user holds up no other push, neither to the same repo nor to others.
+
+Since other pushes and the server's own commits go ahead during a review, the hook checks at the end that the pushed refs have not moved. If one has, it refuses the push and asks the agent to fetch, merge and push again.
+
+| While the user is asked | What happens to the push |
+| --- | --- |
+| The user denies | Refused. The agent reads the reason in git's output. |
+| The exec that pushed ends, or the turn ends or is stopped | The request closes unanswered, and the push is refused. |
+| The session is deleted or archived | The same. |
+| Only the client leaves (the agent interrupts `git push`, the UI's push button gives up after 10 minutes) | The request stays open. If the user approves, the push lands. Otherwise it ends with the exec, the turn or the session, or when a new push to the same branch replaces its request. |
+| The server stops | Refused: the hook loses its connection. At the next start, the open request is closed. |
+
+After every approved push, the server builds the changed skills and updates the upstream, whether or not the client is still there. A client that leaves during the upload does not get that far: Git discards the incomplete push.
 
 ### Git identity
 
