@@ -57,7 +57,7 @@ from carapace.builder.skill_updates import PendingUpdate, SkillUpdates, UpdateRe
 from carapace.codex_auth import CodexAccounts, CodexCredentialStore
 from carapace.config import build_config, resolve_user_knowledge_dir
 from carapace.credentials import BitwardenBackend, CredentialBackendError, CredentialRegistry, UnknownBackendError
-from carapace.credentials.protocol import UnsupportedCredentialValueKindError
+from carapace.credentials.protocol import HiddenCredentialError, UnsupportedCredentialValueKindError
 from carapace.database.models import ArtifactRow
 from carapace.git.store import ConcurrentChangeError, GitStore
 from carapace.knowledge import KnowledgeRepoRegistry
@@ -4085,7 +4085,7 @@ def _running_exec(
     )
     srv._engine.sandbox_mgr.running_exec.side_effect = lambda _sid: running
     srv._engine.sandbox_mgr.is_running.side_effect = lambda _running: not ends_during_review
-    srv._engine.sandbox_mgr.mark_credential_notified.return_value = False
+    srv._engine.sandbox_mgr.credential_policy_denial_repeats.return_value = False
     return running
 
 
@@ -4230,6 +4230,87 @@ def test_sandbox_fetch_credential_approval_holds_for_the_exec(client, auth_heade
 
     assert resp.status_code == 200
     assert sentinel.evaluate_credential_access.await_count == 2
+
+
+def _credential_review_records(sid: str) -> tuple[list[tuple[Any, ...]], list[str], list[str]]:
+    """What the reviews of a session's credential requests left: the UI rows, the action log, the audit log."""
+    rows = [
+        (event["approval_source"], event["approval_verdict"], event["detail"])
+        for event in srv._engine.session_mgr.load_events(sid)
+        if event.get("tool") == "credential_access"
+    ]
+    security = srv._engine.get_or_activate(sid).security
+    assert security is not None
+    logged = [entry.decision for entry in security.action_log if isinstance(entry, CredentialAccessEntry)]
+    audited = [
+        entry["final_decision"]
+        for entry in srv._engine.session_mgr.load_audit(sid)
+        if entry["kind"] == "credential_access"
+    ]
+    return rows, logged, audited
+
+
+def test_a_credential_denied_and_retried_in_one_exec_records_both_reviews(client, auth_headers, monkeypatch):
+    sid = client.post("/api/sessions", headers=auth_headers).json()["session_id"]
+    sentinel, _ = _gated_credential(monkeypatch, sid, _ALLOW)
+    sentinel.evaluate_credential_access.side_effect = [
+        SentinelVerdict(decision="deny", explanation="Say what it is for."),
+        SentinelVerdict(decision="allow", explanation="fits"),
+    ]
+    _running_exec("./sync.sh")
+    headers = _sandbox_basic_auth(sid)
+    sb_client = TestClient(sandbox_app)
+
+    assert sb_client.get("/credentials/bw/id-1", headers=headers).status_code == 403
+    assert sb_client.get("/credentials/bw/id-1", headers=headers).status_code == 200
+
+    rows, logged, audited = _credential_review_records(sid)
+    # Each review finished its own row: none is left on "reviewing".
+    assert rows == [
+        ("sentinel", "deny", "[sentinel: deny] Say what it is for."),
+        ("sentinel", "allow", "[sentinel: allow] fits"),
+    ]
+    assert logged == ["denied", "approved"]
+    assert audited == ["denied", "allowed"]
+
+
+def test_a_credential_reviewed_again_in_another_form_is_recorded_again(client, auth_headers, monkeypatch):
+    sid = client.post("/api/sessions", headers=auth_headers).json()["session_id"]
+    sentinel, _ = _gated_credential(monkeypatch, sid, _ALLOW)
+    _running_exec("./sync.sh")
+    headers = _sandbox_basic_auth(sid)
+    sb_client = TestClient(sandbox_app)
+
+    assert sb_client.get("/credentials/bw/id-1", headers=headers).status_code == 200
+    # Granted, so not reviewed and not recorded again.
+    assert sb_client.get("/credentials/bw/id-1", headers=headers).status_code == 200
+    assert sb_client.get("/credentials/bw/id-1?kind=json", headers=headers).status_code == 200
+
+    assert sentinel.evaluate_credential_access.await_count == 2
+    rows, logged, audited = _credential_review_records(sid)
+    assert rows == [("sentinel", "allow", "[sentinel: allow] fits")] * 2
+    assert logged == ["approved", "approved"]
+    assert audited == ["allowed", "allowed"]
+
+
+def test_a_repeated_policy_denial_in_one_exec_is_recorded_once(client, auth_headers, monkeypatch):
+    sid = client.post("/api/sessions", headers=auth_headers).json()["session_id"]
+    sentinel, mock_reg = _gated_credential(monkeypatch, sid, _ALLOW)
+    mock_reg.fetch_metadata = AsyncMock(side_effect=HiddenCredentialError("bw/id-1"))
+    _running_exec("while true; do ccred get bw/id-1; done")
+    # What the exec coordinator answers for the first and the second denial of an exec.
+    monkeypatch.setattr(srv._engine.sandbox_mgr.credential_policy_denial_repeats, "side_effect", [False, True])
+    headers = _sandbox_basic_auth(sid)
+    sb_client = TestClient(sandbox_app)
+
+    assert sb_client.get("/credentials/bw/id-1", headers=headers).status_code == 404
+    assert sb_client.get("/credentials/bw/id-1", headers=headers).status_code == 404
+
+    sentinel.evaluate_credential_access.assert_not_awaited()
+    rows, logged, audited = _credential_review_records(sid)
+    assert [(source, verdict) for source, verdict, _detail in rows] == [("policy", "deny")]
+    assert logged == ["denied"]
+    assert audited == ["denied"]
 
 
 def test_sandbox_fetch_credential_approved_after_its_exec_ended_is_refused(client, auth_headers, monkeypatch):

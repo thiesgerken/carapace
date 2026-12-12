@@ -25,7 +25,7 @@ def _coordinator(domain_cb: Any) -> SandboxExecCoordinator:
         exec_end_cbs={},
         exec_locks={},
         exec_notified_domains={},
-        exec_notified_credentials={},
+        exec_policy_denied_credentials={},
         running_execs={},
     )
     return SandboxExecCoordinator(

@@ -109,7 +109,8 @@ class SandboxManager:
         self._startup_locks: dict[str, Lock] = {}
         self._stashed_session_env: dict[str, dict[str, str]] = {}
         self._exec_notified_domains: dict[str, set[str]] = {}  # dedupe silent-allow domain UI notifications
-        self._exec_notified_credentials: dict[str, set[str]] = {}  # dedupe credential UI notifications
+        # Credentials the running exec was denied by policy, so a command asking in a loop is logged once.
+        self._exec_policy_denied_credentials: dict[str, set[frozenset[str]]] = {}
         self._running_execs: dict[str, RunningExec] = {}
         self._session_lifecycle = SandboxSessionLifecycle(
             runtime=runtime,
@@ -124,7 +125,7 @@ class SandboxManager:
                 exec_locks=self._exec_locks,
                 stashed_session_env=self._stashed_session_env,
                 exec_notified_domains=self._exec_notified_domains,
-                exec_notified_credentials=self._exec_notified_credentials,
+                exec_policy_denied_credentials=self._exec_policy_denied_credentials,
             ),
             data_dir=data_dir,
             session_factory=session_factory,
@@ -155,7 +156,7 @@ class SandboxManager:
                 exec_end_cbs={},
                 exec_locks=self._exec_locks,
                 exec_notified_domains=self._exec_notified_domains,
-                exec_notified_credentials=self._exec_notified_credentials,
+                exec_policy_denied_credentials=self._exec_policy_denied_credentials,
                 running_execs=self._running_execs,
             ),
         )
@@ -723,8 +724,8 @@ class SandboxManager:
     def get_effective_domains(self, session_id: str) -> set[str]:
         return self._exec_coordinator.get_effective_domains(session_id)
 
-    def mark_credential_notified(self, session_id: str, vault_path: str) -> bool:
-        return self._exec_coordinator.mark_credential_notified(session_id, vault_path)
+    def credential_policy_denial_repeats(self, session_id: str, vault_paths: list[str]) -> bool:
+        return self._exec_coordinator.credential_policy_denial_repeats(session_id, vault_paths)
 
     def running_exec(self, session_id: str) -> RunningExec | None:
         return self._exec_coordinator.running_exec(session_id)
