@@ -341,6 +341,16 @@ def test_an_enum_is_a_plain_flag_however_its_schema_spells_it(shape: str, capsys
     assert _NAMES_THE_CHOICES.search(capsys.readouterr().err)
 
 
+def test_a_schema_that_names_its_type_is_decided_by_it_whatever_narrows_it() -> None:
+    day = {"type": "string", "anyOf": [{"format": "date"}, {"format": "date-time"}]}
+    mode = {"type": "string", "enum": ["hybrid", "keyword"], "oneOf": [{"const": "hybrid"}, {"const": "keyword"}]}
+
+    assert _parse({"day": day, "mode": mode}, "--day", "2026-01-01", "--mode", "keyword") == {
+        "day": "2026-01-01",
+        "mode": "keyword",
+    }
+
+
 def test_an_array_of_a_named_enum_repeats_its_flag() -> None:
     kinds = {"type": "array", "items": {"$ref": "#/$defs/Kind"}}
     root = {"$defs": {"Kind": {"type": "string", "enum": ["mail", "note"]}}}
@@ -353,12 +363,21 @@ def test_an_array_of_a_named_enum_repeats_its_flag() -> None:
     [
         {"anyOf": [{"type": "string"}, {"type": "integer"}]},
         {"anyOf": [{"$ref": "#/$defs/Filter"}, _NULL]},
+        {"allOf": [{"enum": ["a", "b"]}, {"enum": ["b", "c"]}]},
         {"$ref": "#/$defs/Loop"},
         {"$ref": "#/$defs/Missing"},
         {"$ref": "https://example.com/schema.json#/$defs/SearchMode"},
         {},
     ],
-    ids=["two scalar types", "an object", "a ref to itself", "a ref to nothing", "a remote ref", "anything"],
+    ids=[
+        "two scalar types",
+        "an object",
+        "several schemas that must all hold",
+        "a ref to itself",
+        "a ref to nothing",
+        "a remote ref",
+        "anything",
+    ],
 )
 def test_what_does_not_come_to_one_scalar_still_takes_json(prop: dict[str, Any]) -> None:
     root = {"$defs": {"Filter": {"type": "object"}, "Loop": {"$ref": "#/$defs/Loop"}}}

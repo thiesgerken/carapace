@@ -119,10 +119,12 @@ _NULL = _Scalar("null")
 def _scalar(schema: Any, root: dict[str, Any], seen: frozenset[str] = frozenset()) -> _Scalar | None:
     """The scalar a flag for *schema* can parse, or None when the value needs JSON.
 
-    Sees through what schema generators write for an optional or a named scalar (pydantic, schemars): a
-    `$ref` into *root*'s own definitions, alternatives of which all but `null` agree on one type, and an
-    enum spelled as `enum`, `const` or one alternative per value. Not a JSON Schema engine: anything else,
-    and every ref that does not point into the tool's schema, stays JSON.
+    A schema that names its `type`, `enum` or `const` is decided by that alone. One that does not is seen
+    through where schema generators write an optional or a named scalar that way (pydantic, schemars): a
+    `$ref` into *root*'s own definitions, alternatives (`anyOf`, `oneOf`) of which all but `null` agree on
+    one type, an enum as one alternative per value, and an `allOf` of exactly one schema. Not a JSON Schema
+    engine: anything else stays JSON, such as a ref that points outside the tool's schema or an `allOf` of
+    several schemas, which would have to be intersected.
     """
     if not isinstance(schema, dict):
         return None
@@ -131,9 +133,12 @@ def _scalar(schema: Any, root: dict[str, Any], seen: frozenset[str] = frozenset(
         if not ref.startswith("#/") or section not in ("$defs", "definitions") or ref in seen:
             return None
         return _scalar(root.get(section, {}).get(name), root, seen | {ref})
-    for keyword in ("anyOf", "oneOf", "allOf"):
-        if isinstance(branches := schema.get(keyword), list):
-            return _agreed([_scalar(branch, root, seen) for branch in branches])
+    if not {"type", "enum", "const"} & schema.keys():
+        if isinstance(wrapped := schema.get("allOf"), list):
+            return _scalar(wrapped[0], root, seen) if len(wrapped) == 1 else None
+        for keyword in ("anyOf", "oneOf"):
+            if isinstance(branches := schema.get(keyword), list):
+                return _agreed([_scalar(branch, root, seen) for branch in branches])
     values = [schema["const"]] if "const" in schema else schema.get("enum")
     choices = tuple(value for value in values if value is not None) if isinstance(values, list) else None
     types = schema.get("type")

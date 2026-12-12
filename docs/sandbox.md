@@ -208,7 +208,7 @@ A client that does not speak HTTP (IMAP, SMTP, a database protocol) cannot use t
 
 ### MCP
 
-`mcp` is the bridge the commands of [`mcpCommands`](skill-flakes.md#mcp-servers) run, and usable directly. Wrappers depend on it, so its interface only grows as well:
+`mcp` is the bridge the commands of [`mcpCommands`](skill-flakes.md#mcp-servers) run, and usable directly. Wrappers depend on its own options and on how a tool is called (`TOOL`, `--list-tools`, `--help`, `--schema`, `--json`), so that part only grows as well. Which flag a property gets follows the server's schema, and the mapping can get better: since an optional scalar and a named enum are plain flags, a call that passed one as JSON (`--mode '"keyword"'`) is refused for an enum and sends the quotes along for a string.
 
 | | |
 | --- | --- |
