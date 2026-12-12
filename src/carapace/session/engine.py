@@ -83,6 +83,7 @@ from .compaction_engine import (
 from .errors import SessionConflictError, UnknownTargetError
 from .manager import SessionManager
 from .model_selection import SessionModelMixin
+from .open_approvals import SESSION_CLOSED_MESSAGE
 from .titler import generate_title
 from .transcript import (
     CompletedEventTurn,
@@ -480,6 +481,11 @@ class SessionEngine(
         active = self._active.pop(session_id, None)
         if active and active.agent_task and not active.agent_task.done():
             active.agent_task.cancel()
+        if active and active.pending_escalations:
+            # Nobody can answer them any more; a push from the UI would otherwise wait forever.
+            self._close_open_escalations(session_id, SESSION_CLOSED_MESSAGE)
+            active.escalation_waiters.release_all()
+            active.pending_escalations.clear()
         self._sandbox_mgr.set_domain_approval_callback(session_id, None)
         self._sandbox_mgr.set_domain_notify_callback(session_id, None)
         self._sandbox_mgr.set_exec_end_callback(session_id, None)

@@ -13,6 +13,7 @@ from pydantic_ai.exceptions import UsageLimitExceeded
 
 from ..automation_access import push_refusal, session_rules
 from ..git.flake_lock import summarize_lock_change
+from ..git.http import PushEndedError
 from ..models.git import PushedChange
 from ..security import deny_push_by_policy, evaluate_push_with
 from ..usage import SessionBudgetExceededError
@@ -24,6 +25,7 @@ internal_app = FastAPI(title="carapace Internal")
 
 
 class PushEvalRequest(BaseModel):
+    push_id: str
     session_id: str
     ref: str
     is_default_branch: bool
@@ -75,21 +77,21 @@ async def evaluate_push(req: PushEvalRequest) -> dict[str, str]:
     # The pre-receive hook runs in its own request, outside the git push that triggered it.
     with server._engine.llm_request_recording(active), server._engine.attach_sandbox_call(req.session_id):
         try:
-            evaluation = await evaluate_push_with(
-                active.security,
-                active.sentinel,
-                req.ref,
-                req.is_default_branch,
-                req.change,
-                shared_artifacts=server._artifact_share_store.shared_slugs(active.owner),
-                flake_input_changes=_flake_input_changes(req.change),
-                usage_tracker=active.usage_tracker,
-                assert_llm_budget_available=lambda: server._engine._assert_llm_budget_available(active),
-                usage_limits=server._engine._remaining_aux_usage_limits(active),
-            )
-        except SessionBudgetExceededError as exc:
-            return {"verdict": "deny", "reason": str(exc)}
-        except UsageLimitExceeded as exc:
+            async with server._git_handler.review(req.push_id) as push:
+                evaluation = await evaluate_push_with(
+                    active.security,
+                    active.sentinel,
+                    req.ref,
+                    req.is_default_branch,
+                    req.change,
+                    shared_artifacts=server._artifact_share_store.shared_slugs(active.owner),
+                    flake_input_changes=_flake_input_changes(req.change),
+                    usage_tracker=active.usage_tracker,
+                    assert_llm_budget_available=lambda: server._engine._assert_llm_budget_available(active),
+                    usage_limits=server._engine._remaining_aux_usage_limits(active),
+                )
+                push.approved = evaluation.allowed
+        except (SessionBudgetExceededError, UsageLimitExceeded, PushEndedError) as exc:
             return {"verdict": "deny", "reason": str(exc)}
     if evaluation.allowed:
         return {"verdict": "allow"}

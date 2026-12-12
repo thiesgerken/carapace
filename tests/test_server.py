@@ -8,7 +8,7 @@ import contextlib
 import dataclasses
 import json
 import subprocess
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -59,6 +59,7 @@ from carapace.config import build_config, resolve_user_knowledge_dir
 from carapace.credentials import BitwardenBackend, CredentialBackendError, CredentialRegistry, UnknownBackendError
 from carapace.credentials.protocol import HiddenCredentialError, UnsupportedCredentialValueKindError
 from carapace.database.models import ArtifactRow
+from carapace.git.http import PushEndedError
 from carapace.git.store import ConcurrentChangeError, GitStore
 from carapace.knowledge import KnowledgeRepoRegistry
 from carapace.memory.prompt_block import MemoryBlock
@@ -157,6 +158,19 @@ class _FakeSessionListCache:
         self._entries.clear()
 
 
+class _GitHandlerStub:
+    """Knows one push, "push-1", as the Git HTTP handler would while its hook asks for a review."""
+
+    def __init__(self) -> None:
+        self.push = SimpleNamespace(approved=False)
+
+    @contextlib.asynccontextmanager
+    async def review(self, push_id: str) -> AsyncIterator[SimpleNamespace]:
+        if push_id != "push-1":
+            raise PushEndedError
+        yield self.push
+
+
 @pytest.fixture(autouse=True)
 def _setup_server(tmp_path, monkeypatch, db_factory):
     """Initialise server globals with a temp data dir so tests don't need lifespan."""
@@ -168,6 +182,7 @@ def _setup_server(tmp_path, monkeypatch, db_factory):
     ensure_data_dir(tmp_path)
     config = build_config(tmp_path)
     srv._session_factory = db_factory
+    monkeypatch.setattr(srv, "_git_handler", _GitHandlerStub(), raising=False)
     srv._session_list_cache = _FakeSessionListCache()
     session_mgr = SessionManager(db_factory, tmp_path, on_change=srv._session_list_cache.invalidate_sync)
     sandbox_mgr = MagicMock(spec=SandboxManager)
@@ -5927,6 +5942,7 @@ def test_internal_push_review_uses_live_owner_scoped_sharing(
         response = internal.post(
             "/internal/sentinel/evaluate-push",
             json={
+                "push_id": "push-1",
                 "session_id": sid,
                 "ref": "refs/heads/main",
                 "is_default_branch": True,
@@ -6156,7 +6172,13 @@ def test_internal_push_review_shows_flake_input_changes(monkeypatch: pytest.Monk
         "skipped_flake_locks": ["skills/\nbig/flake.lock"],
         "more_skipped_flake_locks": 2,
     }
-    body = {"session_id": sid, "ref": "refs/heads/main", "is_default_branch": True, "change": change}
+    body = {
+        "push_id": "push-1",
+        "session_id": sid,
+        "ref": "refs/heads/main",
+        "is_default_branch": True,
+        "change": change,
+    }
 
     response = TestClient(internal_app).post("/internal/sentinel/evaluate-push", json=body)
 
@@ -7770,18 +7792,43 @@ def test_a_hidden_credential_is_logged_and_still_looks_missing(client, auth_head
     assert [entry.vault_paths for entry in _credential_denials(sid)] == [["dev/bank"]]
 
 
-def _push_review(sid: str) -> tuple[dict[str, str], AsyncMock]:
-    """The pre-receive hook's review of a push from *sid*, with a sentinel that allows."""
+_ALLOWED = SentinelVerdict(decision="allow", explanation="ok", risk_level="low")
+
+
+def _push_review(
+    sid: str, verdict: SentinelVerdict = _ALLOWED, *, push_id: str = "push-1"
+) -> tuple[dict[str, str], AsyncMock]:
+    """The pre-receive hook's review of a push from *sid*, with a sentinel that answers *verdict*."""
     active = srv._engine.get_or_activate(sid)
-    review = AsyncMock(return_value=SentinelVerdict(decision="allow", explanation="ok", risk_level="low"))
+    review = AsyncMock(return_value=verdict)
     active.sentinel.evaluate_push = review  # type: ignore[union-attr]
     body = {
+        "push_id": push_id,
         "session_id": sid,
         "ref": "refs/heads/main",
         "is_default_branch": True,
         "change": pushed_change().model_dump(),
     }
     return TestClient(internal_app).post("/internal/sentinel/evaluate-push", json=body).json(), review
+
+
+@pytest.mark.parametrize(("decision", "approved"), [("allow", True), ("deny", False)])
+def test_a_push_review_tells_the_git_handler_its_verdict(decision: str, approved: bool) -> None:
+    sid = _make_session()
+    verdict = SentinelVerdict(decision=decision, explanation="x", risk_level="low")  # type: ignore[arg-type]
+
+    _push_review(sid, verdict)
+
+    assert srv._git_handler.push.approved is approved  # type: ignore[attr-defined]
+
+
+def test_a_push_that_has_ended_is_not_reviewed() -> None:
+    sid = _make_session()
+
+    answer, review = _push_review(sid, push_id="push-0")
+
+    assert answer == {"verdict": "deny", "reason": "The push has already ended"}
+    review.assert_not_awaited()
 
 
 def _push_denials(sid: str) -> list[GitPushEntry]:
