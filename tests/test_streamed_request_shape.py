@@ -35,7 +35,7 @@ from carapace.usage import LlmRequestLogCapability
 from .streaming_model import ReplayStreamModel
 
 # Differ between any two runs, streamed or not.
-_VOLATILE_KEYS = {"timestamp", "run_id", "conversation_id"}
+_VOLATILE_KEYS = {"timestamp", "request_timestamp", "duration", "run_id", "conversation_id"}
 
 
 class _RecordingModel(ReplayStreamModel):
