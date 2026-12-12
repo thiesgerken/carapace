@@ -339,6 +339,20 @@ the server being reachable on `localhost` (see [chatgpt-subscription.md](chatgpt
 (`CARAPACE_DATA_DIR`, `CARAPACE_DATABASE_URL`, `CARAPACE_LOG_LEVEL`, `CARAPACE_SERVER_*`,
 `CARAPACE_AUTH_*`, `CARAPACE_SANDBOX_*`, …) comes from env vars — there is no config file.
 
+### Logging
+
+The server logs to stderr at `logLevel` (`CARAPACE_LOG_LEVEL`). It replaces session cookies, WebSocket tickets and API keys with `[redacted]` wherever they appear ([websocket-session.md](websocket-session.md)).
+
+A traceback in the log shows the values of the variables in each frame (loguru's `diagnose`). That helps debugging, but such a value can be a secret without a recognizable format: a sandbox session token, an OAuth token, the knowledge remote's token in its URL. If the logs go to someone who should not see secrets, turn it off in `extraEnv`. Quote the value: YAML reads a bare `NO` as `false`, and Kubernetes refuses an env value that is not a string.
+
+```yaml
+extraEnv:
+  - name: LOGURU_DIAGNOSE
+    value: "NO"
+```
+
+The same entry with `name: LOGURU_BACKTRACE` also drops the frames above the one that caught the exception.
+
 ## Networking
 
 ### Proxy
