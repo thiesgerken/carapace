@@ -1,6 +1,17 @@
 # CHANGELOG
 
 
+## v0.235.5 (2026-12-12)
+
+### 🔧 Add or update configuration files
+
+- chore: let LOGURU_DIAGNOSE and LOGURU_BACKTRACE turn off variable values in tracebacks
+
+### 📝 Add or update documentation
+
+- docs: name LOGURU_BACKTRACE as an extraEnv entry
+- docs: quote LOGURU_DIAGNOSE's value in extraEnv
+
 ## v0.235.4 (2026-12-12)
 
 ### 🐛 Fix a bug
