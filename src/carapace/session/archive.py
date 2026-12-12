@@ -211,20 +211,17 @@ class SessionArchiveService:
                     reason="No archive changes to commit",
                 )
 
-            archive_file.parent.mkdir(parents=True, exist_ok=True)
-            archive_file.write_text(serialized, encoding="utf-8")
-            commit_action = "add" if current_state.knowledge_last_committed_at is None else "update"
+            def write_archive() -> list[str]:
+                archive_file.parent.mkdir(parents=True, exist_ok=True)
+                archive_file.write_text(serialized, encoding="utf-8")
+                return [archive_path]
 
-            try:
-                commit_made = await git_store.commit(
-                    [archive_path],
-                    f"💾 session: {commit_action} {session_id}",
-                    session_id=session_id,
-                )
-            except RuntimeError:
-                archive_file.unlink(missing_ok=True)
-                self._prune_empty_archive_dirs(archive_file.parent, knowledge_dir=knowledge_dir)
-                raise
+            commit_action = "add" if current_state.knowledge_last_committed_at is None else "update"
+            commit_made = await git_store.commit(
+                write_archive,
+                f"💾 session: {commit_action} {session_id}",
+                session_id=session_id,
+            )
 
             latest_state = self._session_mgr.load_state(session_id)
             if latest_state is None:
@@ -261,10 +258,13 @@ class SessionArchiveService:
             if not archive_file.exists():
                 return False
 
-            archive_file.unlink()
-            self._prune_empty_archive_dirs(archive_file.parent, knowledge_dir=knowledge_dir)
-            commit_made = await git_store.commit_removals(
-                [archive_path],
+            def remove_archive() -> list[str]:
+                archive_file.unlink(missing_ok=True)
+                self._prune_empty_archive_dirs(archive_file.parent, knowledge_dir=knowledge_dir)
+                return [archive_path]
+
+            commit_made = await git_store.commit(
+                remove_archive,
                 f"🗑️ session: remove archive {state.session_id}",
                 session_id=state.session_id,
             )

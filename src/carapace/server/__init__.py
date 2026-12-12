@@ -10,6 +10,7 @@ import sys
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 
 import httpx
@@ -188,11 +189,10 @@ async def _bootstrap_user_knowledge_repo(
     else:
         await git_store.remove_remote()
 
-    seeded = ensure_knowledge_dir(handle.knowledge_dir)
-    if not seeded:
-        return
     try:
-        committed = await git_store.commit(seeded, "🔧 bootstrap: seed default files")
+        committed = await git_store.commit(
+            partial(ensure_knowledge_dir, handle.knowledge_dir), "🔧 bootstrap: seed default files"
+        )
     except RuntimeError as exc:
         logger.warning(f"Bootstrap knowledge seed commit failed for user {username}: {exc}")
         return
@@ -751,6 +751,7 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
         api_port=_config.server.internal_port,
         verify_session_token=_sandbox_mgr.verify_session_token,
         repo_for_pre_session=_repo_for_pre_session,
+        repo_lock=lambda repo: _knowledge_repo_registry.get_for_user(repo).git_store.lock,
         on_push_success=_after_push,
     )
 

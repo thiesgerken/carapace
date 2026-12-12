@@ -297,7 +297,8 @@ def main() -> int:
     # The Git HTTP handler supplies the session, default branch, and API port.
     port = int(os.environ.get("CARAPACE_API_PORT", "8320"))
 
-    for line in sys.stdin:
+    lines = sys.stdin.readlines()
+    for index, line in enumerate(lines):
         old_sha, new_sha, ref = line.split()
         updates.append((old_sha, ref))
         # Other namespaces can change what Git shows here (refs/replace) or what the server compares
@@ -326,6 +327,8 @@ def main() -> int:
             "session_id": os.environ["CARAPACE_SESSION_ID"],
             "ref": ref,
             "is_default_branch": ref.removeprefix("refs/heads/") == os.environ["CARAPACE_DEFAULT_BRANCH"],
+            # Its approval lets the server keep its own commits away until git has landed the push.
+            "is_last_ref": index == len(lines) - 1,
             "change": _pushed_change(base_sha, new_sha),
         }
         connection = HTTPConnection("127.0.0.1", port, timeout=10)
@@ -359,7 +362,8 @@ def main() -> int:
         print("DENIED: no refs received for evaluation", file=sys.stderr)
         return 1
     # A review can take long, and other pushes and the server's own commits go ahead meanwhile. Git updates the working
-    # tree before it notices that the branch has moved, and would leave it with the refused content.
+    # tree before it notices that the branch has moved, and would leave it with the refused content. Since the last
+    # approval, nothing else moves the refs until git has ended.
     if moved := _moved_refs(updates):
         print(f"DENIED: {', '.join(moved)} changed during the review; fetch, merge and push again", file=sys.stderr)
         return 1

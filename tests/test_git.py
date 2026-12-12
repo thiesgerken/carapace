@@ -18,7 +18,7 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from unittest.mock import AsyncMock, MagicMock, patch
 from urllib.parse import urlsplit
 
@@ -45,6 +45,19 @@ async def _stream(*chunks: bytes) -> AsyncIterator[bytes]:
 
 
 needs_git = pytest.mark.skipif(not _has_git(), reason="git not available")
+
+
+class _WatchedLock(asyncio.Lock):
+    """A lock that tells when someone has to wait for it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.contended = asyncio.Event()
+
+    async def acquire(self) -> Literal[True]:
+        if self.locked():
+            self.contended.set()
+        return await super().acquire()
 
 
 # ── GitStore ─────────────────────────────────────────────────────────
@@ -145,7 +158,7 @@ class TestGitStoreEnsureRepo:
         await store.ensure_repo()
         for content in ("shown", "real"):
             (repo_dir / "note.md").write_text(content)
-            await store.commit(["note.md"], content)
+            await store.commit(lambda: ["note.md"], content)
         await store._run("replace", "HEAD", "HEAD~1")
 
         _, out = await store._run("show", "HEAD:note.md")
@@ -182,7 +195,7 @@ async def sentinel_api() -> AsyncIterator[SentinelStub]:
         if stub.handler is None:
             status, body = await review(request)
         else:
-            async with stub.handler.review(request["push_id"]) as push:
+            async with stub.handler.review(request["push_id"], last_ref=request["is_last_ref"]) as push:
                 status, body = await review(request)
                 push.approved = json.loads(body)["verdict"] == "allow"
         writer.write(f"HTTP/1.1 {status} Response\r\nContent-Length: {len(body)}\r\n\r\n".encode() + body)
@@ -203,13 +216,13 @@ class TestPreReceiveHook:
         receiver = GitStore(tmp_path / "receiver")
         await receiver.ensure_repo()
         (receiver.repo_dir / "note.md").write_text("initial\n")
-        await receiver.commit(["note.md"], "initial")
+        await receiver.commit(lambda: ["note.md"], "initial")
         sender = GitStore(tmp_path / "sender")
         await sender._run("clone", str(receiver.repo_dir), str(sender.repo_dir), cwd=tmp_path)
         await sender._run("config", "user.name", "Test")
         await sender._run("config", "user.email", "test@example.com")
         (sender.repo_dir / "note.md").write_text('incoming "quoted" content\n')
-        await sender.commit(["note.md"], "incoming change")
+        await sender.commit(lambda: ["note.md"], "incoming change")
         return sender
 
     @pytest.fixture
@@ -263,7 +276,7 @@ class TestPreReceiveHook:
     ) -> None:
         receiver = GitStore(sender.repo_dir.parent / "receiver")
         (receiver.repo_dir / "later.md").write_text("another session\n")
-        await receiver.commit(["later.md"], "default branch moved on")
+        await receiver.commit(lambda: ["later.md"], "default branch moved on")
 
         code, output = await sender._run("push", "origin", "HEAD:refs/heads/feature")
 
@@ -279,7 +292,7 @@ class TestPreReceiveHook:
         sentinel_api: SentinelStub,
     ) -> None:
         await sender._run("checkout", "--orphan", "unrelated")
-        await sender.commit(["note.md"], "unrelated root")
+        await sender.commit(lambda: ["note.md"], "unrelated root")
 
         code, output = await sender._run("push", "origin", "HEAD:refs/heads/unrelated")
 
@@ -298,10 +311,10 @@ class TestPreReceiveHook:
         lock = sender.repo_dir / "skills" / "demo" / "flake.lock"
         lock.parent.mkdir(parents=True)
         lock.write_text('{"version": 7}\n')
-        await sender.commit(["skills/demo/flake.lock"], "add lock")
+        await sender.commit(lambda: ["skills/demo/flake.lock"], "add lock")
         assert (await sender._run("push", "origin", "HEAD:refs/heads/main"))[0] == 0
         lock.write_text('{"version": 7, "changed": true}\n')
-        await sender.commit(["skills/demo/flake.lock"], "bump lock")
+        await sender.commit(lambda: ["skills/demo/flake.lock"], "bump lock")
         sentinel_api.responses.append((200, b'{"verdict": "allow"}'))
         assert (await sender._run("push", "origin", "HEAD:refs/heads/main"))[0] == 0
 
@@ -323,10 +336,10 @@ class TestPreReceiveHook:
     ) -> None:
         lock = sender.repo_dir / "flake.lock"
         lock.write_text('{"version": 7}\n')
-        await sender.commit(["flake.lock"], "add lock")
+        await sender.commit(lambda: ["flake.lock"], "add lock")
         assert (await sender._run("push", "origin", "HEAD:refs/heads/main"))[0] == 0
         lock.write_text('{"version": 7, "changed": true}\n')
-        await sender.commit(["flake.lock"], "bump lock")
+        await sender.commit(lambda: ["flake.lock"], "bump lock")
         sentinel_api.responses.append((200, b'{"verdict": "allow"}'))
         assert (await sender._run("push", "origin", "HEAD:refs/heads/feature"))[0] == 0
 
@@ -344,7 +357,7 @@ class TestPreReceiveHook:
         artifact.mkdir(parents=True)
         (artifact / "index.html").write_bytes(b"x" * (5 * 1024 * 1024))
         (artifact / "data.bin").write_bytes(b"x" * (5 * 1024 * 1024 + 1))
-        await sender.commit(["artifacts/oversized"], "add oversized artifact")
+        await sender.commit(lambda: ["artifacts/oversized"], "add oversized artifact")
         receiver = GitStore(sender.repo_dir.parent / "receiver")
         before = await receiver.head_sha()
 
@@ -380,7 +393,7 @@ class TestPreReceiveHook:
         for name, content in files.items():
             (sender.repo_dir / name).parent.mkdir(parents=True, exist_ok=True)
             (sender.repo_dir / name).write_bytes(content)
-        await sender.commit(list(files), "base")
+        await sender.commit(lambda: list(files), "base")
         assert (await sender._run("push", "origin", "HEAD:main"))[0] == 0
         sentinel_api.requests.clear()
         sentinel_api.responses.append((200, b'{"verdict": "allow"}'))
@@ -416,7 +429,7 @@ class TestPreReceiveHook:
         sentinel_api: SentinelStub,
     ) -> None:
         (sender.repo_dir / "note.md").write_text("line\rwith a carriage return\n" + "ü" * 5_000_000 + "\n")
-        await sender.commit(["note.md"], "large change")
+        await sender.commit(lambda: ["note.md"], "large change")
         for number in range(3):
             await sender._run("commit", "--allow-empty", "-m", f"{number} " + "x" * 5000)
 
@@ -455,7 +468,7 @@ class TestPreReceiveHook:
             await sender._run("commit", "-m", "submodule")
 
         (sender.repo_dir / ".gitmodules").write_text('[submodule "sub"]\npath = sub\nurl = x\nignore = all\n')
-        await sender.commit([".gitmodules"], "hide submodule changes")
+        await sender.commit(lambda: [".gitmodules"], "hide submodule changes")
         await commit_submodule_at(await sender.head_sha())
         assert (await sender._run("push", "origin", "HEAD:main"))[0] == 0
         sentinel_api.requests.clear()
@@ -539,7 +552,7 @@ class TestPreReceiveHook:
         sentinel_api: SentinelStub,
     ) -> None:
         (sender.repo_dir / "flake.lock").write_bytes(b" " * (2 * 1024 * 1024 + 1))
-        await sender.commit(["flake.lock"], "padded lock")
+        await sender.commit(lambda: ["flake.lock"], "padded lock")
 
         change = await self._push_change(sender, sentinel_api, *(f"skills/{n:03}/flake.lock" for n in range(300)))
 
@@ -598,6 +611,19 @@ class TestPreReceiveHook:
         assert code != 0
         assert "pre-receive hook declined" in output
         assert await receiver.head_sha() == before
+
+    async def test_only_the_review_of_the_last_ref_says_so(
+        self,
+        sender: GitStore,
+        hook_env: None,
+        sentinel_api: SentinelStub,
+    ) -> None:
+        sentinel_api.responses.append((200, b'{"verdict": "allow"}'))
+
+        code, output = await sender._run("push", "origin", "HEAD:feature-a", "HEAD:feature-b")
+
+        assert code == 0, output
+        assert [payload["is_last_ref"] for payload in sentinel_api.requests] == [False, True]
 
     async def test_denied_ref_rejects_entire_push(
         self,
@@ -746,7 +772,7 @@ class TestGitStoreHeadRevision:
 
     async def test_returns_short_hash_and_subject(self, store: GitStore):
         (store.repo_dir / "test.md").write_text("hello")
-        await store.commit(["test.md"], "add test file")
+        await store.commit(lambda: ["test.md"], "add test file")
 
         revision = await store.head_revision()
 
@@ -759,7 +785,7 @@ class TestGitStoreHeadRevision:
 
     async def test_subject_with_null_safe_characters(self, store: GitStore):
         (store.repo_dir / "test.md").write_text("hello")
-        await store.commit(["test.md"], "\U0001f4be session: add 2026-06-01-21-07-0062199d")
+        await store.commit(lambda: ["test.md"], "\U0001f4be session: add 2026-06-01-21-07-0062199d")
 
         revision = await store.head_revision()
 
@@ -778,23 +804,23 @@ class TestGitStoreCommit:
 
     async def test_commit_new_file(self, store: GitStore):
         (store.repo_dir / "test.md").write_text("hello")
-        result = await store.commit(["test.md"], "add test file")
+        result = await store.commit(lambda: ["test.md"], "add test file")
         assert result is True
 
     async def test_commit_returning_sha(self, store: GitStore):
         (store.repo_dir / "test.md").write_text("hello")
-        sha = await store.commit_returning_sha(["test.md"], "add test file")
+        sha = await store.commit_returning_sha(lambda: ["test.md"], "add test file")
         assert sha is not None
         assert sha == await store.head_sha()
-        assert await store.commit_returning_sha(["test.md"], "unchanged") is None
+        assert await store.commit_returning_sha(lambda: ["test.md"], "unchanged") is None
 
     async def test_repack_leaves_one_pack_with_a_bitmap(self, store: GitStore):
         note = store.repo_dir / "note.md"
         note.write_text("one")
-        await store.commit(["note.md"], "first")
+        await store.commit(lambda: ["note.md"], "first")
         await store.repack()
         note.write_text("two")
-        await store.commit(["note.md"], "second")
+        await store.commit(lambda: ["note.md"], "second")
 
         await store.repack()
 
@@ -806,7 +832,7 @@ class TestGitStoreCommit:
 
     async def test_repack_skips_a_repo_whose_refs_did_not_move(self, store: GitStore):
         (store.repo_dir / "note.md").write_text("one")
-        await store.commit(["note.md"], "first")
+        await store.commit(lambda: ["note.md"], "first")
         await store.repack()
 
         with patch.object(store, "_run", wraps=store._run) as run:
@@ -815,14 +841,14 @@ class TestGitStoreCommit:
         assert [call.args[0] for call in run.call_args_list] == ["for-each-ref"]
 
     async def test_commit_nothing_staged(self, store: GitStore):
-        result = await store.commit([], "empty commit")
+        result = await store.commit(lambda: [], "empty commit")
         assert result is False
 
     async def test_commit_no_changes(self, store: GitStore):
         (store.repo_dir / "test.md").write_text("hello")
-        await store.commit(["test.md"], "first")
+        await store.commit(lambda: ["test.md"], "first")
         # Same content, no changes
-        result = await store.commit(["test.md"], "second")
+        result = await store.commit(lambda: ["test.md"], "second")
         assert result is False
 
     async def test_commit_does_not_stage_unrelated_deletions(self, store: GitStore):
@@ -830,54 +856,63 @@ class TestGitStoreCommit:
         unrelated = store.repo_dir / "unrelated.txt"
         tracked.write_text("one")
         unrelated.write_text("two")
-        await store.commit(["tracked.txt", "unrelated.txt"], "initial")
+        await store.commit(lambda: ["tracked.txt", "unrelated.txt"], "initial")
 
         tracked.write_text("updated")
         unrelated.unlink()
 
-        result = await store.commit(["tracked.txt"], "update tracked")
+        result = await store.commit(lambda: ["tracked.txt"], "update tracked")
 
         assert result is True
         assert unrelated.exists() is False
         code, _ = await store._run("ls-files", "--error-unmatch", "unrelated.txt")
         assert code == 0
 
-    async def test_commit_removals_stages_deleted_file(self, store: GitStore):
+    async def test_commit_stages_a_removal(self, store: GitStore):
         target = store.repo_dir / "gone.txt"
         target.write_text("bye")
-        await store.commit(["gone.txt"], "initial")
+        await store.commit(lambda: ["gone.txt"], "initial")
 
         target.unlink()
 
-        result = await store.commit_removals(["gone.txt"], "remove file")
+        result = await store.commit(lambda: ["gone.txt"], "remove file")
 
         assert result is True
         code, _ = await store._run("ls-files", "--error-unmatch", "gone.txt")
         assert code != 0
 
-    async def test_commit_raises_on_git_failure(self, store: GitStore):
-        (store.repo_dir / "test.md").write_text("hello")
+    async def test_a_failed_commit_leaves_nothing_for_the_next_writer(self, store: GitStore):
+        (store.repo_dir / "kept.md").write_text("committed\n")
+        (store.repo_dir / "gone.md").write_text("committed\n")
+        await store.commit(lambda: ["kept.md", "gone.md"], "initial")
+        hook = store.repo_dir / ".git" / "hooks" / "pre-commit"
+        hook.write_text("#!/bin/sh\nexit 1\n")
+        hook.chmod(0o755)
 
-        async def fake_run(*args: str, **kwargs) -> tuple[int, str]:
-            if args[0] == "add":
-                return 0, ""
-            if args[0] == "diff":
-                return 1, ""
-            if args[0] == "commit":
-                return 1, "boom"
-            raise AssertionError(f"unexpected git command: {args!r}")
+        def change() -> list[str]:
+            (store.repo_dir / "kept.md").write_text("changed\n")
+            (store.repo_dir / "gone.md").unlink()
+            (store.repo_dir / "memory" / "week").mkdir(parents=True)
+            (store.repo_dir / "memory" / "week" / "w1.md").write_text("new\n")
+            return ["kept.md", "gone.md", "memory"]
 
-        store._run = AsyncMock(side_effect=fake_run)
+        with pytest.raises(RuntimeError, match="git commit failed"):
+            await store.commit(change, "failed")
+        assert await store._run("status", "--short", "--untracked-files=all") == (0, "")
 
-        with pytest.raises(RuntimeError, match="git commit failed: boom"):
-            await store.commit(["test.md"], "add test file")
+        hook.unlink()
+        (store.repo_dir / "note.md").write_text("another writer\n")
+        assert await store.commit(lambda: ["note.md"], "other writer")
+
+        assert await store._run("show", "--format=", "--name-only", "HEAD") == (0, "note.md")
+        assert await store._run("status", "--short", "--untracked-files=all") == (0, "")
 
     async def test_commit_does_not_push_when_remote_is_configured(self, store: GitStore):
         (store.repo_dir / "test.md").write_text("hello")
         store.has_remote = AsyncMock(return_value=True)
         store.push_to_remote = AsyncMock()
 
-        result = await store.commit(["test.md"], "add test file")
+        result = await store.commit(lambda: ["test.md"], "add test file")
 
         assert result is True
         store.push_to_remote.assert_not_awaited()
@@ -885,7 +920,7 @@ class TestGitStoreCommit:
     async def test_has_commits(self, store: GitStore):
         assert not await store.has_commits()
         (store.repo_dir / "f.txt").write_text("x")
-        await store.commit(["f.txt"], "init")
+        await store.commit(lambda: ["f.txt"], "init")
         assert await store.has_commits()
 
 
@@ -1013,7 +1048,7 @@ class TestGitStoreRemoteStatus:
         assert await store.pull_from_remote() == "Already up to date."
         assert await store.head_sha() == seeded
         (repo / "local.txt").write_text("y")
-        await store.commit(["local.txt"], "local change")
+        await store.commit(lambda: ["local.txt"], "local change")
         assert await store.remote_status() == (1, 0)
         assert await store.push_to_remote()
         pushed = subprocess.run(["git", "rev-parse", "refs/heads/main"], cwd=bare, check=True, capture_output=True)
@@ -1041,7 +1076,7 @@ class TestGitStoreRemoteStatus:
         await store.add_remote(str(bare.resolve()))
         await store.pull_from_remote()
         (repo / "local.txt").write_text("y")
-        await store.commit(["local.txt"], "local change")
+        await store.commit(lambda: ["local.txt"], "local change")
         ahead, behind = await store.remote_status()
         assert (ahead, behind) == (1, 0)
 
@@ -1075,6 +1110,7 @@ class TestGitHttpHandlerCgiConversion:
         return GitHttpHandler(
             knowledge_root=Path("/tmp"),
             owner_for_session=lambda _session_id: "knowledge",
+            repo_lock=lambda _repo: asyncio.Lock(),
             default_branch="main",
         )
 
@@ -1135,6 +1171,7 @@ class TestGitHttpHandlerAuth:
         h = GitHttpHandler(
             knowledge_root=Path("/tmp"),
             owner_for_session=lambda _session_id: "knowledge",
+            repo_lock=lambda _repo: asyncio.Lock(),
             default_branch="main",
             verify_session_token=lambda sid, tok: sid == "sess-1" and tok == "my-token",
         )
@@ -1145,6 +1182,7 @@ class TestGitHttpHandlerAuth:
         h = GitHttpHandler(
             knowledge_root=Path("/tmp"),
             owner_for_session=lambda _session_id: "knowledge",
+            repo_lock=lambda _repo: asyncio.Lock(),
             default_branch="main",
             verify_session_token=lambda sid, tok: False,
         )
@@ -1155,6 +1193,7 @@ class TestGitHttpHandlerAuth:
         h = GitHttpHandler(
             knowledge_root=Path("/tmp"),
             owner_for_session=lambda _session_id: "knowledge",
+            repo_lock=lambda _repo: asyncio.Lock(),
             default_branch="main",
             verify_session_token=lambda sid, tok: sid == "sess-1" and tok == "tok",
         )
@@ -1165,6 +1204,7 @@ class TestGitHttpHandlerAuth:
         h = GitHttpHandler(
             knowledge_root=Path("/tmp"),
             owner_for_session=lambda _session_id: "knowledge",
+            repo_lock=lambda _repo: asyncio.Lock(),
             default_branch="main",
             verify_session_token=lambda sid, tok: True,
         )
@@ -1182,6 +1222,7 @@ class TestGitHttpHandlerHandle:
         return GitHttpHandler(
             knowledge_root=Path("/tmp"),
             owner_for_session=lambda _session_id: "knowledge",
+            repo_lock=lambda _repo: asyncio.Lock(),
             default_branch="main",
         )
 
@@ -1221,6 +1262,7 @@ class TestGitHttpHandlerHandle:
         h = GitHttpHandler(
             knowledge_root=tmp_path,
             owner_for_session=lambda _session_id: "knowledge",
+            repo_lock=lambda _repo: asyncio.Lock(),
             default_branch="main",
         )
         spawn = AsyncMock(wraps=asyncio.create_subprocess_exec)
@@ -1253,6 +1295,7 @@ class TestGitHttpHandlerHandle:
         h = GitHttpHandler(
             knowledge_root=tmp_path,
             owner_for_session=lambda _session_id: "knowledge",
+            repo_lock=lambda _repo: asyncio.Lock(),
             default_branch="main",
         )
 
@@ -1309,6 +1352,7 @@ class TestGitHttpHandlerHandle:
         h = GitHttpHandler(
             knowledge_root=Path("/tmp/knowledges"),
             owner_for_session=lambda session_id: "thies" if session_id == "sess-1" else "ada",
+            repo_lock=lambda _repo: asyncio.Lock(),
             default_branch="main",
         )
 
@@ -1334,14 +1378,15 @@ class TestGitHttpPush:
         receiver = GitStore(tmp_path / "thies")
         await receiver.ensure_repo()
         (receiver.repo_dir / "note.md").write_text("initial\n")
-        await receiver.commit(["note.md"], "initial")
+        await receiver.commit(lambda: ["note.md"], "initial")
         return receiver
 
     @pytest.fixture
-    def handler(self, tmp_path: Path, sentinel_api: SentinelStub) -> GitHttpHandler:
+    def handler(self, tmp_path: Path, receiver: GitStore, sentinel_api: SentinelStub) -> GitHttpHandler:
         sentinel_api.handler = GitHttpHandler(
             knowledge_root=tmp_path,
             owner_for_session=lambda _session_id: "thies",
+            repo_lock=lambda _repo: receiver.lock,
             default_branch="main",
             api_port=sentinel_api.server.sockets[0].getsockname()[1],
             verify_session_token=lambda _session_id, _token: True,
@@ -1377,7 +1422,7 @@ class TestGitHttpPush:
 
     async def _commit_random(self, sender: GitStore, size: int) -> None:
         (sender.repo_dir / "data.bin").write_bytes(os.urandom(size))
-        await sender.commit(["data.bin"], "add data")
+        await sender.commit(lambda: ["data.bin"], "add data")
 
     async def test_a_chunked_push_arrives(
         self, sender: GitStore, receiver: GitStore, sentinel_api: SentinelStub
@@ -1429,7 +1474,7 @@ class TestGitHttpPush:
     ) -> None:
         (sender.repo_dir / "large.txt").write_bytes(b"line\n" * (11 * 1024 * 1024 // 5))
         (sender.repo_dir / "small.txt").write_bytes(b"line\n")
-        await sender.commit(["large.txt", "small.txt"], "add text")
+        await sender.commit(lambda: ["large.txt", "small.txt"], "add text")
 
         code, output = await sender._run("push", "origin", "HEAD:main")
 
@@ -1442,8 +1487,8 @@ class TestGitHttpPush:
         # In the repo's config it would keep the repack from delta-compressing large files.
         assert (await receiver._run("config", "core.bigFileThreshold")) == (1, "")
 
-    async def _send(self, sender: GitStore, share: float, capabilities: str = "report-status") -> asyncio.StreamWriter:
-        """Push the sender's HEAD by hand, sending only *share* of the body and not the end of the request."""
+    async def _push_body(self, sender: GitStore, capabilities: str = "report-status") -> bytes:
+        """The body of a push of the sender's HEAD to main, as a git client sends it."""
         old, new = [(await sender._run("rev-parse", rev))[1] for rev in ("origin/main", "HEAD")]
         pack = subprocess.run(
             ["git", "pack-objects", "--stdout", "--revs", "-q"],
@@ -1453,7 +1498,11 @@ class TestGitHttpPush:
             check=True,
         ).stdout
         command = f"{old} {new} refs/heads/main\0{capabilities}".encode()
-        body = f"{len(command) + 4:04x}".encode() + command + b"0000" + pack
+        return f"{len(command) + 4:04x}".encode() + command + b"0000" + pack
+
+    async def _send(self, sender: GitStore, share: float, capabilities: str = "report-status") -> asyncio.StreamWriter:
+        """Push the sender's HEAD by hand, sending only *share* of the body and not the end of the request."""
+        body = await self._push_body(sender, capabilities)
         sent = body[: int(len(body) * share)]
         _, url = await sender._run("remote", "get-url", "origin")
         _reader, writer = await asyncio.open_connection("127.0.0.1", urlsplit(url).port)
@@ -1646,7 +1695,7 @@ class TestGitHttpPush:
         push = asyncio.create_task(sender._run("push", "origin", "HEAD:main"))
         await sentinel_api.review_started.wait()
         (receiver.repo_dir / "archive.md").write_text("committed by the server\n")
-        await receiver.commit(["archive.md"], "server commit")
+        await receiver.commit(lambda: ["archive.md"], "server commit")
         sentinel_api.may_answer.set()
         code, output = await push
 
@@ -1655,6 +1704,89 @@ class TestGitHttpPush:
         assert await receiver._run("status", "--short") == (0, "")
         assert isinstance(handler._on_push_success, AsyncMock)
         handler._on_push_success.assert_not_awaited()
+
+    def _stop_at_landing(self, receiver: GitStore, tmp_path: Path) -> tuple[Path, Path]:
+        """Let git stop after the review, just before it updates branch and working tree, until it is released.
+
+        Returns a FIFO that says that git has stopped there and one that releases it.
+        """
+        landing, release = tmp_path / "landing", tmp_path / "release"
+        os.mkfifo(landing)
+        os.mkfifo(release)
+        # Git runs the update hook after the pre-receive hook and before it touches the working tree.
+        hook = receiver.repo_dir / ".git" / "hooks" / "update"
+        hook.write_text(f"#!/bin/sh\necho landing > {landing}\nread go < {release}\n")
+        hook.chmod(0o755)
+        return landing, release
+
+    async def _commit_while_waiting_for(self, receiver: GitStore, lock: _WatchedLock) -> asyncio.Task[bool]:
+        """Start a server commit and return once it is done or waits for *lock*."""
+
+        def write_archive() -> list[str]:
+            (receiver.repo_dir / "archive.md").write_text("committed by the server\n")
+            return ["archive.md"]
+
+        commit = asyncio.create_task(receiver.commit(write_archive, "server commit"))
+        contended = asyncio.create_task(lock.contended.wait())
+        await asyncio.wait([commit, contended], return_when=asyncio.FIRST_COMPLETED)
+        contended.cancel()
+        return commit
+
+    async def test_a_server_commit_waits_while_a_push_lands(
+        self, sender: GitStore, receiver: GitStore, handler: GitHttpHandler, tmp_path: Path
+    ) -> None:
+        receiver.lock = lock = _WatchedLock()
+        landing, release = self._stop_at_landing(receiver, tmp_path)
+        await self._commit_random(sender, 1000)
+
+        push = asyncio.create_task(sender._run("push", "origin", "HEAD:main"))
+        async with asyncio.timeout(30):
+            await asyncio.to_thread(landing.read_text)
+            commit = await self._commit_while_waiting_for(receiver, lock)
+            await asyncio.to_thread(release.write_text, "go\n")
+            code, output = await push
+            assert await commit
+
+        assert code == 0, output
+        assert await receiver._run("status", "--short") == (0, "")
+        assert await receiver._run("log", "--format=%s") == (0, "server commit\nadd data\ninitial")
+        assert isinstance(handler._on_push_success, AsyncMock)
+        handler._on_push_success.assert_awaited_once_with("thies")
+
+    async def test_a_client_that_keeps_its_request_open_does_not_hold_up_server_commits(
+        self, sender: GitStore, receiver: GitStore, handler: GitHttpHandler, tmp_path: Path
+    ) -> None:
+        receiver.lock = lock = _WatchedLock()
+        landing, release = self._stop_at_landing(receiver, tmp_path)
+        await self._commit_random(sender, 1000)
+        pushed = await self._push_body(sender)
+
+        async def body() -> AsyncIterator[bytes]:
+            yield pushed
+            await asyncio.Event().wait()
+
+        push = asyncio.create_task(
+            handler.handle(
+                principal=GitPrincipal(name="sess-1", repo_name="thies", session_id="sess-1"),
+                method="POST",
+                path="/git/thies/git-receive-pack",
+                query_string="",
+                content_type="application/x-git-receive-pack-request",
+                content_encoding=None,
+                body=body(),
+            )
+        )
+        async with asyncio.timeout(30):
+            await asyncio.to_thread(landing.read_text)
+            commit = await self._commit_while_waiting_for(receiver, lock)
+            await asyncio.to_thread(release.write_text, "go\n")
+            assert await commit
+
+        assert not push.done()
+        assert await receiver._run("log", "--format=%s") == (0, "server commit\nadd data\ninitial")
+        push.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await push
 
     async def test_a_server_that_stops_during_the_review_refuses_the_push(
         self,
@@ -1867,6 +1999,7 @@ class TestPreSessionGitAccess:
         return GitHttpHandler(
             knowledge_root=root,
             owner_for_session=lambda _session_id: "thies",
+            repo_lock=lambda _repo: asyncio.Lock(),
             default_branch="main",
             verify_session_token=lambda sid, tok: (sid, tok) == ("sess-1", "session-token"),
             repo_for_pre_session=repo_for_pre_session,
@@ -2001,9 +2134,9 @@ class TestGitStoreLastCommits:
         await store.ensure_repo()
         (store.repo_dir / "notes").mkdir()
         (store.repo_dir / "notes" / "a.md").write_text("a")
-        await store.commit(["notes/a.md"], "add a")
+        await store.commit(lambda: ["notes/a.md"], "add a")
         (store.repo_dir / "notes" / "b.md").write_text("b")
-        await store.commit(["notes/b.md"], "add b")
+        await store.commit(lambda: ["notes/b.md"], "add b")
 
         found = await store.last_commits("notes")
 
@@ -2040,7 +2173,7 @@ async def test_repos_of_another_owner_stay_usable_without_global_config(
         await store.ensure_repo()
     for store in stores:
         (store.repo_dir / "note.md").write_text(store.repo_dir.name)
-        assert await store.commit(["note.md"], "add note")
+        assert await store.commit(lambda: ["note.md"], "add note")
         assert await object_id(store.repo_dir, "HEAD:note.md")
 
     assert not global_config.exists()

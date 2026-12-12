@@ -5,6 +5,7 @@ import os
 import re
 import socket
 import sys
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -98,7 +99,10 @@ class GitStore:
         self.repo_dir = repo_dir
         self.remote_branch = remote_branch
         self.author_template = author
-        self._index_lock = asyncio.Lock()
+        # Held by everything that changes the branch, index or working tree: the server's commits and pulls, and the
+        # landing of a sandbox push (GitHttpHandler). Git updates the working tree of a push before it checks that
+        # the branch has not moved, so a commit in between would leave the push's content staged.
+        self.lock = asyncio.Lock()
         self._remote_configured = False
         self._packed_refs: str | None = None
 
@@ -194,21 +198,34 @@ class GitStore:
     def _parse_author(self, session_id: str) -> tuple[str, str]:
         return parse_author(self.author_template, session_id=session_id, hostname=socket.gethostname())
 
-    async def commit(self, paths: list[str], message: str, *, session_id: str = "server") -> bool:
-        """Stage the given paths and commit. Returns True if a commit was made."""
-        return await self.commit_returning_sha(paths, message, session_id=session_id) is not None
+    async def commit(self, change: Callable[[], Iterable[str]], message: str, *, session_id: str = "server") -> bool:
+        """Make *change* in the working tree and commit the paths it returns, removals included. Returns True if a
+        commit was made."""
+        return await self.commit_returning_sha(change, message, session_id=session_id) is not None
 
-    async def commit_returning_sha(self, paths: list[str], message: str, *, session_id: str = "server") -> str | None:
+    async def commit_returning_sha(
+        self, change: Callable[[], Iterable[str]], message: str, *, session_id: str = "server"
+    ) -> str | None:
         """Like ``commit``, but returns the new commit's sha (``None`` if nothing was staged).
 
-        The sha is read under the index lock, so it can't be another writer's concurrent commit.
-        """
-        async with self._index_lock:
-            for p in paths:
-                await self._run("add", "--", p)
+        *change* runs under the lock too: a push that lands meanwhile refuses a working tree with changes it did not
+        expect, or could replace a directory the change writes into with a symlink. The sha is read under the lock as
+        well, so it can't be another writer's commit.
 
-            if not await self._commit_staged_paths(message, session_id=session_id):
-                return None
+        If staging or committing fails, the paths are put back to HEAD: ``git commit`` takes the whole index, so what
+        stayed staged would go out with the next writer's commit, and pushes are refused until then.
+        """
+        async with self.lock:
+            paths = list(change())
+            try:
+                for p in paths:
+                    await self._run("add", "--", p)
+                if not await self._commit_staged_paths(message, session_id=session_id):
+                    return None
+            except BaseException:
+                for p in paths:
+                    await self._restore(p)
+                raise
             return await self.head_sha()
 
     async def commit_replacing(
@@ -222,7 +239,11 @@ class GitStore:
         new commit's sha.
         """
         paths = list(files)
-        async with self._index_lock:
+        async with self.lock:
+            for path, expected in unchanged.items():
+                _, current = await self._run("rev-parse", "--verify", "--quiet", f"HEAD:{path}")
+                if current != expected:
+                    raise ConcurrentChangeError(f"{path} changed in the meantime; nothing was committed")
             try:
                 for path, content in files.items():
                     if content is None:
@@ -232,12 +253,6 @@ class GitStore:
                         code, out = await self._run("add", "--", path)
                     if code != 0:
                         raise RuntimeError(f"git {'rm' if content is None else 'add'} failed: {out}")
-                # Checked once staged: with the index ahead of HEAD, receive.denyCurrentBranch=updateInstead
-                # refuses sandbox pushes, so only one that landed before can have changed these.
-                for path, expected in unchanged.items():
-                    _, current = await self._run("rev-parse", "--verify", "--quiet", f"HEAD:{path}")
-                    if current != expected:
-                        raise ConcurrentChangeError(f"{path} changed in the meantime; nothing was committed")
                 code, out = await self._run("commit", "-m", message, "--author", author, "--", *paths)
                 if code != 0:
                     raise RuntimeError(f"git commit failed: {out}")
@@ -251,21 +266,13 @@ class GitStore:
             return sha
 
     async def _restore(self, relative_path: str) -> None:
-        """Put *relative_path* back to HEAD in the index and the working tree; remove it if HEAD has none."""
+        """Put the file or directory *relative_path* back to HEAD in the index and the working tree, and remove what
+        of it HEAD lacks."""
         await self._run("reset", "-q", "--", relative_path)
         code, _ = await self._run("cat-file", "-e", f"HEAD:{relative_path}")
         if code == 0:
             await self._run("checkout", "--", relative_path)
-        else:
-            (self.repo_dir / relative_path).unlink(missing_ok=True)
-
-    async def commit_removals(self, paths: list[str], message: str, *, session_id: str = "server") -> bool:
-        """Stage tracked path removals and commit. Returns True if a commit was made."""
-        async with self._index_lock:
-            for p in paths:
-                await self._run("rm", "--ignore-unmatch", "--", p)
-
-            return await self._commit_staged_paths(message, session_id=session_id)
+        await self._run("clean", "-fdq", "--", relative_path)
 
     async def _commit_staged_paths(self, message: str, *, session_id: str = "server") -> bool:
         """Create a commit from the current index if anything is staged."""
@@ -297,7 +304,7 @@ class GitStore:
         deltas and only walks what came after the bitmap; from loose objects and several packs it redoes that work.
         The repack rewrites the whole pack, so it runs from a periodic sweep rather than after every commit.
         """
-        async with self._index_lock:
+        async with self.lock:
             _, refs = await self._run("for-each-ref", "--format=%(objectname) %(refname)")
             if refs == self._packed_refs:
                 return
@@ -387,6 +394,12 @@ class GitStore:
             logger.info("Remote branch has no commits yet — nothing to pull")
             return "Remote branch is empty."
 
+        # Not the fetch: an upstream that answers slowly must not hold up the server's commits and sandbox pushes.
+        async with self.lock:
+            return await self._take_upstream()
+
+    async def _take_upstream(self) -> str:
+        """Adopt or fast-forward to the fetched upstream branch; returns the summary for ``pull_from_remote``."""
         if not await self.has_commits():
             # Empty local repo — adopt the remote branch wholesale.
             logger.info(f"Local repo is empty, resetting to origin/{self.remote_branch}")

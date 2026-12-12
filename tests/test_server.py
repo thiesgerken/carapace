@@ -8,7 +8,7 @@ import contextlib
 import dataclasses
 import json
 import subprocess
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -165,7 +165,7 @@ class _GitHandlerStub:
         self.push = SimpleNamespace(approved=False)
 
     @contextlib.asynccontextmanager
-    async def review(self, push_id: str) -> AsyncIterator[SimpleNamespace]:
+    async def review(self, push_id: str, *, last_ref: bool) -> AsyncIterator[SimpleNamespace]:
         if push_id != "push-1":
             raise PushEndedError
         yield self.push
@@ -199,7 +199,12 @@ def _setup_server(tmp_path, monkeypatch, db_factory):
     git_store.remote_branch = "main"
     git_store.author_template = "carapace <carapace@%h>"
     git_store.remote_configured = False
-    git_store.commit = AsyncMock(return_value=True)
+
+    async def commit(change: Callable[[], Iterable[str]], *_args: Any, **_kwargs: Any) -> bool:
+        change()
+        return True
+
+    git_store.commit = AsyncMock(side_effect=commit)
     git_store.ensure_repo = AsyncMock()
     git_store.add_remote = AsyncMock()
     git_store.remove_remote = AsyncMock()
@@ -362,7 +367,8 @@ async def test_bootstrap_user_knowledge_repo_pulls_remote_before_seeding(tmp_pat
         call_order.append("pull")
         return "Already up to date."
 
-    async def commit(_paths, _message: str) -> bool:
+    async def commit(change, _message: str) -> bool:
+        change()
         call_order.append("commit")
         return True
 
@@ -5981,6 +5987,7 @@ def test_internal_push_review_uses_live_owner_scoped_sharing(
                 "session_id": sid,
                 "ref": "refs/heads/main",
                 "is_default_branch": True,
+                "is_last_ref": True,
                 "change": pushed_change().model_copy(update={"artifacts": [slug]}).model_dump(),
             },
         )
@@ -6212,6 +6219,7 @@ def test_internal_push_review_shows_flake_input_changes(monkeypatch: pytest.Monk
         "session_id": sid,
         "ref": "refs/heads/main",
         "is_default_branch": True,
+        "is_last_ref": True,
         "change": change,
     }
 
@@ -7842,6 +7850,7 @@ def _push_review(
         "session_id": sid,
         "ref": "refs/heads/main",
         "is_default_branch": True,
+        "is_last_ref": True,
         "change": pushed_change().model_dump(),
     }
     return TestClient(internal_app).post("/internal/sentinel/evaluate-push", json=body).json(), review

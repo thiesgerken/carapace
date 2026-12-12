@@ -431,13 +431,16 @@ class MirrorHandler:
         handle = self._knowledge_repo_for_user(task.user)
         if not (handle.knowledge_dir / ".git").exists():
             await handle.git_store.ensure_repo()
-        _sync_mirror(handle.knowledge_dir, files)
+
+        def sync_mirror() -> list[str]:
+            _sync_mirror(handle.knowledge_dir, files)
+            return [MIRROR_ROOT]
+
         # Always commit, not only after a disk change: a run that wrote files but never committed
         # (crash, failed commit) must be caught up by the next one. `git add memory` stages
-        # removals too, so new, changed and deleted files form one commit; GitStore's index lock
-        # keeps it apart from concurrent session archive commits.
+        # removals too, so new, changed and deleted files form one commit.
         commit = await handle.git_store.commit_returning_sha(
-            [MIRROR_ROOT], f"🧠 memory: update mirror ({len(files) - 1} records)"
+            sync_mirror, f"🧠 memory: update mirror ({len(files) - 1} records)"
         )
         if commit is not None:
             await self._push_if_configured(task.user)
