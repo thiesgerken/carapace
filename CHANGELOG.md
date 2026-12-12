@@ -1,6 +1,17 @@
 # CHANGELOG
 
 
+## v0.235.3 (2026-12-12)
+
+### 🐛 Fix a bug
+
+- fix: a request without a running exec is refused before any policy check
+- fix: a domain review the session's budget refuses is recorded as a denial
+
+### 🔥 Remove code or files
+
+- refactor: remove the per-exec set of notified domains
+
 ## v0.235.2 (2026-12-12)
 
 ### 🐛 Fix a bug
