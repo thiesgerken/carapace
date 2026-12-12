@@ -14,6 +14,8 @@ ApprovalDecisionSource = Literal["user", "system"]
 ORPHANED_APPROVAL_MESSAGE = "Turn ended before a decision was made."
 # An escalation belongs to the exec whose request raised it: its answer could not reach a later one.
 EXEC_ENDED_MESSAGE = "Command ended before a decision was made."
+# Archived or deleted.
+SESSION_CLOSED_MESSAGE = "Session was closed before a decision was made."
 # The task that waited for the answer was cancelled.
 WAITER_CANCELLED_MESSAGE = "The request was cancelled before a decision was made."
 

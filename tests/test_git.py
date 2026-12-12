@@ -1441,8 +1441,8 @@ class TestGitHttpPush:
         # In the repo's config it would keep the repack from delta-compressing large files.
         assert (await receiver._run("config", "core.bigFileThreshold")) == (1, "")
 
-    async def _send_and_leave(self, sender: GitStore, share: float, capabilities: str = "report-status") -> None:
-        """Push the sender's HEAD by hand, and leave after *share* of the body, without ending the request."""
+    async def _send(self, sender: GitStore, share: float, capabilities: str = "report-status") -> asyncio.StreamWriter:
+        """Push the sender's HEAD by hand, sending only *share* of the body and not the end of the request."""
         old, new = [(await sender._run("rev-parse", rev))[1] for rev in ("origin/main", "HEAD")]
         pack = subprocess.run(
             ["git", "pack-objects", "--stdout", "--revs", "-q"],
@@ -1465,8 +1465,7 @@ class TestGitHttpPush:
             + b"\r\n"
         )
         await writer.drain()
-        writer.close()
-        await writer.wait_closed()
+        return writer
 
     @pytest.mark.parametrize("capabilities", ["report-status", ""], ids=["report", "no_report"])
     async def test_a_push_lands_as_usual_if_the_client_leaves_after_the_pack(
@@ -1482,9 +1481,11 @@ class TestGitHttpPush:
         await self._commit_random(sender, 100_000)
 
         sentinel_api.may_answer.clear()
-        await self._send_and_leave(sender, 1, capabilities)
+        client = await self._send(sender, 1, capabilities)
         async with asyncio.timeout(10):
             await sentinel_api.review_started.wait()
+            client.close()
+            await client.wait_closed()
             sentinel_api.may_answer.set()
             await pushed.wait()
 
@@ -1504,8 +1505,7 @@ class TestGitHttpPush:
         other = asyncio.create_task(sender._run("push", "origin", "HEAD:refs/heads/other"))
         async with asyncio.timeout(10):
             await sentinel_api.review_started.wait()
-        time_limits = [push._time_limit for push in handler._pushes.values()]
-        assert [limit.when() for limit in time_limits if limit is not None] == [None, None]
+        assert [push.time_limit.when() for push in handler._pushes.values()] == [None, None]
         sentinel_api.may_answer.set()
 
         for push in (waiting, other):
@@ -1514,6 +1514,114 @@ class TestGitHttpPush:
         assert await receiver.head_sha() == await sender.head_sha()
         assert isinstance(handler._on_push_success, AsyncMock)
         assert handler._on_push_success.await_count == 2
+
+    async def test_a_push_approved_after_more_than_the_time_limit_succeeds(
+        self,
+        sender: GitStore,
+        receiver: GitStore,
+        handler: GitHttpHandler,
+        sentinel_api: SentinelStub,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr("carapace.git.http._BACKEND_TIMEOUT_SECONDS", 5)
+        monkeypatch.setattr("carapace.git.http._STOP_GRACE_SECONDS", 0.1)
+        await self._commit_random(sender, 1000)
+
+        sentinel_api.may_answer.clear()
+        push = asyncio.create_task(sender._run("push", "origin", "HEAD:main"))
+        await sentinel_api.review_started.wait()
+        await asyncio.sleep(5.5)
+        sentinel_api.may_answer.set()
+        code, output = await push
+
+        assert code == 0, output
+        assert await receiver.head_sha() == await sender.head_sha()
+        assert isinstance(handler._on_push_success, AsyncMock)
+        handler._on_push_success.assert_awaited_once_with("thies")
+
+    async def _push_with_slow_update(
+        self,
+        sender: GitStore,
+        receiver: GitStore,
+        sentinel_api: SentinelStub,
+        monkeypatch: pytest.MonkeyPatch,
+        seconds: float,
+    ) -> tuple[int, str]:
+        """An approved push whose refs take git *seconds* to update, with a limit of half a second for it."""
+        hook = receiver.repo_dir / ".git" / "hooks" / "update"
+        hook.write_text(f"#!/bin/sh\nsleep {seconds}\n")
+        hook.chmod(0o755)
+        await self._commit_random(sender, 1000)
+        sentinel_api.may_answer.clear()
+        push = asyncio.create_task(sender._run("push", "origin", "HEAD:main"))
+        await sentinel_api.review_started.wait()
+        monkeypatch.setattr("carapace.git.http._BACKEND_TIMEOUT_SECONDS", 0.5)
+        sentinel_api.may_answer.set()
+        return await push
+
+    async def test_a_push_that_lands_in_its_grace_period_is_reported_as_landed(
+        self,
+        sender: GitStore,
+        receiver: GitStore,
+        handler: GitHttpHandler,
+        sentinel_api: SentinelStub,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr("carapace.git.http._STOP_GRACE_SECONDS", 30)
+
+        code, output = await self._push_with_slow_update(sender, receiver, sentinel_api, monkeypatch, 1.5)
+
+        assert code == 0, output
+        assert await receiver.head_sha() == await sender.head_sha()
+        assert isinstance(handler._on_push_success, AsyncMock)
+        handler._on_push_success.assert_awaited_once_with("thies")
+
+    async def test_a_git_that_hangs_after_the_review_is_stopped_without_a_trace(
+        self,
+        sender: GitStore,
+        receiver: GitStore,
+        handler: GitHttpHandler,
+        sentinel_api: SentinelStub,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr("carapace.git.http._STOP_GRACE_SECONDS", 0.1)
+        before = await receiver.head_sha()
+
+        async with asyncio.timeout(30):
+            code, output = await self._push_with_slow_update(sender, receiver, sentinel_api, monkeypatch, 60)
+
+        assert code != 0
+        assert "504" in output
+        assert await receiver.head_sha() == before
+        assert not handler._push_locks["thies"].locked()
+        assert not list((receiver.repo_dir / ".git" / "objects").glob("tmp_objdir-incoming-*"))
+
+    async def test_a_push_too_many_is_refused_until_another_has_ended(
+        self,
+        sender: GitStore,
+        receiver: GitStore,
+        sentinel_api: SentinelStub,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr("carapace.git.http._MAX_PUSHES_IN_PROGRESS", 1)
+        sentinel_api.responses.append((200, b'{"verdict": "allow"}'))
+        await self._commit_random(sender, 1000)
+        sentinel_api.may_answer.clear()
+        waiting = asyncio.create_task(sender._run("push", "origin", "HEAD:refs/heads/waiting"))
+        await sentinel_api.review_started.wait()
+        # Sent chunked, so that the client is still sending when the answer is known.
+        await self._commit_random(sender, 3 * 1024 * 1024)
+
+        code, output = await sender._run("push", "origin", "HEAD:main")
+
+        assert code != 0
+        assert "DENIED: 1 pushes to this repository are in progress or wait for the user's approval" in output
+        assert len(sentinel_api.requests) == 1
+        assert list((receiver.repo_dir / ".git" / "objects").glob("tmp_objdir-incoming-*")), "the waiting push is kept"
+        sentinel_api.may_answer.set()
+        assert (await waiting)[0] == 0
+        code, output = await sender._run("push", "origin", "HEAD:main")
+        assert code == 0, output
 
     async def test_a_denied_push_has_no_follow_up_work(
         self, sender: GitStore, handler: GitHttpHandler, sentinel_api: SentinelStub
@@ -1611,7 +1719,9 @@ class TestGitHttpPush:
         before = await receiver.head_sha()
         await self._commit_random(sender, 100_000)
 
-        await self._send_and_leave(sender, 0.5)
+        client = await self._send(sender, 0.5)
+        client.close()
+        await client.wait_closed()
         # The next push waits for the lock, so git is done with the first one when it is reviewed.
         code, output = await sender._run("push", "origin", "HEAD~1:refs/heads/other")
 

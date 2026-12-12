@@ -113,6 +113,10 @@ def test_deactivate_denies_an_open_push_request(tmp_path: Path, db_factory):
             return await asyncio.wait_for(waiter, 5)
 
         assert asyncio.run(_run()) is None
+        answers = [event for event in engine.session_mgr.load_events(sid) if event.get("decision") is not None]
+        assert [(event["role"], event["decision"], event["message"]) for event in answers] == [
+            ("git_push_approval", "deny", "Session was closed before a decision was made.")
+        ]
 
 
 def test_deactivate_idempotent(tmp_path: Path, db_factory):

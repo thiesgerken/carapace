@@ -5,6 +5,7 @@ import base64
 import contextlib
 import os
 import secrets
+import shutil
 import signal
 from collections import defaultdict
 from collections.abc import AsyncGenerator, AsyncIterable, Awaitable, Callable
@@ -18,6 +19,8 @@ from loguru import logger
 _BACKEND_TIMEOUT_SECONDS = 120
 # What git gets to end on its own once the time is up.
 _STOP_GRACE_SECONDS = 5
+# Per repo, reviews included. Each push keeps several processes and its unpacked objects around until it ends.
+_MAX_PUSHES_IN_PROGRESS = 8
 
 # Options for the git commands of a push, the hook's included. They are not in the repo's config, because clones and the
 # repack need the opposite: with this threshold, they would send and store every version of a large file in full.
@@ -57,40 +60,46 @@ class PushEndedError(Exception):
 class _Push:
     """A push in progress. It holds its repo's push lock and is limited in time, except while it is reviewed."""
 
-    def __init__(self, repo_lock: asyncio.Lock) -> None:
-        self._repo_lock = repo_lock
-        self._holds_lock = False
-        self._time_limit: asyncio.Timeout | None = None
+    def __init__(self, repo_name: str, repo_lock: asyncio.Lock) -> None:
+        self.repo_name = repo_name
+        self.time_limit = asyncio.timeout(_BACKEND_TIMEOUT_SECONDS)
         # The verdict on the last ref. The hook stops at the first denial, so it speaks for the whole push.
         self.approved = False
+        self._repo_lock = repo_lock
+        self._holds_lock = False
+        self._ended = False
 
     @contextlib.asynccontextmanager
-    async def running(self) -> AsyncGenerator[None]:
+    async def holding_lock(self) -> AsyncGenerator[None]:
         await self._take_lock()
         try:
-            async with asyncio.timeout(_BACKEND_TIMEOUT_SECONDS) as self._time_limit:
-                yield
+            yield
         finally:
-            self._time_limit = None
+            self._ended = True
             self._drop_lock()
 
     @contextlib.asynccontextmanager
     async def under_review(self) -> AsyncGenerator[None]:
         """Let other pushes go ahead and stop the clock; afterwards, wait for the lock again and restart the clock."""
-        time_limit = self._time_limit
-        if time_limit is None or time_limit.expired():
-            raise PushEndedError
+        self._move_time_limit(None)
         self.approved = False
-        time_limit.reschedule(None)
         self._drop_lock()
         try:
             yield
         finally:
             await self._take_lock()
-            if self._time_limit is None:
+            if self._ended:
                 self._drop_lock()
             else:
-                time_limit.reschedule(asyncio.get_running_loop().time() + _BACKEND_TIMEOUT_SECONDS)
+                self._move_time_limit(asyncio.get_running_loop().time() + _BACKEND_TIMEOUT_SECONDS)
+
+    def _move_time_limit(self, when: float | None) -> None:
+        try:
+            self.time_limit.reschedule(when)
+        except RuntimeError:
+            # The time is up, or git has ended.
+            self.approved = False
+            raise PushEndedError from None
 
     async def _take_lock(self) -> None:
         await self._repo_lock.acquire()
@@ -125,9 +134,15 @@ async def _feed(stdin: asyncio.StreamWriter, body: AsyncIterable[bytes]) -> None
 
 
 async def _run_backend(
-    git_options: tuple[str, ...], env: dict[str, str], body: AsyncIterable[bytes] | None
+    git_options: tuple[str, ...],
+    env: dict[str, str],
+    body: AsyncIterable[bytes] | None,
+    time_limit: asyncio.Timeout,
 ) -> tuple[bytes, bytes]:
-    """Run ``git http-backend``, streaming *body* into it; returns its stdout and stderr."""
+    """Run ``git http-backend``, streaming *body* into it; returns its stdout and stderr.
+
+    Raises ``TimeoutError`` if *time_limit* passes. Git has ended by then, so nothing lands afterwards.
+    """
     proc = await asyncio.create_subprocess_exec(
         "git",
         *git_options,
@@ -142,21 +157,30 @@ async def _run_backend(
     assert proc.stdout is not None and proc.stderr is not None
     # Read while the body is still coming in: git blocks once its output pipe is full.
     output = asyncio.gather(proc.stdout.read(), proc.stderr.read())
+    uploaded = False
     try:
-        if body is not None:
-            assert proc.stdin is not None
-            await _feed(proc.stdin, body)
+        async with time_limit:
+            if body is not None:
+                assert proc.stdin is not None
+                await _feed(proc.stdin, body)
+            uploaded = True
+            # Shielded, so that the answer of a git that still ends in its grace period is not lost.
+            stdout, stderr = await asyncio.shield(output)
+            await proc.wait()
+    except TimeoutError:
+        if not (await _ended_by_itself(proc) and uploaded):
+            output.cancel()
+            raise
         stdout, stderr = await output
-        await proc.wait()
-        return stdout, stderr
     except BaseException:
-        await _stop(proc)
+        await _ended_by_itself(proc)
         output.cancel()
         raise
+    return stdout, stderr
 
 
-async def _stop(proc: asyncio.subprocess.Process) -> None:
-    """End git before its push gives up the lock, so that nothing lands afterwards."""
+async def _ended_by_itself(proc: asyncio.subprocess.Process) -> bool:
+    """Whether git ends within its grace period; it is stopped if not."""
     try:
         # An incomplete upload ends by itself, and only then does git remove what it has unpacked.
         async with asyncio.timeout(_STOP_GRACE_SECONDS):
@@ -164,6 +188,16 @@ async def _stop(proc: asyncio.subprocess.Process) -> None:
     except TimeoutError:
         os.killpg(proc.pid, signal.SIGTERM)
         await proc.wait()
+        return False
+    return True
+
+
+def _refusal(reason: str) -> tuple[int, dict[str, str], bytes]:
+    """The answer to a push that Git does not get to see. The client shows *reason* as it shows git's own messages."""
+    # Side-band channel 3 is for fatal errors. The client reads the message only from a successful response.
+    message = b"\x03DENIED: " + reason.encode() + b"\n"
+    packet = f"{len(message) + 4:04x}".encode() + message
+    return 200, {"Content-Type": "application/x-git-receive-pack-result"}, packet + b"0000"
 
 
 class GitHttpHandler:
@@ -305,13 +339,19 @@ class GitHttpHandler:
         if not is_push:
             return await self._respond(principal, cgi_env, body, (), asyncio.timeout(_BACKEND_TIMEOUT_SECONDS))
 
+        if sum(push.repo_name == repo_name for push in self._pushes.values()) >= _MAX_PUSHES_IN_PROGRESS:
+            logger.warning(f"Refused a push of {principal.name}: too many in progress for {repo_name}")
+            return await self._refuse_push(body)
+
         push_id = secrets.token_hex(8)
         cgi_env["CARAPACE_PUSH_ID"] = push_id
-        push = self._pushes[push_id] = _Push(self._push_locks[repo_name])
+        push = self._pushes[push_id] = _Push(repo_name, self._push_locks[repo_name])
         try:
-            response = await self._respond(principal, cgi_env, body, _PUSH_GIT_OPTIONS, push.running())
+            async with push.holding_lock():
+                response = await self._respond(principal, cgi_env, body, _PUSH_GIT_OPTIONS, push.time_limit)
         finally:
             del self._pushes[push_id]
+            self._remove_abandoned_objects(repo_name)
 
         # The approval decides, not the response: that says what landed only if the client asked for a report, and
         # nothing after a timeout. A report that only has refusals ("ng") rules out that anything landed.
@@ -324,17 +364,37 @@ class GitHttpHandler:
                 logger.warning(f"Post-push callback failed: {exc}")
         return response
 
+    async def _refuse_push(self, body: AsyncIterable[bytes] | None) -> tuple[int, dict[str, str], bytes]:
+        # The client sends its whole request before it reads the answer.
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(_BACKEND_TIMEOUT_SECONDS):
+                if body is not None:
+                    async for _chunk in body:
+                        pass
+        return _refusal(
+            f"{_MAX_PUSHES_IN_PROGRESS} pushes to this repository are in progress or wait for the user's approval. "
+            "Wait until one of them has ended, then push again."
+        )
+
+    def _remove_abandoned_objects(self, repo_name: str) -> None:
+        """Remove what stopped pushes have unpacked: git leaves it behind when it is killed."""
+        # Without a push in progress, none of these directories is in use. No await, so no push can start meanwhile.
+        if any(push.repo_name == repo_name for push in self._pushes.values()):
+            return
+        for directory in (self._knowledge_root / repo_name / ".git" / "objects").glob("tmp_objdir-incoming-*"):
+            logger.info(f"Removing the objects of a stopped push: {directory}")
+            shutil.rmtree(directory)
+
     async def _respond(
         self,
         principal: GitPrincipal,
         cgi_env: dict[str, str],
         body: AsyncIterable[bytes] | None,
         git_options: tuple[str, ...],
-        time_limit: contextlib.AbstractAsyncContextManager[object],
+        time_limit: asyncio.Timeout,
     ) -> tuple[int, dict[str, str], bytes]:
         try:
-            async with time_limit:
-                stdout, stderr = await _run_backend(git_options, cgi_env, body)
+            stdout, stderr = await _run_backend(git_options, cgi_env, body, time_limit)
         except TimeoutError:
             logger.error(f"git http-backend timed out for {principal.name}")
             return 504, {}, b""
