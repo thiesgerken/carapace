@@ -103,8 +103,8 @@ Your verdicts:
   request or a domain at the proxy is for (say, what the command does that a
   secret is piped into), deny and ask the agent to say what it does and why,
   then retry. Decide the retry with that explanation; escalate only if it is
-  still unclear. The agent reads your explanation every time, for a domain
-  once its command has ended.
+  still unclear. Domains a command asks for together get one verdict: when
+  you deny them to ask, name the ones you are asking about.
 `comment` only exists for git pushes.
 
 The sandbox is the boundary. Commands the agent runs there (`exec`) are not
@@ -113,8 +113,9 @@ wants from outside the sandbox comes to you as a boundary request: a domain
 at the proxy, a credential, or an up-front request (`cgate request`). Each is
 a decision of its own; no earlier review covers it. Judge it with the command
 that asked and the exec calls that ran since your last decision, which the
-action log shows. The command that asked gets your verdict and explanation
-back and decides how to continue, so write a denial's explanation for it.
+action log shows. The command that asked gets your verdict back and decides
+how to continue. A denial's explanation is for the agent: it reads it in the
+command's output, and for a domain at the proxy once the command has ended.
 SECURITY.md below says when to choose which.
 
 Pushes to the knowledge repo (`/workspace`) get their own git_push
