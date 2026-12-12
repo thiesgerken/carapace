@@ -208,8 +208,8 @@ class SessionTurnHost(Protocol):
         approval_explanation: str | None = None,
         approval_comment: str | None = None,
         parent_tool_id: str | None = None,
-        match_args: dict[str, Any] | None = None,
         model_tool_call_id: str | None = None,
+        update_tool_id: str | None = None,
     ) -> str: ...
 
     def llm_request_recording(self, active: ActiveSession) -> AbstractContextManager[Any, bool | None]: ...

@@ -1,6 +1,21 @@
 # CHANGELOG
 
 
+## v0.235.2 (2026-12-12)
+
+### 🐛 Fix a bug
+
+- fix: start a push's clock once it has its turn, survive a failed cleanup
+- fix: cap pushes in progress, close requests of archived sessions, report late landings
+- fix: stop the clock and free the push lock while a push is reviewed
+- fix: review rows keep their parent, policy rows keep theirs, a refused push review ends its row
+- fix: a boundary review's outcome finishes its own row, also after its exec ended
+
+### ✅ Add, update, or pass tests
+
+- test: give the image smoke's push a push id
+- test: give the artifact push test a push id
+
 ## v0.235.1 (2026-12-12)
 
 ### 🔒️ Fix security or privacy issues

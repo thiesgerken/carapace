@@ -8,7 +8,7 @@ import contextlib
 import dataclasses
 import json
 import subprocess
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -59,6 +59,7 @@ from carapace.config import build_config, resolve_user_knowledge_dir
 from carapace.credentials import BitwardenBackend, CredentialBackendError, CredentialRegistry, UnknownBackendError
 from carapace.credentials.protocol import HiddenCredentialError, UnsupportedCredentialValueKindError
 from carapace.database.models import ArtifactRow
+from carapace.git.http import PushEndedError
 from carapace.git.store import ConcurrentChangeError, GitStore
 from carapace.knowledge import KnowledgeRepoRegistry
 from carapace.memory.prompt_block import MemoryBlock
@@ -105,6 +106,7 @@ from carapace.server.sessions import session_info
 from carapace.session import SessionEngine, SessionManager, sent_files
 from carapace.session.archive import SessionArchiveResult, SessionArchiveService
 from carapace.session.live_stream import LiveStream
+from carapace.session.types import RunningToolCall
 from carapace.skill_usage import SkillUsageStore
 from carapace.spans import Span, TurnTrace
 from carapace.usage import CostSplit, LlmRequestLog, LlmRequestRecord, LlmRequestState, RequestCost
@@ -156,6 +158,19 @@ class _FakeSessionListCache:
         self._entries.clear()
 
 
+class _GitHandlerStub:
+    """Knows one push, "push-1", as the Git HTTP handler would while its hook asks for a review."""
+
+    def __init__(self) -> None:
+        self.push = SimpleNamespace(approved=False)
+
+    @contextlib.asynccontextmanager
+    async def review(self, push_id: str) -> AsyncIterator[SimpleNamespace]:
+        if push_id != "push-1":
+            raise PushEndedError
+        yield self.push
+
+
 @pytest.fixture(autouse=True)
 def _setup_server(tmp_path, monkeypatch, db_factory):
     """Initialise server globals with a temp data dir so tests don't need lifespan."""
@@ -167,6 +182,7 @@ def _setup_server(tmp_path, monkeypatch, db_factory):
     ensure_data_dir(tmp_path)
     config = build_config(tmp_path)
     srv._session_factory = db_factory
+    monkeypatch.setattr(srv, "_git_handler", _GitHandlerStub(), raising=False)
     srv._session_list_cache = _FakeSessionListCache()
     session_mgr = SessionManager(db_factory, tmp_path, on_change=srv._session_list_cache.invalidate_sync)
     sandbox_mgr = MagicMock(spec=SandboxManager)
@@ -5929,6 +5945,7 @@ def test_internal_push_review_uses_live_owner_scoped_sharing(
         response = internal.post(
             "/internal/sentinel/evaluate-push",
             json={
+                "push_id": "push-1",
                 "session_id": sid,
                 "ref": "refs/heads/main",
                 "is_default_branch": True,
@@ -6158,7 +6175,13 @@ def test_internal_push_review_shows_flake_input_changes(monkeypatch: pytest.Monk
         "skipped_flake_locks": ["skills/\nbig/flake.lock"],
         "more_skipped_flake_locks": 2,
     }
-    body = {"session_id": sid, "ref": "refs/heads/main", "is_default_branch": True, "change": change}
+    body = {
+        "push_id": "push-1",
+        "session_id": sid,
+        "ref": "refs/heads/main",
+        "is_default_branch": True,
+        "change": change,
+    }
 
     response = TestClient(internal_app).post("/internal/sentinel/evaluate-push", json=body)
 
@@ -7772,18 +7795,43 @@ def test_a_hidden_credential_is_logged_and_still_looks_missing(client, auth_head
     assert [entry.vault_paths for entry in _credential_denials(sid)] == [["dev/bank"]]
 
 
-def _push_review(sid: str) -> tuple[dict[str, str], AsyncMock]:
-    """The pre-receive hook's review of a push from *sid*, with a sentinel that allows."""
+_ALLOWED = SentinelVerdict(decision="allow", explanation="ok", risk_level="low")
+
+
+def _push_review(
+    sid: str, verdict: SentinelVerdict = _ALLOWED, *, push_id: str = "push-1"
+) -> tuple[dict[str, str], AsyncMock]:
+    """The pre-receive hook's review of a push from *sid*, with a sentinel that answers *verdict*."""
     active = srv._engine.get_or_activate(sid)
-    review = AsyncMock(return_value=SentinelVerdict(decision="allow", explanation="ok", risk_level="low"))
+    review = AsyncMock(return_value=verdict)
     active.sentinel.evaluate_push = review  # type: ignore[union-attr]
     body = {
+        "push_id": push_id,
         "session_id": sid,
         "ref": "refs/heads/main",
         "is_default_branch": True,
         "change": pushed_change().model_dump(),
     }
     return TestClient(internal_app).post("/internal/sentinel/evaluate-push", json=body).json(), review
+
+
+@pytest.mark.parametrize(("decision", "approved"), [("allow", True), ("deny", False)])
+def test_a_push_review_tells_the_git_handler_its_verdict(decision: str, approved: bool) -> None:
+    sid = _make_session()
+    verdict = SentinelVerdict(decision=decision, explanation="x", risk_level="low")  # type: ignore[arg-type]
+
+    _push_review(sid, verdict)
+
+    assert srv._git_handler.push.approved is approved  # type: ignore[attr-defined]
+
+
+def test_a_push_that_has_ended_is_not_reviewed() -> None:
+    sid = _make_session()
+
+    answer, review = _push_review(sid, push_id="push-0")
+
+    assert answer == {"verdict": "deny", "reason": "The push has already ended"}
+    review.assert_not_awaited()
 
 
 def _push_denials(sid: str) -> list[GitPushEntry]:
@@ -7802,6 +7850,20 @@ def test_an_automation_that_may_not_push_is_refused_before_the_sentinel(client, 
     assert "may not push to the knowledge repo" in answer["reason"]
     review.assert_not_awaited()
     assert len(_push_denials(sid)) == 1
+
+
+def test_a_push_refused_by_policy_is_a_row_of_the_exec_that_pushed(client, auth_headers):
+    sid = _automation_session()
+    active = srv._engine.get_or_activate(sid)
+    active.running_tool_calls["call-1"] = RunningToolCall(tool_id="tool-1", started=0.0)
+    running = RunningExec(session_id=sid, command="git push", domains=set(), credentials=set(), tool_call_id="call-1")
+    srv._engine.sandbox_mgr.running_exec.side_effect = lambda _sid: running
+
+    answer, _review = _push_review(sid)
+
+    assert answer["verdict"] == "deny"
+    [row] = [e for e in srv._engine.session_mgr.load_events(sid) if e.get("tool") == "git_push"]
+    assert (row["approval_source"], row["parent_tool_id"]) == ("policy", "tool-1")
 
 
 @pytest.mark.parametrize("credentials", [{"extra": []}, None])

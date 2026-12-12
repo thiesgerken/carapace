@@ -8,7 +8,7 @@ from typing import Any
 from unittest.mock import patch
 
 from carapace.models.tooling import ToolResult
-from carapace.sandbox.exec_scope import RunningExec
+from carapace.sandbox.exec_scope import RunningExec, asking_exec
 from carapace.ws_models import TurnMessage
 from tests.session_helpers import _drain_background_tasks, _FakeSubscriber, _make_engine, _patch_sentinel
 
@@ -25,11 +25,11 @@ def test_overlapping_calls_keep_their_own_tool_ids(tmp_path: Path, db_factory: A
             # read_skill starts first and waits; the exec starts after it, asks for a domain and returns first.
             deps.tool_call_callback("read_skill", {"skill_name": "ferret"}, "", None, None, None, "call-skill", None)
             deps.tool_call_callback("exec", {"command": "curl example.com"}, "", None, None, None, "call-exec", None)
-            engine.sandbox_mgr.running_exec.return_value = RunningExec(
+            running = RunningExec(
                 session_id=sid, command="curl example.com", domains=set(), credentials=set(), tool_call_id="call-exec"
             )
-            deps.security.notify_domain_decision("example.com", "allowed")
-            engine.sandbox_mgr.running_exec.return_value = None
+            with asking_exec(running):
+                deps.security.notify_domain_decision("example.com", "allowed")
             deps.tool_result_callback(ToolResult(tool="exec", output="ok", model_tool_call_id="call-exec"))
             deps.tool_result_callback(ToolResult(tool="read_skill", output="docs", model_tool_call_id="call-skill"))
             return [], "done", "", None

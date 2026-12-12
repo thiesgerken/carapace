@@ -276,18 +276,30 @@ def _pushed_change(base: str | None, new: str) -> dict[str, object]:
     }
 
 
+def _moved_refs(updates: list[tuple[str, str]]) -> list[str]:
+    """The refs that are no longer where the push found them."""
+    moved = []
+    for old_sha, ref in updates:
+        done = subprocess.run(
+            ["git", "rev-parse", "--verify", "--quiet", ref], stdout=subprocess.PIPE, encoding="utf-8"
+        )
+        if (done.stdout.strip() or "0" * 40) != old_sha:
+            moved.append(ref)
+    return moved
+
+
 def main() -> int:
     # macOS refuses a limit this low and would not enforce it.
     if sys.platform == "linux":
         resource.setrlimit(resource.RLIMIT_DATA, (_MAX_MEMORY_BYTES, _MAX_MEMORY_BYTES))
     null_sha = "0" * 40
-    evaluated = False
+    updates: list[tuple[str, str]] = []
     # The Git HTTP handler supplies the session, default branch, and API port.
     port = int(os.environ.get("CARAPACE_API_PORT", "8320"))
 
     for line in sys.stdin:
         old_sha, new_sha, ref = line.split()
-        evaluated = True
+        updates.append((old_sha, ref))
         # Other namespaces can change what Git shows here (refs/replace) or what the server compares
         # against (refs/remotes), so accepting them would undermine the review of later pushes.
         if not ref.startswith(("refs/heads/", "refs/tags/")):
@@ -310,6 +322,7 @@ def main() -> int:
                 return 1
         base_sha = _new_branch_base(new_sha) if old_sha == null_sha else old_sha
         payload = {
+            "push_id": os.environ["CARAPACE_PUSH_ID"],
             "session_id": os.environ["CARAPACE_SESSION_ID"],
             "ref": ref,
             "is_default_branch": ref.removeprefix("refs/heads/") == os.environ["CARAPACE_DEFAULT_BRANCH"],
@@ -342,8 +355,13 @@ def main() -> int:
             print(f"Push rejected: {result['reason']}", file=sys.stderr)
             return 1
 
-    if not evaluated:
+    if not updates:
         print("DENIED: no refs received for evaluation", file=sys.stderr)
+        return 1
+    # A review can take long, and other pushes and the server's own commits go ahead meanwhile. Git updates the working
+    # tree before it notices that the branch has moved, and would leave it with the refused content.
+    if moved := _moved_refs(updates):
+        print(f"DENIED: {', '.join(moved)} changed during the review; fetch, merge and push again", file=sys.stderr)
         return 1
     return 0
 
