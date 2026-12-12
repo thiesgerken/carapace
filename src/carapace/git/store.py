@@ -102,6 +102,17 @@ class GitStore:
         self._remote_configured = False
         self._packed_refs: str | None = None
 
+    # Full names for every branch the store reads: a sandbox may push tags and branches of any name, and Git
+    # prefers e.g. refs/tags/origin/main over refs/remotes/origin/main for the short `origin/main`.
+    @property
+    def _local_ref(self) -> str:
+        return f"refs/heads/{self._LOCAL_BRANCH}"
+
+    @property
+    def _upstream_ref(self) -> str:
+        """The upstream branch as last fetched."""
+        return f"refs/remotes/origin/{self.remote_branch}"
+
     @property
     def remote_configured(self) -> bool:
         return self._remote_configured
@@ -157,6 +168,10 @@ class GitStore:
         code, out = await self._run("config", "core.useReplaceRefs", "false")
         if code != 0:
             raise RuntimeError(f"could not disable replace refs: {out}")
+        # A pushed branch or tag named HEAD would otherwise add a warning to the output _run() returns.
+        code, out = await self._run("config", "core.warnAmbiguousRefs", "false")
+        if code != 0:
+            raise RuntimeError(f"could not disable ambiguity warnings: {out}")
 
         self._install_hook()
 
@@ -336,7 +351,7 @@ class GitStore:
 
     async def push_to_remote(self) -> bool:
         """Push the local branch to the configured remote branch. Returns success."""
-        refspec = f"{self._LOCAL_BRANCH}:{self.remote_branch}"
+        refspec = f"{self._local_ref}:refs/heads/{self.remote_branch}"
         logger.info(f"Pushing {refspec} to origin")
         code, out = await self._run("push", "origin", refspec)
         if code != 0:
@@ -356,12 +371,12 @@ class GitStore:
         or fetch failure.
         """
         logger.info(f"Fetching from origin/{self.remote_branch}")
-        code, out = await self._run("fetch", "origin", self.remote_branch)
+        code, out = await self._run("fetch", "origin", f"refs/heads/{self.remote_branch}")
         if code != 0:
             raise RuntimeError(f"git fetch failed: {out}")
 
         # Check whether the remote branch actually has any commits.
-        code, _ = await self._run("rev-parse", "--verify", f"origin/{self.remote_branch}")
+        code, _ = await self._run("rev-parse", "--verify", self._upstream_ref)
         if code != 0:
             logger.info("Remote branch has no commits yet — nothing to pull")
             return "Remote branch is empty."
@@ -369,7 +384,7 @@ class GitStore:
         if not await self.has_commits():
             # Empty local repo — adopt the remote branch wholesale.
             logger.info(f"Local repo is empty, resetting to origin/{self.remote_branch}")
-            code, out = await self._run("reset", "--hard", f"origin/{self.remote_branch}")
+            code, out = await self._run("reset", "--hard", self._upstream_ref)
             if code != 0:
                 raise RuntimeError(f"git reset to origin/{self.remote_branch} failed: {out}")
             code, short = await self._run("rev-parse", "--short", "HEAD")
@@ -386,7 +401,7 @@ class GitStore:
         if code != 0:
             raise RuntimeError(f"git rev-parse HEAD failed: {head_before}")
         head_before = head_before.strip()
-        code, out = await self._run("merge", "--allow-unrelated-histories", "--no-edit", f"origin/{self.remote_branch}")
+        code, out = await self._run("merge", "--allow-unrelated-histories", "--no-edit", self._upstream_ref)
         if code != 0:
             raise RuntimeError(
                 f"Merge conflict in knowledge repo. Resolve manually in {self.repo_dir} and restart.\n{out}"
@@ -432,11 +447,11 @@ class GitStore:
         if not self._remote_configured:
             return 0, 0
 
-        code, _ = await self._run("fetch", "origin", self.remote_branch)
+        code, _ = await self._run("fetch", "origin", f"refs/heads/{self.remote_branch}")
         if code != 0:
             raise RuntimeError("git fetch from origin failed")
 
-        code, _ = await self._run("rev-parse", "--verify", f"origin/{self.remote_branch}")
+        code, _ = await self._run("rev-parse", "--verify", self._upstream_ref)
         if code != 0:
             # Remote branch has no commits yet — everything local is "ahead".
             if not await self.has_commits():
@@ -446,7 +461,7 @@ class GitStore:
             return ahead, 0
 
         if not await self.has_commits():
-            code_b, b_out = await self._run("rev-list", "--count", f"origin/{self.remote_branch}")
+            code_b, b_out = await self._run("rev-list", "--count", self._upstream_ref)
             behind = int(b_out.strip()) if code_b == 0 and b_out.strip().isdigit() else 0
             return 0, behind
 
@@ -454,7 +469,7 @@ class GitStore:
             "rev-list",
             "--left-right",
             "--count",
-            f"{self._LOCAL_BRANCH}...origin/{self.remote_branch}",
+            f"{self._local_ref}...{self._upstream_ref}",
         )
         if code != 0:
             raise RuntimeError(f"git rev-list failed: {out}")

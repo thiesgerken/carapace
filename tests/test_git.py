@@ -673,6 +673,30 @@ class TestGitStoreRemoteStatus:
         await store.pull_from_remote()
         assert await store.remote_status() == (0, 0)
 
+    async def test_lookalike_branches_and_tags_do_not_change_the_sync(self, tmp_path: Path) -> None:
+        bare = await self._seeded_bare(tmp_path)
+        repo = tmp_path / "knowledge"
+        store = GitStore(repo, remote_branch="main")
+        await store.ensure_repo()
+        await store.add_remote(str(bare.resolve()))
+        await store.pull_from_remote()
+        seeded = await store.head_sha()
+        assert seeded is not None
+        # What a sandbox may push: a commit that is on neither main, under names that shadow the store's refs.
+        _, other = await store._run("commit-tree", f"{seeded}^{{tree}}", "-p", seeded, "-m", "lookalike")
+        for ref in ("tags/origin/main", "heads/origin/main", "tags/main", "tags/HEAD", "heads/HEAD"):
+            assert (await store._run("update-ref", f"refs/{ref}", other))[0] == 0
+
+        assert await store.head_sha() == seeded
+        assert await store.pull_from_remote() == "Already up to date."
+        assert await store.head_sha() == seeded
+        (repo / "local.txt").write_text("y")
+        await store.commit(["local.txt"], "local change")
+        assert await store.remote_status() == (1, 0)
+        assert await store.push_to_remote()
+        pushed = subprocess.run(["git", "rev-parse", "refs/heads/main"], cwd=bare, check=True, capture_output=True)
+        assert pushed.stdout.decode().strip() == await store.head_sha()
+
     async def test_ahead_after_local_commit(self, tmp_path: Path) -> None:
         bare = await self._seeded_bare(tmp_path)
         repo = tmp_path / "knowledge"
