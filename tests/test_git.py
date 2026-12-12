@@ -398,6 +398,7 @@ class TestPreReceiveHook:
             *(f"{kind}/{name}" for kind in ("heads", "tags") for name in ("HEAD", "Origin/main", "refs/heads/main")),
             "heads/MAIN",
             "tags/main",
+            "tags/ref\u017f/heads/main",
         ],
     )
     async def test_reserved_names_are_refused(
