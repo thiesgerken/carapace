@@ -1,6 +1,25 @@
 # CHANGELOG
 
 
+## v0.235.4 (2026-12-12)
+
+### 🐛 Fix a bug
+
+- fix: put a failed server commit's paths back to HEAD
+- fix: share one lock per knowledge repo between server commits and landing pushes
+- fix: close only turns the session state names as running
+- fix: settle reviews a restart cut off, document cut-off turns
+- fix: end a turn that a server restart cut off
+- fix: a schema's own type decides its flag, allOf is only unwrapped
+- fix: the mcp bridge takes an optional scalar or a named enum as a plain flag
+- fix: record the sentinel's usage request by request
+- fix: record usage per model response and save it at once
+
+### 🔒️ Fix security or privacy issues
+
+- fix: redact credentials by their format, test the remaining hook checks
+- fix: keep WebSocket credentials out of the log and let tickets expire after a minute
+
 ## v0.235.3 (2026-12-12)
 
 ### 🐛 Fix a bug
