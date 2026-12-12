@@ -155,6 +155,17 @@ async def _gate_credential_request(
         return None
 
 
+def _refuse_orphaned(session_id: str) -> Response | None:
+    """The refusal for a request that no exec is running for, or None.
+
+    Asked before anything else about the request: a process an earlier exec left behind can ask in a loop, so
+    it must not reach the vault, a policy check that records its denial, or a review.
+    """
+    if server._engine.sandbox_mgr.running_exec(session_id) is None:
+        return _boundary_denied(ORPHANED_REQUEST_REJECTION)
+    return None
+
+
 def _boundary_denied(rejection: str) -> Response:
     # ccred and cgate print the body on stderr: the command that asked reads why and decides how to continue.
     return Response(status_code=403, content=rejection, media_type="text/plain")
@@ -240,6 +251,8 @@ async def list_credentials(request: Request, q: str = "") -> Response:
     session_id = _authenticate_sandbox(request.headers.get("authorization"))
     if session_id is None:
         raise HTTPException(status_code=401, detail="Unauthorized")
+    if (orphaned := _refuse_orphaned(session_id)) is not None:
+        return orphaned
 
     try:
         credential_registry = await server._credential_registry_for_session(session_id)
@@ -306,6 +319,8 @@ async def gate_request(request: Request, body: UpfrontRequestBody) -> Response:
     session_id = _authenticate_sandbox(request.headers.get("authorization"))
     if session_id is None:
         raise HTTPException(status_code=401, detail="Unauthorized")
+    if (orphaned := _refuse_orphaned(session_id)) is not None:
+        return orphaned
     if body.command is None:
         return await _review_upfront(session_id, body)
     if body.store_path is None or body.domains or body.credentials or body.oauth or body.tunnels:
@@ -520,6 +535,8 @@ async def fetch_credential(
     session_id = _authenticate_sandbox(request.headers.get("authorization"))
     if session_id is None:
         raise HTTPException(status_code=401, detail="Unauthorized")
+    if (orphaned := _refuse_orphaned(session_id)) is not None:
+        return orphaned
 
     try:
         credential_registry = await server._credential_registry_for_session(session_id)
@@ -594,6 +611,8 @@ async def fetch_oauth_access_token(request: Request, vault_path: str, refresh: b
     session_id = _authenticate_sandbox(request.headers.get("authorization"))
     if session_id is None:
         raise HTTPException(status_code=401, detail="Unauthorized")
+    if (orphaned := _refuse_orphaned(session_id)) is not None:
+        return orphaned
     try:
         credential_registry = await server._credential_registry_for_session(session_id)
     except KeyError:

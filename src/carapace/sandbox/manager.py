@@ -108,7 +108,6 @@ class SandboxManager:
         # a newcomer start concurrently on a fresh one. One Lock per session is cheap.
         self._startup_locks: dict[str, Lock] = {}
         self._stashed_session_env: dict[str, dict[str, str]] = {}
-        self._exec_notified_domains: dict[str, set[str]] = {}  # dedupe silent-allow domain UI notifications
         # Credentials the running exec was denied by policy, so a command asking in a loop is logged once.
         self._exec_policy_denied_credentials: dict[str, set[frozenset[str]]] = {}
         self._running_execs: dict[str, RunningExec] = {}
@@ -124,7 +123,6 @@ class SandboxManager:
                 domain_notify_cbs=self._domain_notify_cbs,
                 exec_locks=self._exec_locks,
                 stashed_session_env=self._stashed_session_env,
-                exec_notified_domains=self._exec_notified_domains,
                 exec_policy_denied_credentials=self._exec_policy_denied_credentials,
             ),
             data_dir=data_dir,
@@ -155,7 +153,6 @@ class SandboxManager:
                 domain_notify_cbs=self._domain_notify_cbs,
                 exec_end_cbs={},
                 exec_locks=self._exec_locks,
-                exec_notified_domains=self._exec_notified_domains,
                 exec_policy_denied_credentials=self._exec_policy_denied_credentials,
                 running_execs=self._running_execs,
             ),

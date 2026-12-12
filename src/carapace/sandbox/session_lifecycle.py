@@ -66,7 +66,6 @@ class SandboxSessionLifecycleState:
     ]
     exec_locks: dict[str, asyncio.Lock]
     stashed_session_env: dict[str, dict[str, str]]
-    exec_notified_domains: dict[str, set[str]]
     exec_policy_denied_credentials: dict[str, set[frozenset[str]]]
 
 
@@ -1018,7 +1017,6 @@ class SandboxSessionLifecycle:
         self._state.domain_approval_cbs.pop(session_id, None)
         self._state.domain_notify_cbs.pop(session_id, None)
         self._state.exec_locks.pop(session_id, None)
-        self._state.exec_notified_domains.pop(session_id, None)
         self._state.exec_policy_denied_credentials.pop(session_id, None)
 
     async def reset_session(self, session_id: str) -> None:

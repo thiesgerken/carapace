@@ -144,7 +144,6 @@ def _coordinator(stub: SandboxStub) -> tuple[SandboxExecCoordinator, SkillProfil
         domain_notify_cbs={},
         exec_end_cbs={},
         exec_locks={},
-        exec_notified_domains={},
         exec_policy_denied_credentials={},
         running_execs={},
     )

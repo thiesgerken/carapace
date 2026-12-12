@@ -83,7 +83,6 @@ class SandboxExecState:
     domain_notify_cbs: dict[str, DomainNotifyCallback]
     exec_end_cbs: dict[str, ExecEndCallback]
     exec_locks: dict[str, asyncio.Lock]
-    exec_notified_domains: dict[str, set[str]]
     exec_policy_denied_credentials: dict[str, set[frozenset[str]]]
     # One per running exec; what it was granted needs no further review until it ends.
     running_execs: dict[str, RunningExec]
@@ -281,7 +280,6 @@ class SandboxExecCoordinator:
     def _grant_exec_scope(self, session_id: str, command: str, *, tool_call_id: str | None) -> None:
         self._state.session_current_command[session_id] = command
         self._state.exec_temp_domains[session_id] = set()
-        self._state.exec_notified_domains[session_id] = set()
         self._state.exec_policy_denied_credentials[session_id] = set()
         self._state.running_execs[session_id] = RunningExec(
             session_id=session_id,
@@ -294,7 +292,6 @@ class SandboxExecCoordinator:
     def _revoke_exec_scope(self, session_id: str) -> None:
         self._state.session_current_command.pop(session_id, None)
         self._state.exec_temp_domains.pop(session_id, None)
-        self._state.exec_notified_domains.pop(session_id, None)
         self._state.exec_policy_denied_credentials.pop(session_id, None)
         self._state.running_execs.pop(session_id, None)
 
@@ -384,6 +381,5 @@ class SandboxExecCoordinator:
         self._state.domain_approval_cbs.pop(session_id, None)
         self._state.domain_notify_cbs.pop(session_id, None)
         self._state.exec_end_cbs.pop(session_id, None)
-        self._state.exec_notified_domains.pop(session_id, None)
         self._state.exec_policy_denied_credentials.pop(session_id, None)
         self._state.running_execs.pop(session_id, None)
