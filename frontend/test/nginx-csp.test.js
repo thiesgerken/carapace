@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-const CSP_HEADER = "add_header Content-Security-Policy $csp_img_src always;";
+const CSP_HEADER = "add_header Content-Security-Policy $csp always;";
 
 function directives(block) {
   return block.split("\n").map((line) => line.trim()).filter((line) => line && !line.startsWith("#"));

@@ -109,11 +109,17 @@ cannot read application cookies or the parent document. Fetch/XHR/WebSocket,
 external images, and form submissions are blocked. Theme selection uses the artifact's own
 `prefers-color-scheme` rules; the app does not pass its theme into the frame.
 
-An artifact script can still navigate its own frame or tab to an external URL,
-including automatically when the page is viewed. Sandboxed documents may navigate
-themselves, and CSP does not govern document navigation. A URL carrying private
-data embedded in the artifact can therefore leak that data without a click,
-outside the sandbox egress proxy.
+Embedded in the web UI, an artifact cannot navigate its frame to another site. The
+web UI's own policy ([security.md](security.md#web-ui-content-security-policy))
+has `frame-src 'self'`, which browsers also apply when the framed page navigates
+itself. They block a script, a meta refresh and a clicked link alike, before a
+request goes out. External links inside an embedded artifact therefore do not work.
+
+Opened directly or through its public link, an artifact has no such parent: its
+script can navigate the tab to an external URL, including automatically when the
+page is viewed. Sandboxed documents may navigate themselves, and the artifact's own
+CSP does not govern that. A URL carrying private data embedded in the artifact can
+therefore leak that data without a click, outside the sandbox egress proxy.
 
 When a push touches `artifacts/`, the sentinel's push evaluation includes a notice
 to treat external navigation carrying embedded private data as exfiltration.

@@ -30,7 +30,7 @@ Server, frontend, and Bitwarden CLI use Nix-built runtime-only images. Their pod
 
 The server keeps its service account token to manage sandboxes. Frontend and Bitwarden pods disable token automounting. The server UID and data-volume fsGroup stay 999. Kubelet's default `fsGroupChangePolicy: Always` makes legacy root-owned Bitwarden files group-accessible under fsGroup 999, so chart upgrades do not require a manual PVC ownership change. Bitwarden gets an ephemeral state volume when persistence is disabled. Postgres is left unchanged; the sandbox (a Nix-built image) still runs as root so the agent can install packages at runtime.
 
-The frontend container listens on 8080 behind the existing port-80 Service. `frontend.csp.imgSrcExtra` renders a ConfigMap containing an nginx override snippet, and its checksum triggers a rollout on changes. There is no CSP environment-variable templating.
+The frontend container listens on 8080 behind the existing port-80 Service.
 
 Vaultwarden **1.35.5+** is required for API-key login with the bundled Bitwarden CLI. Only x64 images are published; ARM Linux images remain a [local Nix development target](../../docs/development.md).
 
@@ -285,7 +285,6 @@ The Bitwarden CLI binds to the fixed localhost-only internal port `8088` inside 
 | `image.tag`                                            | `""` (appVersion)                | Server image tag                                                    |
 | `frontend.enabled`                                     | `true`                           | Deploy the Next.js frontend                                         |
 | `frontend.image.tag`                                   | `""` (appVersion)                | Frontend image tag                                                  |
-| `frontend.csp.imgSrcExtra`                             | `[]`                             | Extra origins allowed in the frontend's CSP `img-src`               |
 | `server.probes.startup.initialDelaySeconds`            | `15`                             | Delay before the server startup probe runs                          |
 | `server.probes`                                        | see `values.yaml`                | Server startup, liveness, and readiness probe timing                |
 | `sandbox.image.tag`                                    | `""` (appVersion)                | Sandbox base image tag                                              |

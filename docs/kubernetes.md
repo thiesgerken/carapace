@@ -427,5 +427,4 @@ Labels and `argocd.argoproj.io/tracking-id` keep sandboxes associated with the a
 - **Image tags**: pinned to `appVersion` by default; override with `image.tag`, `frontend.image.tag`, `sandbox.image.tag`
 - **Resources**: sensible defaults are included; override `resources` / `frontend.resources` as needed
 - **Priority class**: set `priorityClassName` to apply to all pods (server, frontend, sandbox)
-- **Image CSP**: the frontend sends `Content-Security-Policy: img-src 'self' data: blob:`. If the API is served from another origin, add it to `frontend.csp.imgSrcExtra`; the chart mounts a ConfigMap snippet and rolls the frontend when it changes. Compose uses a mounted nginx snippet instead (see [quickstart](quickstart.md#2-pull-and-start)).
 - **PVC protection**: set `persistence.data.finalizers`, `postgres.persistence.finalizers` and `bitwarden.persistence.finalizers` to `["kubernetes.io/pvc-protection"]` to guard against accidental deletion

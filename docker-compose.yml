@@ -78,9 +78,6 @@ services:
     security_opt: [no-new-privileges:true]
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777
-    # For extra CSP img-src origins, mount a one-line nginx snippet:
-    # volumes:
-    #   - ./csp-img-src.conf:/etc/nginx/csp.d/img-src.conf:ro
 
   proxy:
     image: traefik:v3
