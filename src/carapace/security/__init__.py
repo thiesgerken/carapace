@@ -149,7 +149,13 @@ async def evaluate_domain_with(
         return (await pending_result).evaluation()
 
     session.notify_domain_decision(domain, "[sentinel] queued for batched review", approval_source="sentinel")
-    result = await pending_result
+    try:
+        result = await pending_result
+    except (SessionBudgetExceededError, UsageLimitExceeded) as exc:
+        # The batch's review was refused before the sentinel decided, for every domain in it. The caller
+        # denies the request with this, so it is recorded as the denial it is.
+        _record_domain_not_reviewed(session, exc, domain)
+        raise
     session.notify_domain_decision(
         domain,
         result.detail,
