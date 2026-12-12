@@ -729,14 +729,13 @@ class TestExecNotificationDedupe:
         runtime = make_runtime_mock()
         return _sandbox_manager(runtime=runtime, data_dir=tmp_path, knowledge_dir=tmp_path, session_factory=db_factory)
 
-    # -- domain dedupe --
+    # -- domain notifications --
 
     def test_domain_denied_not_deduped(self, tmp_path: Path, db_factory):
-        """Denied domain notifications are never deduped."""
+        """Every denied request shows, also a repeated one."""
         mgr = self._make_manager(tmp_path, db_factory)
         calls: list[tuple] = []
         mgr._domain_notify_cbs["s1"] = lambda *a: calls.append(a)
-        mgr._exec_notified_domains["s1"] = set()
         mgr.notify_domain_access("s1", "evil.com", False)
         mgr.notify_domain_access("s1", "evil.com", False)
         assert len(calls) == 2
@@ -766,10 +765,8 @@ class TestExecNotificationDedupe:
         # The same set of paths, whatever order the request names them in.
         assert mgr.credential_policy_denial_repeats("s1", ["dev/other", "dev/token"]) is True
 
-    def test_cleanup_clears_notified_sets(self, tmp_path: Path, db_factory):
+    def test_cleanup_clears_the_recorded_policy_denials(self, tmp_path: Path, db_factory):
         mgr = self._make_manager(tmp_path, db_factory)
-        mgr._exec_notified_domains["s1"] = {"a.com"}
         mgr._exec_policy_denied_credentials["s1"] = {frozenset({"dev/token"})}
         mgr._cleanup_tracking("s1")
-        assert "s1" not in mgr._exec_notified_domains
         assert "s1" not in mgr._exec_policy_denied_credentials

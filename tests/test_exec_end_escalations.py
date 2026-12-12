@@ -94,7 +94,6 @@ def _session(tmp_path: Path, db_factory: Any, verdict: SentinelVerdict | None = 
         domain_notify_cbs={},
         exec_end_cbs={session_id: engine._make_exec_end_cb(active, security)},
         exec_locks={},
-        exec_notified_domains={},
         exec_policy_denied_credentials={},
         running_execs={},
     )
