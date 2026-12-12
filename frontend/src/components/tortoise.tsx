@@ -16,6 +16,15 @@ export type TortoisePose =
   | "scribble"
   | "wrench"
   | "peek"
+  | "periscope"
+  | "flashlight"
+  | "stamp"
+  | "barrier"
+  | "shades"
+  | "terminal"
+  | "tea"
+  | "crank"
+  | "toolbox"
   | "sleep";
 
 // The shell plates take their colour from globals.css, where the poses animate it.
@@ -26,6 +35,13 @@ const PAPER_EDGE = "#9a8f7a";
 const GRAPHITE = "#3b4a5a";
 const SAND = "#e2b860";
 const STEEL = "#8a96a3";
+const RED = "#c4473a";
+const RED_DARK = "#8f2f26";
+const LIGHT = "#ffe27a";
+// Sunglasses and the terminal's screen.
+const DARK_GLASS = "#1f2630";
+const PHOSPHOR = "#7ee787";
+const TEA = "#b5651d";
 
 // Poses that trot: they share the leg, bob and ground motion in globals.css.
 const WALKING = new Set<TortoisePose>(["walk", "turbo", "snail"]);
@@ -140,6 +156,118 @@ const PROPS: Partial<Record<TortoisePose, ReactNode>> = {
         <path d="M181.9 54.1A5 5 0 1 1 177.9 50.1" strokeWidth="4.5" />
       </g>
       <path className="clank stroke-muted-foreground" strokeWidth="2" strokeLinecap="round" d="M184 42 187 37M185 50 190 49M179 38 180 33" />
+    </>,
+  ),
+  // The head is tucked in (globals.css); the periscope rises out of a hatch in the shell.
+  periscope: (
+    <>
+      <rect fill={STEEL} x="82" y="8" width="10" height="20" />
+      <g className="scope-head">
+        <rect fill={STEEL} x="77" y="-5" width="33" height="15" rx="2.5" />
+        <rect className="lens" x="102" y="-2.5" width="6" height="10" rx="1.5" />
+      </g>
+      <ellipse fill={GRAPHITE} cx="87" cy="28" rx="9" ry="3.5" />
+    </>
+  ),
+  // Beam and lamp turn together about the mouth, at the left edge of the group's box and 57.5 % down it.
+  flashlight: (
+    <g className="flashlight">
+      <path fill={LIGHT} fillOpacity="0.85" d="M173 69 216 49 216 89Z" />
+      {enlarged(156, 72, 1.6,
+        <g stroke={GRAPHITE} strokeLinecap="round">
+          <line x1="156" y1="72" x2="164" y2="70.5" strokeWidth="4" />
+          <line x1="164" y1="70.5" x2="166.5" y2="70" strokeWidth="6" />
+        </g>,
+      )}
+    </g>
+  ),
+  stamp: enlarged(148, 104, 1.35,
+    <>
+      <path fill={PAPER} stroke={PAPER_EDGE} strokeWidth="1.5" d="M148 104H190L196 97H154Z" />
+      <rect className="imprint" fill={RED} x="158" y="99.5" width="17" height="2.5" rx="1" />
+      <g className="stamp">
+        <circle fill={WOOD} cx="166" cy="64" r="6.5" />
+        <rect fill={WOOD} x="163" y="68" width="6" height="13" />
+        <rect fill={WOOD} x="155" y="80" width="22" height="7" rx="1.5" />
+        <rect fill={RED} x="156" y="87" width="20" height="3" />
+      </g>
+    </>,
+  ),
+  barrier: (
+    <>
+      <rect fill={GRAPHITE} x="166" y="72" width="7" height="32" rx="1" />
+      {/* Pivots about its left end, the middle of its box's left edge. */}
+      <g className="boom">
+        <rect fill={PAPER} stroke={PAPER_EDGE} strokeWidth="1" x="170" y="73" width="46" height="6" rx="1" />
+        <line x1="176" y1="76" x2="216" y2="76" stroke={RED} strokeWidth="6" strokeDasharray="7 7" />
+      </g>
+      <circle fill={STEEL} cx="169.5" cy="76" r="4" />
+    </>
+  ),
+  shades: (
+    <g fill="none" stroke={DARK_GLASS} strokeWidth="2" strokeLinecap="round">
+      <path d="M139 53 129 55M157 53 159.5 53.5" />
+      <path fill={DARK_GLASS} stroke="none" d="M139 51H157Q158.5 51 158 53.5L156 60Q155 63 151.5 63H144.5Q141 63 140 60L138 53.5Q137.5 51 139 51Z" />
+      <path className="glint" stroke="#fff" strokeWidth="1.8" d="M150 54 154 58" />
+    </g>
+  ),
+  terminal: (
+    <>
+      <rect fill={GRAPHITE} x="187" y="82" width="8" height="18" />
+      <rect fill={GRAPHITE} x="179" y="99" width="24" height="5" rx="1.5" />
+      <rect fill={GRAPHITE} x="166" y="46" width="50" height="38" rx="3" />
+      <rect fill={DARK_GLASS} x="169" y="49" width="44" height="32" rx="1.5" />
+      <g stroke={PHOSPHOR} strokeWidth="3" strokeLinecap="round" fill="none">
+        <path strokeOpacity="0.55" d="M174 57H204" />
+        <path d="M173 67 177 70.5 173 74" />
+        {/* pathLength 1 lets the CSS type it out with a dash offset from 1 to 0. */}
+        <path className="typed" pathLength={1} d="M181 71H198" />
+      </g>
+      <rect className="cursor" fill={PHOSPHOR} x="201" y="66.5" width="4" height="9" />
+    </>
+  ),
+  tea: enlarged(158, 104, 1.4,
+    <>
+      <ellipse fill={PAPER} stroke={PAPER_EDGE} strokeWidth="1.5" cx="178" cy="101" rx="20" ry="3.5" />
+      <path d="M192 84h3.5a5.5 5.5 0 0 1 0 11h-3.5" fill="none" stroke={PAPER_EDGE} strokeWidth="3" />
+      <path fill={PAPER} stroke={PAPER_EDGE} strokeWidth="1.5" d="M164 80h28v12a9 9 0 0 1-9 9h-10a9 9 0 0 1-9-9z" />
+      <ellipse fill={TEA} cx="178" cy="81" rx="13" ry="2.2" />
+      <g className="stroke-muted-foreground" fill="none" strokeWidth="2.2" strokeLinecap="round">
+        <path className="steam" d="M172 74q-3-4 0-8t0-8" />
+        <path className="steam" d="M178 73q-3-4 0-8t0-8" />
+        <path className="steam" d="M184 74q-3-4 0-8t0-8" />
+      </g>
+    </>,
+  ),
+  crank: enlarged(153, 104, 1.25,
+    <>
+      <rect fill={STEEL} x="174" y="70" width="30" height="34" rx="3" />
+      <rect fill={GRAPHITE} x="179" y="77" width="20" height="6" rx="1" />
+      <path stroke={GRAPHITE} strokeWidth="3" d="M164 87H174" />
+      {/* Everything stays inside the rim, so the box's centre is the axle the CSS turns it about. */}
+      <g className="handwheel" stroke={GRAPHITE}>
+        <circle cx="164" cy="87" r="11" fill="none" strokeWidth="3" />
+        <path strokeWidth="2" d="M153 87H175M164 76V98" />
+        <circle fill={WOOD} stroke="none" cx="164" cy="79" r="3.5" />
+      </g>
+    </>,
+  ),
+  toolbox: enlarged(158, 104, 1.25,
+    <>
+      {/* No taller than the box: lowered into it, the tools vanish behind it. */}
+      <g className="tools" strokeLinecap="round">
+        <path stroke={WOOD} strokeWidth="3.5" d="M184 87 185 75" />
+        <rect fill={STEEL} x="179" y="70" width="12" height="5" rx="1" />
+        <path stroke={STEEL} strokeWidth="2" d="M169 71V78" />
+        <path stroke="#e9b949" strokeWidth="5" d="M169 80V86" />
+      </g>
+      <rect fill={RED} x="160" y="84" width="40" height="20" rx="2" />
+      <rect fill={RED_DARK} x="160" y="92" width="40" height="2.5" />
+      {/* Hinged at its right end, the bottom right of its box. */}
+      <g className="lid">
+        <rect fill={RED_DARK} x="158" y="79" width="44" height="6" rx="1.5" />
+        <path d="M173 79V75H187V79" fill="none" stroke={GRAPHITE} strokeWidth="2.5" />
+      </g>
     </>,
   ),
   sleep: (

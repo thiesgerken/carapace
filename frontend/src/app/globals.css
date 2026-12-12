@@ -462,8 +462,12 @@ body {
 .tortoise-scribble .pencil { transform-origin: 0% 100%; }
 .tortoise-snail .snail { transform: translateX(176px); }
 .tortoise-peek .head { transform: translate(-14px, 3px); }
-.tortoise-sleep .head { transform: translate(-30px, 6px); }
+.tortoise-sleep .head, .tortoise-periscope .head { transform: translate(-30px, 6px); }
 .tortoise-sleep .plate { fill: color-mix(in oklch, var(--tortoise-plate) 75%, var(--background)); }
+.tortoise-periscope .lens { fill: var(--tortoise-glow); }
+.tortoise-terminal .typed { stroke-dasharray: 1; }
+.tortoise-tea .head { transform: rotate(4deg); }
+.tortoise-toolbox .lid { transform-origin: 100% 100%; transform: rotate(60deg); }
 
 @media (prefers-reduced-motion: no-preference) {
   .tortoise-pulse .plate { animation: tortoise-plate 1.4s ease-in-out infinite; animation-delay: calc(var(--plate) * 350ms); }
@@ -515,6 +519,38 @@ body {
 
   .tortoise-peek .head { animation: tortoise-peek 3.2s ease-in-out infinite; }
 
+  /* A flip of the scope head about the tube reads as the periscope turning round. */
+  .tortoise-periscope .scope-head { transform-origin: 30% 50%; animation: tortoise-pan 4s ease-in-out infinite; }
+
+  .tortoise-flashlight .flashlight { transform-origin: 0% 57.5%; animation: tortoise-beam 2.6s ease-in-out infinite; }
+  .tortoise-flashlight .head { animation: tortoise-peer 2.6s ease-in-out infinite; }
+
+  /* The imprint appears as the stamp lands and stays until the next sheet. */
+  .tortoise-stamp .stamp { animation: tortoise-slam 1.6s ease-in infinite; }
+  .tortoise-stamp .imprint { animation: tortoise-imprint 1.6s steps(1, end) infinite; }
+  .tortoise-stamp .head { animation: tortoise-thump 1.6s ease-in infinite; }
+
+  .tortoise-barrier .boom { transform-origin: 0% 50%; animation: tortoise-boom 3.2s ease-in-out infinite; }
+  .tortoise-barrier .head { animation: tortoise-look-up 3.2s ease-in-out infinite; }
+
+  .tortoise-shades .glint { animation: tortoise-glint 4s ease-in-out infinite; }
+
+  /* Six keystrokes, one peck each, then the line stands for a moment before it is typed again. */
+  .tortoise-terminal .typed { animation: tortoise-type 3s steps(6, end) infinite; }
+  .tortoise-terminal .cursor { animation: tortoise-cursor 3s steps(6, end) infinite, tortoise-blink 0.5s steps(1, end) infinite; }
+  .tortoise-terminal .head { animation: tortoise-peck 0.1875s ease-in-out infinite alternate; }
+
+  .tortoise-tea .steam { animation: tortoise-steam 2.4s ease-out infinite; }
+  .tortoise-tea .steam:nth-of-type(2) { animation-delay: -0.8s; }
+  .tortoise-tea .steam:nth-of-type(3) { animation-delay: -1.6s; }
+
+  .tortoise-crank .handwheel { transform-origin: 50% 50%; animation: tortoise-turn 1.6s linear infinite; }
+  .tortoise-crank .head { animation: tortoise-orbit 1.6s linear infinite; }
+
+  .tortoise-toolbox .lid { animation: tortoise-lid 2.8s ease-in-out infinite; }
+  .tortoise-toolbox .tools { animation: tortoise-rummage 2.8s ease-in-out infinite; }
+  .tortoise-toolbox .head { animation: tortoise-dip 2.8s ease-in-out infinite; }
+
   .tortoise-sleep .body { transform-origin: 50% 100%; animation: tortoise-breathe 3s ease-in-out infinite; }
   .tortoise-sleep .z { opacity: 0; animation: tortoise-z 3s ease-out infinite; }
   .tortoise-sleep .z:nth-of-type(2) { animation-delay: 1s; }
@@ -560,6 +596,40 @@ body {
   42% { transform: translate(-14px, 3px) rotate(-6deg); }
   58% { transform: translate(-14px, 3px) rotate(4deg); }
 }
+@keyframes tortoise-pan { 0%, 30%, 90%, 100% { transform: scaleX(1); } 45%, 75% { transform: scaleX(-1); } }
+@keyframes tortoise-beam { 0%, 100% { transform: rotate(-12deg); } 50% { transform: rotate(10deg); } }
+@keyframes tortoise-slam { 0%, 40%, 100% { transform: translateY(0); } 55% { transform: translateY(-5px); } 62%, 75% { transform: translateY(9px); } }
+@keyframes tortoise-imprint { 0% { opacity: 0; } 62% { opacity: 1; } }
+@keyframes tortoise-thump { 0%, 55%, 100% { transform: rotate(0deg); } 62%, 75% { transform: rotate(5deg); } }
+@keyframes tortoise-boom {
+  0%, 15%, 80%, 92%, 100% { transform: rotate(0deg); }
+  40%, 62% { transform: rotate(-40deg); }
+  86% { transform: rotate(-5deg); }
+}
+@keyframes tortoise-look-up { 0%, 15%, 80%, 100% { transform: rotate(0deg); } 40%, 62% { transform: rotate(-5deg); } }
+@keyframes tortoise-glint { 0%, 70%, 90%, 100% { opacity: 0; } 80% { opacity: 1; } }
+@keyframes tortoise-type { 0% { stroke-dashoffset: 1; } 75%, 100% { stroke-dashoffset: 0; } }
+@keyframes tortoise-cursor { 0% { transform: translateX(-19px); } 75%, 100% { transform: translateX(0); } }
+@keyframes tortoise-blink { 50% { opacity: 0; } }
+@keyframes tortoise-peck { to { transform: rotate(4deg); } }
+@keyframes tortoise-steam { 0% { transform: translateY(3px); opacity: 0; } 30% { opacity: 0.9; } 100% { transform: translateY(-6px); opacity: 0; } }
+@keyframes tortoise-turn { to { transform: rotate(360deg); } }
+/* The head follows the crank's knob round, clockwise from the top. */
+@keyframes tortoise-orbit {
+  0%, 100% { transform: translate(0, -1.5px); } 25% { transform: translate(1.5px, 0); }
+  50% { transform: translate(0, 1.5px); } 75% { transform: translate(-1.5px, 0); }
+}
+@keyframes tortoise-lid {
+  0%, 88%, 100% { transform: rotate(0deg); }
+  12%, 26%, 75% { transform: rotate(60deg); }
+  20% { transform: rotate(45deg); }
+}
+@keyframes tortoise-rummage {
+  0%, 10%, 82%, 100% { transform: translateY(14px); }
+  22%, 38%, 54%, 72% { transform: translateY(0); }
+  30%, 46%, 62% { transform: translateY(3px); }
+}
+@keyframes tortoise-dip { 0%, 10%, 82%, 100% { transform: rotate(0deg); } 22%, 72% { transform: rotate(6deg); } 47% { transform: rotate(9deg); } }
 @keyframes tortoise-breathe { 50% { transform: scaleY(1.035); } }
 @keyframes tortoise-z { 0% { opacity: 0; transform: translate(0, 4px) scale(0.6); } 20% { opacity: 1; } 100% { opacity: 0; transform: translate(10px, -14px) scale(1.2); } }
 
