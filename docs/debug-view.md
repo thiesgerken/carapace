@@ -307,7 +307,8 @@ contextvar: calls from inside the sandbox enter `attach_sandbox_call` (see
 Spans of the running turn live in memory, on the `TurnTrace` of the session's `ActiveSession`. When
 the turn ends (success, failure or stop) the spans still open are closed as `interrupted` and all of
 them are written in one batch to the `session_spans` table. Measuring adds no database I/O to the
-measured path. A server crash loses the running turn's spans.
+measured path. A server crash loses the running turn's spans; the next start writes only its root span, from
+its first to its last event, as failed (see [sessions.md](sessions.md#turns-a-restart-cut-off)).
 
 LLM requests are not stored as spans: the timeline joins them from the `session_llm_requests` log
 and the requests in flight (`ActiveSession.llm_requests_in_flight`, which holds parallel and

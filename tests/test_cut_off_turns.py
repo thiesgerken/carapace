@@ -261,6 +261,29 @@ def test_a_turn_that_had_already_reached_the_history_is_not_added_again(engine: 
     assert engine.session_mgr.load_events(sid)[-1]["content"] == SERVER_RESTARTED_MESSAGE
 
 
+def test_a_review_the_restart_cut_off_ends_without_a_verdict_of_the_sentinel(engine: SessionEngine) -> None:
+    reviewing = {
+        "role": "tool_call",
+        "tool": "proxy_domain",
+        "args": {"domain": "a.example"},
+        "detail": "[sentinel] reviewing",
+        "approval_source": "sentinel",
+        "tool_id": "d1",
+        "parent_tool_id": "u3",
+    }
+    decided = {**reviewing, "tool_id": "d0", "approval_verdict": "allow", "detail": "[sentinel] allowed"}
+    sid = _session(engine, [*_FIRST_TURN, *_CUT_OFF_TURN, decided, reviewing])
+
+    engine.close_cut_off_turns()
+
+    rows = {event["tool_id"]: event for event in engine.session_mgr.load_events(sid) if event["role"] == "tool_call"}
+    assert {key: rows["d0"][key] for key in decided} == decided
+    settled = rows["d1"]
+    assert (settled["approval_source"], settled["approval_verdict"]) == ("unknown", "deny")
+    assert "server restarted" in settled["approval_explanation"]
+    assert settled["parent_tool_id"] == "u3"
+
+
 def test_an_open_request_is_closed_inside_the_turn(engine: SessionEngine) -> None:
     request = {"role": "domain_access_approval", "request_id": "r1", "domain": "a.example", "command": "make"}
     sid = _session(engine, [*_FIRST_TURN, *_CUT_OFF_TURN, request])

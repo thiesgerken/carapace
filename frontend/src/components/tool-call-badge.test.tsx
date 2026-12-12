@@ -394,6 +394,10 @@ test("approval badges: none for an unreviewed call, an icon per verdict, and a t
       await badge({ approvalSource: "policy", approvalVerdict: "deny", approvalExplanation: "10.0.0.5 is internal." }),
       { title: "Refused as an internal destination: 10.0.0.5 is internal.", icon: "ban" },
     );
+    assert.deepEqual(
+      await badge({ approvalSource: "unknown", approvalVerdict: "deny", approvalExplanation: "The server restarted before the review ended." }),
+      { title: "Denied: The server restarted before the review ended.", icon: "shield-x" },
+    );
   } finally {
     restore();
   }

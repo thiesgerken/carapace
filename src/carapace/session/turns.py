@@ -74,6 +74,7 @@ _SERVER_RESTARTED_TOOL_MESSAGE = (
     "The server restarted while this call was running. It may have taken effect, fully or in part: check before you "
     "repeat it."
 )
+_SERVER_RESTARTED_REVIEW_MESSAGE = "The server restarted before the review ended."
 # A turn cut off longer ago than this is closed without marking its session unread.
 _CUT_OFF_TURN_NEWS = timedelta(days=1)
 
@@ -83,6 +84,24 @@ def _error_summary(exc: Exception) -> str:
     # request, and the full message may carry server internals (the traceback goes to the UI only).
     first_line = str(exc).splitlines()[0][:200] if str(exc) else ""
     return f"{type(exc).__name__}: {first_line}"
+
+
+def _settle_review(event: dict[str, Any]) -> dict[str, Any]:
+    """A boundary row the sentinel was still reviewing: ended by the restart, with a denial nobody decided on (the
+    request that asked got no answer)."""
+    if not (
+        event.get("role") == "tool_call"
+        and event.get("approval_source") == "sentinel"
+        and event.get("approval_verdict") is None
+    ):
+        return event
+    return {
+        **event,
+        "detail": f"[not reviewed] {_SERVER_RESTARTED_REVIEW_MESSAGE}",
+        "approval_source": "unknown",
+        "approval_verdict": "deny",
+        "approval_explanation": _SERVER_RESTARTED_REVIEW_MESSAGE,
+    }
 
 
 def _saved_since(history: list[ModelMessage], turn_started_at: datetime) -> bool:
@@ -652,7 +671,7 @@ class SessionTurnMixin(SessionTurnHost):
         history = self._session_mgr.load_history(session_id)
 
         # The provider's compaction went with the process; the next request sends the originals, and it compacts anew.
-        kept = [event for event in turn if event.get("role") != "compaction" or event.get("failed")]
+        kept = [_settle_review(event) for event in turn if event.get("role") != "compaction" or event.get("failed")]
         closed = self._complete_cancelled_events(
             [*events[:turn_start], *kept], turn_start, _SERVER_RESTARTED_TOOL_MESSAGE
         )

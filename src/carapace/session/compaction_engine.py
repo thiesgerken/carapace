@@ -851,13 +851,13 @@ def history_with_cut_off_turn(
     end. Such a history is rebuilt from the summary and the events no fold reached: appending the turn to the
     originals would bring everything back that the fold had replaced.
     """
-    if tree.nodes and not _starts_with_summary(history, tree.nodes[-1].summary):
+    if tree.nodes and not _holds_summary(history, tree.nodes[-1].summary):
         unfolded = [event for event in events if not _is_folded(event)]
         return [make_fold_message(tree.nodes[-1].summary), *rebuild_model_history_from_events(unfolded)]
     return [*history, *rebuild_model_history_from_events(events[turn_start:])]
 
 
-def _starts_with_summary(history: list[ModelMessage], summary: str) -> bool:
+def _holds_summary(history: list[ModelMessage], summary: str) -> bool:
     return any(
         isinstance(part, UserPromptPart) and isinstance(part.content, str) and part.content.endswith(summary)
         for message in history
