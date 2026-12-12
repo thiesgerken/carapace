@@ -8,7 +8,7 @@ from typing import Any, Literal
 from pydantic_ai.exceptions import UsageLimitExceeded
 from pydantic_ai.usage import UsageLimits
 
-from ..git.diff import touched_paths
+from ..models.git import PushedChange
 from ..usage import UsageTracker
 from .context import (
     CREDENTIAL_LISTING_PATH,
@@ -419,8 +419,7 @@ async def evaluate_push_with(
     sentinel: Sentinel,
     ref: str,
     is_default_branch: bool,
-    commits: str,
-    diff: str,
+    change: PushedChange,
     *,
     shared_artifacts: set[str],
     flake_input_changes: list[str],
@@ -465,8 +464,7 @@ async def evaluate_push_with(
         session,
         ref,
         is_default_branch,
-        commits,
-        diff,
+        change,
         shared_artifacts=shared_artifacts,
         flake_input_changes=flake_input_changes,
         usage_tracker=usage_tracker,
@@ -498,7 +496,9 @@ async def evaluate_push_with(
         detail = f"[sentinel: deny] {verdict.explanation}"
         rejection = format_denial_message("sentinel", verdict.explanation)
     else:
-        changed_files = sorted(touched_paths(diff))
+        changed_files = [touched.path for touched in change.paths]
+        if change.paths_left_out:
+            changed_files.append(f"... and {change.paths_left_out} more")
         user_decision = await session.escalate_to_user(
             f"git push {ref}",
             {

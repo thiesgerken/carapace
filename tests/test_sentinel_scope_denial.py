@@ -20,6 +20,7 @@ from carapace.security.context import (
 )
 from carapace.security.sentinel import Sentinel
 
+from .pushed_change import pushed_change
 from .streaming_model import ReplayStreamModel
 
 _SPLIT = "The commit also rewrites skills/web/SKILL.md. Push the recipes fix on its own."
@@ -36,8 +37,7 @@ async def test_a_push_denied_for_its_scope_tells_the_agent_what_would_be_accepta
         sentinel,
         "refs/heads/main",
         True,
-        "abc fix",
-        "diff",
+        pushed_change(),
         shared_artifacts=set(),
         flake_input_changes=[],
     )
@@ -72,8 +72,7 @@ async def test_a_revise_verdict_is_no_longer_accepted(tmp_path: Path) -> None:
         SessionSecurity("s"),
         "refs/heads/main",
         True,
-        "abc fix",
-        "diff",
+        pushed_change(),
         shared_artifacts=set(),
         flake_input_changes=[],
     )

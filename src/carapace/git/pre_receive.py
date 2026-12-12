@@ -10,20 +10,65 @@ import json
 import os
 import subprocess
 import sys
+from collections.abc import Iterator
+from dataclasses import dataclass, field
 from http.client import HTTPConnection, HTTPException
+from io import TextIOWrapper
+
+# What a push changes can be arbitrarily large, and the hook runs in the server's container. So the hook reads
+# git's output as a stream, sends at most this much of it, and says how much it left out.
+_MAX_DIFF_CHARS = 8192
+_MAX_COMMITS_CHARS = 8192
+_MAX_PATHS_CHARS = 16 * 1024
+_MAX_ARTIFACTS = 1000
+_MAX_FLAKE_LOCKS = 50
+# Both sides of all locks together; a lock with hundreds of inputs takes a few hundred KiB.
+_MAX_FLAKE_LOCK_BYTES = 2 * 1024 * 1024
+# A record is one path with its metadata, and PATH_MAX is 4096: no checkout could hold a longer path.
+_MAX_RECORD_BYTES = 4096
+
+# A `.gitmodules` in the repo can otherwise make git leave out changed submodules.
+_DIFF = ("diff", "--ignore-submodules=none")
 
 
-def _git(*args: str) -> str:
-    return subprocess.check_output(["git", *args], encoding="utf-8", errors="replace").rstrip("\n")
+def _git(*args: str | bytes) -> str:
+    return subprocess.check_output(["git", *args], encoding="utf-8", errors="replace")
+
+
+def _records(*args: str) -> Iterator[bytes]:
+    """The NUL-terminated records git prints for *args*, read as they come."""
+    with subprocess.Popen(["git", *args], stdout=subprocess.PIPE) as git:
+        assert git.stdout is not None
+        pending = b""
+        while chunk := git.stdout.read(64 * 1024):
+            *records, pending = (pending + chunk).split(b"\0")
+            if any(len(record) > _MAX_RECORD_BYTES for record in (*records, pending)):
+                sys.exit("DENIED: the push contains a path longer than 4 KiB")
+            yield from records
+    if git.returncode != 0:
+        raise subprocess.CalledProcessError(git.returncode, git.args)
+
+
+def _head(limit: int, *args: str) -> tuple[str, bool]:
+    """The first *limit* characters git prints for *args*, and whether there was more."""
+    with subprocess.Popen(["git", *args], stdout=subprocess.PIPE) as git:
+        assert git.stdout is not None
+        # newline="" keeps a carriage return in a pushed file from becoming a line break that forges a diff line.
+        text = TextIOWrapper(git.stdout, encoding="utf-8", errors="replace", newline="").read(limit + 1)
+        if len(text) > limit:
+            # The exit status of a git stopped here says nothing about what was read.
+            git.kill()
+            return text[:limit], True
+    if git.returncode != 0:
+        raise subprocess.CalledProcessError(git.returncode, git.args)
+    return text, False
 
 
 def _oversized_artifacts(commit: str) -> list[str]:
     sizes: dict[str, int] = {}
     # Inspect the incoming tree; NUL delimiters keep filenames from altering totals.
-    for entry in _git("ls-tree", "-r", "-l", "-z", commit, "--", "artifacts/").split("\0"):
-        if not entry:
-            continue
-        metadata, path = entry.split("\t", 1)
+    for entry in _records("ls-tree", "-r", "-l", "-z", commit, "--", "artifacts/"):
+        metadata, path = entry.decode(errors="replace").split("\t", 1)
         _mode, object_type, _sha, byte_size = metadata.split()
         if object_type != "blob":
             continue
@@ -31,13 +76,6 @@ def _oversized_artifacts(commit: str) -> list[str]:
         if separator:
             sizes[artifact] = sizes.get(artifact, 0) + int(byte_size)
     return [artifact for artifact in sorted(sizes) if sizes[artifact] > 10 * 1024 * 1024]
-
-
-def _file_at(commit: str | None, path: str) -> str | None:
-    if commit is None:
-        return None
-    done = subprocess.run(["git", "show", f"{commit}:{path}"], capture_output=True, encoding="utf-8", errors="replace")
-    return done.stdout if done.returncode == 0 else None
 
 
 def _new_branch_base(new: str) -> str | None:
@@ -52,18 +90,97 @@ def _new_branch_base(new: str) -> str | None:
     return done.stdout.strip() if done.returncode == 0 else None
 
 
-def _flake_locks(old: str | None, new: str) -> list[dict[str, str | None]]:
-    """Both sides of every `flake.lock` the push changes; the server renders them for the sentinel.
+@dataclass
+class _Touched:
+    paths: list[dict[str, str | int | None]] = field(default_factory=list)
+    paths_left_out: int = 0
+    # Over all touched paths, also those left out above; None once there are too many to list.
+    artifacts: set[str] | None = field(default_factory=set)
+    flake_locks: list[bytes] = field(default_factory=list)
+    flake_locks_left_out: int = 0
+
+
+def _touched(base: str, new: str) -> _Touched:
+    touched = _Touched()
+    paths_chars = 0
+    # Without rename detection, a rename lists both of its paths.
+    for record in _records(*_DIFF, "--numstat", "-z", "--no-renames", base, new):
+        added, removed, raw_path = record.split(b"\t", 2)
+        path = raw_path.decode(errors="replace")
+
+        paths_chars += len(json.dumps(path))
+        if paths_chars <= _MAX_PATHS_CHARS:
+            # Git prints "-" for a file it treats as binary.
+            counts = [None if count == b"-" else int(count) for count in (added, removed)]
+            touched.paths.append({"path": path, "added": counts[0], "removed": counts[1]})
+        else:
+            touched.paths_left_out += 1
+
+        if path.startswith("artifacts/") and touched.artifacts is not None:
+            touched.artifacts.add(path.split("/", 2)[1])
+            if len(touched.artifacts) > _MAX_ARTIFACTS:
+                touched.artifacts = None
+
+        if raw_path == b"flake.lock" or raw_path.endswith(b"/flake.lock"):
+            if len(touched.flake_locks) < _MAX_FLAKE_LOCKS:
+                touched.flake_locks.append(raw_path)
+            else:
+                touched.flake_locks_left_out += 1
+    return touched
+
+
+def _file_at(commit: str | None, path: bytes) -> tuple[str, int] | None:
+    """Object ID and size of the file at *path*, or None if there is none."""
+    if commit is None:
+        return None
+    entry = _git("--literal-pathspecs", "ls-tree", "-l", "-z", commit, "--", path)
+    if not entry:
+        return None
+    _mode, object_type, object_id, byte_size = entry.split("\t", 1)[0].split()
+    return (object_id, int(byte_size)) if object_type == "blob" else None
+
+
+def _flake_locks(old: str | None, new: str, paths: list[bytes]) -> tuple[list[dict[str, str | None]], int]:
+    """Both sides of the changed locks at *paths* for the server to render, and how many did not fit.
 
     The incoming objects are only visible inside this hook, so the hook has to send the contents.
     """
-    base = old if old is not None else _git("hash-object", "-t", "tree", os.devnull)
-    changed = _git("diff", "--name-only", "-z", base, new).split("\0")
-    return [
-        {"path": path, "old": _file_at(old, path), "new": _file_at(new, path)}
-        for path in changed
-        if path == "flake.lock" or path.endswith("/flake.lock")
-    ]
+    locks: list[dict[str, str | None]] = []
+    left_out = 0
+    budget = _MAX_FLAKE_LOCK_BYTES
+    for path in paths:
+        before, after = _file_at(old, path), _file_at(new, path)
+        byte_size = sum(side[1] for side in (before, after) if side is not None)
+        if byte_size > budget:
+            left_out += 1
+            continue
+        budget -= byte_size
+        contents = [None if side is None else _git("cat-file", "blob", side[0]) for side in (before, after)]
+        locks.append({"path": path.decode(errors="replace"), "old": contents[0], "new": contents[1]})
+    return locks, left_out
+
+
+def _pushed_change(base: str | None, new: str) -> dict[str, object]:
+    """What the server needs to review *new* against *base* (None: against nothing)."""
+    commit_range = new if base is None else f"{base}..{new}"
+    base_tree = _git("hash-object", "-t", "tree", os.devnull).strip() if base is None else base
+
+    commits, _ = _head(_MAX_COMMITS_CHARS, "log", "--oneline", commit_range)
+    diff, diff_truncated = _head(_MAX_DIFF_CHARS, *_DIFF, base_tree, new)
+    touched = _touched(base_tree, new)
+    flake_locks, oversized_locks = _flake_locks(base, new, touched.flake_locks)
+    return {
+        "commits": commits.rstrip("\n"),
+        # A last line that was cut has no newline and counts as left out.
+        "commits_left_out": int(_git("rev-list", "--count", commit_range)) - commits.count("\n"),
+        "paths": touched.paths,
+        "paths_left_out": touched.paths_left_out,
+        "artifacts": None if touched.artifacts is None else sorted(touched.artifacts),
+        "diff": diff,
+        "diff_truncated": diff_truncated,
+        "flake_locks": flake_locks,
+        "flake_locks_left_out": touched.flake_locks_left_out + oversized_locks,
+    }
 
 
 def main() -> int:
@@ -82,21 +199,11 @@ def main() -> int:
             if oversized:
                 return 1
         base_sha = _new_branch_base(new_sha) if old_sha == null_sha else old_sha
-        if base_sha is None:
-            changes = _git("log", "--oneline", new_sha)
-            empty_tree = _git("hash-object", "-t", "tree", os.devnull)
-            diff = _git("diff", empty_tree, new_sha)
-        else:
-            changes = _git("log", "--oneline", f"{base_sha}..{new_sha}")
-            diff = _git("diff", base_sha, new_sha)
-
         payload = {
             "session_id": os.environ["CARAPACE_SESSION_ID"],
             "ref": ref,
             "is_default_branch": ref.removeprefix("refs/heads/") == os.environ["CARAPACE_DEFAULT_BRANCH"],
-            "commits": changes,
-            "diff": diff,
-            "flake_locks": [] if new_sha == null_sha else _flake_locks(base_sha, new_sha),
+            "change": _pushed_change(base_sha, new_sha),
         }
         connection = HTTPConnection("127.0.0.1", port, timeout=10)
         try:

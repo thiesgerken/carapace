@@ -29,6 +29,7 @@ from carapace.security.context import (
 from carapace.security.sentinel import Sentinel
 from carapace.session.manager import SessionManager
 
+from .pushed_change import pushed_change
 from .streaming_model import ReplayStreamModel
 
 
@@ -114,7 +115,7 @@ async def test_every_sentinel_request_extends_the_previous_one(tmp_path: Path, d
     security.append(ToolCallEntry(tool="exec", args={"command": "git commit -am fix && git push"}, decision="allowed"))
     model.judge("escalate")
     await sentinel.evaluate_push(
-        security, "refs/heads/main", True, "abc fix", "--- a/x\n+++ b/x", shared_artifacts=set(), flake_input_changes=[]
+        security, "refs/heads/main", True, pushed_change("x"), shared_artifacts=set(), flake_input_changes=[]
     )
 
     security.append(ApprovalEntry(tool="git_push", args={"ref": "refs/heads/main"}, decision="approved"))

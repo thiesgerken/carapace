@@ -8,8 +8,10 @@ from collections.abc import Awaitable, Callable
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
+from loguru import logger
 from pydantic import BaseModel
 from pydantic_ai.exceptions import UsageLimitExceeded
+from starlette.requests import ClientDisconnect
 
 from ..automation_access import allowed_skills, allowed_vault_paths, resolve_access, session_rules
 from ..builder.skill_builds import unbound_slot_hint
@@ -67,17 +69,20 @@ async def git_http_backend(request: Request, path: str) -> Response:
 
     full_path = f"/git/{path}"
     query = str(request.query_params)
-    body = await request.body()
 
-    status_code, headers, response_body = await server._git_handler.handle(
-        principal=principal,
-        method=request.method,
-        path=full_path,
-        query_string=query,
-        content_type=request.headers.get("content-type"),
-        content_encoding=request.headers.get("content-encoding"),
-        body=body,
-    )
+    try:
+        status_code, headers, response_body = await server._git_handler.handle(
+            principal=principal,
+            method=request.method,
+            path=full_path,
+            query_string=query,
+            content_type=request.headers.get("content-type"),
+            content_encoding=request.headers.get("content-encoding"),
+            body=request.stream() if request.method == "POST" else None,
+        )
+    except ClientDisconnect:
+        logger.info(f"Git client of {principal.name} disconnected while sending its request")
+        return Response(status_code=400)
     return Response(content=response_body, status_code=status_code, headers=headers)
 
 

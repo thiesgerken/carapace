@@ -169,7 +169,8 @@ Renaming or deleting the directory makes its link return 404; the link does not
 follow renames. A push touching a currently shared artifact adds a notice to the
 sentinel context that the artifact is publicly reachable without authentication
 and the change is a publication. Only the shared artifacts actually touched are
-named, including deletions and renames. The sentinel receives slugs, not tokens.
+named, including deletions and renames (a push that touches more than 1000 artifacts
+counts as touching all of them). The sentinel receives slugs, not tokens.
 YOLO mode bypasses this review like other push evaluation.
 
 ## Size limit

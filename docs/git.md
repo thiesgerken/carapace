@@ -78,13 +78,32 @@ Sandbox /workspace  <->  carapace /git/<owner>  <->  owner's upstream remote
 1. Clone on creation. When a sandbox starts, `git clone $GIT_REPO_URL /workspace` pulls the latest state for the session owner from the server. The server keeps each repo in a single pack with a reachability bitmap (repacked at startup and, when its refs moved, every 15 minutes), so a clone sends stored deltas instead of computing them anew.
 2. Agent commits and pushes. The agent can run `git add`, `git commit`, and `git push` inside the sandbox. Pushes go to the server's Git HTTP backend.
 3. Owner validation. The Git HTTP backend validates that the session token may only access the repo for that session's owner and rejects cross-user paths.
-4. Security gate. Every push from a sandbox triggers a pre-receive hook that sends the diff to the sentinel agent for evaluation, together with both sides of every `flake.lock` it changes. The server renders those as one line per changed flake input for the sentinel (see [security.md](security.md#git-push-evaluation)). The diff of a new branch starts where it forked off the default branch, so it holds only what the branch adds; a branch without shared history is sent whole. A new branch or tag on a commit the default branch already contains is reviewed with an empty diff, even if that commit holds content that was added and removed again within one push and so never showed in a review. A session an automation created is refused before the sentinel unless the automation may push ([automations.md](automations.md#access)). The hook has to send the contents itself: the incoming objects are only visible inside the hook until the push is accepted.
+4. Security gate. Every push from a sandbox triggers a pre-receive hook that sends the commits, the touched paths with their line counts, and the diff to the sentinel agent for evaluation, together with both sides of every `flake.lock` it changes. Each part is capped, and the sentinel is told what is missing (see [size limits](#size-limits)). The server renders those as one line per changed flake input for the sentinel (see [security.md](security.md#git-push-evaluation)). The diff of a new branch starts where it forked off the default branch, so it holds only what the branch adds; a branch without shared history is sent whole. A new branch or tag on a commit the default branch already contains is reviewed with an empty diff, even if that commit holds content that was added and removed again within one push and so never showed in a review. A session an automation created is refused before the sentinel unless the automation may push ([automations.md](automations.md#access)). The hook has to send the contents itself: the incoming objects are only visible inside the hook until the push is accepted.
    Commits the server makes in the repo directly are not pushes and skip it: session archives, the memory mirror, and what a user does in the UI, such as [applying a skill update](skills.md#updates). They do not come from the agent.
 5. Upstream propagation. If the push is accepted and that user has an upstream remote configured, the server pushes only that user's repo upstream.
 
 The pre-receive hook uses the server's Python interpreter and standard library, plus Git. It does not require a shell, `jq`, or `curl`. Startup rewrites the hook with the current interpreter path so image updates cannot leave a stale shebang. Sentinel connections have a 10-second connect timeout and no read timeout, since user approval can take arbitrarily long. An unreachable sentinel or a hook invocation with no refs rejects the push.
 
 The standalone source lives in `src/carapace/git/pre_receive.py` and must not import the carapace package. It connects directly to the loopback sentinel API without proxy lookup or redirects and requires an HTTP 200 response before inspecting the verdict.
+
+### Size limits
+
+Git and the hook run in the server's container, so a push is limited in what it can take there:
+
+- The request body is streamed from the sandbox into `git http-backend`, never held in memory.
+- Git refuses a pack over **50 MiB** (`receive.maxInputSize`). The agent reads the limit in git's output: `fatal: pack exceeds maximum allowed size (50.00 MiB)`. A push of many commits can be split: `git push origin <commit>:main` sends the history up to that commit. Every accepted pack is kept as it is (`receive.unpackLimit=1`), because only then does git name the limit, until the periodic repack folds it in.
+- Files over 10 MiB count as binary (`core.bigFileThreshold`), so git does not load them whole to diff them.
+- The hook reads git's output as a stream and sends at most this much of it:
+
+| Part | Limit | Beyond it |
+| --- | --- | --- |
+| Diff | 8192 characters | The sentinel is told that it is cut; the touched paths still show the size of every change. |
+| Commits | 8192 characters of `git log --oneline`, newest first | The number of missing commits. |
+| Touched paths | 16 KiB of names, in path order | The number of missing paths, for the sentinel and in the user's approval request. |
+| Touched artifacts | 1000 | They are collected over all paths, also the ones not listed. With more than 1000, every [publicly shared artifact](artifacts.md#sharing) counts as touched. |
+| `flake.lock` files | 50 files, 2 MiB together | The number of locks that were not rendered. |
+
+A push with a path longer than 4 KiB is refused. The limits are set at startup, also for existing repos.
 
 ### Git identity
 

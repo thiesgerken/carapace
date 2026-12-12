@@ -22,6 +22,7 @@ from carapace.security.sentinel import Sentinel
 from carapace.session.engine import SessionEngine
 from carapace.session.open_approvals import EXEC_ENDED_MESSAGE, WAITER_CANCELLED_MESSAGE
 from carapace.session.types import ActiveSession
+from tests.pushed_change import pushed_change
 from tests.runtime_mocks import make_runtime_mock
 from tests.session_helpers import _make_engine, _patch_sentinel, _until
 
@@ -418,7 +419,24 @@ async def test_a_push_escalation_nobody_answered_is_not_the_users_denial() -> No
     sentinel.evaluate_push = AsyncMock(return_value=SentinelVerdict(decision="escalate", explanation="big change"))
 
     evaluation = await evaluate_push_with(
-        security, sentinel, "refs/heads/main", True, "abc fix", "diff", shared_artifacts=set(), flake_input_changes=[]
+        security, sentinel, "refs/heads/main", True, pushed_change(), shared_artifacts=set(), flake_input_changes=[]
     )
 
     assert (evaluation.allowed, evaluation.rejection) == (False, "Denied: the request closed before the user answered.")
+
+
+async def test_a_push_escalation_tells_the_user_that_files_are_missing_from_the_list() -> None:
+    security = SessionSecurity("s")
+    escalate = AsyncMock(return_value=None)
+    security.set_user_escalation_callback(escalate)
+    sentinel = MagicMock(spec=Sentinel)
+    sentinel.evaluate_push = AsyncMock(return_value=SentinelVerdict(decision="escalate", explanation="big change"))
+    change = pushed_change("a.md", "b.md").model_copy(update={"paths_left_out": 3000})
+
+    await evaluate_push_with(
+        security, sentinel, "refs/heads/main", True, change, shared_artifacts=set(), flake_input_changes=[]
+    )
+
+    assert escalate.await_args is not None
+    context = next(arg for arg in escalate.await_args.args if isinstance(arg, dict))
+    assert context["changed_files"] == ["a.md", "b.md", "... and 3000 more"]

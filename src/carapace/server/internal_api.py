@@ -11,6 +11,7 @@ from pydantic_ai.exceptions import UsageLimitExceeded
 
 from ..automation_access import push_refusal, session_rules
 from ..git.flake_lock import summarize_lock_change
+from ..models.git import PushedChange
 from ..security import deny_push_by_policy, evaluate_push_with
 from ..usage import SessionBudgetExceededError
 from .state import server_module
@@ -20,20 +21,21 @@ server = server_module()
 internal_app = FastAPI(title="carapace Internal")
 
 
-class FlakeLockChange(BaseModel):
-    path: str
-    # None where the lock does not exist on that side of the push.
-    old: str | None
-    new: str | None
-
-
 class PushEvalRequest(BaseModel):
     session_id: str
     ref: str
     is_default_branch: bool
-    commits: str
-    diff: str
-    flake_locks: list[FlakeLockChange]
+    change: PushedChange
+
+
+def _flake_input_changes(change: PushedChange) -> list[str]:
+    lines = [line for lock in change.flake_locks for line in summarize_lock_change(lock.path, lock.old, lock.new)]
+    if change.flake_locks_left_out:
+        lines.append(
+            f"{change.flake_locks_left_out} more flake.lock files change but are too large or too many to render; "
+            "review the raw diff"
+        )
+    return lines
 
 
 @internal_app.post("/internal/sentinel/evaluate-push")
@@ -58,12 +60,9 @@ async def evaluate_push(req: PushEvalRequest) -> dict[str, str]:
                 active.sentinel,
                 req.ref,
                 req.is_default_branch,
-                req.commits,
-                req.diff,
+                req.change,
                 shared_artifacts=server._artifact_share_store.shared_slugs(active.owner),
-                flake_input_changes=[
-                    line for lock in req.flake_locks for line in summarize_lock_change(lock.path, lock.old, lock.new)
-                ],
+                flake_input_changes=_flake_input_changes(req.change),
                 usage_tracker=active.usage_tracker,
                 assert_llm_budget_available=lambda: server._engine._assert_llm_budget_available(active),
                 usage_limits=server._engine._remaining_aux_usage_limits(active),

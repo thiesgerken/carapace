@@ -46,6 +46,38 @@ class FileCommit(BaseModel):
     committed_at: datetime
 
 
+class TouchedPath(BaseModel):
+    """A path a push changes, with its line counts."""
+
+    path: str
+    # None for what git does not diff by line: binary files and those over `core.bigFileThreshold`.
+    added: int | None
+    removed: int | None
+
+
+class FlakeLockChange(BaseModel):
+    path: str
+    # None where the lock does not exist on that side of the push.
+    old: str | None
+    new: str | None
+
+
+class PushedChange(BaseModel):
+    """What a push changes, as the pre-receive hook sends it: each part is capped, and what is missing is counted."""
+
+    commits: str
+    # Commits missing from `commits`, including one whose line was cut.
+    commits_left_out: int
+    paths: list[TouchedPath]
+    paths_left_out: int
+    # The names under artifacts/ over all touched paths, also those left out; None if there are too many to list.
+    artifacts: list[str] | None
+    diff: str
+    diff_truncated: bool
+    flake_locks: list[FlakeLockChange]
+    flake_locks_left_out: int
+
+
 class GitActionResult(BaseModel):
     """Result of a pull/push action."""
 

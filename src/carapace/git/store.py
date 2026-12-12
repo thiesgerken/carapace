@@ -152,6 +152,19 @@ class GitStore:
             # Ensure updateInstead is set even on existing repos
             await self._run("config", "receive.denyCurrentBranch", "updateInstead")
 
+        # Git handles a push in the server's container, so what it takes is limited.
+        limits = {
+            "receive.maxInputSize": "50m",
+            # Keeps every pushed pack instead of unpacking small ones: only then does a refusal name the limit.
+            "receive.unpackLimit": "1",
+            # Larger files count as binary, so git does not load them whole to diff them.
+            "core.bigFileThreshold": "10m",
+        }
+        for key, value in limits.items():
+            code, out = await self._run("config", key, value)
+            if code != 0:
+                raise RuntimeError(f"could not set {key}: {out}")
+
         self._install_hook()
 
     def _install_hook(self) -> None:

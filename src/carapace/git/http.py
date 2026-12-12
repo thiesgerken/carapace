@@ -4,7 +4,7 @@ import asyncio
 import base64
 import contextlib
 import os
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterable, Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import parse_qs
@@ -12,6 +12,7 @@ from urllib.parse import parse_qs
 from loguru import logger
 
 _push_lock = asyncio.Lock()
+_BACKEND_TIMEOUT_SECONDS = 120
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,6 +31,43 @@ def _is_fetch(method: str, path_info: str, query_string: str) -> bool:
     if method == "GET" and path_info.endswith("/info/refs"):
         return parse_qs(query_string).get("service") == ["git-upload-pack"]
     return method == "POST" and path_info.endswith("/git-upload-pack")
+
+
+async def _feed(stdin: asyncio.StreamWriter, body: AsyncIterable[bytes]) -> None:
+    try:
+        async for chunk in body:
+            # Git stops reading once it refuses a push. The client still sends the rest before it reads the answer.
+            # Checked before each write because uvloop raises RuntimeError on writing to a closed transport.
+            if stdin.is_closing():
+                continue
+            stdin.write(chunk)
+            with contextlib.suppress(BrokenPipeError, ConnectionResetError):
+                await stdin.drain()
+    finally:
+        # Also when the client left or the time is up: git then finds the request incomplete, refuses it and removes
+        # what it has unpacked. It would leave that behind if it was killed.
+        stdin.close()
+
+
+async def _run_backend(env: dict[str, str], body: AsyncIterable[bytes] | None) -> tuple[bytes, bytes]:
+    """Run ``git http-backend``, streaming *body* into it; returns its stdout and stderr."""
+    proc = await asyncio.create_subprocess_exec(
+        "git",
+        "http-backend",
+        stdin=asyncio.subprocess.DEVNULL if body is None else asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        env=env,
+    )
+    assert proc.stdout is not None and proc.stderr is not None
+    # Read while the body is still coming in: git blocks once its output pipe is full.
+    output = asyncio.gather(proc.stdout.read(), proc.stderr.read())
+    if body is not None:
+        assert proc.stdin is not None
+        await _feed(proc.stdin, body)
+    stdout, stderr = await output
+    await proc.wait()
+    return stdout, stderr
 
 
 class GitHttpHandler:
@@ -100,9 +138,13 @@ class GitHttpHandler:
         query_string: str,
         content_type: str | None,
         content_encoding: str | None,
-        body: bytes,
+        body: AsyncIterable[bytes] | None,
     ) -> tuple[int, dict[str, str], bytes]:
-        """Handle a Git HTTP request and return ``(status_code, headers, body)``."""
+        """Handle a Git HTTP request and return ``(status_code, headers, body)``.
+
+        *body* is streamed into git, so a push takes no memory here. If it raises, git sees the request end there,
+        and the error gets through.
+        """
 
         # Strip /git/ prefix to get the PATH_INFO for git-http-backend
         # e.g. /git/knowledge/info/refs -> /knowledge/info/refs
@@ -139,32 +181,22 @@ class GitHttpHandler:
             "CONTENT_TYPE": content_type or "",
             # git gzips upload-pack requests over 1 KiB, e.g. a fetch negotiating with many local commits
             "HTTP_CONTENT_ENCODING": content_encoding or "",
-            "CONTENT_LENGTH": str(len(body)) if body else "",
+            # No CONTENT_LENGTH: the client sends large packs chunked, without one. Git then reads up to the end of
+            # stdin, and receive-pack reads it directly, so its refusal of a pack gets through.
             "SERVER_PROTOCOL": "HTTP/1.1",
             "CARAPACE_SESSION_ID": principal.session_id or "",
             "CARAPACE_DEFAULT_BRANCH": self._default_branch,
             "CARAPACE_API_PORT": str(self._api_port),
             "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+            # The client reads git's messages, e.g. the pack limit, which some translations do not name.
+            "LC_ALL": "C",
         }
 
         lock: contextlib.AbstractAsyncContextManager[object] = _push_lock if is_push else contextlib.nullcontext()
         async with lock:
             try:
-                # No stdin pipe without a body: git http-backend may exit before
-                # communicate() closes it, and uvloop raises RuntimeError on writing
-                # to the closed transport (asyncio only swallows BrokenPipe).
-                proc = await asyncio.create_subprocess_exec(
-                    "git",
-                    "http-backend",
-                    stdin=asyncio.subprocess.PIPE if body else asyncio.subprocess.DEVNULL,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
-                    env=cgi_env,
-                )
-                stdout, stderr = await asyncio.wait_for(
-                    proc.communicate(input=body or None),
-                    timeout=120,
-                )
+                async with asyncio.timeout(_BACKEND_TIMEOUT_SECONDS):
+                    stdout, stderr = await _run_backend(cgi_env, body)
             except TimeoutError:
                 logger.error(f"git http-backend timed out for {principal.name}")
                 return 504, {}, b""
