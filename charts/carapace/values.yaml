@@ -6,7 +6,7 @@ image:
   pullPolicy: IfNotPresent
 
 # -- Server log level (debug, info, warning, error). Tracebacks show variable values, which can
-# include secrets; set LOGURU_DIAGNOSE=NO in extraEnv to drop them (docs/kubernetes.md#logging).
+# include secrets; set LOGURU_DIAGNOSE to "NO" (quoted) in extraEnv to drop them (docs/kubernetes.md#logging).
 logLevel: info
 
 frontend:
