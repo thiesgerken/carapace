@@ -211,17 +211,21 @@ class GitStore:
         *change* runs under the lock too: a push that lands meanwhile refuses a working tree with changes it did not
         expect, or could replace a directory the change writes into with a symlink. The sha is read under the lock as
         well, so it can't be another writer's commit.
+
+        If staging or committing fails, the paths are put back to HEAD: ``git commit`` takes the whole index, so what
+        stayed staged would go out with the next writer's commit, and pushes are refused until then.
         """
         async with self.lock:
             paths = list(change())
-            # Otherwise whatever a failed commit left staged would go out under this message.
-            if not paths:
-                return None
-            for p in paths:
-                await self._run("add", "--", p)
-
-            if not await self._commit_staged_paths(message, session_id=session_id):
-                return None
+            try:
+                for p in paths:
+                    await self._run("add", "--", p)
+                if not await self._commit_staged_paths(message, session_id=session_id):
+                    return None
+            except BaseException:
+                for p in paths:
+                    await self._restore(p)
+                raise
             return await self.head_sha()
 
     async def commit_replacing(
@@ -262,13 +266,13 @@ class GitStore:
             return sha
 
     async def _restore(self, relative_path: str) -> None:
-        """Put *relative_path* back to HEAD in the index and the working tree; remove it if HEAD has none."""
+        """Put the file or directory *relative_path* back to HEAD in the index and the working tree, and remove what
+        of it HEAD lacks."""
         await self._run("reset", "-q", "--", relative_path)
         code, _ = await self._run("cat-file", "-e", f"HEAD:{relative_path}")
         if code == 0:
             await self._run("checkout", "--", relative_path)
-        else:
-            (self.repo_dir / relative_path).unlink(missing_ok=True)
+        await self._run("clean", "-fdq", "--", relative_path)
 
     async def _commit_staged_paths(self, message: str, *, session_id: str = "server") -> bool:
         """Create a commit from the current index if anything is staged."""

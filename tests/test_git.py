@@ -881,22 +881,31 @@ class TestGitStoreCommit:
         code, _ = await store._run("ls-files", "--error-unmatch", "gone.txt")
         assert code != 0
 
-    async def test_commit_raises_on_git_failure(self, store: GitStore):
-        (store.repo_dir / "test.md").write_text("hello")
+    async def test_a_failed_commit_leaves_nothing_for_the_next_writer(self, store: GitStore):
+        (store.repo_dir / "kept.md").write_text("committed\n")
+        (store.repo_dir / "gone.md").write_text("committed\n")
+        await store.commit(lambda: ["kept.md", "gone.md"], "initial")
+        hook = store.repo_dir / ".git" / "hooks" / "pre-commit"
+        hook.write_text("#!/bin/sh\nexit 1\n")
+        hook.chmod(0o755)
 
-        async def fake_run(*args: str, **kwargs) -> tuple[int, str]:
-            if args[0] == "add":
-                return 0, ""
-            if args[0] == "diff":
-                return 1, ""
-            if args[0] == "commit":
-                return 1, "boom"
-            raise AssertionError(f"unexpected git command: {args!r}")
+        def change() -> list[str]:
+            (store.repo_dir / "kept.md").write_text("changed\n")
+            (store.repo_dir / "gone.md").unlink()
+            (store.repo_dir / "memory" / "week").mkdir(parents=True)
+            (store.repo_dir / "memory" / "week" / "w1.md").write_text("new\n")
+            return ["kept.md", "gone.md", "memory"]
 
-        store._run = AsyncMock(side_effect=fake_run)
+        with pytest.raises(RuntimeError, match="git commit failed"):
+            await store.commit(change, "failed")
+        assert await store._run("status", "--short", "--untracked-files=all") == (0, "")
 
-        with pytest.raises(RuntimeError, match="git commit failed: boom"):
-            await store.commit(lambda: ["test.md"], "add test file")
+        hook.unlink()
+        (store.repo_dir / "note.md").write_text("another writer\n")
+        assert await store.commit(lambda: ["note.md"], "other writer")
+
+        assert await store._run("show", "--format=", "--name-only", "HEAD") == (0, "note.md")
+        assert await store._run("status", "--short", "--untracked-files=all") == (0, "")
 
     async def test_commit_does_not_push_when_remote_is_configured(self, store: GitStore):
         (store.repo_dir / "test.md").write_text("hello")
