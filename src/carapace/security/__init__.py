@@ -236,7 +236,7 @@ async def _decision_from_verdict(
 
 def _exec_ended_decision(verdict: SentinelVerdict) -> CachedDomainApproval:
     """The decision for a domain whose exec ended before it was decided: denied, whatever the sentinel said."""
-    explanation = f"{EXEC_ENDED_EXPLANATION} The sentinel's verdict was {verdict.decision}: {verdict.explanation}"
+    explanation = _exec_ended_explanation(verdict)
     return CachedDomainApproval(
         allowed=False,
         approval_source="sentinel",
@@ -248,6 +248,10 @@ def _exec_ended_decision(verdict: SentinelVerdict) -> CachedDomainApproval:
         sentinel_verdict=verdict,
         rejection=EXEC_ENDED_EXPLANATION,
     )
+
+
+def _exec_ended_explanation(verdict: SentinelVerdict) -> str:
+    return f"{EXEC_ENDED_EXPLANATION} The sentinel's verdict was {verdict.decision}: {verdict.explanation}"
 
 
 def _late_decision(session: SessionSecurity, domain: str, verdict: SentinelVerdict) -> CachedDomainApproval:
@@ -820,8 +824,20 @@ async def _decide_boundary_request(
 ) -> _BoundaryOutcome:
     """Turn the sentinel's verdict on a credential or up-front request into the final decision, asking the user.
 
-    *exec_generation* is the session's from before the review: a verdict that outlived its exec asks nobody.
+    *exec_generation* is the session's from before the review: a verdict that outlived its exec asks nobody
+    and grants nothing, whatever it says.
     """
+    if session.exec_ended_since(exec_generation):
+        explanation = _exec_ended_explanation(verdict)
+        return _BoundaryOutcome(
+            # Recorded as the denial it is for the command, with what the sentinel said in its reason.
+            verdict=SentinelVerdict(decision="deny", explanation=explanation, risk_level=verdict.risk_level),
+            allowed=False,
+            source="sentinel",
+            detail=f"[exec ended] {explanation}",
+            rejection=EXEC_ENDED_EXPLANATION,
+            ui_explanation=explanation,
+        )
     if verdict.decision == "escalate" and session.unattended:
         verdict = SentinelVerdict(
             decision="deny",

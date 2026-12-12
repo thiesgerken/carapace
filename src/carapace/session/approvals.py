@@ -16,7 +16,7 @@ from ..models.git import LeftOutPaths
 from ..models.tooling import normalize_tool_call_args
 from ..notifications.router import NotificationRouter, build_escalation_notification_id
 from ..sandbox.exec_flow import ExecEndCallback
-from ..sandbox.exec_scope import RunningExec
+from ..sandbox.exec_scope import RunningExec, current_asking_exec
 from ..sandbox.manager import SandboxManager
 from ..security.context import (
     ApprovalSource,
@@ -107,15 +107,15 @@ class SessionApprovalMixin:
         approval_explanation: str | None = None,
         approval_comment: str | None = None,
         parent_tool_id: str | None = None,
-        match_args: dict[str, Any] | None = None,
         model_tool_call_id: str | None = None,
+        update_tool_id: str | None = None,
     ) -> str:
-        normalized_args = normalize_tool_call_args(tool, args)
-        matching_args = normalize_tool_call_args(tool, match_args) if match_args is not None else normalized_args
+        """Append a tool call event and return its tool id; with *update_tool_id*, bring that row up to date
+        instead (it keeps what the new state does not name, such as its parent)."""
         event: dict[str, Any] = {
             "role": "tool_call",
             "tool": tool,
-            "args": normalized_args,
+            "args": normalize_tool_call_args(tool, args),
             "detail": detail,
             "approval_source": approval_source,
             "approval_verdict": approval_verdict,
@@ -129,37 +129,13 @@ class SessionApprovalMixin:
             # What the turn's span notices name the call by: a reloaded chat finds the call's card with it.
             event["model_tool_call_id"] = model_tool_call_id
 
-        is_pending_sentinel_update = approval_source == "sentinel" and approval_verdict is None
-        should_update_existing = approval_source in {"sentinel", "user"} and (
-            approval_verdict is not None or (tool == "proxy_domain" and is_pending_sentinel_update)
-        )
-
         def _mutate(events: list[dict[str, Any]]) -> str:
-            if should_update_existing:
+            if update_tool_id is not None:
                 for index in range(len(events) - 1, -1, -1):
-                    existing = events[index]
-                    if existing.get("role") != "tool_call":
-                        continue
-                    if existing.get("tool") != tool:
-                        continue
-                    # A verdict that lands after its exec ended knows no parent: the pending card it
-                    # finishes still has its exec's, and keeps it.
-                    if parent_tool_id is not None and existing.get("parent_tool_id") != parent_tool_id:
-                        continue
-                    if existing.get("approval_source") != "sentinel":
-                        continue
-                    if existing.get("approval_verdict") not in (None, "escalate"):
-                        continue
-                    existing_args = existing.get("args")
-                    if not isinstance(existing_args, dict):
-                        continue
-                    if any(existing_args.get(key) != value for key, value in matching_args.items()):
-                        continue
-
-                    tool_id = str(existing.get("tool_id") or uuid.uuid4())
-                    events[index] = {**existing, **event, "tool_id": tool_id}
-                    return tool_id
-
+                    if events[index].get("tool_id") == update_tool_id:
+                        events[index] = {**events[index], **event}
+                        return update_tool_id
+            # Also for a row a rewind has removed meanwhile: the decision is recorded on its own.
             tool_id = str(uuid.uuid4())
             events.append({**event, "tool_id": tool_id})
             return tool_id
@@ -373,13 +349,52 @@ class SessionApprovalMixin:
             if delivered.delivered_subscription_ids:
                 active.pending_notifications[notif_id] = delivered.delivered_subscription_ids
 
-    def _running_tool_id(self, active: ActiveSession) -> str | None:
-        """Tool id of the agent call that runs the session's exec: the sandbox asks on that exec's behalf."""
-        running = self._sandbox_mgr.running_exec(active.state.session_id)
-        if running is None or running.tool_call_id is None:
-            return None
-        call = active.running_tool_calls.get(running.tool_call_id)
-        return call.tool_id if call is not None else None
+    def _record_boundary_row(
+        self,
+        active: ActiveSession,
+        *,
+        tool: str,
+        subject: str,
+        args: dict[str, Any],
+        detail: str,
+        approval_source: ApprovalSource | None,
+        approval_verdict: ApprovalVerdict | None,
+        approval_explanation: str | None,
+        approval_comment: str | None = None,
+    ) -> tuple[str, str | None]:
+        """Record a notice about a boundary request (*subject*: its domain, vault path or ref) of the exec
+        that asked; returns the row's tool id and its parent's.
+
+        A review's notices go to one row: "reviewing" opens it, the sentinel's or the user's decision
+        finishes it. The row is found by the exec that asked, not by what runs when the notice arrives: a
+        verdict can come back after its exec ended and the next one asked for the same thing.
+        """
+        asking = current_asking_exec()
+        review = (asking.exec_id if asking is not None else None, tool, subject)
+        opens_review = approval_source == "sentinel" and approval_verdict is None
+        decides_review = approval_source in {"sentinel", "user"} and approval_verdict is not None
+        row_id = active.rows_under_review.get(review) if opens_review or decides_review else None
+        if decides_review:
+            active.rows_under_review.pop(review, None)
+        # The agent call that runs the exec: the UI nests the row under its card. Gone for a late verdict,
+        # whose row then keeps the parent it was opened with.
+        call = active.running_tool_calls.get(asking.tool_call_id or "") if asking is not None else None
+        parent_id = call.tool_id if call is not None else None
+        tool_id = self._record_tool_call_event(
+            active.state.session_id,
+            tool=tool,
+            args=args,
+            detail=detail,
+            approval_source=approval_source,
+            approval_verdict=approval_verdict,
+            approval_explanation=approval_explanation,
+            approval_comment=approval_comment,
+            parent_tool_id=parent_id,
+            update_tool_id=row_id,
+        )
+        if opens_review:
+            active.rows_under_review[review] = tool_id
+        return tool_id, parent_id
 
     def _make_domain_info_cb(
         self,
@@ -395,7 +410,6 @@ class SessionApprovalMixin:
         None,
     ]:
         """Build a callback that broadcasts domain access decisions to subscribers."""
-        session_id = active.state.session_id
 
         def _notify(
             domain: str,
@@ -404,16 +418,15 @@ class SessionApprovalMixin:
             approval_verdict: ApprovalVerdict | None = None,
             approval_explanation: str | None = None,
         ) -> None:
-            parent_id = self._running_tool_id(active)
-            tool_id = self._record_tool_call_event(
-                session_id,
+            tool_id, parent_id = self._record_boundary_row(
+                active,
                 tool="proxy_domain",
+                subject=domain,
                 args={"domain": domain},
                 detail=detail,
                 approval_source=approval_source,
                 approval_verdict=approval_verdict,
                 approval_explanation=approval_explanation,
-                parent_tool_id=parent_id,
             )
             task = asyncio.ensure_future(
                 self._broadcast(
@@ -449,7 +462,6 @@ class SessionApprovalMixin:
         Awaitable[None],
     ]:
         """Build a callback that broadcasts git push decisions to subscribers."""
-        session_id = active.state.session_id
 
         async def _notify(
             ref: str,
@@ -460,18 +472,16 @@ class SessionApprovalMixin:
             approval_explanation: str | None = None,
             approval_comment: str | None = None,
         ) -> None:
-            parent_id = self._running_tool_id(active)
-            tool_id = self._record_tool_call_event(
-                session_id,
+            tool_id, parent_id = self._record_boundary_row(
+                active,
                 tool="git_push",
+                subject=ref,
                 args={"ref": ref, "decision": decision},
                 detail=detail,
                 approval_source=approval_source,
                 approval_verdict=approval_verdict,
                 approval_explanation=approval_explanation,
                 approval_comment=approval_comment,
-                parent_tool_id=parent_id,
-                match_args={"ref": ref},
             )
             await self._broadcast(
                 active,
@@ -504,7 +514,6 @@ class SessionApprovalMixin:
         None,
     ]:
         """Build a callback that broadcasts credential access decisions to subscribers."""
-        session_id = active.state.session_id
 
         def _notify(
             vault_path: str,
@@ -514,17 +523,15 @@ class SessionApprovalMixin:
             approval_verdict: ApprovalVerdict | None = None,
             approval_explanation: str | None = None,
         ) -> None:
-            parent_id = self._running_tool_id(active)
-            tool_id = self._record_tool_call_event(
-                session_id,
+            tool_id, parent_id = self._record_boundary_row(
+                active,
                 tool="credential_access",
+                subject=vault_path,
                 args={"vault_path": vault_path, "name": name},
                 detail=detail,
                 approval_source=approval_source,
                 approval_verdict=approval_verdict,
                 approval_explanation=approval_explanation,
-                parent_tool_id=parent_id,
-                match_args={"vault_path": vault_path},
             )
             task = asyncio.ensure_future(
                 self._broadcast(

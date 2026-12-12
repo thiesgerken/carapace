@@ -49,6 +49,7 @@ from ..models.session import (
 from ..models.skills import SkillInfo
 from ..models.tooling import ToolCallCallback, ToolResult
 from ..notifications.router import NotificationRouter, build_foreground_notification_id
+from ..sandbox.exec_scope import asking_exec
 from ..sandbox.manager import SandboxManager
 from ..security.context import RewindEntry, SessionSecurity, copy_sentinel_state
 from ..security.sentinel import Sentinel
@@ -459,10 +460,16 @@ class SessionEngine(
         active = self._active.get(session_id)
         return self.is_agent_running(session_id) or (active is not None and active.rewriting_history)
 
-    def attach_sandbox_call(self, session_id: str) -> contextlib.AbstractContextManager[None]:
-        """Nest the spans of a call from inside *session_id*'s sandbox in the session's running turn."""
+    @contextlib.contextmanager
+    def attach_sandbox_call(self, session_id: str) -> Generator[None]:
+        """Tie a call from inside *session_id*'s sandbox to what it belongs to: its spans nest in the session's
+        running turn, and what its review records goes to the exec that runs now."""
         active = self._active.get(session_id)
-        return attach_sandbox_call(active.turn_trace if active is not None else None)
+        with (
+            attach_sandbox_call(active.turn_trace if active is not None else None),
+            asking_exec(self._sandbox_mgr.running_exec(session_id)),
+        ):
+            yield
 
     def get_or_activate(self, session_id: str) -> ActiveSession:
         """Return (or load) the ``ActiveSession``."""

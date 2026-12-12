@@ -221,6 +221,10 @@ class ActiveSession:
     # Parallel calls run at once, so a result or an exec's boundary decision finds its own call's card
     # only through this.
     running_tool_calls: dict[str, RunningToolCall] = field(default_factory=dict)
+    # The UI row (tool id) of every boundary review that awaits its decision, by the exec that asked (None
+    # for none), the tool and what was asked for. A review that never reports back leaves its entry, which
+    # nothing matches again: the next exec has another id.
+    rows_under_review: dict[tuple[str | None, str, str], str] = field(default_factory=dict)
     _pending_sends: set[asyncio.Task[Any]] = field(default_factory=set)
 
 
