@@ -1,6 +1,13 @@
 # CHANGELOG
 
 
+## v0.233.4 (2026-12-12)
+
+### 🐛 Fix a bug
+
+- fix: a granted credential does not wait behind another request's review
+- fix: review parallel credential and up-front requests of an exec one at a time
+
 ## v0.233.3 (2026-12-10)
 
 ### 🐛 Fix a bug
