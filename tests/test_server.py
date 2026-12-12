@@ -4368,6 +4368,38 @@ def test_sandbox_fetch_credential_outside_an_exec_is_refused(client, auth_header
     mock_reg.fetch.assert_not_awaited()
 
 
+@pytest.mark.parametrize(
+    "ask",
+    [
+        lambda sandbox, headers: sandbox.get("/credentials/bw/id-1", headers=headers),
+        lambda sandbox, headers: sandbox.get("/oauth-token/bw/id-1", headers=headers),
+        lambda sandbox, headers: sandbox.post("/gate", json={"credentials": ["bw/id-1"]}, headers=headers),
+        lambda sandbox, headers: sandbox.post("/gate", json={"domains": ["10.0.0.5"]}, headers=headers),
+        lambda sandbox, headers: sandbox.get("/credentials", headers=headers),
+    ],
+    ids=["fetch", "access-token", "upfront", "upfront-internal-address", "list"],
+)
+def test_a_leftover_process_is_refused_before_a_policy_looks_at_its_request(client, auth_headers, monkeypatch, ask):
+    """It can ask in a loop, and outside an exec nothing dedupes what a policy denial records."""
+    sid = client.post("/api/sessions", headers=auth_headers).json()["session_id"]
+    sentinel, mock_reg = _gated_credential(monkeypatch, sid, _ALLOW)
+    # The backend hides the credential: inside an exec that is a recorded policy denial.
+    mock_reg.fetch_metadata = AsyncMock(side_effect=HiddenCredentialError("bw/id-1"))
+    _running_exec(None)
+    sandbox = TestClient(sandbox_app)
+    headers = _sandbox_basic_auth(sid)
+
+    answers = [ask(sandbox, headers) for _attempt in range(2)]
+
+    assert [(answer.status_code, answer.text) for answer in answers] == [(403, ORPHANED_REQUEST_REJECTION)] * 2
+    # Neither the vault nor the sentinel is asked, and the refusal itself leaves no row, log or audit entry.
+    mock_reg.fetch_metadata.assert_not_awaited()
+    sentinel.evaluate_credential_access.assert_not_awaited()
+    assert _credential_review_records(sid) == ([], [], [])
+    assert [e for e in srv._engine.session_mgr.load_events(sid) if e.get("tool") == "proxy_domain"] == []
+    assert srv._engine.session_mgr.load_audit(sid) == []
+
+
 def _file_credentials(
     monkeypatch, tmp_path: Path, username: str, secret: str, *, file_name: str, cache_ttl_seconds: int = 120
 ) -> None:
