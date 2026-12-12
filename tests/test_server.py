@@ -4661,6 +4661,24 @@ async def test_gate_requests_queued_behind_a_review_are_refused_once_their_exec_
     assert running.credentials == set()
 
 
+async def test_a_granted_credential_does_not_wait_behind_another_requests_review(client, auth_headers, monkeypatch):
+    sid = client.post("/api/sessions", headers=auth_headers).json()["session_id"]
+    sentinel, _ = _gated_credential(monkeypatch, sid, _ALLOW)
+    running = _running_exec("./sync.sh", approved={("bw/id-1", "password")})
+    assert running is not None
+    headers = _sandbox_basic_auth(sid)
+
+    # Another request of the exec is under review, e.g. waiting for the user.
+    async with (
+        running.review_lock,
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=sandbox_app), base_url="http://sandbox") as http,
+    ):
+        resp = await asyncio.wait_for(http.get("/credentials/bw/id-1", headers=headers), timeout=5)
+
+    assert (resp.status_code, resp.text) == (200, "s3cret-value")
+    sentinel.evaluate_credential_access.assert_not_awaited()
+
+
 async def test_parallel_fetches_of_one_credential_are_reviewed_once(client, auth_headers, monkeypatch):
     sid = client.post("/api/sessions", headers=auth_headers).json()["session_id"]
     sentinel, _ = _gated_credential(monkeypatch, sid, _ALLOW)

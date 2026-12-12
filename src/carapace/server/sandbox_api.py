@@ -114,6 +114,9 @@ async def _gate_credential_request(
     running = sandbox_mgr.running_exec(active.state.session_id)
     if running is None:
         return _boundary_denied(ORPHANED_REQUEST_REJECTION)
+    # What is granted needs no turn: it must not wait behind another request's question to the user.
+    if grant in running.credentials:
+        return None
     if active.security is None or active.sentinel is None:
         return _boundary_denied("Session not initialized")
 
@@ -121,6 +124,7 @@ async def _gate_credential_request(
         # The exec can end while this request waits for its turn.
         if not sandbox_mgr.is_running(running):
             return _boundary_denied(EXEC_ENDED_REJECTION)
+        # Again, now that nothing can change it: the request ahead may have been for the same grant.
         if grant in running.credentials:
             return None
         with server._engine.llm_request_recording(active):
