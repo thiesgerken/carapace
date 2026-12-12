@@ -17,7 +17,7 @@ from ..credentials import CredentialBackendError
 from ..credentials.oauth import NotOAuthStateError, OAuthStateRefusedError, fetch_for_sandbox
 from ..credentials.oauth import access_token as oauth_access_token
 from ..credentials.protocol import HiddenCredentialError, UnsupportedCredentialValueKindError
-from ..models.credentials import CredentialMetadata, CredentialValueKind
+from ..models.credentials import CredentialMetadata, CredentialRegistryProtocol, CredentialValueKind
 from ..sandbox.destinations import DestinationRefusedError, ip_literal
 from ..sandbox.exec_flow import EXEC_ENDED_REJECTION, ORPHANED_REQUEST_REJECTION
 from ..sandbox.exec_scope import CredentialGrant, RunningExec
@@ -114,23 +114,27 @@ async def _gate_credential_request(
     running = sandbox_mgr.running_exec(active.state.session_id)
     if running is None:
         return _boundary_denied(ORPHANED_REQUEST_REJECTION)
-    if grant in running.credentials:
-        return None
     if active.security is None or active.sentinel is None:
         return _boundary_denied("Session not initialized")
 
-    with server._engine.llm_request_recording(active):
-        try:
-            evaluation = await review(active.security, active.sentinel, running.command, running.boundary_reviewed)
-        except (SessionBudgetExceededError, UsageLimitExceeded) as exc:
-            return _boundary_denied(str(exc))
-    if not sandbox_mgr.is_running(running):
-        return _boundary_denied(EXEC_ENDED_REJECTION)
-    running.boundary_reviewed = True
-    if not evaluation.allowed:
-        return _boundary_denied(evaluation.rejection)
-    running.credentials.add(grant)
-    return None
+    async with running.review_lock:
+        # The exec can end while this request waits for its turn.
+        if not sandbox_mgr.is_running(running):
+            return _boundary_denied(EXEC_ENDED_REJECTION)
+        if grant in running.credentials:
+            return None
+        with server._engine.llm_request_recording(active):
+            try:
+                evaluation = await review(active.security, active.sentinel, running.command, running.boundary_reviewed)
+            except (SessionBudgetExceededError, UsageLimitExceeded) as exc:
+                return _boundary_denied(str(exc))
+        if not sandbox_mgr.is_running(running):
+            return _boundary_denied(EXEC_ENDED_REJECTION)
+        running.boundary_reviewed = True
+        if not evaluation.allowed:
+            return _boundary_denied(evaluation.rejection)
+        running.credentials.add(grant)
+        return None
 
 
 def _boundary_denied(rejection: str) -> Response:
@@ -355,6 +359,44 @@ async def _review_upfront(
     running = sandbox_mgr.running_exec(session_id)
     if running is None:
         return _boundary_denied(ORPHANED_REQUEST_REJECTION)
+    async with running.review_lock:
+        # The exec can end while this request waits for its turn.
+        if not sandbox_mgr.is_running(running):
+            return _boundary_denied(EXEC_ENDED_REJECTION)
+        denial = await _review_ungranted(
+            active,
+            running,
+            credential_registry,
+            domains=domains,
+            tunnels=tunnels,
+            vault_paths=vault_paths,
+            token_paths=token_paths,
+            store_path=body.store_path,
+            origin=origin,
+        )
+    if denial is not None:
+        return denial
+    return await _open_tunnels(running, tunnels)
+
+
+async def _review_ungranted(
+    active: ActiveSession,
+    running: RunningExec,
+    credential_registry: CredentialRegistryProtocol,
+    *,
+    domains: list[str],
+    tunnels: list[Tunnel],
+    vault_paths: list[str],
+    token_paths: list[str],
+    store_path: str | None,
+    origin: SkillCommandOrigin | None,
+) -> Response | None:
+    """Review what of an up-front request *running* has not been granted yet, and grant it; returns the denial.
+
+    Runs under the exec's review lock: what is granted must not change between the look and the grant.
+    """
+    session_id = active.state.session_id
+    sandbox_mgr = server._engine.sandbox_mgr
     effective_domains = sandbox_mgr.get_effective_domains(session_id)
     pending_domains = [domain for domain in domains if not domain_allowed(domain, effective_domains)]
     # A tunnel whose host is already allowed adds nothing the exec could not reach: it opens without a review.
@@ -362,7 +404,7 @@ async def _review_upfront(
     pending_paths = [path for path in vault_paths if (path, "password") not in running.credentials]
     pending_tokens = [path for path in token_paths if (path, "oauth_access_token") not in running.credentials]
     if not pending_domains and not pending_tunnels and not pending_paths and not pending_tokens:
-        return await _open_tunnels(running, tunnels)
+        return None
 
     metadata: dict[str, CredentialMetadata] = {}
     for path in sorted({*pending_paths, *pending_tokens}):
@@ -389,7 +431,7 @@ async def _review_upfront(
                     credentials=credentials,
                     access_tokens=access_tokens,
                     tunnels=[str(tunnel) for tunnel in pending_tunnels],
-                    store_path=body.store_path,
+                    store_path=store_path,
                     origin=origin,
                 ),
                 running.command,
@@ -415,7 +457,7 @@ async def _review_upfront(
     running.domains.update(tunnel.host for tunnel in pending_tunnels)
     running.credentials.update((path, "password") for path in pending_paths)
     running.credentials.update((path, "oauth_access_token") for path in pending_tokens)
-    return await _open_tunnels(running, tunnels)
+    return None
 
 
 async def _internal_destination(session_id: str, hosts: list[tuple[str, int]]) -> str | None:
