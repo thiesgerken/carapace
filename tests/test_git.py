@@ -1410,7 +1410,7 @@ class TestGitHttpPush:
         assert not handler._push_locks["thies"].locked()
 
     async def test_a_client_that_leaves_during_the_upload_leaves_nothing_behind(
-        self, sender: GitStore, receiver: GitStore, sentinel_api: SentinelStub
+        self, sender: GitStore, receiver: GitStore, handler: GitHttpHandler, sentinel_api: SentinelStub
     ) -> None:
         before = await receiver.head_sha()
         await self._commit_random(sender, 100_000)
@@ -1423,6 +1423,22 @@ class TestGitHttpPush:
         assert [payload["ref"] for payload in sentinel_api.requests] == ["refs/heads/other"]
         assert await receiver.head_sha() == before
         assert not list((receiver.repo_dir / ".git" / "objects").glob("tmp_objdir-incoming-*"))
+        # Once for the second push, not for the one that broke off.
+        assert isinstance(handler._on_push_success, AsyncMock)
+        handler._on_push_success.assert_awaited_once_with("thies")
+
+    async def test_the_options_of_a_push_do_not_apply_to_a_fetch(self, sender: GitStore) -> None:
+        await self._commit_random(sender, 1000)
+        spawn = AsyncMock(wraps=asyncio.create_subprocess_exec)
+
+        with patch("carapace.git.http.asyncio.create_subprocess_exec", spawn):
+            assert (await sender._run("fetch", "origin"))[0] == 0
+            fetches = [call.args for call in spawn.await_args_list if "http-backend" in call.args]
+            assert (await sender._run("push", "origin", "HEAD:main"))[0] == 0
+
+        backends = [call.args for call in spawn.await_args_list if "http-backend" in call.args]
+        assert set(fetches) == {("git", "http-backend")}
+        assert backends[-1] == ("git", "-c", "core.bigFileThreshold=10m", "http-backend")
 
     async def test_a_stalled_upload_times_out_and_blocks_only_its_own_repo(
         self, receiver: GitStore, handler: GitHttpHandler, monkeypatch: pytest.MonkeyPatch

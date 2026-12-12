@@ -14,6 +14,14 @@ from loguru import logger
 
 _BACKEND_TIMEOUT_SECONDS = 120
 
+# Options for the git commands of a push, the hook's included. They are not in the repo's config, because clones and the
+# repack need the opposite: with this threshold, they would send and store every version of a large file in full.
+_PUSH_GIT_OPTIONS = (
+    # Larger files count as binary in the hook's review, so git does not load them whole to diff them.
+    "-c",
+    "core.bigFileThreshold=10m",
+)
+
 
 @dataclass(frozen=True, slots=True)
 class GitPrincipal:
@@ -49,14 +57,13 @@ async def _feed(stdin: asyncio.StreamWriter, body: AsyncIterable[bytes]) -> None
         stdin.close()
 
 
-async def _run_backend(env: dict[str, str], body: AsyncIterable[bytes] | None) -> tuple[bytes, bytes]:
+async def _run_backend(
+    git_options: tuple[str, ...], env: dict[str, str], body: AsyncIterable[bytes] | None
+) -> tuple[bytes, bytes]:
     """Run ``git http-backend``, streaming *body* into it; returns its stdout and stderr."""
     proc = await asyncio.create_subprocess_exec(
         "git",
-        # Larger files count as binary in the hook's review, so git does not load them whole to diff them. Not in the
-        # repo's config: the repack would then store every version of such a file in full.
-        "-c",
-        "core.bigFileThreshold=10m",
+        *git_options,
         "http-backend",
         stdin=asyncio.subprocess.DEVNULL if body is None else asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
@@ -204,7 +211,7 @@ class GitHttpHandler:
         async with lock:
             try:
                 async with asyncio.timeout(_BACKEND_TIMEOUT_SECONDS):
-                    stdout, stderr = await _run_backend(cgi_env, body)
+                    stdout, stderr = await _run_backend(_PUSH_GIT_OPTIONS if is_push else (), cgi_env, body)
             except TimeoutError:
                 logger.error(f"git http-backend timed out for {principal.name}")
                 return 504, {}, b""
@@ -222,7 +229,9 @@ class GitHttpHandler:
         # git http-backend returns HTTP 200 and exits 0 even when the
         # pre-receive hook rejects the push; the actual rejection appears as
         # "ng refs/…" in the Git report-status inside the response body.
-        if is_push and 200 <= status_code < 300 and b"ng refs/" not in response_body and self._on_push_success:
+        # Without "unpack ok" there was no push: the upload broke off, or the client only probed the connection.
+        accepted = b"unpack ok" in response_body and b"ng refs/" not in response_body
+        if is_push and 200 <= status_code < 300 and accepted and self._on_push_success:
             try:
                 await self._on_push_success(repo_name)
             except Exception as exc:
