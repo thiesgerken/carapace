@@ -322,6 +322,7 @@ The web UI loads nothing from other origins, and its API and WebSocket are alway
 - **`'wasm-unsafe-eval'`**: the syntax highlighter's regex engine is WebAssembly. JavaScript `eval` stays blocked.
 - **`'unsafe-inline'` styles**: mermaid and KaTeX position their output with inline styles.
 - **`frame-src 'self'`**: artifacts load from the API on the same origin with [a policy of their own](artifacts.md#rendering-policy), and an embedded artifact cannot navigate its frame to another site.
+- **`frame-ancestors 'self'`**: no other site can embed the web UI in a frame, for example a Home Assistant dashboard. This protects against clickjacking, where a site overlays the framed UI to steal clicks such as an approval. There is no setting to allow an embedding site.
 
 `next dev` does not send this policy, so check changes that load resources against the production export behind `frontend/nginx.conf`.
 
