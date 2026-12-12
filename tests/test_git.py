@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import gc
 import gzip
 import json
 import os
@@ -1751,6 +1752,9 @@ class TestGitHttpPush:
     async def test_a_stalled_upload_times_out_and_blocks_only_its_own_repo(
         self, receiver: GitStore, handler: GitHttpHandler, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        loop = asyncio.get_running_loop()
+        complaints: list[dict[str, Any]] = []
+        loop.set_exception_handler(lambda _loop, context: complaints.append(context))
         await GitStore(receiver.repo_dir.parent / "ada").ensure_repo()
         uploading = asyncio.Event()
 
@@ -1778,6 +1782,56 @@ class TestGitHttpPush:
         assert await push("ada", _stream(b"0000")) == 200
         assert not stalled_push.done()
         assert await stalled_push == 504
+        gc.collect()
+        await asyncio.sleep(0)
+        assert complaints == []
+
+    async def test_waiting_for_another_push_does_not_count_towards_the_time_limit(
+        self, receiver: GitStore, handler: GitHttpHandler
+    ) -> None:
+        uploading = asyncio.Event()
+
+        async def body() -> AsyncIterator[bytes]:
+            uploading.set()
+            await asyncio.Event().wait()
+            yield b""
+
+        async with handler._push_locks["thies"]:
+            push = asyncio.create_task(
+                handler.handle(
+                    principal=GitPrincipal(name="sess-1", repo_name="thies", session_id="sess-1"),
+                    method="POST",
+                    path="/git/thies/git-receive-pack",
+                    query_string="",
+                    content_type="application/x-git-receive-pack-request",
+                    content_encoding=None,
+                    body=body(),
+                )
+            )
+            await asyncio.sleep(0.2)
+            its_turn = asyncio.get_running_loop().time()
+        await uploading.wait()
+
+        [waiting] = handler._pushes.values()
+        deadline = waiting.time_limit.when()
+        assert deadline is not None
+        assert deadline >= its_turn + 120
+        push.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await push
+
+    async def test_a_cleanup_that_fails_does_not_affect_the_push(
+        self, sender: GitStore, receiver: GitStore, handler: GitHttpHandler, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        (receiver.repo_dir / ".git" / "objects" / "tmp_objdir-incoming-old").mkdir()
+        monkeypatch.setattr("carapace.git.http.shutil.rmtree", MagicMock(side_effect=PermissionError("denied")))
+        await self._commit_random(sender, 1000)
+
+        code, output = await sender._run("push", "origin", "HEAD:main")
+
+        assert code == 0, output
+        assert isinstance(handler._on_push_success, AsyncMock)
+        handler._on_push_success.assert_awaited_once_with("thies")
 
 
 def _bare_repo_with_a_commit(root: Path, name: str) -> Path:

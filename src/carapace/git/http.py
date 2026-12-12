@@ -11,6 +11,7 @@ from collections import defaultdict
 from collections.abc import AsyncGenerator, AsyncIterable, Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 from urllib.parse import parse_qs
 
 from loguru import logger
@@ -62,7 +63,7 @@ class _Push:
 
     def __init__(self, repo_name: str, repo_lock: asyncio.Lock) -> None:
         self.repo_name = repo_name
-        self.time_limit = asyncio.timeout(_BACKEND_TIMEOUT_SECONDS)
+        self.time_limit = asyncio.timeout(None)
         # The verdict on the last ref. The hook stops at the first denial, so it speaks for the whole push.
         self.approved = False
         self._repo_lock = repo_lock
@@ -72,6 +73,8 @@ class _Push:
     @contextlib.asynccontextmanager
     async def holding_lock(self) -> AsyncGenerator[None]:
         await self._take_lock()
+        # Only now, because the deadline is fixed here: waiting for other pushes must not count.
+        self.time_limit = asyncio.timeout(_BACKEND_TIMEOUT_SECONDS)
         try:
             yield
         finally:
@@ -169,14 +172,20 @@ async def _run_backend(
             await proc.wait()
     except TimeoutError:
         if not (await _ended_by_itself(proc) and uploaded):
-            output.cancel()
+            await _discard(output)
             raise
         stdout, stderr = await output
     except BaseException:
         await _ended_by_itself(proc)
-        output.cancel()
+        await _discard(output)
         raise
     return stdout, stderr
+
+
+async def _discard(output: asyncio.Future[Any]) -> None:
+    output.cancel()
+    # Awaited, or asyncio would log that nobody has retrieved the cancellation.
+    await asyncio.gather(output, return_exceptions=True)
 
 
 async def _ended_by_itself(proc: asyncio.subprocess.Process) -> bool:
@@ -383,7 +392,11 @@ class GitHttpHandler:
             return
         for directory in (self._knowledge_root / repo_name / ".git" / "objects").glob("tmp_objdir-incoming-*"):
             logger.info(f"Removing the objects of a stopped push: {directory}")
-            shutil.rmtree(directory)
+            try:
+                shutil.rmtree(directory)
+            except OSError as exc:
+                # The push that has just ended does not depend on it, and the next one tries again.
+                logger.error(f"Could not remove {directory}: {exc}")
 
     async def _respond(
         self,
