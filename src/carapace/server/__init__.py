@@ -5,6 +5,7 @@ import contextlib
 import ipaddress
 import logging  # stdlib logging used only for _InterceptHandler → loguru bridge
 import os
+import re
 import sys
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -931,6 +932,10 @@ class _InterceptHandler(logging.Handler):
         logger.opt(depth=depth, exception=record.exc_info).log(level, record.getMessage())
 
 
+# In a URL, or in the query string that a traceback shows. WebSocket clients can only authenticate there.
+_URL_CREDENTIAL = re.compile(r"""(?<=[?&'"])(ticket|api_key)=[^&\s'"]+""")
+
+
 def _setup_logging(level: str = "INFO") -> None:
     logging.root.handlers = [_InterceptHandler()]
     logging.root.setLevel(logging.DEBUG)
@@ -956,9 +961,16 @@ def _setup_logging(level: str = "INFO") -> None:
         if record["name"]:
             record["name"] = record["name"].replace("carapace.", "cp.").replace("sandbox.", "sndbx.")
 
+    stderr = sys.stderr
+
+    # Redacted in the sink, so that nothing gets past it, whichever logger or traceback a line comes from.
+    def write_redacted(message: str) -> None:
+        stderr.write(_URL_CREDENTIAL.sub(r"\1=[redacted]", message))
+        stderr.flush()
+
     logger.remove()
     logger.add(
-        sys.stderr,
+        write_redacted,
         colorize=True,
         level=level.upper(),
         backtrace=True,

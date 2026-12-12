@@ -23,6 +23,8 @@ from .models.user import UserConfig
 from .usernames import normalize_username
 
 _password_hash = PasswordHash.recommended()
+# Covers opening one connection; every attempt gets a new ticket.
+_WEBSOCKET_TICKET_LIFETIME = timedelta(minutes=1)
 ADMIN_ROLE = "admin"
 ADMIN_USERNAME = "admin"
 BOOTSTRAP_ADMIN_PASSWORD_MIN_LENGTH = 16
@@ -429,6 +431,7 @@ class AuthStore:
         return jwt.encode({"alg": "HS256"}, claims, self._signing_key())
 
     def issue_websocket_token(self, session_token: str) -> str | None:
+        """A ticket for opening a WebSocket. It travels in the URL, where proxies may log it, so it is short-lived."""
         session_claims = self._decode_token_claims(session_token, expected_type="session")
         if session_claims is None:
             return None
@@ -449,7 +452,7 @@ class AuthStore:
             "sub": session_claims.sub,
             "sid": session_claims.sid,
             "iat": int(now.timestamp()),
-            "exp": session_claims.exp,
+            "exp": min(int((now + _WEBSOCKET_TICKET_LIFETIME).timestamp()), session_claims.exp),
             "ver": user.token_version,
         }
         return jwt.encode({"alg": "HS256"}, claims, self._signing_key())

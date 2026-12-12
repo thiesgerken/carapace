@@ -12,9 +12,11 @@ The socket is one-way: the server reports what happens in the session, and every
 - Optional query parameter: `client_id=<stable-client-id>` to let reconnects map to the same interactive presence source.
 - Optional query parameter: `observe=true` for a connection that only watches the session (the [debug view](debug-view.md)). It registers no presence, so it never suppresses notifications.
 - **Auth:** one of
-  - `ticket=<ticket>` query parameter, from `POST /api/auth/ws-ticket` (needs the session cookie). The web UI uses this.
+  - `ticket=<ticket>` query parameter, from `POST /api/auth/ws-ticket` (needs the session cookie). The web UI uses this. A ticket is valid for one minute and only needed to open the connection, so a client gets a new one for every attempt, also to reconnect.
   - the `carapace_session` HttpOnly cookie issued by `POST /api/auth/login` (a script after a login).
   - `api_key=<key>` query parameter; the key needs `sessions:read`. A key's connection registers no presence, like `observe=true`: a script that follows a stream is not the user looking at the session, so it must not keep their push notifications away.
+
+The server's log shows `ticket` and `api_key` values in URLs as `[redacted]`. A reverse proxy in front of it may still log full URLs. A ticket has expired by the time somebody reads it there, but an API key has not: turn off query strings in the proxy's access log if scripts connect with one.
 
 If no credential is valid, or an API key lacks the scope, the server closes the socket with policy violation (`1008`) before accepting.
 
