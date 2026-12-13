@@ -161,7 +161,7 @@ The main agent, built on [Pydantic AI](https://ai.pydantic.dev/). It receives me
 | `read_tool_output` | Return the original output of an earlier tool call whose output was compacted |
 | `move_session` | Move the session into the user's foreground (with a reason) or into the background ([sessions.md](sessions.md#foreground-and-background)) |
 
-Persistent writes to workspace files, skills, and archived session snapshots happen via `git commit` + `git push` inside the sandbox. A pre-receive hook sends sandbox pushes to the security sentinel unless the session is in YOLO mode. The server's own commits (session archives, the memory mirror, bootstrap seeding) and the ones a user makes in the UI, such as [applying a skill update](skills.md#updates), go in without that review: they do not come from the agent.
+The agent persists its changes to workspace files and skills with `git commit` + `git push` inside the sandbox. A pre-receive hook sends sandbox pushes to the security sentinel unless the session is in YOLO mode. The server's own commits (session archives, the memory mirror, bootstrap seeding) and the ones a user makes in the UI, such as [applying a skill update](skills.md#updates), go in without that review: they do not come from the agent.
 `read_skill` activates a skill for the current session. Its built commands join `PATH` unless [command names collide](sandbox.md#skill-commands-on-path). They ask for the domains and credentials they declare when they start (`cgate`, `ccred`), with sentinel review per `exec` by default (see [skills.md](skills.md)).
 
 ### Security Module

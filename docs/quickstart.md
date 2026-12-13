@@ -34,9 +34,9 @@ If no enabled admin user exists yet, `CARAPACE_TOKEN` becomes the bootstrap `adm
 On Linux, the server runs as `999:999`. Make sure it can write to the host's `./data` and access `/var/run/docker.sock`. For a fresh install with rootful Docker:
 
 ```bash
-mkdir data
+mkdir -m 0700 data
 sudo chgrp 999 data
-chmod g+rwx data
+chmod 0770 data
 printf 'DOCKER_GID=%s\n' "$(stat -c '%g' /var/run/docker.sock)" >> .env
 ```
 

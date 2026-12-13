@@ -1,6 +1,6 @@
 # Credentials
 
-carapace keeps credentials in external vault backends and exposes them to sandboxed tools when needed. The server never persists secret values to disk. By default the sentinel reviews credential access one `exec` at a time. YOLO mode skips sentinel review, not [automation limits](#automation-limits).
+carapace keeps credentials in vault backends and exposes them to sandboxed tools when needed. By default the sentinel reviews credential access one `exec` at a time. YOLO mode skips sentinel review, not [automation limits](#automation-limits).
 
 ## Design: pull, not push
 
@@ -153,7 +153,7 @@ A skill command fetches its credentials every time it starts, and a Bitwarden re
 
 - The cache stands in for the backend read only. The same authentication and approval rules apply to cache hits and misses.
 - It belongs to one user: each user has a registry of their own, and the server builds a new one, with an empty cache, whenever the user's credential settings change (a backend added or removed, exposure rules edited, the TTL changed).
-- Nothing reaches disk or the logs. Expired entries leave memory with the next read, and a write through carapace (an OAuth token refresh) drops the entry it changed. A read that was still waiting for the vault when a write happened is returned but not kept, since it may carry the value from before the write.
+- The cache stays in memory. An OAuth refresh writes the updated tokens back to the vault (on disk for the file backend) and drops the cached entry. Expired entries leave memory with the next read. A read that was still waiting for the vault when a write happened is returned but not kept, since it may carry the value from before the write.
 - The trade-off: an entry changed or deleted in the vault itself can still be served until its TTL runs out, and a value read within the TTL sits in the server's memory, not only in the vault's.
 
 ## Redaction of tool results
