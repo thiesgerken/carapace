@@ -86,6 +86,17 @@ If you're still signed in as `admin`, choose **Log out** from the account menu. 
 
 You should get a link to the [Ada Lovelace article](https://en.wikipedia.org/wiki/Ada_Lovelace). This checks the model, sandbox and a bundled skill without a password manager or a search API key. See [session controls](sessions.md#session-modes-and-controls) for what you can do next.
 
+### Troubleshooting your first run
+
+| Symptom | Look here first | See |
+| --- | --- | --- |
+| Builder warning at startup | `docker compose logs carapace` | [Builder setup](builder.md#running-it) |
+| The Compose builder exits at startup | `docker compose logs builder` | [Host setup](builder.md#docker-compose) |
+| One skill fails to build | Its build log under **Skills** | [Builds and retries](skills.md#building-skills) |
+| The chat fails or stalls | Session menu, **Debug view**, **Turns** | [Timeline](debug-view.md#turns-tab) and [requests](debug-view.md#using-it) |
+| Kubernetes: `password authentication failed` | The Postgres Secret | [Postgres with GitOps](kubernetes.md#database) |
+| Kubernetes: `401 Invalid builder token` | The token Secrets in both namespaces | [Builder token](builder.md#kubernetes) |
+
 ## Settings and defaults
 
 ### Creating users through the API
