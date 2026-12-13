@@ -18,7 +18,7 @@
 
 <p align="center">
   Install with <a href="docs/quickstart.md">Docker Compose</a> or <a href="docs/kubernetes.md">Kubernetes</a><br>
-  <a href="docs/first-chat.md">I already have an account</a>
+  <a href="docs/before-you-chat.md">I already have an account</a>
   ·
   <a href="docs/security.md">Security Model</a>
 </p>

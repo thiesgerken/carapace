@@ -1,6 +1,6 @@
 # Quickstart
 
-This guide walks you through deploying carapace with Docker Compose. For Kubernetes, see [Kubernetes deployment](kubernetes.md). Already have an account? Skip to [your first chat](first-chat.md).
+This guide walks you through deploying carapace with Docker Compose. For Kubernetes, see [Kubernetes deployment](kubernetes.md). Already have an account? See [Before you chat](before-you-chat.md).
 
 ## Prerequisites
 
@@ -354,7 +354,7 @@ Edit the workspace files in your own knowledge repo to shape carapace's behaviou
 
 ## Next steps
 
-- [Start a chat, answer an approval and come back later](first-chat.md)
+- [Before you chat: privacy, approvals and stopping the agent](before-you-chat.md)
 - Install skills into `data/knowledges/<your-user>/skills/` by default — see [docs/skills.md](skills.md)
 - Explore the [architecture](architecture.md) and [security model](security.md)
 - Explore [automations.md](automations.md) for scheduled and on-demand automation runs
