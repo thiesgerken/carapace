@@ -19,7 +19,7 @@ flowchart TD
 
 The server runs the session engine and the agent loop. The agent runs commands and works on files in a sandbox (a Docker container or Kubernetes pod) with a clone of the user's knowledge repo. The HTTP proxy asks the sentinel to review new domain requests.
 
-See the [detailed diagram](#detailed-diagram) for the skill catalog, action log and approval gate, or the [Python module map](development.md#python-module-map) for the source files.
+See the [detailed diagram](#detailed-diagram) for the full set of connections, or the [Python module map](development.md#python-module-map) for the source files.
 
 ## Data flow example
 
