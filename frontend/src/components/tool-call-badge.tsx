@@ -904,15 +904,13 @@ export function ToolCallBadge({
         </span>
       )}
       {streamingActivity && <ActivityCounter activity={streamingActivity} />}
-      {loading && (
-        <BrailleSpinner className="text-sm text-muted-foreground" />
-      )}
     </span>
   );
 
   return (
     <div className="my-1 w-full min-w-0">
       <div className={cn(
+        "relative",
         artifactSlug !== null && "flex items-stretch rounded-md text-muted-foreground hover:bg-accent transition-colors",
         artifactSlug !== null && expanded && "bg-accent",
       )}>
@@ -998,6 +996,9 @@ export function ToolCallBadge({
               {indicators}
             </button>
           </>
+        )}
+        {loading && (
+          <BrailleSpinner className="pointer-events-none absolute top-1 right-0 translate-x-1/2 text-sm text-muted-foreground" />
         )}
       </div>
 
