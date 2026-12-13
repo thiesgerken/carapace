@@ -75,24 +75,6 @@ The shipped default policy (see `src/carapace/assets/SECURITY.md`) covers:
 
 Edit `SECURITY.md` to customize the policy for your setup. The sentinel will immediately pick up changes on the next session.
 
-### Upgrading an existing SECURITY.md
-
-The default is only copied into a knowledge repo that has no `SECURITY.md` yet, so an existing policy keeps the wording of the version it was seeded from. Since `exec` is no longer reviewed, compare yours with `src/carapace/assets/SECURITY.md` and adapt:
-
-- Drop `exec` from the tool calls the sentinel reviews, and replace a section on judging `exec` in the sandbox ("Sandbox and layered defense") with the boundary model ("The sandbox is the boundary").
-- Say that comments only exist for git pushes: no tool call is reviewed.
-- List exactly three verdicts (`allow`, `escalate`, `deny`) and move what your copy says about `revise` to `deny`: a push denied for its scope says what would be acceptable.
-- Drop the "Usually low risk" list (file reads and edits, `list_skills`): the sentinel never sees those as requests.
-- Correct the knowledge repo path to `/workspace`, if your copy says `/workspace/knowledge`.
-- Replace "The triggering tool call was already cleared by you or the user", if your copy still has it: no review precedes a domain or credential request.
-- Remove "Read-only shell commands" from the low-risk list.
-- Treat an unclear domain at the proxy like the other unclear requests: remove "For a domain at the proxy, escalate instead: the agent rarely gets to read your explanation there." and name the domain in the list before it ("a git push, an up-front request, a credential request or a domain at the proxy"). The agent reads a denied domain's explanation in the exec report, so the sentence "most clients drop them, so the agent usually never sees your explanation" is no longer true either.
-- Replace the section on skill activation (`use_skill`) and the bullet "Skill-declared credentials: covered by approval of `use_skill`" with the section "Skills": skills are read with `read_skill`, which grants nothing, and their commands ask with `cgate request`.
-
-A stale policy does not break anything, but it describes reviews that no longer happen.
-
-The cap on domain reviews follows the same cut: `agent.max_sentinel_calls_per_tool_call` is now `agent.max_sentinel_calls_per_exec`, since one exec is the scope a review covers. The setting lives only in the platform settings, and the database migration renames it there.
-
 ## Tool calls
 
 No agent tool is reviewed by itself: `exec`, `read`, `write`, `str_replace`, `list_skills`, `read_skill`, `send_file`, `show_artifact` and `read_tool_output` all run right away. The sandbox is the boundary, and a tool reaches outside only through a boundary request or a push, which are reviewed.

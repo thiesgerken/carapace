@@ -47,7 +47,7 @@ export default defineConfig({
           'docs/memory', 'docs/persistent-context', 'docs/compaction', 'docs/debug-view',
         ] },
         { label: 'Skills', items: [
-          'docs/skills', 'docs/skill-flakes', 'docs/sharing-skills', 'docs/upgrading-to-skill-flakes',
+          'docs/skills', 'docs/skill-flakes', 'docs/sharing-skills',
         ] },
         { label: 'Architecture and deployment', items: [
           'docs/architecture', 'docs/security', 'docs/sandbox', 'docs/builder',

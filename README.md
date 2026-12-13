@@ -204,7 +204,6 @@ See [docs/architecture.md](docs/architecture.md) for the diagrams and fuller arc
 | Topic                                                          | What it covers                                                             |
 | -------------------------------------------------------------- | -------------------------------------------------------------------------- |
 | [docs/quickstart.md](docs/quickstart.md)                       | Docker Compose setup, users, UI settings, and credentials                  |
-| [docs/upgrading-to-skill-flakes.md](docs/upgrading-to-skill-flakes.md) | Upgrading an existing install to skill flakes and boundary review |
 | [docs/security.md](docs/security.md)                           | Sentinel policy model, boundary requests, audit trail, and approvals       |
 | [docs/skills.md](docs/skills.md)                               | AgentSkills support, `read_skill`, builds, and bundled skills              |
 | [docs/skill-flakes.md](docs/skill-flakes.md)                   | Writing a skill flake: commands, their needs, MCP servers, uv and npm      |
