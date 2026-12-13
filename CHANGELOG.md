@@ -1,6 +1,22 @@
 # CHANGELOG
 
 
+## v0.239.2 (2026-12-13)
+
+### 📌 Pin dependencies to specific versions
+
+- chore(skills): seed the first-chat guide in the docs index
+
+### 📝 Add or update documentation
+
+- docs: pin the guide to the new concept page
+- docs: explain privacy, approval scope and what outlives the tab
+- docs: give account holders a first-chat guide
+- Explain why an English Wikipedia search can request both domains
+- Guide readers from installation to their first chat
+- Restrict the data directory and clarify what the server persists
+- Correct deployment examples, session behavior and API contracts
+
 ## v0.239.1 (2026-12-13)
 
 ### 📌 Pin dependencies to specific versions
