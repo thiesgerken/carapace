@@ -332,7 +332,7 @@ with an external-URL (`database.url`) or SQLite-on-the-data-PVC option. See the
 
 Admins edit the model catalog, default models, default session budget and compaction settings
 under **Admin** -> **Models**. These live in the database (`models` + `platform_settings` tables).
-[Session commit defaults](quickstart.md#3-configure-from-settings) are fixed. A fresh DB
+[Session commit defaults](quickstart.md#session-commits) are fixed. A fresh DB
 starts **empty**; until an admin configures the catalog, the server runs on the built-in
 default models. The admin UI is the source of truth. Per-user ChatGPT subscription tokens for
 `openai-codex` models are stored in the `user_codex_credentials` table; their login works without

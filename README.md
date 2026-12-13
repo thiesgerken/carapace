@@ -17,15 +17,10 @@
 <p align="center">Git-backed knowledge. Kubernetes Sandboxes. Nix-based Skills.</p>
 
 <p align="center">
-  <a href="https://thiesgerken.github.io/carapace/">Documentation</a>
+  Install with <a href="docs/quickstart.md">Docker Compose</a> or <a href="docs/kubernetes.md">Kubernetes</a><br>
+  <a href="docs/quickstart.md#4-your-first-chat">I already have an account</a>
   ·
-  <a href="docs/quickstart.md">🚀 Quickstart</a>
-  ·
-  <a href="docs/security.md">🛡️ Security Model</a>
-  ·
-  <a href="docs/kubernetes.md">☸️ Kubernetes</a>
-  ·
-  <a href="charts/carapace/README.md">⚓ Helm Chart</a>
+  <a href="docs/security.md">Security Model</a>
 </p>
 
 carapace is a self-hosted AI agent with a web UI for operators who want an assistant they can actually reason about. The agent works freely inside a containerized sandbox. By default, a dedicated sentinel LLM evaluates what crosses the boundary (a domain, a credential, a push to its knowledge repo) against your natural-language security policy. Every action is recorded in an audit trail. Its durable context is not hidden inside an app-specific database: personality, policy, skills, and archived sessions live in Git-backed knowledge repos you can inspect, diff, and sync.
@@ -176,13 +171,19 @@ See [docs/security.md](docs/security.md), [docs/credentials.md](docs/credentials
 
 ## Getting Started
 
+Clone the [repository](https://github.com/thiesgerken/carapace) and run the Compose commands from its root:
+
+```bash
+git clone https://github.com/thiesgerken/carapace.git
+cd carapace
+cp .env.example .env
+```
+
+Set `CARAPACE_TOKEN` (the initial password for the bootstrap admin user) and `CARAPACE_BUILDER_TOKEN` in `.env`. Set `ANTHROPIC_API_KEY` for the default models or [choose another provider](docs/quickstart.md#choosing-a-provider).
+
 Compose publishes both ports on all host interfaces by default. For local-only access, bind both to loopback in `docker-compose.yml` (`127.0.0.1:3001:80` for the proxy and `127.0.0.1:8321:8321` for the direct API). On Linux, follow the [Quickstart](docs/quickstart.md#1-create-your-env) to prepare `./data` and set `DOCKER_GID` when filling in `.env`.
 
 ```bash
-cp .env.example .env
-# fill in ANTHROPIC_API_KEY, CARAPACE_TOKEN and CARAPACE_BUILDER_TOKEN
-# CARAPACE_TOKEN is only the initial password for the bootstrap admin user
-
 docker compose --profile build pull
 docker compose up -d
 ```
@@ -205,25 +206,13 @@ See [docs/architecture.md](docs/architecture.md) for the diagrams and fuller arc
 
 ## Core Docs
 
-| Topic                                                          | What it covers                                                             |
-| -------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| [docs/quickstart.md](docs/quickstart.md)                       | Docker Compose setup, users, UI settings, and credentials                  |
-| [docs/security.md](docs/security.md)                           | Sentinel policy model, boundary requests, audit trail, and approvals       |
-| [docs/skills.md](docs/skills.md)                               | AgentSkills support, `read_skill`, builds, and bundled skills              |
-| [docs/skill-flakes.md](docs/skill-flakes.md)                   | Writing a skill flake: commands, their needs, MCP servers, uv and npm      |
-| [docs/sharing-skills.md](docs/sharing-skills.md)               | Consuming and publishing skills across repos, pinning, and Renovate        |
-| [docs/builder.md](docs/builder.md)                             | The skill builder: API, binary cache, GC, and deployment                   |
-| [docs/credentials.md](docs/credentials.md)                     | Vault-backed credentials, `ccred`, and the approval flow                   |
-| [docs/automations.md](docs/automations.md)                                   | Saved automations, cron scheduling, persistent-session automations, and automation API          |
-| [docs/notifications.md](docs/notifications.md)                 | Web Push delivery, presence tracking, suppression, and notification APIs   |
-| [docs/persistent-context.md](docs/persistent-context.md)       | Persistent context, workspace files, and archived session snapshots        |
-| [docs/memory.md](docs/memory.md)                               | Long-term memory: extractions, digests, tasks, budget, mirror, Memory UI   |
-| [docs/sandbox.md](docs/sandbox.md)                             | Docker/Kubernetes sandboxes, skill commands on PATH, proxy, `cgate`, tunnels |
-| [docs/sessions.md](docs/sessions.md)                           | Session lifecycle, session controls, and approvals                         |
-| [docs/compaction.md](docs/compaction.md)                       | Session compaction: `/compact`, fold/tool strategies                       |
-| [docs/debug-view.md](docs/debug-view.md)                       | Live per-session view of every agent role's latest LLM context             |
-| [docs/chatgpt-subscription.md](docs/chatgpt-subscription.md)   | Per-user ChatGPT subscription (`openai-codex`) models and login flow       |
-| [docs/kubernetes.md](docs/kubernetes.md)                       | Kubernetes runtime, StatefulSet sandboxes, and Helm deployment             |
+- Follow the [Docker Compose quickstart on the docs site](https://thiesgerken.github.io/carapace/docs/quickstart/) or [deploy with Helm](docs/kubernetes.md).
+- Use [session controls](docs/sessions.md#session-modes-and-controls), [compact a long chat](docs/compaction.md#compacting-on-demand) or [inspect a turn](docs/debug-view.md#using-it).
+- [Install a skill](docs/skills.md#installing-and-uninstalling), [write one](docs/skill-flakes.md) or [share it across repos](docs/sharing-skills.md).
+- [Schedule an automation](docs/automations.md) and [set up notifications](docs/notifications.md).
+- Edit [workspace files](docs/persistent-context.md#workspace-files), [sync the knowledge repo](docs/git.md#syncing-from-the-ui-and-api) or inspect [long-term memory](docs/memory.md).
+- Connect a [ChatGPT subscription](docs/chatgpt-subscription.md) or [configure vault access](docs/credentials.md).
+- Understand [approvals](docs/security.md), [sandbox isolation](docs/sandbox.md) and the [skill builder](docs/builder.md).
 
 ## Kubernetes Deployment
 
