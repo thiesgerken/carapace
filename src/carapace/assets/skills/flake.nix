@@ -18,6 +18,11 @@
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.carapace.follows = "carapace";
     };
+    carapace-docs = {
+      url = "github:thiesgerken/carapace?dir=src/carapace/assets/skills/carapace-docs";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.carapace.follows = "carapace";
+    };
     create-skill = {
       url = "github:thiesgerken/carapace?dir=src/carapace/assets/skills/create-skill";
       inputs.nixpkgs.follows = "nixpkgs";

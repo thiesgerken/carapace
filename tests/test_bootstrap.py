@@ -22,6 +22,7 @@ def test_a_new_repo_lists_its_bundled_skills_in_skills_flake(tmp_path: Path) -> 
     # All come from carapace as inputs; nothing is copied.
     assert {(skill.name, skill.directory) for skill in listed} == {
         ("artifacts", None),
+        ("carapace-docs", None),
         ("create-skill", None),
         ("credentials", None),
         ("ferret", None),
