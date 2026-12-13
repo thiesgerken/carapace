@@ -10,11 +10,17 @@ import { CredentialPicker } from "./credential-picker";
 
 type Draft = Record<string, SkillConfigValue | null>;
 
-/** What a draft changes against what config.json has: only those go into the commit. */
-export function changedSettings(settings: KnowledgeSkillSetting[], draft: Draft): Draft {
-  return Object.fromEntries(
-    settings.filter((setting) => (draft[setting.name] ?? null) !== setting.value).map((setting) => [setting.name, draft[setting.name] ?? null]),
-  );
+/** Declarations can arrive after mount. Only explicit edits and the stale keys go into the commit. */
+function formValues<T extends SkillConfigValue>(saved: [string, T | null][], edits: Record<string, T | null>, stale: string[]) {
+  const values = Object.fromEntries(saved);
+  const changes: Record<string, T | null> = Object.fromEntries(stale.map((name) => [name, null]));
+  for (const [name, value] of saved) {
+    if (Object.hasOwn(edits, name) && edits[name] !== value) {
+      values[name] = edits[name];
+      changes[name] = edits[name];
+    }
+  }
+  return { values, changes };
 }
 
 /**
@@ -91,18 +97,27 @@ export function SkillConfigForm({
   const settings = skill.settings ?? [];
   const [enabled, setEnabled] = useState(skill.enabled);
   const enabledHintId = useId();
-  const [draft, setDraft] = useState<Draft>(() => Object.fromEntries(settings.map((setting) => [setting.name, setting.value])));
   const slots = skill.credentials ?? [];
-  const [bindings, setBindings] = useState<Record<string, string | null>>(() =>
-    Object.fromEntries(slots.map((slot) => [slot.name, slot.binding])),
+  const [edits, setEdits] = useState<Draft>({});
+  const [bindingEdits, setBindingEdits] = useState<Record<string, string | null>>({});
+  const { values: draft, changes: changed } = formValues(
+    settings.map((setting) => [setting.name, setting.value]), edits, skill.stale_settings,
   );
-  const changed = changedSettings(settings, draft);
-  const changedBindings = Object.fromEntries(
-    slots.filter((slot) => (bindings[slot.name] ?? null) !== slot.binding).map((slot) => [slot.name, bindings[slot.name] ?? null]),
+  const { values: bindings, changes: changedBindings } = formValues(
+    slots.map((slot) => [slot.name, slot.binding]), bindingEdits, skill.stale_credentials,
   );
 
   const invalid = settings.some((setting) => setting.type === "int" && draft[setting.name] != null && !Number.isInteger(draft[setting.name]));
   const dirty = enabled !== skill.enabled || Object.keys(changed).length > 0 || Object.keys(changedBindings).length > 0;
+
+  function staleRow(name: string) {
+    return (
+      <div key={name} className="grid gap-1 sm:grid-cols-[12rem_1fr] sm:gap-3">
+        <code className="break-all font-mono font-medium">{name}</code>
+        <span className="text-warning">{t("stale")}</span>
+      </div>
+    );
+  }
 
   return (
     <form
@@ -136,7 +151,7 @@ export function SkillConfigForm({
       ) : null}
       {skill.settings === null ? (
         <p className="text-muted-foreground">{t("notKnownYet")}</p>
-      ) : settings.length === 0 ? (
+      ) : settings.length === 0 && skill.stale_settings.length === 0 ? (
         <p className="text-muted-foreground">{t("noSettings")}</p>
       ) : (
         <div className="space-y-2">
@@ -150,23 +165,24 @@ export function SkillConfigForm({
               <SettingInput
                 setting={setting}
                 value={draft[setting.name] ?? null}
-                onChange={(value) => setDraft((current) => ({ ...current, [setting.name]: value }))}
+                onChange={(value) => setEdits((current) => ({ ...current, [setting.name]: value }))}
               />
               <button
                 type="button"
                 title={t("reset")}
                 aria-label={t("reset")}
                 disabled={draft[setting.name] == null}
-                onClick={() => setDraft((current) => ({ ...current, [setting.name]: null }))}
+                onClick={() => setEdits((current) => ({ ...current, [setting.name]: null }))}
                 className="justify-self-start rounded-md p-1 text-muted-foreground hover:bg-muted disabled:opacity-30"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
               </button>
             </div>
           ))}
+          {skill.stale_settings.map(staleRow)}
         </div>
       )}
-      {slots.length > 0 ? (
+      {slots.length > 0 || skill.stale_credentials.length > 0 ? (
         <div className="space-y-2">
           <h3 className="text-xs font-medium text-muted-foreground">{t("credentials")}</h3>
           {slots.map((slot) => (
@@ -180,20 +196,21 @@ export function SkillConfigForm({
                 id={`skill-credential-${slot.name}`}
                 server={server}
                 value={bindings[slot.name] ?? null}
-                onChange={(vaultPath) => setBindings((current) => ({ ...current, [slot.name]: vaultPath }))}
+                onChange={(vaultPath) => setBindingEdits((current) => ({ ...current, [slot.name]: vaultPath }))}
               />
               <button
                 type="button"
                 title={t("unbind")}
                 aria-label={t("unbind")}
                 disabled={bindings[slot.name] == null}
-                onClick={() => setBindings((current) => ({ ...current, [slot.name]: null }))}
+                onClick={() => setBindingEdits((current) => ({ ...current, [slot.name]: null }))}
                 className="justify-self-start rounded-md p-1 text-muted-foreground hover:bg-muted disabled:opacity-30"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
               </button>
             </div>
           ))}
+          {skill.stale_credentials.map(staleRow)}
         </div>
       ) : null}
       <button

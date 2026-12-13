@@ -286,7 +286,7 @@ test("an applied update shows Building… until the skill's new build is done, f
   let buildState: "succeeded" | "building" = "succeeded";
   const config = (): KnowledgeSkillsConfig => ({
     base: "",
-    skills: [{ name: "tracker", enabled: true, state: buildState, detail: "", settings: [], credentials: [] }],
+    skills: [{ name: "tracker", enabled: true, state: buildState, detail: "", settings: [], credentials: [], stale_settings: [], stale_credentials: [] }],
   });
   const list = { ...checked, skills: [checked.skills[0]] };
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -440,6 +440,8 @@ test("a skill missing a setting or a binding says so, and saving commits only wh
           { name: "DAYS", type: "int", description: "Days ahead", default: null, value: null, missing: true },
         ],
         credentials: [{ name: "API_KEY", type: "secret", description: "Weather API key", binding: null }],
+        stale_settings: ["OLD_DAYS"],
+        stale_credentials: ["OLD_TOKEN"],
       },
     ],
   };
@@ -496,8 +498,8 @@ test("a skill missing a setting or a binding says so, and saving commits only wh
       { path: "/api/knowledge/skills/tracker/config", body: {
           base: "c".repeat(40),
           enable: true,
-          settings: { DAYS: 3 },
-          credentials: { API_KEY: "personal/weather" },
+          settings: { DAYS: 3, OLD_DAYS: null },
+          credentials: { API_KEY: "personal/weather", OLD_TOKEN: null },
         },
       },
     ]);

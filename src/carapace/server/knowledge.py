@@ -671,6 +671,8 @@ class KnowledgeSkillConfig(BaseModel):
     # None while the skill's declarations are not known yet (building, or a package that does not evaluate).
     settings: list[KnowledgeSkillSetting] | None
     credentials: list[KnowledgeSkillCredential] | None
+    stale_settings: list[str]
+    stale_credentials: list[str]
 
 
 class KnowledgeSkillsConfig(BaseModel):
@@ -724,6 +726,9 @@ async def skills_config(builds: SkillBuilds, repo_dir: Path) -> KnowledgeSkillsC
                 for slot, declaration in sorted(declarations.credentials.items())
             ]
         )
+        # The fallback keeps inputs visible while building, but a previous version cannot tell us
+        # which keys are safe to remove from the current version.
+        current = build.declarations
         skills.append(
             KnowledgeSkillConfig(
                 name=build.skill,
@@ -732,6 +737,8 @@ async def skills_config(builds: SkillBuilds, repo_dir: Path) -> KnowledgeSkillsC
                 detail=build.detail if build.state == "failed" else "",
                 settings=settings,
                 credentials=credentials,
+                stale_settings=sorted(values.keys() - current.settings.keys()) if current is not None else [],
+                stale_credentials=sorted(bindings.keys() - current.credentials.keys()) if current is not None else [],
             )
         )
     return KnowledgeSkillsConfig(base=head.blob, skills=skills)
