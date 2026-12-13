@@ -16,9 +16,9 @@ from kr8s._api import Api
 from kr8s.asyncio.objects import Deployment, Pod, StatefulSet, new_class
 from loguru import logger
 
+from .egress_check import INCONCLUSIVE, SandboxStartupError, probe_failure, probe_script
 from .k8s_exec_v5 import EXEC_V5_PROTOCOL, ExecProtocolError, exec_v5
 from .runtime import (
-    EGRESS_PROBE_LABEL,
     HOT_LABEL,
     INSTANCE_LABEL,
     ContainerConfig,
@@ -42,6 +42,7 @@ _PersistentVolumeClaim = new_class(
 )
 
 _SANDBOX_CONTAINER = "sandbox"
+_EGRESS_INIT = "egress-check"
 
 _QUANTITY_SUFFIXES: dict[str, int] = {
     "": 1,
@@ -366,6 +367,7 @@ class KubernetesRuntime(ContainerRuntime):
                 },
             },
             "spec": {
+                **({"initContainers": [self._egress_init(config.image)]} if self.egress_probe is not None else {}),
                 "containers": [
                     {
                         "name": "sandbox",
@@ -408,7 +410,11 @@ class KubernetesRuntime(ContainerRuntime):
         await pod.create()
         logger.info(f"Created pod {pod_name} (image={config.image})")
 
-        await self._wait_for_running(pod_name, timeout=120)
+        try:
+            await self._wait_for_running(pod_name, timeout=120)
+        except SandboxStartupError:
+            await self._delete_pod_if_exists(pod_name)
+            raise
         return pod_name
 
     async def _wait_for_running(self, pod_name: str, timeout: int = 120) -> None:
@@ -419,11 +425,11 @@ class KubernetesRuntime(ContainerRuntime):
             try:
                 pod = await Pod.get(pod_name, namespace=self._namespace, api=api)
                 phase = pod.status.phase or "Unknown"
+                self._raise_for_failed_init(pod.raw)
+                if phase == "Running" and self._can_adopt(pod.raw["spec"]):
+                    return
             except kr8s.NotFoundError:
                 phase = "Pending"
-
-            if phase == "Running":
-                return
             if phase in ("Failed", "Succeeded"):
                 raise RuntimeError(f"Pod {pod_name} entered terminal phase: {phase}")
             if asyncio.get_event_loop().time() > deadline:
@@ -433,6 +439,32 @@ class KubernetesRuntime(ContainerRuntime):
     # ------------------------------------------------------------------
     # StatefulSet lifecycle (internal)
     # ------------------------------------------------------------------
+
+    def _egress_init(self, image: str) -> dict:
+        assert self.egress_probe is not None
+        return {
+            "name": _EGRESS_INIT,
+            "image": image,
+            "command": ["/bin/bash", "-c", probe_script()],
+            "env": [{"name": k, "value": v} for k, v in self.egress_probe.items()],
+            "terminationMessagePolicy": "FallbackToLogsOnError",
+            "securityContext": {"allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}},
+            **({"resources": self._resource_spec} if self._resource_spec else {}),
+        }
+
+    @staticmethod
+    def _raise_for_failed_init(pod: dict) -> None:
+        # With restartPolicy Always, kubelet may already be retrying the init container.
+        for init in pod["status"].get("initContainerStatuses", []):
+            if init["name"] != _EGRESS_INIT:
+                continue
+            stopped = init.get("state", {}).get("terminated") or init.get("lastState", {}).get("terminated")
+            if stopped and stopped["exitCode"] != 0:
+                reason = stopped.get("message") or f"{INCONCLUSIVE}init exited with status {stopped['exitCode']}"
+                raise probe_failure(reason.strip())
+
+    def _can_adopt(self, spec: dict) -> bool:
+        return self.egress_probe is None or any(c["name"] == _EGRESS_INIT for c in spec.get("initContainers", []))
 
     def _build_statefulset_dict(self, config: SandboxConfig) -> dict:
         """Build a raw StatefulSet dict."""
@@ -483,6 +515,11 @@ class KubernetesRuntime(ContainerRuntime):
                 "template": {
                     "metadata": {"labels": labels},
                     "spec": {
+                        **(
+                            {"initContainers": [self._egress_init(config.image)]}
+                            if self.egress_probe is not None
+                            else {}
+                        ),
                         "containers": [
                             {
                                 "name": _SANDBOX_CONTAINER,
@@ -528,8 +565,6 @@ class KubernetesRuntime(ContainerRuntime):
         sts = await StatefulSet(sts_dict, api=api)
         await sts.create()
         logger.info(f"Created StatefulSet {sts_name} (image={config.image})")
-
-        await self._wait_for_running(pod_name, timeout=120)
         return pod_name
 
     async def _get_statefulset(self, name: str) -> StatefulSet:
@@ -540,30 +575,30 @@ class KubernetesRuntime(ContainerRuntime):
         await sts.scale(replicas)
         logger.info(f"Scaled StatefulSet {sts.name} to {replicas} replicas")
 
-        if replicas > 0:
-            await self._wait_for_running(f"{sts.name}-0", timeout=120)
-
     async def _set_sandbox_template(self, sts: StatefulSet, image: str, command: list[str]) -> None:
         """Point the sandbox container at *image* and *command*, where they differ."""
         index = _sandbox_container_index(sts.raw)
         container = sts.raw["spec"]["template"]["spec"]["containers"][index]
         wanted = {"image": image, "command": command}
         changed = [field for field, value in wanted.items() if container.get(field) != value]
-        if not changed:
-            return
         # kr8s's default merge patch would replace the whole containers list.
-        await sts.patch(
-            [
-                {
-                    "op": "replace" if field in container else "add",
-                    "path": f"/spec/template/spec/containers/{index}/{field}",
-                    "value": wanted[field],
-                }
-                for field in changed
-            ],
-            type="json",
-        )
-        logger.info(f"Switched StatefulSet {sts.name} to the current {' and '.join(changed)} (image {image})")
+        patch = [
+            {
+                "op": "replace" if field in container else "add",
+                "path": f"/spec/template/spec/containers/{index}/{field}",
+                "value": wanted[field],
+            }
+            for field in changed
+        ]
+        spec = sts.raw["spec"]["template"]["spec"]
+        init = [c for c in spec.get("initContainers", []) if c["name"] != _EGRESS_INIT]
+        if self.egress_probe is not None:
+            init.insert(0, self._egress_init(image))
+        if init != spec.get("initContainers", []):
+            patch.append({"op": "add", "path": "/spec/template/spec/initContainers", "value": init})
+        if patch:
+            await sts.patch(patch, type="json")
+            logger.info(f"Updated sandbox template of StatefulSet {sts.name} (image {image})")
 
     # ------------------------------------------------------------------
     # Sandbox lifecycle (public protocol)
@@ -579,12 +614,13 @@ class KubernetesRuntime(ContainerRuntime):
         Scaling up from zero starts a fresh pod, and only /workspace and /tmp (both on
         the PVC) survive it, so switching the template to *image* and *command* first loses
         nothing; an older command may call what the current image no longer has. A
-        StatefulSet that still has a replica keeps its template: a template change would
+        StatefulSet that still has a gated replica keeps its template: a template change would
         make the controller replace that pod as soon as it becomes ready, possibly
         while a session is using it.
         """
         sts = await self._get_statefulset(name)
-        if sts.replicas == 0:
+        # A pre-upgrade pod has no gate. Replace it on first use, retaining both PVC subpaths.
+        if sts.replicas == 0 or not self._can_adopt(sts.raw["spec"]["template"]["spec"]):
             await self._set_sandbox_template(sts, image, command)
         await self._scale_statefulset(sts, 1)
 
@@ -651,13 +687,14 @@ class KubernetesRuntime(ContainerRuntime):
         for sts in await self._list_statefulsets(self._own_sandboxes_selector):
             labels = _labels(sts)
             sandbox_id = labels.get("carapace.sandbox") or labels.get("carapace.session")
-            if _is_terminating(sts) or labels.get(EGRESS_PROBE_LABEL) == "true" or not sandbox_id:
+            if _is_terminating(sts) or not sandbox_id:
                 continue
             pool = labels.get("carapace.pool") == "true"
             if sts.get("spec", {}).get("replicas", 1) == 0:
                 status: SandboxListingStatus = "scaled_down"
             else:
-                status = "running" if sts.get("status", {}).get("readyReplicas") else "starting"
+                ready = sts.get("status", {}).get("readyReplicas") and self._can_adopt(sts["spec"]["template"]["spec"])
+                status = "running" if ready else "starting"
             name = sts["metadata"]["name"]
             created = sts["metadata"].get("creationTimestamp")
             result.append(
@@ -674,16 +711,6 @@ class KubernetesRuntime(ContainerRuntime):
                 )
             )
         return result
-
-    async def list_egress_probes(self) -> dict[str, str]:
-        selector = (
-            f"{self._own_sandboxes_selector},app.kubernetes.io/instance={self._app_instance},{EGRESS_PROBE_LABEL}=true"
-        )
-        return {
-            _labels(sts)["carapace.sandbox"]: f"{sts['metadata']['name']}-0"
-            for sts in await self._list_statefulsets(selector)
-            if not _is_terminating(sts)
-        }
 
     async def claim_warm_sandbox(self, name: str, session_id: str) -> bool:
         """Relabel a warm-pool StatefulSet as claimed by *session_id*."""
@@ -880,6 +907,8 @@ class KubernetesRuntime(ContainerRuntime):
         try:
             api = await self._ensure_api()
             pod = await Pod.get(container_id, namespace=self._namespace, api=api)
+            if not self._can_adopt(pod.raw["spec"]):
+                raise ContainerGoneError(f"Pod {container_id} predates the sandbox egress check")
 
             async def _do_exec() -> ExecResult:
                 if stdin is None:
@@ -953,20 +982,25 @@ class KubernetesRuntime(ContainerRuntime):
         try:
             api = await self._ensure_api()
             pod = await Pod.get(container_id, namespace=self._namespace, api=api)
-            return pod.status.phase == "Running"
+            return pod.status.phase == "Running" and self._can_adopt(pod.raw["spec"])
         except (kr8s.NotFoundError, kr8s.ServerError):
             return False
 
-    async def logs(self, container_id: str, tail: int = 40) -> str:
+    async def logs(self, container_id: str, tail: int | None = 40) -> str:
         api = await self._ensure_api()
         try:
             pod = await Pod.get(container_id, namespace=self._namespace, api=api)
         except (kr8s.NotFoundError, kr8s.ServerError) as exc:
             logger.debug(f"logs(): Pod.get failed for {container_id}: {type(exc).__name__}: {exc!r}")
             return "(pod not found or logs unavailable)"
+        if not self._can_adopt(pod.raw["spec"]) or _is_terminating(pod.raw):
+            return "(waiting for replacement pod)"
+        if pod.status.phase != "Running":
+            self._raise_for_failed_init(pod.raw)
+            return "(waiting for sandbox container)"
         try:
             lines: list[str] = []
-            async for line in pod.logs(container="sandbox", tail_lines=tail, timestamps=True):
+            async for line in pod.logs(container="sandbox", tail_lines=tail or 10, timestamps=True):
                 lines.append(line)
             return "\n".join(lines)
         except (kr8s.NotFoundError, kr8s.ServerError) as exc:

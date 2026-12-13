@@ -33,7 +33,7 @@ server:
   # -- Proxy port (sandbox HTTP proxy)
   proxyPort: 3128
   probes:
-    # -- Start-up includes the egress self-test, which creates one sandbox pod (and may pull its image).
+    # -- Server startup does not wait for sandboxes. Each sandbox checks its own network before use.
     startup:
       initialDelaySeconds: 15
       periodSeconds: 5

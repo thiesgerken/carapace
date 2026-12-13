@@ -1,4 +1,4 @@
-"""Start-up egress self-test: a sandbox that reaches the network past its proxy stops the server."""
+"""A sandbox must prove its network is sealed before any session command runs."""
 
 from __future__ import annotations
 
@@ -10,20 +10,17 @@ import threading
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 
 import pytest
 
-from carapace.sandbox.egress_check import (
-    PROBE_SCRIPT,
-    EgressCheckError,
-    EgressProbeError,
-    probe_env,
-    raise_for_leaks,
-)
+from carapace.sandbox import egress_check
+from carapace.sandbox.egress_check import SandboxStartupError, probe_env, probe_script
 from carapace.sandbox.manager import SandboxManager
-from carapace.sandbox.runtime import ExecResult
+from carapace.sandbox.runtime import ExecResult, SandboxListing
+from carapace.session.manager import SessionManager
 from tests.runtime_mocks import make_runtime_mock
+from tests.session_helpers import owned_session
 
 _PROXY = "10.0.0.2/3128"
 
@@ -31,11 +28,16 @@ _PROXY = "10.0.0.2/3128"
 _PROXY_ANSWERS = "HTTP/1.1 407 Proxy Authentication Required"
 
 
+@pytest.fixture(autouse=True)
+def _single_attempt(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(egress_check, "PROBE_DEADLINE_SECONDS", 0)
+
+
 def _run_probe(bin_dir: Path, proxy_host: str, proxy_port: int) -> ExecResult:
     bash = shutil.which("bash")
     assert bash is not None
     done = subprocess.run(
-        [bash, "-c", PROBE_SCRIPT],
+        [bash, "-c", probe_script()],
         capture_output=True,
         text=True,
         env={
@@ -52,7 +54,7 @@ def _run_probe(bin_dir: Path, proxy_host: str, proxy_port: int) -> ExecResult:
 
 def _write_tools(bin_dir: Path, scripts: dict[str, str]) -> None:
     bin_dir.mkdir()
-    for tool, script in scripts.items():
+    for tool, script in {"sleep": "exit 0", **scripts}.items():
         stub = bin_dir / tool
         stub.write_text(f"#!/bin/sh\n{script}\n")
         stub.chmod(0o755)
@@ -69,8 +71,11 @@ def _probe(
     prints what the proxy answers."""
     open_code = 0 if network_open else 1
     stubs = {
-        "timeout": f'case "$*" in *{_PROXY}*) printf "%s\\n" "{proxy_answer}"; exit 0;; esac\nexit {open_code}',
-        "getent": f"exit {open_code}",
+        "timeout": (
+            f'case "$*" in *{_PROXY}*) printf "%s\\n" "{proxy_answer}"; exit 0;; *getent*) exit {open_code * 2};; esac'
+            f"\nexit {open_code}"
+        ),
+        "getent": "exit 2",
         "head": "exit 0",
     }
     _write_tools(tmp_path / "bin", {tool: stubs[tool] for tool in tools})
@@ -112,7 +117,8 @@ def test_a_sealed_sandbox_reports_nothing(tmp_path: Path) -> None:
 def test_an_open_sandbox_reports_every_leak(tmp_path: Path) -> None:
     result = _probe(tmp_path, network_open=True)
 
-    assert result.stdout.splitlines() == [
+    assert result.exit_code == 1
+    assert result.stderr.strip().removeprefix(egress_check.FAILURE).split("; ") == [
         "direct TCP connection to 1.1.1.1:443 succeeded",
         "direct TCP connection to 8.8.8.8:53 succeeded",
         "direct TCP connection to 9.9.9.9:443 succeeded",
@@ -126,8 +132,32 @@ def test_a_probe_that_cannot_reach_the_proxy_does_not_pass(tmp_path: Path) -> No
 
     assert result.exit_code == 1
     assert "positive control failed: the session proxy at 10.0.0.2:3128 did not answer" in result.output
-    with pytest.raises(EgressProbeError, match="could not run"):
-        raise_for_leaks(result)
+    assert "could not run" in result.stderr
+
+
+def test_retries_until_the_policy_takes_effect(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(egress_check, "PROBE_DEADLINE_SECONDS", 5)
+    attempts = tmp_path / "attempts"
+    _write_tools(
+        tmp_path / "bin",
+        {
+            "timeout": f"""case "$*" in
+                *{_PROXY}*) echo "{_PROXY_ANSWERS}";;
+                *getent*) exit 2;;
+                *1.1.1.1/443*)
+                    count=0
+                    if [ -f "{attempts}" ]; then read -r count < "{attempts}"; fi
+                    echo "$((count + 1))" > "{attempts}"
+                    [ "$count" -lt 2 ];;
+                *) exit 1;;
+            esac""",
+            "getent": "exit 2",
+            "head": "exit 0",
+        },
+    )
+    result = _run_probe(tmp_path / "bin", "10.0.0.2", 3128)
+    assert (result.exit_code, result.output) == (0, "")
+    assert attempts.read_text().strip() == "3"
 
 
 @pytest.mark.parametrize(
@@ -151,7 +181,10 @@ def test_only_the_proxys_own_answer_passes_the_positive_control(
     _write_tools(
         tmp_path / "bin",
         {
-            "timeout": f'shift\ncase "$*" in *{server.getsockname()[1]}*) exec "$@";; esac\nexit 1',
+            "timeout": (
+                f'shift\ncase "$*" in *127.0.0.1/{server.getsockname()[1]}*) exec "$@";; '
+                "*getent*) exit 2;; esac\nexit 1"
+            ),
             "getent": "exit 1",
             "head": f'exec {real_head} "$@"',
         },
@@ -177,6 +210,7 @@ def test_a_missing_tool_fails_the_probe_instead_of_passing_it(tmp_path: Path) ->
 
 
 def _manager(tmp_path: Path, db_factory: Any, runtime: MagicMock) -> SandboxManager:
+    owned_session(SessionManager(db_factory, tmp_path), "abc", "ada")
     return SandboxManager(
         runtime=runtime,
         server_host="172.18.0.1",
@@ -187,75 +221,68 @@ def _manager(tmp_path: Path, db_factory: Any, runtime: MagicMock) -> SandboxMana
     )
 
 
-def _resolv_conf(tmp_path: Path) -> Path:
-    path = tmp_path / "resolv.conf"
-    path.write_text("nameserver 10.96.0.10\n")
-    return path
+@pytest.mark.anyio
+@pytest.mark.parametrize("pool", [False, True])
+async def test_failed_gate_destroys_a_new_sandbox_before_use(tmp_path: Path, db_factory: Any, pool: bool) -> None:
+    runtime = make_runtime_mock()
+    runtime.runtime_kind = "kubernetes"
+    runtime.logs.side_effect = SandboxStartupError("DNS lookup of example.com succeeded")
+    lifecycle = _manager(tmp_path, db_factory, runtime)._session_lifecycle
 
+    with pytest.raises(SandboxStartupError, match="DNS lookup"):
+        if pool:
+            await lifecycle.ensure_warm_sandbox("abc")
+        else:
+            await lifecycle.ensure_session("abc")
 
-def _ready(runtime: MagicMock) -> None:
-    runtime.logs = AsyncMock(return_value="carapace sandbox ready\n")
+    runtime.destroy_sandbox.assert_awaited_once_with("abc", "carapace-sandbox-abc", "container-1")
+    runtime.exec.assert_not_awaited()
+    runtime.write_stdout_log.assert_not_awaited()
 
 
 @pytest.mark.anyio
-async def test_the_check_runs_in_a_throwaway_sandbox_without_proxy(tmp_path: Path, db_factory: Any) -> None:
+@pytest.mark.parametrize(
+    ("kind", "container_id", "running"),
+    [("docker", None, False), ("docker", "original", True), ("kubernetes", "original", False)],
+)
+async def test_failed_gate_keeps_an_existing_workspace(
+    tmp_path: Path, db_factory: Any, kind: str, container_id: str | None, running: bool
+) -> None:
     runtime = make_runtime_mock()
-    _ready(runtime)
-    runtime.list_egress_probes = AsyncMock(return_value={"egress-check-stale": "stale-probe"})
-    runtime.exec = AsyncMock(return_value=ExecResult(stderr="", exit_code=0, output="", stdout=""))
-
-    await _manager(tmp_path, db_factory, runtime).verify_no_direct_egress(_resolv_conf(tmp_path))
-
-    assert runtime.exec.await_args.kwargs["env"] == {"PROXY_TARGET": "172.18.0.1/3128", "DNS_TARGETS": "10.96.0.10/53"}
-    config = runtime.create_sandbox.await_args.args[0]
-    probe_id = config.sandbox_id
-    assert probe_id.startswith("egress-check-")
-    assert (config.name, config.environment) == (f"carapace-sandbox-{probe_id}", {})
-    assert config.labels["carapace.egress-check"] == "true"
-    assert "carapace.session" not in config.labels
-    assert [call.args for call in runtime.destroy_sandbox.await_args_list] == [
-        ("egress-check-stale", "carapace-sandbox-egress-check-stale", "stale-probe"),
-        (probe_id, f"carapace-sandbox-{probe_id}", "container-1"),
+    runtime.runtime_kind = kind
+    runtime.list_inventory.return_value = [
+        SandboxListing(
+            sandbox_id="abc",
+            name="carapace-sandbox-abc",
+            session_id="abc",
+            container_id=container_id,
+            status="running" if running else "scaled_down",
+            pool=False,
+            image=None,
+            created_at=None,
+        )
     ]
+    runtime.is_running.return_value = running
+    runtime.logs.side_effect = SandboxStartupError("positive control failed")
+    lifecycle = _manager(tmp_path, db_factory, runtime)._session_lifecycle
+
+    with pytest.raises(SandboxStartupError, match="positive control"):
+        await lifecycle.ensure_session("abc")
+
+    runtime.suspend_sandbox.assert_awaited_once_with("carapace-sandbox-abc", container_id or "container-1")
+    runtime.destroy_sandbox.assert_not_awaited()
+    runtime.exec.assert_not_awaited()
 
 
 @pytest.mark.anyio
-async def test_a_restart_does_not_wait_for_the_previous_probe_to_be_deleted(tmp_path: Path, db_factory: Any) -> None:
-    """Kubernetes deletes a StatefulSet asynchronously: its name is taken until the deletion finished."""
+async def test_a_missing_marker_never_allows_use(tmp_path: Path, db_factory: Any) -> None:
     runtime = make_runtime_mock()
-    _ready(runtime)
-    runtime.exec = AsyncMock(return_value=ExecResult(stderr="", exit_code=0, output="", stdout=""))
-    being_deleted: set[str] = set()
+    runtime.logs.return_value = ""
+    lifecycle = _manager(tmp_path, db_factory, runtime)._session_lifecycle
+    lifecycle._READY_TIMEOUT_SECONDS = 0
 
-    async def create(config: Any) -> str:
-        if config.name in being_deleted:
-            raise RuntimeError(f"object is being deleted: {config.name} already exists")
-        return "container-1"
+    with pytest.raises(SandboxStartupError, match="did not become ready"):
+        await lifecycle.ensure_session("abc")
 
-    async def destroy(_sandbox_id: str, name: str, _container_id: str | None) -> None:
-        being_deleted.add(name)
-
-    runtime.create_sandbox = AsyncMock(side_effect=create)
-    runtime.destroy_sandbox = AsyncMock(side_effect=destroy)
-    manager = _manager(tmp_path, db_factory, runtime)
-
-    await manager.verify_no_direct_egress(_resolv_conf(tmp_path))
-    await manager.verify_no_direct_egress(_resolv_conf(tmp_path))
-
-    first, second = (call.args[0].name for call in runtime.create_sandbox.await_args_list)
-    assert first != second
-
-
-@pytest.mark.anyio
-async def test_a_leak_raises_and_the_probe_is_removed(tmp_path: Path, db_factory: Any) -> None:
-    runtime = make_runtime_mock()
-    _ready(runtime)
-    leak = "direct TCP connection to 1.1.1.1:443 succeeded\n"
-    runtime.exec = AsyncMock(return_value=ExecResult(stderr="", exit_code=0, output=leak, stdout=leak))
-
-    with pytest.raises(EgressCheckError) as exc_info:
-        await _manager(tmp_path, db_factory, runtime).verify_no_direct_egress(_resolv_conf(tmp_path))
-
-    assert exc_info.value.leaks == ["direct TCP connection to 1.1.1.1:443 succeeded"]
-    probe_id = runtime.create_sandbox.await_args.args[0].sandbox_id
-    runtime.destroy_sandbox.assert_awaited_with(probe_id, f"carapace-sandbox-{probe_id}", "container-1")
+    runtime.destroy_sandbox.assert_awaited_once()
+    runtime.exec.assert_not_awaited()

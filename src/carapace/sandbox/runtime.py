@@ -6,7 +6,6 @@ from typing import Literal, Protocol
 
 from pydantic import BaseModel
 
-EGRESS_PROBE_LABEL = "carapace.egress-check"
 INSTANCE_LABEL = "carapace.instance"
 
 
@@ -161,6 +160,8 @@ def pool_members(listings: Iterable[SandboxListing]) -> dict[str, PoolSandbox]:
 
 class ContainerRuntime(Protocol):
     runtime_kind: SandboxRuntimeKind
+    # Resolved once the server knows which address the sandboxes use to reach its proxy.
+    egress_probe: dict[str, str] | None = None
 
     # -- Sandbox lifecycle (runtime decides Docker vs K8s details) --
     async def create_sandbox(self, config: SandboxConfig) -> str: ...
@@ -190,18 +191,10 @@ class ContainerRuntime(Protocol):
         ...
 
     async def list_inventory(self) -> list[SandboxListing]:
-        """Every sandbox of this instance, pool members and scaled-down ones included; egress probes and
-        sandboxes being deleted left out.
+        """Every sandbox of this instance, pool members and scaled-down ones included; deleting ones left out.
 
         One listing answers everything a session start asks: the user's sandbox count, whether the session
         already has one, and which pool members are free.
-        """
-        ...
-
-    async def list_egress_probes(self) -> dict[str, str]:
-        """Return ``{sandbox_id: container_or_pod_id}`` for this server's live egress-check probes.
-
-        A server killed during its start-up self-test leaves its probe behind, and the next start removes it.
         """
         ...
 
@@ -245,5 +238,8 @@ class ContainerRuntime(Protocol):
     def image_exists(self, tag: str) -> bool: ...
     async def ensure_network(self, name: str, *, internal: bool = False) -> None: ...
     async def get_self_network_info(self) -> dict[str, str]: ...
-    async def logs(self, container_id: str, tail: int = 40) -> str: ...
+    async def logs(self, container_id: str, tail: int | None = 40) -> str:
+        """The log tail, or with tail=None the startup output, raising on a failed egress gate."""
+        ...
+
     async def write_stdout_log(self, container_id: str, message: str) -> None: ...

@@ -225,6 +225,8 @@ Each call is its own connection, so servers that keep state between calls do not
 
 ## Container lifecycle
 
+Each new Docker container and Kubernetes pod must pass the [egress self-test](security.md#sandbox-egress-self-test) before the first command. A warm sandbox pays that cost when the pool creates it, not when a session claims it. If the check fails, the server reports the error and discards the new sandbox. A resumed session keeps its workspace. On upgrade, the server replaces containers and pods without the required check on first use.
+
 - **Creation**: A container is created (or ensured running) when a session needs it — typically on the first tool call. Startup is serialized per session: concurrent callers, such as parallel tool calls in a fresh session, wait for the first one to finish starting the sandbox instead of each claiming or creating their own.
 - **Reuse**: The container stays running for the session's duration. Multiple tool calls reuse the same container.
 - **Idle timeout**: Configurable (default: 60 min). In Docker mode, idle containers are destroyed. In Kubernetes mode, the StatefulSet is scaled to 0 replicas — the PVC is retained, so venvs and workspace state survive.
@@ -299,7 +301,7 @@ Admins see every sandbox of the instance under Admin → Sandboxes (`GET /api/ad
 - **CPU and memory**: the newest sample of the [resource stats](#resource-stats) above, only while the sandbox runs (the history outlives a stop or scale-down by a day), so only for a session's running sandbox this server has sampled. Pool members and sandboxes that are not running show none.
 - **Disk**: the workspace usage, against the provisioned volume on Kubernetes. A running, sampled sandbox shows the newest sample's value; otherwise (not running, or not measured yet) it shows the value measured after its session's last turn or right before its scale-down (the same as the inspector's storage line), muted, with its age in the tooltip. Pool members show none.
 
-The list comes from the runtime (StatefulSets or containers labelled with this instance), so it also shows sandboxes no session row knows anymore; egress self-test probes are left out. The Docker runtime has no warm pool, so there it lists session sandboxes only.
+The list comes from the runtime (StatefulSets or containers labelled with this instance), so it also shows sandboxes no session row knows anymore. The Docker runtime has no warm pool, so there it lists session sandboxes only.
 
 ## Runtimes
 
@@ -317,7 +319,7 @@ Both runtimes implement the same `ContainerRuntime` interface, so the rest of ca
 
 ### Instances
 
-Several carapace servers can share one Docker daemon or Kubernetes namespace, for example a deployment and development stacks. `CARAPACE_SANDBOX_INSTANCE` (default `default`) keeps them apart: every sandbox resource (containers or StatefulSets, warm-pool members and egress-check probes) carries the label `carapace.instance=<instance>`, and a server lists only its own. Startup orphan cleanup, reconciliation, the warm pool and leftover-probe removal therefore never touch another instance's sandboxes. On Docker the instance also names the sandbox network, `carapace-sandbox-<instance>`. Container and StatefulSet names don't include it, so two instances can't run a sandbox of the same id. Session ids are random, so that only matters for a copied data dir. The value must be a valid Kubernetes label value: up to 63 letters, digits, `-`, `_` and `.`, starting and ending with a letter or digit.
+Several carapace servers can share one Docker daemon or Kubernetes namespace, for example a deployment and development stacks. `CARAPACE_SANDBOX_INSTANCE` (default `default`) keeps them apart: every sandbox resource (containers or StatefulSets, including warm-pool members) carries the label `carapace.instance=<instance>`, and a server lists only its own. Startup orphan cleanup, reconciliation and the warm pool therefore never touch another instance's sandboxes. On Docker the instance also names the sandbox network, `carapace-sandbox-<instance>`. Container and StatefulSet names don't include it, so two instances can't run a sandbox of the same id. Session ids are random, so that only matters for a copied data dir. The value must be a valid Kubernetes label value: up to 63 letters, digits, `-`, `_` and `.`, starting and ending with a letter or digit.
 
 ### Server address
 

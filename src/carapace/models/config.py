@@ -414,8 +414,7 @@ class SandboxConfig(BaseSettings):
     k8s_resource_limits_ephemeral_storage: str = ""
     # Remove sandbox resources for sessions that no longer exist on disk at startup.
     cleanup_orphans_on_startup: bool = True
-    # The start-up egress self-test (docs/security.md). Switching it off is for development only; production must
-    # keep it.
+    # Gate each sandbox on the egress self-test (docs/security.md). Disable only for development.
     egress_self_test: bool = True
 
     @model_validator(mode="after")

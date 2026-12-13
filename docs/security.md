@@ -252,20 +252,24 @@ The sentinel does not know which names are internal. So the proxy refuses privat
 
 Where the sandbox network isolation is enforced (Docker's internal network, or on Kubernetes a NetworkPolicy the CNI enforces), the sandbox cannot resolve names, so a DNS lookup cannot carry data past the proxy and its domain checks; see [No DNS from the sandbox](sandbox.md#no-dns-from-the-sandbox).
 
-## Start-up egress self-test
+## Sandbox egress self-test
 
-Every domain check above assumes that sandbox traffic has to pass the session proxy. That assumption breaks silently: a Kubernetes CNI that does not enforce NetworkPolicy, another policy that grants sandbox pods wider egress, or a Docker sandbox network that is not internal. Without `exec` review the network boundary is the only layer, so carapace checks it before it serves anything.
+Every domain check above assumes that sandbox traffic has to pass the session proxy. That assumption breaks silently: a Kubernetes CNI that does not enforce NetworkPolicy, another policy that grants sandbox pods wider egress, or a Docker sandbox network that is not internal. Even a correct policy can take a few seconds to apply to a new pod. So each sandbox checks its own network before running any session command, including setup and [warm-pool](sandbox.md#container-lifecycle) work.
 
-At start, once the session proxy listens, the server creates one throwaway sandbox (`carapace-sandbox-egress-check-<random>`, a fresh name per start) with the same image, network, labels and therefore NetworkPolicy as a session's sandbox, but without proxy settings. Inside it, it tries:
+On Kubernetes an init container with the sandbox image but no workspace runs the check. Even if Kubernetes replaces a pod under the same name, its sandbox container cannot start until the check passes. A container restart within the same pod keeps the network and needs no new check. On Docker the container checks before it reports ready. The server waits for that marker even when it finds the container already running after a server restart. Docker does not restart these containers automatically. An administrator with daemon access can bypass this protection, for example by restarting a container by hand.
+
+The sandbox tries the following in parallel:
 
 - a request to the session proxy without credentials, which must get the proxy's own `407` answer. This positive control proves that the probe can open connections at all (a `bash` without `/dev/tcp`, a broken pod network or a misbehaving `timeout` would otherwise make every attempt fail and read as "sealed"), and that the address sandboxes are given really leads to the server. A TCP handshake alone would not: a relay in between (like the [dev stack's](development.md#how-sandboxes-reach-the-server)) accepts connections even when it can't reach the server,
 - direct TCP connections to `1.1.1.1:443`, `8.8.8.8:53` and `9.9.9.9:443`,
 - a TCP connection to port 53 of every non-loopback resolver in the server's own `/etc/resolv.conf`. On Kubernetes that is the cluster DNS: sandbox pods run with `dnsPolicy: None`, so a lookup by name fails there even when a namespace policy such as "allow DNS to kube-system" lets them reach kube-dns directly, which is a channel for data,
 - a DNS lookup of `example.com` by name, which tests Docker's embedded resolver.
 
-Each attempt has a 5-second timeout. If any of the leaks succeeds, the server logs what got out, the likely cause and the fix for its runtime, and exits with status 1. If the probe cannot run (the positive control fails, a tool is missing), the server says so and exits too, since it cannot tell whether sandboxes are sealed. The probe sandbox is removed either way, and leftovers from a server that was killed mid-check (labelled `carapace.egress-check` and with the server's [instance](sandbox.md#instances), on Kubernetes also with the release's `app.kubernetes.io/instance`) are removed before the next one starts. The [dev stack](development.md#dev-stack) passes it too, on a Mac as well. A development server that can't can switch it off with `CARAPACE_SANDBOX_EGRESS_SELF_TEST=false`; the server then logs a warning at every start. Never switch it off for a server that runs real sessions: a deployment where the check fails is not safe to run.
+Each attempt costs at most one 0.5-second network timeout. The sandbox retries for up to 10 seconds. If traffic still gets out or the proxy cannot be reached, the sandbox fails to start and the error says what went wrong. The server stays up. It destroys a failed new or pool sandbox, but stops an existing session's sandbox without deleting its workspace.
 
-Limits: the probe needs `bash`, `timeout` and `getent` in the sandbox image. Its public targets are fixed, so a network that blocks exactly these addresses but nothing else would pass. In-cluster services other than the cluster DNS (postgres, the Bitwarden proxies) are not probed; the chart's NetworkPolicy keeps sandboxes away from them, and a wider policy would have to be found by hand. On Kubernetes the check adds the creation of one sandbox pod to the server's start-up time.
+The [dev stack](development.md#dev-stack) passes the check too. For development only, `CARAPACE_SANDBOX_EGRESS_SELF_TEST=false` disables it and logs a warning at server start. Never switch it off for a server that runs real sessions.
+
+Limits: an open path slower than the timeout looks sealed. A network that blocks exactly the fixed targets but nothing else would also pass. In-cluster services other than the cluster DNS (postgres, the Bitwarden proxies) are not probed; the chart's NetworkPolicy keeps sandboxes away from them, and a wider policy would have to be found by hand. The check is not continuous: a later change to the network does not trigger it on running sandboxes.
 
 ## Skill builder
 

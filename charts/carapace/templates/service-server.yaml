@@ -6,8 +6,8 @@ metadata:
     {{- include "carapace.labels" . | nindent 4 }}
     app.kubernetes.io/component: server
 spec:
-  # The start-up egress self-test reaches the proxy through this Service before the api port
-  # listens, so before the pod is Ready. Recreate rollouts never have a ready pod to protect.
+  # The first warm pool fill needs a 407 from the proxy before the API's startup probe can pass.
+  # With one replica and Recreate rollouts there is no ready server to route to instead.
   publishNotReadyAddresses: true
   selector:
     app.kubernetes.io/name: carapace

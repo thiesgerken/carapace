@@ -16,8 +16,8 @@ from docker.types import Mount as DockerMount
 from docker.utils.socket import consume_socket_output, demux_adaptor, frames_iter
 from loguru import logger
 
+from .egress_check import FAILURE, INCONCLUSIVE, probe_failure, probe_script
 from .runtime import (
-    EGRESS_PROBE_LABEL,
     INSTANCE_LABEL,
     ContainerConfig,
     ContainerGoneError,
@@ -297,15 +297,6 @@ class DockerRuntime(ContainerRuntime):
 
         return await asyncio.to_thread(_list)
 
-    async def list_egress_probes(self) -> dict[str, str]:
-        def _list() -> dict[str, str]:
-            containers = self._client.containers.list(
-                all=True, filters={"label": [f"{EGRESS_PROBE_LABEL}=true", f"{INSTANCE_LABEL}={self._instance}"]}
-            )
-            return {c.labels["carapace.sandbox"]: c.id or "" for c in containers}
-
-        return await asyncio.to_thread(_list)
-
     def _sessions_with_workspace(self) -> set[str]:
         if self._data_dir is None:
             return set()
@@ -334,7 +325,7 @@ class DockerRuntime(ContainerRuntime):
                     created_at=datetime.fromisoformat(c.attrs["Created"]),
                 )
                 for c in containers
-                if "carapace.session" in c.labels and c.labels.get(EGRESS_PROBE_LABEL) != "true"
+                if "carapace.session" in c.labels
             ]
             with_container = {listing.session_id for listing in listings}
             suspended = sorted(self._sessions_with_workspace() - with_container)
@@ -412,14 +403,22 @@ class DockerRuntime(ContainerRuntime):
         config: ContainerConfig,
         mounts: list[DockerMount],
     ) -> docker.models.containers.Container:
+        command = config.command or ["sh", "-c", "echo 'carapace sandbox ready' && exec sleep infinity"]
+        environment = config.environment
+        if self.egress_probe is not None:
+            # No restart policy: this is the only start of this container. Do not publish readiness before
+            # the probe passes, including when a server restart interrupts the wait.
+            args = ["sh", "-c", command] if isinstance(command, str) else command
+            command = ["/bin/bash", "-c", probe_script() + '\nexec "$@"', "egress-check", *args]
+            environment = {**environment, **self.egress_probe}
         return self._client.containers.create(
             image=config.image,
             name=config.name,
-            command=config.command or ["sh", "-c", "echo 'carapace sandbox ready' && exec sleep infinity"],
+            command=command,
             labels=config.labels,
             mounts=mounts,
             network=config.network,
-            environment=config.environment or None,
+            environment=environment or None,
             mem_limit=_SANDBOX_MEMORY_LIMIT,
             detach=True,
         )
@@ -530,17 +529,32 @@ class DockerRuntime(ContainerRuntime):
         def _check() -> bool:
             try:
                 container = self._client.containers.get(container_id)
+                # A pre-upgrade container's ready marker proves nothing. Recreate it with its workspace.
+                if self.egress_probe is not None and container.attrs["Config"]["Cmd"][3:4] != ["egress-check"]:
+                    return False
                 return container.status == "running"
             except NotFound:
                 return False
 
         return await asyncio.to_thread(_check)
 
-    async def logs(self, container_id: str, tail: int = 40) -> str:
+    async def logs(self, container_id: str, tail: int | None = 40) -> str:
         def _logs() -> str:
             try:
                 container = self._client.containers.get(container_id)
-                return container.logs(tail=tail, timestamps=True).decode("utf-8", errors="replace")
+                if tail is not None:
+                    return container.logs(tail=tail, timestamps=True).decode("utf-8", errors="replace")
+                # The entrypoint prints the verdict first. Assignment messages can push it out of the tail,
+                # and the sandbox can write arbitrarily much to PID 1's stdout afterwards.
+                stream = container.logs(stream=True, follow=False)
+                try:
+                    line = next(iter(stream), b"").decode("utf-8", errors="replace").strip()
+                finally:
+                    stream.close()
+                if line.startswith((FAILURE, INCONCLUSIVE)):
+                    network = self._network_name_cache.get(self._network_name, self._network_name)
+                    raise probe_failure(line, docker_network=network)
+                return line
             except NotFound:
                 return "(container not found)"
 

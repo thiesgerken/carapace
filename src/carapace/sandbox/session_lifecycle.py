@@ -20,12 +20,11 @@ from ..database.models import SandboxTokenRow
 from ..git.store import parse_author
 from ..security.context import ApprovalSource, ApprovalVerdict, BoundaryEvaluation
 from ..spans import span
-from .egress_check import PROBE_SCRIPT, probe_env, raise_for_leaks
+from .egress_check import SandboxStartupError
 from .exec_scope import RunningExec
 from .hot import HOT_OFF, HotKnobs, HotSandbox, PrefetchSkill, PreSessionTokens, hot_assignments
 from .prefetch import PREFETCH_TIMEOUT_SECONDS, STOP_PREFETCH_COMMAND, prefetch
 from .runtime import (
-    EGRESS_PROBE_LABEL,
     ContainerGoneError,
     ContainerRuntime,
     DuplicateSandboxError,
@@ -373,6 +372,10 @@ class SandboxSessionLifecycle:
                 )
                 logger.info(f"Resumed sandbox {sandbox_name} for session {session_id}")
                 return sc
+            except SandboxStartupError:
+                self.prepare_session_recreate(session_id)
+                await self._runtime.suspend_sandbox(sandbox_name, sc.container_id)
+                raise
             except Exception:
                 logger.opt(exception=True).debug(f"Resume failed for {sandbox_name}, will recreate")
             await self.log_container_tail(sc.container_id, session_id)
@@ -421,6 +424,10 @@ class SandboxSessionLifecycle:
                         await self.wait_for_ready(existing_id, session_id)
                         logger.info(f"Resumed orphaned sandbox {sandbox_name} for session {session_id}")
                     else:
+                        # Docker calls a container running while its entrypoint is still checking egress.
+                        # A server restart may have interrupted the first wait.
+                        if self._runtime.runtime_kind == "docker":
+                            await self.wait_for_ready(existing_id, session_id)
                         logger.info(f"Re-attached to running sandbox {sandbox_name} for session {session_id}")
                     sc = SessionContainer(
                         container_id=existing_id,
@@ -438,6 +445,9 @@ class SandboxSessionLifecycle:
                         event="resume" if resumed else "reattach",
                     )
                     return sc
+                except SandboxStartupError:
+                    await self._runtime.suspend_sandbox(sandbox_name, existing_id)
+                    raise
                 except Exception:
                     logger.opt(exception=True).debug(
                         f"Failed to re-attach/resume orphaned sandbox {sandbox_name}, will recreate"
@@ -466,7 +476,21 @@ class SandboxSessionLifecycle:
             )
             with span("sandbox", "create"):
                 container_id = await self._runtime.create_sandbox(sandbox_config)
-            await self.wait_for_ready(container_id, session_id)
+            try:
+                await self.wait_for_ready(container_id, session_id)
+            except SandboxStartupError:
+                # Docker recreates the container even for a resumed workspace. A PVC can also outlive
+                # the StatefulSet, so keep storage recorded in the snapshot even if the listing is empty.
+                snapshot = load_sandbox_snapshot(self._session_factory, session_id)
+                if (
+                    inventory is None
+                    or any(item.session_id == session_id for item in inventory.listings)
+                    or (snapshot is not None and snapshot.storage_present)
+                ):
+                    await self._runtime.suspend_sandbox(sandbox_name, container_id)
+                else:
+                    await self._runtime.destroy_sandbox(session_id, sandbox_name, container_id)
+                raise
             await self.log_assignment(
                 container_id,
                 sandbox_id=sandbox_id,
@@ -724,6 +748,9 @@ class SandboxSessionLifecycle:
                     )
                     logger.info(f"Claimed {'hot' if hot else 'warm'} sandbox {sandbox_name} for session {session_id}")
                     return sc, hot is not None
+                except SandboxStartupError:
+                    await self._destroy_pool_member(sandbox_id, container_id)
+                    raise
                 except BaseException:
                     self._state.sessions.pop(session_id, None)
                     self._state.stashed_session_env.pop(session_id, None)
@@ -804,6 +831,9 @@ class SandboxSessionLifecycle:
                 await self.wait_for_ready(existing_id, sandbox_id)
                 logger.info(f"Resumed warm sandbox {sandbox_name}")
                 return existing_id
+            except SandboxStartupError:
+                await self._destroy_pool_member(sandbox_id, existing_id)
+                raise
             except Exception:
                 logger.opt(exception=True).debug(f"Resume failed for warm sandbox {sandbox_name}, will recreate")
                 await self.log_container_tail(existing_id, sandbox_id)
@@ -827,49 +857,13 @@ class SandboxSessionLifecycle:
             command=self._sandbox_command(),
         )
         container_id = await self._runtime.create_sandbox(sandbox_config)
-        await self.wait_for_ready(container_id, sandbox_id)
+        try:
+            await self.wait_for_ready(container_id, sandbox_id)
+        except SandboxStartupError:
+            await self._destroy_pool_member(sandbox_id, container_id)
+            raise
         logger.info(f"Created warm sandbox {sandbox_name} ({container_id[:12]})")
         return container_id
-
-    async def verify_no_direct_egress(self, resolv_conf: Path) -> None:
-        """Probe from a throwaway sandbox that nothing leaves it except through the session proxy.
-
-        Raises ``EgressCheckError`` when the probe got out, ``EgressProbeError`` when it could not tell.
-        The probe is a real sandbox, so it sits behind the same network, labels and NetworkPolicy as every
-        session's. The session proxy must already listen: it is the probe's positive control.
-        *resolv_conf* is the server's own resolver config (``/etc/resolv.conf``), whose resolvers the probe must
-        not reach.
-        """
-        env = probe_env(self._server_host, self._proxy_port, resolv_conf.read_text())
-        # Unique per run: Kubernetes deletes a StatefulSet asynchronously, so a name is not free again right after
-        # the previous run's probe was deleted, and releases sharing a namespace must not share a probe.
-        probe_id = f"egress-check-{secrets.token_hex(4)}"
-        name = self.sandbox_name_for_id(probe_id)
-        with span("sandbox", "egress check"):
-            # A server killed during an earlier check left its probe behind.
-            for leftover_id, leftover_container in (await self._runtime.list_egress_probes()).items():
-                await self._runtime.destroy_sandbox(
-                    leftover_id, self.sandbox_name_for_id(leftover_id), leftover_container
-                )
-                logger.info(f"Removed leftover egress-check sandbox {leftover_id}")
-            container_id = await self._runtime.create_sandbox(
-                SandboxConfig(
-                    name=name,
-                    sandbox_id=probe_id,
-                    session_id=probe_id,
-                    image=self._base_image,
-                    labels={"carapace.sandbox": probe_id, "carapace.managed": "true", EGRESS_PROBE_LABEL: "true"},
-                    environment={},
-                    command=self._sandbox_command(),
-                )
-            )
-            try:
-                await self.wait_for_ready(container_id, probe_id)
-                result = await self._runtime.exec(container_id, ["bash", "-c", PROBE_SCRIPT], timeout=60, env=env)
-            finally:
-                await self._runtime.destroy_sandbox(probe_id, name, container_id)
-        raise_for_leaks(result)
-        logger.info("Sandbox egress self-test passed: no direct connection or DNS lookup got out")
 
     async def log_container_tail(self, container_id: str, session_id: str) -> None:
         """Log the last lines of a dead/stopped container for troubleshooting."""
@@ -881,20 +875,22 @@ class SandboxSessionLifecycle:
             logger.opt(exception=True).warning(f"Could not retrieve logs from container {container_id[:12]}")
 
     async def wait_for_ready(self, container_id: str, session_id: str) -> None:
-        """Poll container logs until the ready marker appears."""
+        """Never hand out a sandbox whose startup did not complete."""
         with span("sandbox", "wait_for_ready") as wait:
-            last_output = ""
-            for _ in range(self._READY_TIMEOUT_SECONDS):
-                last_output = await self._runtime.logs(container_id, tail=10)
-                if self._READY_MARKER in last_output:
-                    wait.attrs["ready"] = True
-                    return
-                await asyncio.sleep(1)
             wait.attrs["ready"] = False
-            logger.warning(
-                f"Sandbox for {session_id} did not become ready within {self._READY_TIMEOUT_SECONDS}s "
-                f"(container={container_id}); last log tail: {last_output!r}"
-            )
+            try:
+                async with asyncio.timeout(self._READY_TIMEOUT_SECONDS):
+                    while True:
+                        output = await self._runtime.logs(container_id, tail=None)
+                        if self._READY_MARKER in output:
+                            wait.attrs["ready"] = True
+                            return
+                        await asyncio.sleep(0.1 if self._runtime.runtime_kind == "docker" else 1)
+            except TimeoutError as exc:
+                raise SandboxStartupError(
+                    f"Sandbox for {session_id} did not become ready within {self._READY_TIMEOUT_SECONDS}s "
+                    f"(container={container_id})"
+                ) from exc
 
     async def clone_knowledge_repo(
         self,

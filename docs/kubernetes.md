@@ -132,7 +132,7 @@ Nothing else frees a scaled-down sandbox, so abandoned sessions keep their PVC. 
 
 - **Unclaimed warm-pool members** hold no user data. Pool maintenance (at startup and every 60 s) deletes members whose pod template uses a different image and refills the pool from the configured one. Until then, new sessions skip stale members when claiming and fall back to another member or a cold create.
 - **Session sandboxes scaled to 0** get their pod template switched to the configured image right before they are scaled back up. Scaling up from 0 starts a fresh pod anyway, and the workspace and `/tmp` live on the PVC, so nothing is lost.
-- **Running session sandboxes** are never touched. They pick up the new image the next time they are resumed after an idle scale-down.
+- **Running session sandboxes** normally pick up the new image the next time they are resumed after an idle scale-down. A pod without the required [egress check](security.md#sandbox-egress-self-test) is replaced on first use, keeping the PVC.
 
 Images are compared as plain reference strings. Re-pushing a mutable tag such as `:latest` under the same name is not detected, which is another reason to pin a specific version tag.
 
@@ -384,7 +384,7 @@ Two more policies, in the builder namespace, cover the [skill builder](builder.m
 > - Another NetworkPolicy in the same namespace grants sandbox pods broader egress (Kubernetes NetworkPolicy is **additive** — a permissive policy cannot be overridden by a restrictive one).
 > - Namespace-level or cluster-level network rules (e.g. Cilium `CiliumNetworkPolicy`, Calico `GlobalNetworkPolicy`) open additional egress paths for sandbox pods.
 >
-> The server checks this at every start: it creates a probe sandbox pod and refuses to start if that pod can open a direct connection or resolve a name (see [Start-up egress self-test](security.md#start-up-egress-self-test)). A server that crash-loops with `Sandbox egress self-test failed` in its log is the symptom of one of the cases above. The check covers a few public addresses; a policy that blocks exactly those would still pass, so after changing network rules you can also check by hand:
+> Each sandbox pod runs the [egress self-test](security.md#sandbox-egress-self-test) in the `egress-check` init container before the sandbox container can start. It retries for up to 10 seconds to let NetworkPolicy take effect. `Sandbox egress self-test failed` on sandbox start points to one of the cases above, even if the server is healthy. The check covers a few public addresses; a policy that blocks exactly those would still pass, so after changing network rules you can also check by hand:
 >
 > ```bash
 > # Exec into a sandbox pod and confirm it cannot reach the internet directly
