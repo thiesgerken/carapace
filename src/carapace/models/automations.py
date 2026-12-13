@@ -101,7 +101,10 @@ class AutomationDefinitionInput(BaseModel):
     archive_previous_sessions: bool = False
     # The sessions its runs create start in the background. A session it reuses is never moved.
     start_in_background: bool = False
-    persistent_session_id: str | None = None
+    persistent_session_id: str | None = Field(
+        default=None,
+        description="An attended session ID, or '@new' on POST or PUT to create one in the background on save.",
+    )
     agent_model_name: str | None = None
     sentinel_model_name: str | None = None
     title_model_name: str | None = None

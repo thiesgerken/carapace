@@ -49,6 +49,9 @@ function fakeServer(runPages: Record<string, { items: ReturnType<typeof run>[]; 
           return new Response(null, { status: 500 });
         }
         if (method === "PUT" && requests.holdPuts) await new Promise<void>((release) => requests.holdPuts!.push(release));
+        if (body.persistent_session_id === "@new") {
+          return Response.json({ ...body, persistent_session_id: "created-chat", summary: automation().summary });
+        }
         return Response.json({ ...body, summary: automation().summary });
       }
       if (url.pathname === "/api/knowledge/skills") {
@@ -206,6 +209,31 @@ test("the persistent session offers unowned chats and the automation's own sessi
     assert.ok(requests.some((request) => request.path === "/api/sessions?owner=none&limit=50"));
     // Persistent mode without a session is an unsaved choice, not a fresh-session automation.
     assert.ok(view.container.textContent!.includes("Unsaved changes"));
+    await view.unmount();
+  } finally {
+    restore();
+  }
+});
+
+test("creating a persistent session waits for Save and later saves reuse the returned chat", async () => {
+  const restore = installDom();
+  const requests = fakeServer();
+  try {
+    const view = await renderDetail(automation({ unattended: false, start_in_background: true }));
+    await click(button(view.container, "Persistent session"));
+    await click(button(view.container, "Create on save"));
+    assert.equal(view.container.querySelector('input[list="automation-session-options"]'), null);
+    assert.equal(puts(requests).length, 0);
+    await click(button(view.container, "Enabled"));
+    assert.equal(puts(requests)[0].persistent_session_id, null);
+    await click(button(view.container, "Save"));
+    const save = puts(requests)[1];
+    assert.deepEqual([save.persistent_session_id, save.start_in_background], ["@new", false]);
+    const input = view.container.querySelector<HTMLInputElement>('input[list="automation-session-options"]')!;
+    assert.equal(input.value, "created-chat");
+    await setInputValue(view.container.querySelector<HTMLInputElement>('input[placeholder="Nightly inbox review"]')!, "Evening digest");
+    await click(button(view.container, "Save"));
+    assert.equal(puts(requests)[2].persistent_session_id, "created-chat");
     await view.unmount();
   } finally {
     restore();

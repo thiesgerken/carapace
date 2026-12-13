@@ -2748,6 +2748,44 @@ def _owner_of(client, auth_headers, session_id: str) -> dict | None:
     return client.get(f"/api/sessions/{session_id}", headers=auth_headers).json()["owner"]
 
 
+def test_saving_an_automation_creates_one_persistent_session_for_its_runs(client, auth_headers, monkeypatch):
+    monkeypatch.setattr(srv._engine, "submit_run", AsyncMock(return_value=_STARTED))
+    created = _save_automation(client, auth_headers, "digest", "@new")
+    assert created.status_code == 201
+    chat = created.json()["persistent_session_id"]
+    session = client.get(f"/api/sessions/{chat}", headers=auth_headers).json()
+    assert (session["origin"], session["owner"]["id"], session["title"]) == ("automation", "digest", "Digest")
+    assert session["visibility"] == "background"
+    assert not session["attributes"]["unattended"] and not session["attributes"]["archived"]
+    assert session["latest_automation_run"] is None
+
+    run = client.post("/api/automations/digest/run", headers=auth_headers).json()
+    assert (run["session_id"], run["created_new_session"]) == (chat, False)
+
+    replaced = _save_automation(client, auth_headers, "digest", "@new", update=True)
+    assert replaced.status_code == 200
+    other = replaced.json()["persistent_session_id"]
+    assert other != chat
+    assert _owner_of(client, auth_headers, chat)["id"] == "digest"
+    assert _owner_of(client, auth_headers, other)["id"] == "digest"
+    assert client.get("/api/automations/digest", headers=auth_headers).json()["persistent_session_id"] == other
+
+    client.delete("/api/automations/digest", headers=auth_headers)
+    released = client.get(f"/api/sessions/{other}", headers=auth_headers).json()
+    assert (released["owner"], released["origin"], released["attributes"]["archived"]) == (None, "automation", False)
+
+
+def test_rejected_saves_leave_no_persistent_session_behind(client, auth_headers):
+    _save_automation(client, auth_headers, "digest", None)
+    sessions = srv._engine.session_mgr.list_sessions()
+    assert _save_automation(client, auth_headers, "digest", "@new").status_code == 409
+    body = {"id": "review", "name": "Review", "prompt": "Review.", "persistent_session_id": "@new"}
+    assert client.post("/api/automations", headers=auth_headers, json=body).status_code == 422
+    body.update(unattended=False, start_in_background=True)
+    assert client.post("/api/automations", headers=auth_headers, json=body).status_code == 422
+    assert srv._engine.session_mgr.list_sessions() == sessions
+
+
 def test_an_automation_owns_its_persistent_session_until_it_leaves_it(client, auth_headers):
     chat = srv._engine.session_mgr.create_session("user", user="thies").session_id
     other = srv._engine.session_mgr.create_session("user", user="thies").session_id

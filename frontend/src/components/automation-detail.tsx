@@ -66,6 +66,7 @@ import { cn } from "@/lib/utils";
 
 /** Chats offered for the persistent session; any other one can still be entered by its id. */
 const ASSIGNABLE_CHATS = 50;
+const NEW_PERSISTENT_SESSION = "@new";
 
 const inputClass =
   "w-full rounded-lg border border-border bg-background px-2.5 py-1.5 text-sm outline-none transition-colors focus:border-ring focus:ring-2 focus:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-60";
@@ -172,6 +173,7 @@ export function AutomationDetail({
   const dirty = saved === null || hasUnsavedDraft(draft, saved);
   const problem = automationProblem(toSave);
   const persistent = draft.persistent_session_id != null;
+  const createOnSave = draft.persistent_session_id === NEW_PERSISTENT_SESSION;
   // The new-session options follow the saved mode: against a persistent definition they could not be saved.
   const freshSession = base.persistent_session_id == null;
   const showSessionOptions = !persistent && freshSession;
@@ -431,12 +433,32 @@ export function AutomationDetail({
                       onChange={(mode) => setDraft((current) => ({ ...current, persistent_session_id: mode ? (current.persistent_session_id ?? "") : null }))}
                     />
                     {persistent ? (
-                      <PersistentSessionField
-                        value={draft.persistent_session_id ?? ""}
-                        sessions={assignableSessions}
-                        disabled={busy}
-                        onChange={(persistentSessionId) => setDraft((current) => ({ ...current, persistent_session_id: persistentSessionId }))}
-                      />
+                      <>
+                        <Segmented
+                          label={t("fields.persistentSession")}
+                          value={createOnSave}
+                          disabled={busy}
+                          options={[
+                            { value: false, label: t("fields.useExistingSession") },
+                            { value: true, label: t("fields.createSessionOnSave") },
+                          ]}
+                          onChange={(create) => {
+                            if (create === createOnSave) return;
+                            const id = create ? NEW_PERSISTENT_SESSION : (automation?.persistent_session_id ?? "");
+                            setDraft((current) => ({ ...current, persistent_session_id: id }));
+                          }}
+                        />
+                        {createOnSave ? (
+                          <p className="text-xs text-muted-foreground">{t("fields.createSessionOnSaveHelp")}</p>
+                        ) : (
+                          <PersistentSessionField
+                            value={draft.persistent_session_id ?? ""}
+                            sessions={assignableSessions}
+                            disabled={busy}
+                            onChange={(persistentSessionId) => setDraft((current) => ({ ...current, persistent_session_id: persistentSessionId }))}
+                          />
+                        )}
+                      </>
                     ) : freshSession ? (
                       <>
                         <OptionSwitch icon={EyeOff} label={t("fields.startInBackground")} help={t("fields.startInBackgroundHelp")} checked={base.start_in_background} disabled={busy} onChange={(on) => saveNow("start_in_background", { start_in_background: on })} />

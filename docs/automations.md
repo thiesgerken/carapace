@@ -110,6 +110,10 @@ If `archive_previous_sessions` is set, the run archives any earlier sessions thi
 
 If `persistent_session_id` is set, the run reuses an existing session instead of creating a new one.
 
+Choose **Use existing** to pick a chat, or **Create on save** to start one for the automation. The latter creates one attended session in the background, titled with the automation's name. It belongs to the automation and has origin `automation`, just like a session a run creates. A run leaves it wherever it is: the agent can bring it forward with `move_session` when it needs you.
+
+On `POST` or `PUT`, send `"persistent_session_id": "@new"` with `"unattended": false` to create the session on save. The answer and the stored definition carry its actual ID. Send that ID on subsequent edits: sending `@new` again creates another session.
+
 Restrictions enforced by validation:
 
 - the referenced session must exist, be the user's, and belong to no other automation (checked on save; the error names the automation that owns it)
@@ -162,7 +166,7 @@ A listed skill that is missing from `skills/flake.nix` or turned off does not fa
 
 An automation owns the sessions its runs create and its persistent session. The sidebar row and the chat header show the owner's name as a badge, which opens the automation. The session API returns it as `owner: {kind, id, name, icon}`, `null` for the user's own chats.
 
-The owner is written in two places only: when a run creates a session, and when an automation is saved with a `persistent_session_id`. Saving accepts a session without owner or one this automation already owns, and rejects any other with a `409`. When an automation points at another persistent session, or at none, a chat it leaves loses its owner; one of its own run sessions keeps it. Deleting an automation clears the owner of every session it owned, its runs included. Such sessions become normal chats in the list; their origin stays `automation`, so [memory](memory.md) still treats them as automation sessions.
+The owner is written in two places only: when a run creates a session, and when an automation is saved with a `persistent_session_id`. Saving accepts a session without owner or one this automation already owns, and rejects any other with a `409`. When an automation points at another persistent session, or at none, a chat you started loses its owner; a session the automation created on save or on a run keeps it. Deleting an automation clears the owner of every session it owned without archiving it. These sessions become normal chats in the list, but their origin stays the same, so [memory](memory.md) still treats those the automation created as automation sessions.
 
 ## Run context in the session
 
@@ -267,7 +271,7 @@ Cron-triggered runs use `trigger_kind="cron"`. Manual API-triggered runs use `tr
 - Unattended automation sessions can emit `unattended_turn_completed` and `unattended_turn_failed` notifications. A run whose agent ends it with `task_failed` counts as failed (failure marker, `unattended_turn_failed`), but the session's queue goes on with the next run.
 - A run that finds its persistent session busy waits in the session's queue (see [Queued runs](#queued-runs)), whether it fired on a schedule or through the API.
 - Automation sessions stay out of long-term memory unless `memory_enabled` is set, so a recurring automation does not flood the weekly digests with near-identical runs.
-- Fresh sessions created by an automation only see the memory block when the automation sets `memory_context`, for example a daily digest automation that should know the user and the recent history. It costs input tokens on every run and exposes recent personal context to the automation. A `persistent_session_id` session is your own chat and keeps its block either way. The two flags are separate on purpose: an automation that reads memory is not extracted back into it unless it also sets `memory_enabled`, so its own summaries of memory don't feed the next digests.
+- Sessions an automation creates, on save or on a run, only see the memory block when their latest run's automation sets `memory_context`, for example a daily digest automation that should know the user and the recent history. It costs input tokens on every run and exposes recent personal context to the automation. A chat you started yourself keeps its block even as a persistent session. The two flags are separate on purpose: an automation that reads memory is not extracted back into it unless it also sets `memory_enabled`, so its own summaries of memory don't feed the next digests.
 
 ## Related docs
 
