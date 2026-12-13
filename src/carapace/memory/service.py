@@ -142,8 +142,8 @@ class MemoryService:
         """The block for *state*'s agent prompt: automation sessions only with their automation's memory_context,
         other unattended sessions never (nobody chose to give them personal context).
 
-        Automation sessions go by origin, like extraction eligibility: a persistent session an automation runs in
-        is the user's chat and keeps its block, although its latest_automation_run stays set.
+        As for extraction, origin decides: a chat the user started keeps its block even when an automation
+        runs in it and latest_automation_run stays set.
         """
         if state.origin == "automation":
             automation = (

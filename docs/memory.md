@@ -265,7 +265,7 @@ See [persistent-context.md](persistent-context.md) for how the knowledge repo re
 
 The main agent's system prompt carries a **memory block**: what has been going on lately, built from your current records without an LLM call (`memory/prompt_block.py`). Compaction, the sentinel, the titler and memory tasks never get it, so memory cannot feed back into itself.
 
-Interactive sessions get it, including a persistent session an automation runs in. Sessions an automation creates get it only when their automation sets `memory_context` (see [automations.md](automations.md)), and other unattended sessions never do. `memory_context` is independent of `memory_enabled`, so an automation that reads memory isn't extracted back into it by default.
+Interactive chats you started yourself get it, even when an automation runs in them. Sessions an automation creates, on save or on a run, get it only when their latest run's automation sets `memory_context` (see [automations.md](automations.md)), and other unattended sessions never do. `memory_context` is independent of `memory_enabled`, so an automation that reads memory isn't extracted back into it by default.
 
 - **Selection** walks back from now, newest first, and takes per period the highest level that exists:
   - the current week: its session extractions

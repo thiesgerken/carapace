@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Generator
+from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Annotated, Literal
@@ -22,7 +24,7 @@ from ..models.automations import (
 )
 from ..models.session import SessionAutomationRunContext, SessionOwner, TurnTrigger
 from ..session.errors import SessionConflictError
-from ..user_defaults import apply_automation_model_defaults, effective_user_budget
+from ..user_defaults import apply_automation_model_defaults, apply_user_model_defaults, effective_user_budget
 from ..ws_models import TurnMessage
 from .auth import require
 from .sessions import SessionInfo, archive_session, keyset_cursor, owner_info, parse_keyset_cursor, session_info
@@ -324,9 +326,34 @@ def _check_persistent_session(automation: AutomationDefinition) -> None:
         )
 
 
+@contextmanager
+def _prepare_persistent_session(automation: AutomationDefinition, user: UserIdentity) -> Generator[None]:
+    if automation.persistent_session_id != "@new":
+        _check_persistent_session(automation)
+        yield
+        return
+
+    # Session creation commits separately. A rejected save (e.g. a duplicate id) must not leave a chat behind.
+    session_mgr = server._engine.session_mgr
+    with ExitStack() as rollback:
+        state = session_mgr.create_session(
+            "automation",
+            user=automation.user,
+            budget=effective_user_budget(server._engine.config, user.config),
+            visibility="background",
+        )
+        rollback.callback(session_mgr.delete_session, state.session_id)
+        state.title = automation.name
+        apply_user_model_defaults(state, user.config)
+        session_mgr.save_state(state)
+        automation.persistent_session_id = state.session_id
+        yield
+        rollback.pop_all()
+
+
 def _move_persistent_session(automation: AutomationDefinition, *, previous_session_id: str | None) -> None:
     """Release the persistent session the automation leaves and take the new one. A left session the user deleted
-    is skipped, and so is one of the automation's own runs: run sessions keep their owner while it exists."""
+    is skipped, and so is one the automation created: those keep their owner while it exists."""
     left = previous_session_id if previous_session_id != automation.persistent_session_id else None
     left_state = server._engine.session_mgr.load_state(left) if left is not None else None
     if left_state is not None and left_state.origin == "user":
@@ -354,11 +381,11 @@ async def create_automation(
     user: Annotated[UserIdentity, Depends(require(Scope.automations, Access.write))],
 ) -> AutomationListItem:
     automation = AutomationDefinition.model_validate({**body.model_dump(mode="json"), "user": user.username})
-    _check_persistent_session(automation)
-    try:
-        created = server._automations_store.create_automation(automation)
-    except ValueError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    with _prepare_persistent_session(automation, user):
+        try:
+            created = server._automations_store.create_automation(automation)
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
     _move_persistent_session(created, previous_session_id=None)
     return await _list_item(created)
 
@@ -391,11 +418,11 @@ async def update_automation(
     # A client that predates a limit must not lift it by leaving the field out: the stored value stays.
     kept = existing.model_dump(mode="json", include=_KEPT_WHEN_OMITTED - body.model_fields_set)
     automation = AutomationDefinition.model_validate({**body.model_dump(mode="json"), **kept, "user": user.username})
-    _check_persistent_session(automation)
-    try:
-        updated = server._automations_store.update_automation(automation_id, automation)
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail="Automation not found") from exc
+    with _prepare_persistent_session(automation, user):
+        try:
+            updated = server._automations_store.update_automation(automation_id, automation)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Automation not found") from exc
     _move_persistent_session(updated, previous_session_id=existing.persistent_session_id)
     # Listed sessions carry their owner's name: a rename has to reach them although no session changed.
     await server._session_list_cache.invalidate()
