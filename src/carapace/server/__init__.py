@@ -61,7 +61,7 @@ from ..notifications.vapid import ensure_vapid_config
 from ..platform_store import PlatformSettingsStore
 from ..prompt_prefix import shared_prompt_prefix
 from ..sandbox.destinations import DestinationPolicy
-from ..sandbox.egress_check import EgressCheckError, EgressProbeError
+from ..sandbox.egress_check import SandboxStartupError, probe_env
 from ..sandbox.hot import HotKnobs, PrefetchSkill
 from ..sandbox.manager import SandboxLimitError, SandboxManager
 from ..sandbox.prefetch import PREFETCH_WINDOW
@@ -281,6 +281,9 @@ def _create_sandbox_runtime(config: Config, data_dir: Path) -> ContainerRuntime:
         instance=config.sandbox.instance,
         network_name=config.sandbox.network_name,
     )
+
+
+_RESOLV_CONF = Path("/etc/resolv.conf")
 
 
 async def _sandbox_facing_host(runtime: ContainerRuntime, config: SandboxConfig, network: str) -> str:
@@ -563,6 +566,14 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
         # always as internal so sandbox containers have no direct internet egress.
         await runtime.ensure_network(sandbox_network, internal=True)
     proxy_port = _config.sandbox.proxy_port
+    if _config.sandbox.egress_self_test:
+        runtime.egress_probe = probe_env(server_host, proxy_port, _RESOLV_CONF.read_text())
+    else:
+        logger.warning(
+            "Sandbox egress self-test is OFF (CARAPACE_SANDBOX_EGRESS_SELF_TEST=false): nothing verifies that "
+            "sandboxes reach the network only through the session proxy. Use this for development only, never "
+            "for a server that runs real sessions."
+        )
 
     def resolve_session_owner(session_id: str) -> str:
         return session_mgr.load_meta(session_id).user
@@ -770,23 +781,6 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
     )
     await proxy.start()
 
-    # After the proxy starts, which the probe connects to as its positive control; before anything is served.
-    if _config.sandbox.egress_self_test:
-        try:
-            await _sandbox_mgr.verify_no_direct_egress(Path("/etc/resolv.conf"))
-        except EgressCheckError as exc:
-            logger.error(_egress_check_failure(exc, _config.sandbox.runtime, sandbox_network))
-            raise SystemExit(1) from exc
-        except EgressProbeError as exc:
-            logger.error(str(exc))
-            raise SystemExit(1) from exc
-    else:
-        logger.warning(
-            "Sandbox egress self-test is OFF (CARAPACE_SANDBOX_EGRESS_SELF_TEST=false): nothing verifies that "
-            "sandboxes reach the network only through the session proxy. Use this for development only, never "
-            "for a server that runs real sessions."
-        )
-
     # Start sandbox-facing API server (Basic Auth, accessible by containers)
     sandbox_server = uvicorn.Server(
         uvicorn.Config(
@@ -900,6 +894,11 @@ app.add_middleware(
 @app.exception_handler(SandboxLimitError)
 async def _sandbox_limit_reached(_request: Request, exc: SandboxLimitError) -> JSONResponse:
     return JSONResponse(status_code=409, content={"detail": str(exc)})
+
+
+@app.exception_handler(SandboxStartupError)
+async def _sandbox_start_failed(_request: Request, exc: SandboxStartupError) -> JSONResponse:
+    return JSONResponse(status_code=503, content={"detail": str(exc)})
 
 
 _NO_STORE_API_PREFIX = "/api"
@@ -1031,27 +1030,6 @@ router.include_router(session_events_router)
 router.include_router(auth_router)
 router.include_router(api_keys_router)
 app.include_router(router)
-
-
-def _egress_check_failure(exc: EgressCheckError, runtime: str, sandbox_network: str) -> str:
-    """Why carapace refuses to start when a sandbox can reach the network directly, and how to fix it."""
-    fix = (
-        "On Kubernetes this usually means the CNI does not enforce NetworkPolicy (standalone Flannel ignores "
-        + "it; Calico, Cilium and k3s' built-in policy controller enforce it), or another NetworkPolicy in the "
-        + "namespace grants sandbox pods wider egress. Install an enforcing CNI or remove the wider policy."
-        if runtime == "kubernetes"
-        else f"On Docker the sandbox network '{sandbox_network}' must be internal: check `docker network inspect "
-        + f'{sandbox_network}` for "Internal": true, and recreate the network as internal if it is not '
-        + "(docker-compose.yml declares it with `internal: true`)."
-    )
-    return (
-        "Sandbox egress self-test failed: "
-        + "; ".join(exc.leaks)
-        + ". Sandbox commands are only safe while their traffic has to pass the session proxy, so carapace "
-        + "refuses to start. "
-        + fix
-        + " See docs/security.md, section 'Start-up egress self-test'."
-    )
 
 
 def _is_pre_session_token(sandbox_id: str, token: str) -> bool:

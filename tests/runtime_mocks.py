@@ -28,7 +28,6 @@ def make_runtime_mock() -> MagicMock:
     runtime.destroy_sandbox = AsyncMock()
     runtime.sandbox_exists = AsyncMock(return_value=None)
     runtime.list_sandboxes = AsyncMock(return_value={})
-    runtime.list_egress_probes = AsyncMock(return_value={})
     runtime.list_inventory = AsyncMock(return_value=[])
     runtime.claim_warm_sandbox = AsyncMock(return_value=False)
     runtime.sandbox_hostname = MagicMock(side_effect=lambda container_id: container_id)
@@ -46,7 +45,7 @@ def make_runtime_mock() -> MagicMock:
     runtime.image_exists = MagicMock(return_value=True)
     runtime.ensure_network = AsyncMock()
     runtime.get_self_network_info = AsyncMock(return_value={"network": "bridge"})
-    runtime.logs = AsyncMock(return_value="")
+    runtime.logs = AsyncMock(return_value="carapace sandbox ready")
     runtime.write_stdout_log = AsyncMock()
     return runtime
 

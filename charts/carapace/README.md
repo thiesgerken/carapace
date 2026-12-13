@@ -23,6 +23,8 @@ Helm chart for deploying [carapace](https://github.com/thiesgerken/carapace) on 
 > 1. Your CNI plugin enforces NetworkPolicy. k3s and distributions using Calico or Cilium support this out of the box. Standalone Flannel does **not** — it silently ignores NetworkPolicy.
 > 2. No other NetworkPolicy in the namespace grants sandbox pods wider egress (Kubernetes NetworkPolicy is additive — a permissive policy cannot be overridden by a restrictive one).
 > 3. No namespace-level network rules (e.g. Cilium `CiliumNetworkPolicy`, Calico `GlobalNetworkPolicy`) override the chart's restrictions.
+>
+> Every sandbox pod runs the [egress self-test](../../docs/security.md#sandbox-egress-self-test) in an init container. It allows up to 10 seconds for NetworkPolicy to take effect. If a probe gets out or the session proxy does not answer, sandbox startup fails, not server startup. A healthy server alone does not establish that the policy works.
 
 ## Runtime images and security
 

@@ -327,7 +327,7 @@ This map describes the Python modules under `src/carapace/`. It is meant as a na
 | ------------------------------ | ------------------------------------------------------------------------------------------ |
 | `sandbox/__init__.py`          | Sandbox package namespace.                                                                 |
 | `sandbox/destinations.py`      | Which addresses the session proxy may connect a sandbox to (internal-destination block and allowlist). |
-| `sandbox/egress_check.py`      | Start-up self-test: a sandbox must not reach the internet or resolve names except through its proxy. |
+| `sandbox/egress_check.py`      | Each sandbox checks before use that it cannot reach the internet or resolve names except through its proxy. |
 | `sandbox/container_scripts.py` | Python snippets executed inside sandboxes for setup and helper operations.                 |
 | `sandbox/docker.py`            | Docker runtime implementation.                                                             |
 | `sandbox/exec_flow.py`         | Exec orchestration: leftover killer, exec scope, opening and closing its tunnels.          |

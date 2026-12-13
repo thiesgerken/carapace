@@ -32,13 +32,15 @@ def eventually[T](operation: Callable[[], T], timeout: int = 120) -> T:
             time.sleep(1)
 
 
-def request(url: str, payload: dict[str, str] | None = None) -> tuple[bytes, str]:
+def request(
+    url: str, payload: dict[str, str] | None = None, *, opener: urllib.request.OpenerDirector | None = None
+) -> tuple[bytes, str]:
     req = urllib.request.Request(
         url,
         data=json.dumps(payload).encode() if payload is not None else None,
         headers={"Content-Type": "application/json"} if payload is not None else {},
     )
-    with urllib.request.urlopen(req, timeout=15) as response:
+    with (opener.open if opener else urllib.request.urlopen)(req, timeout=15) as response:
         return response.read(), response.headers.get("Content-Security-Policy", "")
 
 
@@ -151,7 +153,7 @@ mcp --help | grep -q -- --list-tools
 # The tunnel forwarder runs by absolute path on the same environment.
 { /bin/carapace-tunnel || true; } 2>&1 | grep -q 'LISTEN_ADDRESS:PORT HOST:PORT READY_FILE'
 ! compgen -G '/bin/python*' > /dev/null || { ls /bin/python*; exit 1; }
-# The server's start-up egress probe needs bash's /dev/tcp, timeout, head and getent.
+# The sandbox's egress gate needs bash's /dev/tcp, timeout, head and getent.
 timeout 5 bash -c 'exec 3<>/dev/tcp/example.com/80 && printf "HEAD / HTTP/1.0\r\n\r\n" >&3 && head -n 1 <&3' \
   | grep -q '^HTTP/'
 getent hosts example.com > /dev/null
@@ -406,13 +408,21 @@ def main() -> None:
         try:
             run(*compose, "up", "-d")
             server = "http://" + run(*compose, "port", "server", "8321")
+            client = urllib.request.build_opener(urllib.request.HTTPCookieProcessor())
             body, _ = eventually(
                 lambda: request(
-                    server + "/api/auth/login", {"username": "admin", "password": "carapace-smoke-password"}
+                    server + "/api/auth/login",
+                    {"username": "admin", "password": "carapace-smoke-password"},
+                    opener=client,
                 )
             )
             assert json.loads(body)["user"]["username"] == "admin", body
-            assert "Sandbox egress self-test passed" in run(*compose, "logs", "--no-color", "server")
+            session = json.loads(request(server + "/api/sessions", {}, opener=client)[0])
+            sandbox = f"{server}/api/sessions/{session['session_id']}/sandbox"
+            try:
+                assert json.loads(request(sandbox + "/up", {}, opener=client)[0])["status"] == "running"
+            finally:
+                request(sandbox + "/down", {}, opener=client)
             assert_push_gated(run(*compose, "ps", "-q", "server"))
             frontend = "http://" + run(*compose, "port", "frontend", "8080")
             html, csp = eventually(lambda: request(frontend + "/"))

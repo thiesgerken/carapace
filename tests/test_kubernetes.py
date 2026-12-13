@@ -14,6 +14,7 @@ import pytest
 
 from carapace.models.config import Config
 from carapace.models.config import SandboxConfig as ConfigSandbox
+from carapace.sandbox.egress_check import SandboxStartupError, probe_env
 from carapace.sandbox.kubernetes import (
     KubernetesRuntime,
     _default_command,
@@ -432,7 +433,6 @@ async def test_create_sandbox_calls_api():
     rt._ensure_api = AsyncMock()
     rt._get_sandbox_owner = AsyncMock(return_value=None)
     rt._delete_sts_if_exists = AsyncMock()
-    rt._wait_for_running = AsyncMock()
 
     mock_sts_instance = AsyncMock()
 
@@ -474,10 +474,65 @@ def _scalable_statefulset(*, replicas: int, image: str, command: list[str] = _CO
 async def _resume(sts: AsyncMock, image: str) -> None:
     rt = _make_runtime()
     rt._ensure_api = AsyncMock()
-    rt._wait_for_running = AsyncMock()
     with patch("carapace.sandbox.kubernetes.StatefulSet") as mock_sts_cls:
         mock_sts_cls.get = AsyncMock(return_value=sts)
         await rt.resume_sandbox("carapace-sandbox-abc", image, _COMMAND)
+
+
+def test_every_replacement_pod_checks_egress_without_access_to_the_workspace_or_session_env():
+    rt = _make_runtime()
+    config = SandboxConfig(
+        name="sandbox-abc", sandbox_id="abc", session_id="abc", image="sandbox:1", environment={"PRIVATE": "value"}
+    )
+    assert "initContainers" not in rt._build_statefulset_dict(config)["spec"]["template"]["spec"]
+    rt.egress_probe = probe_env("10.0.0.2", 3128, "nameserver 10.96.0.10")
+    spec = rt._build_statefulset_dict(config)["spec"]["template"]["spec"]
+    (gate,) = spec["initContainers"]
+    assert gate["image"] == spec["containers"][0]["image"]
+    assert not gate.get("volumeMounts")
+    assert {e["name"]: e["value"] for e in gate["env"]} == rt.egress_probe
+    assert gate["terminationMessagePolicy"] == "FallbackToLogsOnError"
+    pod = rt._build_pod_dict(ContainerConfig(image=config.image, name=config.name, network=None))
+    assert pod["spec"]["initContainers"] == [gate]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("replicas", [0, 1])
+async def test_pre_upgrade_sandbox_needs_a_gated_replacement(replicas):
+    rt = _make_runtime()
+    rt.egress_probe = probe_env("10.0.0.2", 3128, "")
+    rt._ensure_api = AsyncMock()
+    sts = _scalable_statefulset(replicas=replicas, image="sandbox:1")
+    rt._get_statefulset = AsyncMock(return_value=sts)
+    pod = MagicMock()
+    pod.raw = {"spec": sts.raw["spec"]["template"]["spec"]}
+    pod.status.phase = "Running"
+    with patch("carapace.sandbox.kubernetes.Pod.get", AsyncMock(return_value=pod)):
+        assert not await rt.is_running("sandbox-abc-0")
+    await rt.resume_sandbox("sandbox-abc", "sandbox:1", _COMMAND)
+    (operation,) = sts.patch.await_args.args[0]
+    assert operation["path"] == "/spec/template/spec/initContainers"
+    assert operation["value"][0]["name"] == "egress-check"
+    sts.scale.assert_awaited_once_with(1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("state", ["state", "lastState"])
+async def test_failed_init_reports_the_leak_even_when_kubelet_is_retrying(state):
+    rt = _make_runtime()
+    rt._ensure_api = AsyncMock()
+    pod = MagicMock()
+    pod.status.phase = "Pending"
+    failure = {"exitCode": 1, "message": "Sandbox egress self-test failed: DNS lookup of example.com succeeded"}
+    pod.raw = {
+        "spec": {"initContainers": [{"name": "egress-check"}]},
+        "status": {"initContainerStatuses": [{"name": "egress-check", state: {"terminated": failure}}]},
+    }
+    with (
+        patch("carapace.sandbox.kubernetes.Pod.get", AsyncMock(return_value=pod)),
+        pytest.raises(SandboxStartupError, match=r"DNS lookup.*NetworkPolicy"),
+    ):
+        await rt.logs("sandbox-abc-0", tail=None)
 
 
 @pytest.mark.asyncio
@@ -664,22 +719,6 @@ async def test_statefulsets_are_listed_raw_with_the_label_selector() -> None:
 
 
 @pytest.mark.asyncio
-async def test_list_egress_probes_selects_this_release_and_skips_terminating() -> None:
-    rt = _listing_runtime(
-        _statefulset("carapace-sandbox-egress-check-aa", {"carapace.sandbox": "egress-check-aa"}),
-        _statefulset("carapace-sandbox-egress-check-bb", {"carapace.sandbox": "egress-check-bb"}, deleting=True),
-    )
-
-    probes = await rt.list_egress_probes()
-
-    assert probes == {"egress-check-aa": "carapace-sandbox-egress-check-aa-0"}
-    selector = _selector(rt)
-    assert f"app.kubernetes.io/instance={rt._app_instance}" in selector
-    assert "carapace.instance=default" in selector
-    assert "carapace.egress-check=true" in selector
-
-
-@pytest.mark.asyncio
 async def test_list_sandboxes_and_inventory_select_only_this_instance() -> None:
     rt = _listing_runtime()
 
@@ -753,9 +792,6 @@ async def test_list_inventory_lists_pool_session_and_scaled_down_sandboxes() -> 
         ),
         _statefulset(
             "carapace-sandbox-sess-3", {"carapace.sandbox": "sess-3", "carapace.session": "sess-3"}, deleting=True
-        ),
-        _statefulset(
-            "carapace-sandbox-egress-check-cc", {"carapace.sandbox": "egress-check-cc", "carapace.egress-check": "true"}
         ),
     )
 

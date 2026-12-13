@@ -22,7 +22,7 @@ The server needs the builder to build skill flakes. Without one, the server star
 
 ### Docker Compose
 
-The new `docker-compose.yml` has two more services, `builder-init` and `builder`, and a volume `builder-nix`. If you keep your own Compose file, copy them, along with the server's new `CARAPACE_BUILDER_*` variables. Keep its sandbox network `internal: true` as in the shipped file: the server's [egress self-test](security.md#start-up-egress-self-test) runs on Docker too and stops the server if a sandbox can reach the internet directly.
+The new `docker-compose.yml` has two more services, `builder-init` and `builder`, and a volume `builder-nix`. If you keep your own Compose file, copy them, along with the server's new `CARAPACE_BUILDER_*` variables. Keep its sandbox network `internal: true` as in the shipped file: the [egress self-test](security.md#sandbox-egress-self-test) runs on Docker too and rejects a sandbox that can reach the internet directly.
 
 1. Add the token to `.env`:
 
@@ -52,7 +52,7 @@ The chart deploys the builder by default (`builder.enabled: true`), into its own
 - **Pod Security.** Nothing privileged runs in the release namespace, so it can be labelled `pod-security.kubernetes.io/enforce: baseline`.
 - **No user namespaces** in the cluster: run the builder on another machine and set `builder.enabled: false`, `builder.externalUrl`, `builder.externalCacheUrl` and `builder.auth.existingSecret` ([builder.md](builder.md#on-a-separate-machine)).
 - **Storage.** The builder's store takes a PVC, 20Gi by default (`builder.persistence.size`).
-- **Start-up.** The server's startup probe allows 60 failures instead of 20. Before it serves, the server runs an [egress self-test](security.md#start-up-egress-self-test) that creates one sandbox pod. If you override the probes, keep that room.
+- **Start-up.** Each sandbox pod runs the [egress self-test](security.md#sandbox-egress-self-test) before its main container starts. Check that a sandbox starts, not just the server.
 
 ### Without Compose or the chart
 
@@ -212,6 +212,6 @@ Old turns keep their recorded `gate` spans in the [debug view](debug-view.md). N
 
 ## Checking the upgrade
 
-1. The server log shows no builder warning at start, and the egress self-test passes.
+1. The server log shows no builder warning at start, and a new session's sandbox passes the egress self-test.
 2. On the skill pages, every skill that `skills/flake.nix` lists shows a successful build. A skill that `config.json` turns off is not built.
 3. Ask the agent to use a skill with commands, e.g. `wikipedia`. It calls `read_skill`, which waits for the build and the profile sync, then runs the command. Its wrapper first sends an up-front `cgate request` for the Wikipedia domains, which the sentinel decides, or you if the sentinel escalates.

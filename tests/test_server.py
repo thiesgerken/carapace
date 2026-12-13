@@ -82,7 +82,7 @@ from carapace.notifications.store import NotificationStore
 from carapace.notifications.vapid import derive_vapid_public_key, ensure_vapid_config
 from carapace.platform_store import PlatformSettingsStore
 from carapace.sandbox.destinations import DestinationPolicy, DestinationRefusedError
-from carapace.sandbox.egress_check import EgressCheckError, EgressProbeError
+from carapace.sandbox.egress_check import SandboxStartupError
 from carapace.sandbox.exec_flow import EXEC_ENDED_REJECTION, ORPHANED_REQUEST_REJECTION
 from carapace.sandbox.exec_scope import CredentialGrant, RunningExec
 from carapace.sandbox.manager import SandboxLimitError, SandboxManager
@@ -1045,6 +1045,8 @@ def _patch_lifespan_dependencies(tmp_path, monkeypatch, *, stub_model_factory: b
     config.sandbox.cleanup_orphans_on_startup = False
 
     class _FakeRuntime:
+        egress_probe: dict[str, str] | None = None
+
         def image_exists(self, _image: str) -> bool:
             return True
 
@@ -1125,7 +1127,11 @@ def _patch_lifespan_dependencies(tmp_path, monkeypatch, *, stub_model_factory: b
     monkeypatch.setattr(srv, "build_config", lambda *args, **kwargs: config)
     if stub_model_factory:
         monkeypatch.setattr(srv, "make_model_factory", lambda _config, _codex_provider_for: lambda _name, *, user: None)
-    monkeypatch.setattr(srv, "_create_sandbox_runtime", lambda _config, _data_dir: _FakeRuntime())
+    resolv_conf = tmp_path / "resolv.conf"
+    resolv_conf.write_text("nameserver 10.96.0.10\n")
+    monkeypatch.setattr(srv, "_RESOLV_CONF", resolv_conf)
+    runtime = _FakeRuntime()
+    monkeypatch.setattr(srv, "_create_sandbox_runtime", lambda _config, _data_dir: runtime)
     monkeypatch.setattr(srv, "SessionListCache", lambda _cache_config: _FakeSessionListCache())
     monkeypatch.setattr(srv, "SandboxManager", lambda **_kwargs: sandbox_mgr)
     monkeypatch.setattr(srv, "GitHttpHandler", lambda **_kwargs: MagicMock())
@@ -1150,9 +1156,12 @@ async def test_lifespan_initializes_knowledge_repo_registry_module_state(tmp_pat
 
         assert isinstance(registry, KnowledgeRepoRegistry)
         assert registry.knowledge_repos_dir == tmp_path / "knowledges"
+        assert srv._create_sandbox_runtime(srv._config, tmp_path).egress_probe == {
+            "PROXY_TARGET": f"172.18.0.5/{srv._config.sandbox.proxy_port}",
+            "DNS_TARGETS": "10.96.0.10/53",
+        }
 
     sandbox_mgr.cleanup_all.assert_awaited_once()
-    sandbox_mgr.verify_no_direct_egress.assert_awaited_once()
 
 
 @pytest.mark.anyio
@@ -1234,30 +1243,9 @@ async def test_lifespan_without_a_sandbox_address_exits_before_creating_the_netw
 
 
 @pytest.mark.anyio
-async def test_lifespan_refuses_to_start_when_a_sandbox_has_direct_egress(tmp_path, monkeypatch):
-    sandbox_mgr = _patch_lifespan_dependencies(tmp_path, monkeypatch)
-    sandbox_mgr.verify_no_direct_egress.side_effect = EgressCheckError(["DNS lookup of example.com succeeded"])
-
-    with pytest.raises(SystemExit):
-        async with srv._lifespan(app):
-            pass
-
-
-@pytest.mark.anyio
-async def test_lifespan_refuses_to_start_when_the_egress_probe_cannot_run(tmp_path, monkeypatch):
-    sandbox_mgr = _patch_lifespan_dependencies(tmp_path, monkeypatch)
-    sandbox_mgr.verify_no_direct_egress.side_effect = EgressProbeError("positive control failed")
-
-    with pytest.raises(SystemExit):
-        async with srv._lifespan(app):
-            pass
-
-
-@pytest.mark.anyio
 async def test_lifespan_without_the_egress_self_test_starts_and_warns(tmp_path, monkeypatch):
-    sandbox_mgr = _patch_lifespan_dependencies(tmp_path, monkeypatch)
+    _patch_lifespan_dependencies(tmp_path, monkeypatch)
     srv.build_config().sandbox.egress_self_test = False
-    sandbox_mgr.verify_no_direct_egress.side_effect = EgressCheckError(["would have failed"])
     warnings: list[str] = []
     sink = logger.add(lambda message: warnings.append(message.record["message"]), level="WARNING")
     try:
@@ -1266,22 +1254,16 @@ async def test_lifespan_without_the_egress_self_test_starts_and_warns(tmp_path, 
     finally:
         logger.remove(sink)
 
-    sandbox_mgr.verify_no_direct_egress.assert_not_awaited()
+    assert srv._create_sandbox_runtime(srv._config, tmp_path).egress_probe is None
     assert any("egress self-test is OFF" in message for message in warnings)
 
 
-@pytest.mark.parametrize(
-    ("runtime", "names_the_fix"),
-    [("kubernetes", "does not enforce NetworkPolicy"), ("docker", "`docker network inspect sandboxes`")],
-)
-def test_egress_check_failure_names_cause_and_fix(runtime: str, names_the_fix: str) -> None:
-    message = srv._egress_check_failure(
-        EgressCheckError(["direct TCP connection to 1.1.1.1:443 succeeded"]), runtime, "sandboxes"
-    )
-
-    assert "direct TCP connection to 1.1.1.1:443 succeeded" in message
-    assert "refuses to start" in message
-    assert names_the_fix in message
+def test_sandbox_start_reports_the_failed_egress_check(client, auth_headers, monkeypatch):
+    session_id = client.post("/api/sessions", headers=auth_headers).json()["session_id"]
+    message = "Sandbox egress self-test failed: DNS lookup of example.com succeeded"
+    monkeypatch.setattr(srv._engine.sandbox_mgr, "ensure_session", AsyncMock(side_effect=SandboxStartupError(message)))
+    response = client.post(f"/api/sessions/{session_id}/sandbox/up", headers=auth_headers)
+    assert (response.status_code, response.json()["detail"]) == (503, message)
 
 
 @pytest.mark.anyio

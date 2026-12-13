@@ -8,6 +8,7 @@ import pytest
 from docker.errors import NotFound
 
 from carapace.sandbox.docker import DockerRuntime
+from carapace.sandbox.egress_check import SandboxStartupError, probe_env
 from carapace.sandbox.runtime import SandboxConfig, SandboxListing, retained_session_ids
 
 
@@ -74,17 +75,6 @@ async def test_list_sandboxes_returns_all_managed_containers(tmp_path: Path) -> 
 
 
 @pytest.mark.asyncio
-async def test_list_egress_probes_sees_only_this_instance(tmp_path: Path) -> None:
-    runtime = _make_runtime(tmp_path)
-    runtime._client.containers.list.return_value = []
-
-    await runtime.list_egress_probes()
-
-    labels = runtime._client.containers.list.call_args.kwargs["filters"]["label"]
-    assert labels == ["carapace.egress-check=true", "carapace.instance=default"]
-
-
-@pytest.mark.asyncio
 async def test_create_sandbox_labels_the_container_with_its_instance(tmp_path: Path) -> None:
     runtime = _make_runtime(tmp_path)
     runtime.create = AsyncMock(return_value="container-1")
@@ -96,6 +86,38 @@ async def test_create_sandbox_labels_the_container_with_its_instance(tmp_path: P
     container = runtime.create.await_args.args[0]
     assert container.labels == {"a": "b", "carapace.instance": "default"}
     assert container.network == "carapace-sandbox-default"
+
+
+@pytest.mark.asyncio
+async def test_docker_only_adopts_a_container_started_with_the_gate(tmp_path: Path) -> None:
+    runtime = _make_runtime(tmp_path)
+    runtime._network_name_cache[runtime._network_name] = runtime._network_name
+    config = SandboxConfig(name="carapace-sandbox-s", sandbox_id="s", session_id="s", image="sandbox")
+    await runtime.create_sandbox(config)
+    original = runtime._client.containers.create.call_args.kwargs
+    assert original["environment"] is None
+    container = runtime._client.containers.get.return_value
+    container.status = "running"
+    container.attrs = {"Config": {"Cmd": original["command"]}}
+    runtime.egress_probe = probe_env("10.0.0.2", 3128, "")
+    assert not await runtime.is_running("container-1")
+
+    await runtime.create_sandbox(config)
+    gated = runtime._client.containers.create.call_args.kwargs
+    assert gated["environment"]["PROXY_TARGET"] == "10.0.0.2/3128"
+    assert gated["command"][4:] == original["command"]
+    container.attrs = {"Config": {"Cmd": gated["command"]}}
+    assert await runtime.is_running("container-1")
+
+
+@pytest.mark.asyncio
+async def test_docker_reports_the_entrypoint_failure(tmp_path: Path) -> None:
+    runtime = _make_runtime(tmp_path)
+    stream = MagicMock()
+    stream.__iter__.return_value = iter([b"Sandbox egress self-test failed: DNS lookup of example.com succeeded\n"])
+    runtime._client.containers.get.return_value.logs.return_value = stream
+    with pytest.raises(SandboxStartupError, match=r"DNS lookup.*must be internal"):
+        await runtime.logs("container-1", tail=None)
 
 
 @pytest.mark.asyncio
@@ -142,9 +164,7 @@ async def test_list_inventory_lists_containers_and_suspended_workspaces(tmp_path
         "Config": {"Image": "carapace-sandbox:local"},
         "Created": "2026-12-01T08:00:00.123456789Z",
     }
-    probe = MagicMock()
-    probe.labels = {"carapace.sandbox": "egress-check-aa", "carapace.egress-check": "true"}
-    runtime._client.containers.list.return_value = [running, probe]
+    runtime._client.containers.list.return_value = [running]
     for session_id in ("sess-1", "sess-2"):
         (tmp_path / "sessions" / session_id / "workspace").mkdir(parents=True)
     (tmp_path / "sessions" / "sess-without-sandbox").mkdir(parents=True)
