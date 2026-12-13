@@ -1227,6 +1227,19 @@
             "credential": "credential"
         },
         "labels": {
+            "checking": "checking",
+            "preparing": "preparing",
+            "runningTool": "running {tool}",
+            "executing": "executing",
+            "reading": "reading",
+            "viewingImage": "viewing image",
+            "writing": "writing",
+            "readingSkill": "reading skill",
+            "listingSkills": "listing skills",
+            "readingToolOutput": "reading tool output",
+            "showingArtifact": "showing artifact",
+            "replacing": "replacing",
+            "sendingFile": "sending file",
             "read": "read",
             "wrote": "wrote",
             "replaced": "replaced",
@@ -1277,7 +1290,6 @@
         "details": {
             "sentinelLabel": "Sentinel:",
             "proxyLabel": "Proxy:",
-            "sentinelReviewing": "Reviewing this tool call.",
             "commentForAgent": "Sentinel to the agent:",
             "userLabel": "User:",
             "deniedByUser": "Denied by user.",
@@ -1297,6 +1309,8 @@
         }
     },
     "toolCallGroup": {
+        "checking": "Checking",
+        "preparing": "Preparing tool calls",
         "empty": "tool calls",
         "notRun": "{count} not run",
         "past": {

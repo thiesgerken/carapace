@@ -12,6 +12,12 @@ function tool(tool: string, path: string): ChatMessage {
   return { kind: "tool_call", tool, args: { path }, detail: "" };
 }
 
+function headerLabel(container: Element): string {
+  const button = container.querySelector("button")?.cloneNode(true) as HTMLButtonElement;
+  button.querySelectorAll('[aria-hidden="true"]').forEach((node) => node.remove());
+  return button.textContent ?? "";
+}
+
 test("sent files and artifact references split completed and active tool groups rather than disappearing inside them", () => {
   const messages: ChatMessage[] = [
     { kind: "thinking", content: "Preparing files" },
@@ -62,10 +68,43 @@ test("a collapsed group names the step its running call waits for", async () => 
         <ToolCallGroup items={items} inProgress>{null}</ToolCallGroup>
       </NextIntlClientProvider>,
     );
-    const header = () => view.container.querySelector("button")?.textContent;
+    const header = () => headerLabel(view.container);
     assert.equal(header(), "Reading 1 skill", "the open group shows the step on the card itself");
     await click(view.container.querySelector("button")!);
     assert.equal(header(), "Reading 1 skill · Waiting for the skill build…");
+    await view.unmount();
+  } finally {
+    restore();
+  }
+});
+
+test("the group shows a review only when collapsed and never animates an approval wait", async () => {
+  const restore = installDom();
+  try {
+    const running = { kind: "tool_call", tool: "exec", args: { command: "printf demo" }, detail: "", loading: true } as const;
+    const span = { spanId: "review", kind: "sentinel", name: "tool_call", startedAt: 0 };
+    const reviewing = { ...running, runningSpans: [span] };
+    const done = { ...running, loading: false, result: "demo" };
+    const card = (items: ChatMessage[]) => (
+      <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
+        <ToolCallGroup items={items} inProgress>{null}</ToolCallGroup>
+      </NextIntlClientProvider>
+    );
+    const view = await renderReact(card([reviewing, done]));
+    const sweep = () => view.container.querySelector<HTMLElement>("button [data-tool-activity]");
+    assert.equal(sweep(), null, "a group with only a reviewing tool rests while open");
+    await click(view.container.querySelector("button")!);
+    assert.equal(headerLabel(view.container), "Checking · Running 2 commands");
+    assert.equal(sweep()?.textContent, "Checking", "the collapsed warm sweep is on Checking, not the command summary");
+    await click(view.container.querySelector("button")!);
+    await view.rerender(card([reviewing, running]));
+    assert.equal(sweep()?.dataset.toolActivity, "running", "a parallel dispatch still has its ordinary running summary");
+    await click(view.container.querySelector("button")!);
+    await view.rerender(card([reviewing, { ...running, runningSpans: [{ ...span, kind: "wait", name: "approval" }] }]));
+    assert.match(headerLabel(view.container), /Waiting for approval…/);
+    assert.equal(sweep(), null);
+    await view.rerender(card([{ ...running, argsText: "{}" }, done]));
+    assert.equal(headerLabel(view.container), "Preparing tool calls");
     await view.unmount();
   } finally {
     restore();

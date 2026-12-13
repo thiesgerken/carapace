@@ -37,7 +37,7 @@ import { MarkdownContent } from "./markdown-content";
 import { CodeBlockShell } from "./markdown-code-pre";
 import { FilePreview } from "./file-preview";
 import { ArtifactPreview } from "./artifact-preview";
-import { BrailleSpinner } from "./braille-spinner";
+import { ToolActivityText } from "./tool-activity-text";
 import { SkillIcon } from "./skill-icon";
 import { ActivityCounter, Elapsed } from "./waiting-indicator";
 import {
@@ -49,7 +49,7 @@ import {
 } from "@/lib/sandbox-read";
 import { splitHeredocs, splitLastLines, type CommandFragment } from "@/lib/shell-heredoc";
 import type { ApprovalSource, ApprovalVerdict, CapturedStream, CompactionAnnotation, ExecStreams, LlmActivity, RunningSpan, SentFile } from "@/lib/types";
-import { stepTopic, toolCallStatus, type RunningStep } from "@/lib/tool-call-status";
+import { stepTopic, toolCallActivity, toolCallStatus, type RunningStep } from "@/lib/tool-call-status";
 import { cn } from "@/lib/utils";
 import { getArtifact, knowledgeArtifactUrl, knowledgeRawUrl } from "@/lib/api";
 import { ArtifactIcon, artifactViewerHref, type ArtifactReference } from "@/lib/artifacts";
@@ -365,6 +365,7 @@ function buildUnifiedDiff(oldText: string, newText: string): string {
 interface ToolLabelOptions {
   tool: string;
   isCompleted: boolean;
+  isRunning: boolean;
   isReadTool: boolean;
   isWriteTool: boolean;
   isStrReplaceTool: boolean;
@@ -382,11 +383,12 @@ interface ToolLabelOptions {
 
 function resolveToolLabel(
   options: ToolLabelOptions,
-  t: (key: string) => string,
+  t: TranslateFn,
 ): string {
   const {
     tool,
     isCompleted,
+    isRunning,
     isReadTool,
     isWriteTool,
     isStrReplaceTool,
@@ -427,14 +429,14 @@ function resolveToolLabel(
     return tool;
   }
 
-  if (isImageReadTool) return t("labels.viewImageAction");
-  if (isReadTool) return t("labels.readAction");
-  if (isWriteTool) return t("labels.write");
-  if (isReadSkillTool) return t("labels.readSkillAction");
-  if (tool === "list_skills") return t("labels.listSkills");
-  if (tool === "read_tool_output") return t("labels.readToolOutputAction");
-  if (tool === "show_artifact") return t("labels.showArtifact");
-  if (isExecTool) return t("labels.execute");
+  if (isImageReadTool) return t(isRunning ? "labels.viewingImage" : "labels.viewImageAction");
+  if (isReadTool) return t(isRunning ? "labels.reading" : "labels.readAction");
+  if (isWriteTool) return t(isRunning ? "labels.writing" : "labels.write");
+  if (isReadSkillTool) return t(isRunning ? "labels.readingSkill" : "labels.readSkillAction");
+  if (tool === "list_skills") return t(isRunning ? "labels.listingSkills" : "labels.listSkills");
+  if (tool === "read_tool_output") return t(isRunning ? "labels.readingToolOutput" : "labels.readToolOutputAction");
+  if (tool === "show_artifact") return t(isRunning ? "labels.showingArtifact" : "labels.showArtifact");
+  if (isExecTool) return t(isRunning ? "labels.executing" : "labels.execute");
   if (isCredentialAccessTool) {
     return isCredentialList
       ? t("labels.listCredentials")
@@ -442,9 +444,9 @@ function resolveToolLabel(
   }
   if (isProxyDomainTool) return t("labels.accessDomain");
   if (isGitPushTool) return t("labels.gitPush");
-  if (isStrReplaceTool) return t("labels.replace");
-  if (isSendFileTool) return t("labels.sendFile");
-  return tool;
+  if (isStrReplaceTool) return t(isRunning ? "labels.replacing" : "labels.replace");
+  if (isSendFileTool) return t(isRunning ? "labels.sendingFile" : "labels.sendFile");
+  return isRunning ? t("labels.runningTool", { tool }) : tool;
 }
 
 /** Which tooltip title explains this decision; the explanation, if any, follows it. */
@@ -485,7 +487,6 @@ function ApprovalBadge({
           className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-medium bg-muted text-muted-foreground"
           title={title}
         >
-          <BrailleSpinner className="text-xs" />
           {t("review")}
         </span>
       );
@@ -706,6 +707,10 @@ export function ToolCallBadge({
 }: ToolCallBadgeProps) {
   const t = useTranslations("toolCallBadge");
   const step = loading ? toolCallStatus(runningSpans) : null;
+  const activity = toolCallActivity({ loading, notRun, approvalSource, approvalVerdict }, step);
+  const checking = activity === "checking";
+  // The argument stream can end before a tool is dispatched.
+  const preparing = activity === "running" && argsText != null;
   const tc = useTranslations("compaction");
   const ta = useTranslations("artifacts");
   const isSendFileTool = tool === "send_file";
@@ -726,7 +731,6 @@ export function ToolCallBadge({
   const verdict = approvalVerdict;
   const explanation = approvalExplanation ?? "";
   const hasExplicitDecisionMessage = decisionMessage !== undefined;
-  const isSentinelReviewPending = source === "sentinel" && verdict == null;
   const sentinelExplanation =
     ((source === "sentinel" && verdict != null) || hasExplicitDecisionMessage)
       ? explanation
@@ -790,30 +794,32 @@ export function ToolCallBadge({
         t(artifactReference.update ? "labels.artifactUpdated" : "labels.artifact", { title: liveArtifactValue?.title ?? artifactReference.slug }),
         ...(artifactMissing ? [t("labels.noLongerExists")] : []),
       ].join(" · ")
-    : tool === "move_session"
-      // A failed move did not happen: it keeps the action's wording.
-      ? moveDirection(args) === null
-        ? t("labels.moveSessionAction")
-        : t(`labels.${moveDirection(args) === "foreground" ? "movedForeground" : "movedBackground"}${isCompleted && !isError ? "" : "Action"}`)
-      : resolveToolLabel(
-    {
-      tool,
-      isCompleted,
-      isReadTool,
-      isWriteTool,
-      isStrReplaceTool,
-      isReadSkillTool,
-      isExecTool,
-      isCredentialAccessTool,
-      isCredentialList,
-      isProxyDomainTool,
-      isGitPushTool,
-      isSendFileTool,
-      isImageReadTool,
-      verdict,
-    },
-    t,
-  );
+    : checking
+      ? t("labels.checking")
+      : preparing
+        ? t("labels.preparing")
+        : tool === "move_session"
+          // A failed move did not happen: it keeps the action's wording.
+          ? moveDirection(args) === null
+            ? t("labels.moveSessionAction")
+            : t(`labels.${moveDirection(args) === "foreground" ? "movedForeground" : "movedBackground"}${isCompleted && !isError ? "" : "Action"}`)
+          : resolveToolLabel({
+            tool,
+            isCompleted,
+            isRunning: activity === "running",
+            isReadTool,
+            isWriteTool,
+            isStrReplaceTool,
+            isReadSkillTool,
+            isExecTool,
+            isCredentialAccessTool,
+            isCredentialList,
+            isProxyDomainTool,
+            isGitPushTool,
+            isSendFileTool,
+            isImageReadTool,
+            verdict,
+          }, t);
   const argsSummary =
     artifactSlug !== null ? "" : isExecTool
       ? execTitle || firstLine(execCommand) || (argsStreaming ? "" : t("fallbacks.missingCommand"))
@@ -879,7 +885,9 @@ export function ToolCallBadge({
           </>
         );
       })()}
-      {source && <ApprovalBadge source={source} verdict={verdict} explanation={finalDecisionMessage || sentinelExplanation || policyExplanation || unknownExplanation || undefined} />}
+      {source && !(checking && source === "sentinel" && verdict == null) && (
+        <ApprovalBadge source={source} verdict={verdict} explanation={finalDecisionMessage || sentinelExplanation || policyExplanation || unknownExplanation || undefined} />
+      )}
       {approvalComment && (
         <span className="inline-flex shrink-0 items-center text-success" title={approvalComment}>
           <MessageSquareText className="h-3 w-3" />
@@ -910,7 +918,6 @@ export function ToolCallBadge({
   return (
     <div className="my-1 w-full min-w-0">
       <div className={cn(
-        "relative",
         artifactSlug !== null && "flex items-stretch rounded-md text-muted-foreground hover:bg-accent transition-colors",
         artifactSlug !== null && expanded && "bg-accent",
       )}>
@@ -946,31 +953,33 @@ export function ToolCallBadge({
                   : TOOL_ICONS[tool];
             return ToolIcon ? <ToolIcon className={iconClass} /> : null;
           })()}
-          <span
-            className={cn(
-              "font-medium",
-              artifactMissing ? "text-muted-foreground" : "text-foreground/85 dark:text-foreground/90",
-              artifactSlug !== null ? "min-w-0 truncate" : "shrink-0",
-              // On phones an exec row leaves out its verb for the description, which says more; screen readers keep it.
-              isExecTool && argsSummary && "sr-only md:not-sr-only",
-            )}
-            title={artifactSlug !== null ? toolLabel : undefined}
-          >
-            {toolLabel}
-          </span>
-          {argsSummary ? (
+          <ToolActivityText activity={activity} row>
             <span
               className={cn(
-                "min-w-0 flex-1 font-mono text-[11px] text-foreground/60 dark:text-foreground/65",
-                shouldClampSummary
-                  ? "overflow-hidden [white-space:break-spaces] break-words leading-4 [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2]"
-                  : "overflow-hidden text-ellipsis whitespace-pre",
+                "max-w-full truncate font-medium",
+                artifactMissing ? "text-muted-foreground" : "text-foreground/85 dark:text-foreground/90",
+                artifactSlug !== null ? "min-w-0" : "shrink-0",
+                // On phones the description replaces the ordinary exec verb, but not a review or preparation.
+                isExecTool && argsSummary && !checking && !preparing && "sr-only md:not-sr-only",
               )}
-              title={argsSummary}
+              title={artifactSlug !== null ? toolLabel : undefined}
             >
-              {argsSummary}
+              {toolLabel}
             </span>
-          ) : null}
+            {argsSummary && (
+              <span
+                className={cn(
+                  "min-w-0 flex-1 font-mono text-[11px] text-foreground/60 dark:text-foreground/65",
+                  shouldClampSummary
+                    ? "overflow-hidden [white-space:break-spaces] break-words leading-4 [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2]"
+                    : "overflow-hidden text-ellipsis whitespace-pre",
+                )}
+                title={argsSummary}
+              >
+                {argsSummary}
+              </span>
+            )}
+          </ToolActivityText>
           {artifactSlug === null && indicators}
         </button>
         {artifactSlug !== null && (
@@ -997,13 +1006,10 @@ export function ToolCallBadge({
             </button>
           </>
         )}
-        {loading && (
-          <BrailleSpinner className="pointer-events-none absolute top-1 right-0 translate-x-1/2 text-sm text-muted-foreground" />
-        )}
       </div>
 
       {/* An open card says it in its details, with how long the step has run. */}
-      {step && !expanded && (
+      {step && !checking && !expanded && (
         <div role="status" className="ml-5 truncate text-[11px] text-muted-foreground">
           {stepLabel(step, t)}
         </div>
@@ -1013,16 +1019,17 @@ export function ToolCallBadge({
 
       {expanded && (
         <div className="tool-row-details ml-5 mt-1.5 rounded-lg border border-border/60 bg-inset p-3 space-y-2 text-xs">
-          {step && (
+          {step && (checking ? (
+            <div className="text-[11px] text-muted-foreground"><Elapsed since={step.startedAt} /></div>
+          ) : (
             <div role="status" className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-              <BrailleSpinner className="text-xs" />
               <span className="min-w-0 truncate">{stepLabel(step, t)}</span>
               {/* The status is a live region: a ticking counter would be announced every second. */}
               <span aria-hidden>
                 · <Elapsed since={step.startedAt} />
               </span>
             </div>
-          )}
+          ))}
           {compaction?.model_text && (
             <details className="rounded-md border border-info/30 bg-info/5">
               <summary className="flex cursor-pointer list-none items-center gap-1 px-2 py-1 text-[11px] text-muted-foreground hover:bg-accent/50">
@@ -1037,16 +1044,6 @@ export function ToolCallBadge({
               </div>
             </details>
           )}
-          {isSentinelReviewPending && (
-            <div className="text-[11px] text-muted-foreground leading-relaxed">
-                <span className="font-medium text-foreground/70">
-                  <BrailleSpinner className="mr-1 text-xs" />
-                  {t("details.sentinelLabel")}
-                </span>{" "}
-                {t("details.sentinelReviewing")}
-            </div>
-          )}
-
           {sentinelExplanation && (
             <div className="text-[11px] text-muted-foreground leading-relaxed">
                 <span className="font-medium text-foreground/70">

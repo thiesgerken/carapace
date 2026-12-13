@@ -10,6 +10,12 @@ import { parseStreamingArgs } from "@/lib/live-tool-calls";
 
 import { ToolCallBadge } from "./tool-call-badge";
 
+function buttonLabel(container: Element): string {
+  const button = container.querySelector("button")?.cloneNode(true) as HTMLButtonElement;
+  button.querySelectorAll('[aria-hidden="true"]').forEach((node) => node.remove());
+  return button.textContent ?? "";
+}
+
 test("a streaming call shows its args growing, then becomes the final card in place", async () => {
   const restore = installDom();
   try {
@@ -23,13 +29,18 @@ test("a streaming call shows its args growing, then becomes the final card in pl
     const row = view.container.firstElementChild;
     assert.equal(view.container.querySelector("pre")?.textContent, "# Plan\n- one", "file content with real line breaks");
     assert.match(view.container.textContent ?? "", /notes\.md/);
+    assert.match(buttonLabel(view.container), /^preparing/);
 
-    await view.rerender(card({ args: { path: "notes.md", content: "# Plan\n- one\n- two" }, approvalSource: "sentinel", loading: true }));
+    await view.rerender(card({ args: { path: "notes.md", content: "# Plan\n- one" }, argsText, argsStreaming: false, loading: true }));
+    assert.match(buttonLabel(view.container), /^preparing/, "the row is not dispatched just because the stream ended");
+    await view.rerender(card({ args: { path: "notes.md", content: "# Plan\n- one\n- two" }, loading: true }));
+    assert.match(buttonLabel(view.container), /^writing/);
     assert.equal(view.container.firstElementChild, row, "the same card, not a new one");
     assert.equal(view.container.querySelector("pre"), null, "the preview goes once the args are complete");
 
     await view.rerender(card({ args: { command: "rm -rf /tmp/x" }, tool: "exec", argsText: '{"command": "rm -rf /tmp/x"}', notRun: true }));
     assert.match(view.container.textContent ?? "", /not run/);
+    assert.doesNotMatch(buttonLabel(view.container), /executing|preparing/);
     await view.unmount();
   } finally {
     restore();
@@ -54,9 +65,51 @@ test("a loading card names the step it waits for, and drops it once done", async
     await view.rerender(card({ loading: true, runningSpans: [exec, { spanId: "l", kind: "wait", name: "exec lock", startedAt: 0 }] }));
     assert.equal(status(), "Waiting for the previous command…");
     await view.rerender(card({ loading: true, runningSpans: [exec] }));
-    assert.equal(status(), null, "the exec itself is the card's spinner");
+    assert.equal(status(), null, "an executing command needs no separate step label");
     await view.rerender(card({ loading: false, runningSpans: [{ spanId: "s", kind: "sentinel", name: "tool_call", startedAt: 0 }] }));
     assert.equal(status(), null, "a finished card shows no step");
+    await view.unmount();
+  } finally {
+    restore();
+  }
+});
+
+test("an exec switches from checking to executing or a static approval wait without duplicating status", async () => {
+  const restore = installDom();
+  try {
+    const card = (locale: "en" | "de", props: Partial<Parameters<typeof ToolCallBadge>[0]>) => (
+      <NextIntlClientProvider locale={locale} messages={locale === "en" ? messages : germanMessages} timeZone="UTC">
+        <ToolCallBadge tool="exec" args={{ command: "printf demo" }} detail="" {...props} />
+      </NextIntlClientProvider>
+    );
+    const startedAt = Date.now() - 3_000;
+    const review = { spanId: "review", kind: "sentinel", name: "tool_call", startedAt };
+    const pending = { loading: true, approvalSource: "sentinel" } as const;
+    const view = await renderReact(card("en", { ...pending, runningSpans: [review] }));
+    const primary = () => view.container.querySelector("button span.font-medium")!;
+    const sweep = () => view.container.querySelector<HTMLElement>("[data-tool-activity]");
+    assert.equal(buttonLabel(view.container), "checkingprintf demo");
+    assert.ok(!primary().classList.contains("sr-only"), "checking stays visible on phone");
+    assert.equal(sweep()?.dataset.toolActivity, "checking");
+    assert.equal(sweep()?.getAttribute("aria-hidden"), "true");
+    assert.equal(view.container.querySelector('[role="status"]'), null);
+    await click(view.container.querySelector("button")!);
+    assert.doesNotMatch(view.container.querySelector(".tool-row-details")?.textContent ?? "", /[Rr]eviewing/);
+    assert.equal(view.container.querySelector(".braille-spinner"), null);
+
+    await view.rerender(card("de", pending));
+    assert.equal(buttonLabel(view.container), "Prüfeprintf demo", "pending approval metadata also covers review before a span");
+    await view.rerender(card("de", { loading: true, approvalSource: "sentinel", approvalVerdict: "allow" }));
+    assert.equal(buttonLabel(view.container), "Führe ausprintf demo");
+    assert.ok(primary().classList.contains("sr-only"), "normal exec keeps its mobile description");
+    assert.equal(sweep()?.dataset.toolActivity, "running");
+
+    await view.rerender(card("en", { ...pending, runningSpans: [review, { ...review, spanId: "wait", kind: "wait", name: "approval" }] }));
+    assert.match(view.container.querySelector('[role="status"]')?.textContent ?? "", /Waiting for approval…/);
+    assert.equal(sweep(), null, "the user wait takes precedence over review metadata");
+    await view.rerender(card("de", { result: "demo", exitCode: 0 }));
+    assert.equal(buttonLabel(view.container), "Ausgeführtprintf demo");
+    assert.equal(sweep(), null);
     await view.unmount();
   } finally {
     restore();
@@ -319,7 +372,7 @@ test("read_skill names the skill, says what it waits for, and shows the skill on
     const tool = { spanId: "t", kind: "tool", name: "read_skill", startedAt: 0 };
     const view = await renderReact(card({ loading: true, runningSpans: [tool, { spanId: "b", kind: "skill", name: "build wait", startedAt: 0 }] }));
     const text = () => view.container.textContent ?? "";
-    assert.match(text(), /read skill/);
+    assert.match(text(), /reading skill/);
     assert.match(text(), /weather/);
     assert.match(text(), /Waiting for the skill build…/);
 
@@ -433,7 +486,7 @@ test("a read that looked at an image says so, without a line range, from its res
           <ToolCallBadge tool="read" args={{ path: "/tmp/chart.png" }} detail="" {...props} />
         </NextIntlClientProvider>,
       );
-      const text = view.container.querySelector("button")?.textContent?.replace(/\s+/g, " ").trim();
+      const text = buttonLabel(view.container).replace(/\s+/g, " ").trim();
       await view.unmount();
       return text;
     };
@@ -442,7 +495,7 @@ test("a read that looked at an image says so, without a line range, from its res
     assert.equal(await row("en", { result: image, exitCode: 0 }), "viewed image/tmp/chart.png");
     assert.equal(await row("de", { result: image, exitCode: 0 }), "Bild angesehen/tmp/chart.png");
     // Still running: the path decides until the result is there, whatever line range the recorded call carries.
-    assert.equal(await row("en", { args: { path: "/tmp/chart.png", offset: 0, limit: 100 }, loading: true }), "view image/tmp/chart.png");
+    assert.equal(await row("en", { args: { path: "/tmp/chart.png", offset: 0, limit: 100 }, loading: true }), "viewing image/tmp/chart.png");
     // A model without vision gets the file's lines: the result says so, whatever the extension.
     assert.match((await row("en", { result: "/tmp/chart.png\n---\n\u0089PNG", exitCode: 0 }))!, /^read/);
     assert.match((await row("en", { loading: true, args: { path: "/tmp/notes.md" } }))!, /^read/);
