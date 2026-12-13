@@ -82,7 +82,7 @@ If you're still signed in as `admin`, choose **Log out** from the account menu. 
 
    > Use the wikipedia skill to search English Wikipedia for Ada Lovelace. Give me the article title and link.
 
-3. The agent should call `read_skill` for `wikipedia` and run `wiki-search` with `--lang en`. If the sentinel asks you to approve access to `en.wikipedia.org`, review the request.
+3. The agent should call `read_skill` for `wikipedia` and run `wiki-search` with `--lang en`. If the sentinel asks for approval, review the request. It can list both `de.wikipedia.org` and `en.wikipedia.org` because the skill declares both domains, even though this search only contacts `en.wikipedia.org`.
 
 You should get a link to the [Ada Lovelace article](https://en.wikipedia.org/wiki/Ada_Lovelace). This checks the model, sandbox and a bundled skill without a password manager or a search API key. See [session controls](sessions.md#session-modes-and-controls) for what you can do next.
 
