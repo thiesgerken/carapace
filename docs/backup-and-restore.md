@@ -8,7 +8,7 @@ This covers [Docker Compose on a fresh host](#docker-compose) and [reinstalling 
 
 - **Postgres** holds accounts, settings, sessions (including private ones), approvals and history, automations, memory, artifact shares and API key hashes.
 - **The server data directory** holds each user's knowledge repo under `knowledges/`, including `.git`, uploads and downloads under `sessions/<id>/files/`, the signing secret in `auth/session_secret` and the generated push key in `notifications/vapid_private_key.pem`. Keep hidden files, ownership and permissions.
-- **Git alone is partial recovery.** An [upstream remote](git.md#remote-branch) gives you what reached that branch, not local-only changes. [Conversation snapshots](sessions.md#knowledge-commits) aren't a database dump. They omit private sessions and don't restore live sessions or their files.
+- **Git alone is partial recovery.** An [upstream remote](git.md#remote-branch) gives you what reached that branch, not local-only changes. [Conversation snapshots](sessions.md#knowledge-commits) don't restore live sessions or their files. Private sessions get no new snapshots. Switching to private leaves existing copies in the current tree and Git history, even if you later delete the private session.
 - **Unpushed sandbox work isn't covered.** Commit and push anything you need from `/workspace` to the server before the backup. The Compose archive below skips sandbox workspaces. Kubernetes [session PVCs](kubernetes.md#storage) are separate from the server PVC. Redis and the [builder store](builder.md#binary-cache) can be rebuilt, provided the pinned skill sources and build inputs are still available.
 
 Keep the deployment files, exact image versions, secrets and access to your external vault separately. That includes credential files and any supplied push key outside the data directory. The Bitwarden CLI volume isn't a backup of the vault. Treat the dump, data archive and saved configuration as secrets. Use private, encrypted storage off the machine you're backing up.
@@ -23,13 +23,14 @@ Wait for turns to finish. Pause scheduled work, stop anyone else writing to the 
 
 ### Back up Compose
 
-From the directory containing `docker-compose.yml` on the Linux host:
+Use GNU tar from the directory containing `docker-compose.yml` on the Linux host. Match the workspace only at the root of each session, not a directory with the same name inside a knowledge repo.
 
 ```bash
 umask 077
 docker compose stop carapace
 docker compose exec -T postgres pg_dump -U carapace -Fc carapace > "$backup/carapace.dump"
-sudo tar --exclude='data/sessions/*/workspace' -cf - data > "$backup/data.tar"
+sudo tar --anchored --no-wildcards-match-slash \
+  --exclude='data/sessions/*/workspace' -cf - data > "$backup/data.tar"
 ```
 
 Keep `.env` and any Compose overrides with your deployment secrets. After both copies succeed, `docker compose start carapace` brings the original server back. If you use the optional Bitwarden service, check that it can reach the vault again.
@@ -49,6 +50,8 @@ sudo tar --numeric-owner -xpf - < "$backup/data.tar"
 Check that UID/GID `999:999` can write to `./data` and that the knowledge repos and session files are in it, not in `./data/data`. Only then run `docker compose up -d` with your usual service options and [check the restore](#check-the-restore).
 
 ## Kubernetes
+
+> **Untested:** The Helm restore procedure below hasn't been verified end to end. Don't rely on it for recovery yet.
 
 The examples use the [Helm quick start](kubernetes.md#quick-start) names: release and namespace `carapace`, database and role `carapace`. Substitute your actual names throughout. Keep your chart version, values, referenced Secrets and ConfigMaps, including the [Postgres credentials](kubernetes.md#database). A password generated for a new database doesn't change the password in an existing one.
 
@@ -155,4 +158,6 @@ kubectl -n carapace rollout status deployment/carapace
 
 Sign in with an existing account. Open a session from before the backup, check its history and download a file. Check a local knowledge commit, an artifact and an automation. A fresh login alone doesn't test the data directory.
 
-A rollback can bring back revoked API keys, old public share links and OAuth refresh tokens that have already been used. Review and revoke access again where necessary before admitting clients. Reconnect providers and OAuth accounts as needed. Check Git remotes and schedules before restoring outside access. Restoring a session doesn't undo anything the agent already did elsewhere.
+A rollback can bring back revoked API keys, old public share links and OAuth refresh tokens that have already been used. A revoked [session cookie](auth.md#session-cookies) can work again if it hasn't expired. Before admitting clients, reapply account and password changes, invalidate affected logins and revoke keys and shares again where necessary.
+
+Reconnect providers and OAuth accounts as needed. Check Git remotes and schedules before restoring outside access. Restoring a session doesn't undo anything the agent already did elsewhere.
