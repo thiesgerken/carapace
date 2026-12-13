@@ -40,7 +40,7 @@ skill.mkSkill {
 }
 ```
 
-The skill directory in the store, which `read_skill` and the sandbox see, gets the final `SKILL.md`: `mkSkill`'s `instructions`, by default the contents of `src/SKILL.md`. A `SKILL.md` that still starts with YAML frontmatter fails the evaluation, with a message that points at [the upgrade script](upgrading-to-skill-flakes.md#skillmd-frontmatter). There is no `disabled` switch: a skill is active when `skills/flake.nix` lists it and `skills/config.json` does not set `"enable": false` for it.
+The skill directory in the store, which `read_skill` and the sandbox see, gets the final `SKILL.md`: `mkSkill`'s `instructions`, by default the contents of `src/SKILL.md`. Instructions that start with YAML frontmatter fail evaluation. A skill is active when `skills/flake.nix` lists it and `skills/config.json` does not set `"enable": false` for it.
 
 ## Listing skills (`list_skills`)
 

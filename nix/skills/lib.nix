@@ -208,7 +208,7 @@ let
           builtins.isString description && description != ""
         ) "${where}: mkSkill needs a description, the skill's line in the agent's catalog";
         assert lib.assertMsg (!lib.hasPrefix "---" instructions)
-          "${where}: its instructions start with YAML frontmatter, but name and description belong in mkSkill now. Run scripts/upgrade-skills-flake.sh from the Carapace repo (docs/upgrading-to-skill-flakes.md)";
+          "${where}: remove YAML frontmatter from SKILL.md and pass name and description to mkSkill in flake.nix (docs/skills.md)";
         assert lib.assertMsg (outside == [ ])
           "${where}: extraFiles paths are relative and stay in the skill directory: ${lib.concatStringsSep ", " outside}";
         assert lib.assertMsg (

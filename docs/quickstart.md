@@ -2,8 +2,6 @@
 
 This guide walks you through deploying carapace with Docker Compose. For Kubernetes, see the [Helm chart README](../charts/carapace/README.md).
 
-Upgrading an install from before skill flakes? Follow [Upgrading to skill flakes](upgrading-to-skill-flakes.md) first.
-
 ## Prerequisites
 
 - **Docker** with the Compose plugin
@@ -261,9 +259,15 @@ users:
             #   - "deadbeef-..."
 ```
 
-## 5. Test the bundled web skill (optional)
+## 5. Check the installation
 
-This is a good smoke test for the credential flow you just set up.
+1. Check the server log for builder warnings at startup.
+2. Open **Skills** from the account menu. Every enabled skill should show a successful build.
+3. Ask the agent to look up a topic with the `wikipedia` skill. It should call `read_skill` and run the search command. If the sentinel asks you to approve access to Wikipedia, review the request.
+
+### Test the bundled web skill (optional)
+
+To check the credential flow too, try a web search.
 
 The bundled `web` skill uses Brave Search by default. Its credential slot `BRAVE_API_KEY` needs a binding to the entry that holds your key, which carapace hands to the skill as `BRAVE_API_KEY` when it runs.
 

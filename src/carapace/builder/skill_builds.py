@@ -514,8 +514,8 @@ _NO_SKILL_DIR = (
 
 
 _NO_DESCRIPTION = (
-    "The skill's manifest has no description: skills/flake.nix uses Carapace helpers older than mkSkill's "
-    "description. Update them: nix flake update carapace --flake ./skills (docs/upgrading-to-skill-flakes.md)"
+    "The skill's manifest has no description. Update the Carapace helpers: "
+    "nix flake update carapace --flake ./skills (docs/skill-flakes.md)"
 )
 
 
