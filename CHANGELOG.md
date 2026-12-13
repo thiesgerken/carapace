@@ -1,6 +1,12 @@
 # CHANGELOG
 
 
+## v0.238.2 (2026-12-13)
+
+### 💄 Add or update the UI and style files
+
+- fix: align tool call rows on the first text baseline
+
 ## v0.238.1 (2026-12-13)
 
 ### 🐛 Fix a bug
