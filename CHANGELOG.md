@@ -1,6 +1,20 @@
 # CHANGELOG
 
 
+## v0.237.0 (2026-12-13)
+
+### ✨ Introduce new features
+
+- feat: Create a persistent session when saving an automation
+
+### 🐛 Fix a bug
+
+- fix: Remove stale skill settings and credentials on save
+
+### 📝 Add or update documentation
+
+- docs: Describe switching unattended mode in place
+
 ## v0.236.0 (2026-12-12)
 
 ### ✨ Introduce new features
