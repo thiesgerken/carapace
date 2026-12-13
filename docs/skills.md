@@ -2,7 +2,7 @@
 
 carapace skills are modeled on the open [AgentSkills](https://agentskills.io/) format: a `SKILL.md` with the instructions, a name and a description for the catalog, and whatever files the instructions refer to. What AgentSkills keeps in YAML frontmatter, the name and description, is declared in the skill's flake instead, so a repo that takes a skill from elsewhere can adjust it with plain Nix ([sharing-skills.md](sharing-skills.md#overriding-a-shared-skill)).
 
-Every skill is a Nix flake that the Carapace builder builds; [skill-flakes.md](skill-flakes.md) describes how to write one. The server reads its `SKILL.md` from the build, its commands are on the agent's `PATH` in every session, and they ask for what they need when they start.
+Every skill is a Nix flake that the Carapace builder builds; [skill-flakes.md](skill-flakes.md) describes how to write one. The server reads its `SKILL.md` from the build. Its commands join the agent's `PATH` after [activation in that session](#reading-a-skill-read_skill) and ask for what they need when they start.
 
 ## Skill structure
 
