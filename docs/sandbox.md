@@ -164,6 +164,8 @@ Sandboxes get the matching Nix settings in `NIX_CONFIG`: the cache as the only s
 
 ## Declaring needs up front: `cgate`
 
+For what you're allowing when a command asks for access, see [Why am I being asked?](before-you-chat.md#why-am-i-being-asked).
+
 A command can ask for everything it will need before it starts its work, so the sentinel decides once with the whole `exec` in view instead of once per request. Generated skill wrappers do this; any process may.
 
 ```sh

@@ -44,6 +44,7 @@ export default defineConfig({
           { slug: 'docs/kubernetes', label: 'Kubernetes' },
         ] },
         { label: 'Using carapace', items: [
+          'docs/before-you-chat',
           'docs/sessions', 'docs/artifacts', 'docs/automations', 'docs/notifications',
           'docs/memory', 'docs/persistent-context', 'docs/compaction', 'docs/debug-view',
         ] },

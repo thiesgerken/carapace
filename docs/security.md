@@ -157,6 +157,8 @@ This action log is distinct from both runtime session transcripts:
 
 ## Boundary requests
 
+If a request is waiting for you in the chat, see [Why am I being asked?](before-you-chat.md#why-am-i-being-asked).
+
 Requests that cross the sandbox boundary while a command runs, a domain at the proxy, a credential through `ccred` or everything a command declares up front with `cgate request`, are decisions of their own, not a plausibility check behind an already reviewed `exec`. The sentinel is told so in its instructions.
 
 - **What the sentinel sees.** The usual action log update: every entry since its last decision, which includes the `exec` calls that ran since then, followed by the request and the command that is running. A later request of the same `exec` is a short follow-up instead: what it adds, without repeating the command. The first request of every `exec` shows its command.
