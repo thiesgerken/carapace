@@ -1,6 +1,16 @@
 # CHANGELOG
 
 
+## v0.238.1 (2026-12-13)
+
+### 🐛 Fix a bug
+
+- fix: let the first warm pool fill reach the proxy
+
+### 🔒️ Fix security or privacy issues
+
+- fix: check egress before each sandbox starts
+
 ## v0.238.0 (2026-12-13)
 
 ### ✨ Introduce new features
