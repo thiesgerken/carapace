@@ -854,7 +854,7 @@ export function ToolCallBadge({
     : "";
 
   const indicators = (
-    <span className={cn("ml-auto inline-flex shrink-0 items-center gap-1.5", shouldClampSummary && "pt-0.5")}>
+    <span className="ml-auto inline-flex h-lh shrink-0 items-center gap-1.5 self-start">
       {(() => {
         const credentialCalls = childCalls?.filter((c) => c.tool === "credential_access") ?? [];
         const credCount = credentialCalls.length;
@@ -928,32 +928,34 @@ export function ToolCallBadge({
           disabled={artifactMissing}
           aria-expanded={artifactMissing ? undefined : expanded}
           className={cn(
-            "flex min-w-0 gap-1.5 rounded-md px-2 py-1 text-xs text-left",
+            "flex min-w-0 items-baseline gap-1.5 rounded-md px-2 py-1 text-xs text-left",
             artifactSlug === null ? "w-full" : "pr-0",
-            shouldClampSummary ? "items-start" : "items-center",
             "text-muted-foreground hover:bg-accent transition-colors disabled:hover:bg-transparent",
             expanded && "bg-accent",
           )}
         >
-          <ChevronRight
-            className={cn(
-              "h-3 w-3 shrink-0 transition-transform",
-              expanded && "rotate-90",
-              artifactMissing && "invisible",
-            )}
-          />
-          {(() => {
-            const iconClass = "h-3 w-3 shrink-0 text-foreground/65 dark:text-foreground/70";
-            if (skillIcon) return <SkillIcon icon={skillIcon} className={cn(iconClass, "text-[11px]")} />;
-            const ToolIcon = artifactSlug !== null
-              ? ArtifactIcon
-              : tool === "move_session"
-                ? { foreground: BringToFront, background: SendToBack, none: undefined }[moveDirection(args) ?? "none"]
-                : isImageReadTool
-                  ? FileImage
-                  : TOOL_ICONS[tool];
-            return ToolIcon ? <ToolIcon className={iconClass} /> : null;
-          })()}
+          {/* Inline icons follow the first line's x-height, even when the summary wraps. */}
+          <span className="shrink-0 space-x-1.5">
+            <ChevronRight
+              className={cn(
+                "inline-block h-3 w-3 align-middle transition-transform",
+                expanded && "rotate-90",
+                artifactMissing && "invisible",
+              )}
+            />
+            {(() => {
+              const iconClass = "inline-block h-3 w-3 align-middle text-foreground/65 dark:text-foreground/70";
+              if (skillIcon) return <SkillIcon icon={skillIcon} className={cn(iconClass, "text-[11px]")} />;
+              const ToolIcon = artifactSlug !== null
+                ? ArtifactIcon
+                : tool === "move_session"
+                  ? { foreground: BringToFront, background: SendToBack, none: undefined }[moveDirection(args) ?? "none"]
+                  : isImageReadTool
+                    ? FileImage
+                    : TOOL_ICONS[tool];
+              return ToolIcon ? <ToolIcon className={iconClass} /> : null;
+            })()}
+          </span>
           <ToolActivityText activity={activity} row>
             <span
               className={cn(
