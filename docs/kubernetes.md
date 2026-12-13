@@ -43,8 +43,8 @@ helm upgrade carapace oci://ghcr.io/thiesgerken/charts/carapace -n carapace
 > The `database-url` host (`carapace-postgres`) is `<release>-postgres`; the username
 > (`carapace`) must match `postgres.auth.username`. The URL omits the password — it is
 > injected separately as `PGPASSWORD` from `postgres-password`, so no URL-encoding is
-> needed. With plain Helm you can skip step 2 and let the chart auto-generate the
-> password, but do **not** do that under GitOps (see Database).
+> needed. With plain Helm you can skip step 2 **and** omit `--set postgres.auth.existingSecret=carapace-postgres`
+> in step 3 to let the chart generate the password. Do **not** do that under GitOps (see [Database](#database)).
 
 Inject additional environment variables via `extraEnv` (inline values) or `envFrom` (external Secrets / ConfigMaps). Platform and user settings are managed from the web UI after install; the server data PVC uses the cluster's default StorageClass unless overridden with `persistence.data.storageClassName`.
 
@@ -122,13 +122,13 @@ If `CARAPACE_SANDBOX_WARM_POOL_SIZE` is greater than `0`, the server also keeps 
 
 When a session is permanently deleted (or the user runs `/reload`), the entire StatefulSet is deleted. The PVC is automatically cleaned up via the retention policy (`whenDeleted: Delete`).
 
-Nothing else frees a scaled-down sandbox, so abandoned sessions keep their PVC. `CARAPACE_SANDBOX_MAX_PER_USER` (Helm: `sandbox.maxPerUser`, default `100`) caps the StatefulSets one user holds, running or scaled to 0. Unclaimed warm-pool members belong to no user and don't count. At the limit, a session without a sandbox can't get one (neither a warm claim nor a cold create) until the user deletes old sessions; scaling an existing StatefulSet back up is never refused. See [sandbox.md](sandbox.md#per-user-sandbox-limit).
+Nothing else frees a scaled-down sandbox, so abandoned sessions keep their PVC. `CARAPACE_SANDBOX_MAX_PER_USER` (Helm: `sandbox.maxPerUser`, default `100`) caps the StatefulSets one user holds, running or scaled to 0. Pool members don't count until a session claims them. At the limit, a session without a sandbox can't get one (neither a warm claim nor a cold create) until the user deletes old sessions; scaling an existing StatefulSet back up is never refused. See [sandbox.md](sandbox.md#per-user-sandbox-limit).
 
 ### Changing the sandbox image
 
 `CARAPACE_SANDBOX_BASE_IMAGE` is read at server startup, so an image change takes effect with the server rollout. Existing sandbox StatefulSets are brought in line as follows:
 
-- **Unclaimed warm-pool members** hold no user data. Pool maintenance (at startup and every 60 s) deletes members whose pod template uses a different image and refills the pool from the configured one. Until then, new sessions skip stale members when claiming and fall back to another member or a cold create.
+- **Unclaimed warm-pool members** hold no user data if plain, but [hot sandboxes](sandbox.md#hot-sandboxes) already have a clone of their user's knowledge repo. Pool maintenance (at startup and every 60 s) deletes members whose pod template uses a different image and refills the pool from the configured one. Until then, new sessions skip stale members when claiming and fall back to another member or a cold create.
 - **Session sandboxes scaled to 0** get their pod template switched to the configured image right before they are scaled back up. Scaling up from 0 starts a fresh pod anyway, and the workspace and `/tmp` live on the PVC, so nothing is lost.
 - **Running session sandboxes** normally pick up the new image the next time they are resumed after an idle scale-down. A pod without the required [egress check](security.md#sandbox-egress-self-test) is replaced on first use, keeping the PVC.
 
@@ -166,6 +166,8 @@ env:
     value: "20" # sidebar warns from this many sandboxes on, 0 = never (Helm: sandbox.warnPerUser)
   - name: CARAPACE_SANDBOX_K8S_NAMESPACE
     value: carapace
+  - name: CARAPACE_SANDBOX_K8S_SERVER_SERVICE
+    value: carapace # server Service name (Helm: release name)
   - name: CARAPACE_SANDBOX_K8S_PVC_CLAIM
     value: carapace-data
   # - name: CARAPACE_SANDBOX_K8S_SERVICE_ACCOUNT
@@ -191,7 +193,7 @@ The bundled Redis Service name is `<release>-redis`, so the in-cluster URL is `r
 The chart can run Bitwarden CLI (`bw serve`) instances for the `bitwarden` credential backend. Each instance uses a Kubernetes Secret containing Bitwarden login material, mounted as files under `/run/secrets/bitwarden`:
 
 ```bash
-kubectl create secret generic carapace-bw-personal -n carapace \
+kubectl create secret generic carapace-bw-alice -n carapace \
   --from-literal=BW_CLIENTID=user.xxxxxxxx-... \
   --from-literal=BW_CLIENTSECRET=xxxxxxxxxxxx \
   --from-literal=BW_MASTER_PASSWORD=your-master-password \
@@ -283,14 +285,14 @@ When the server runs inside Kubernetes (the `KUBERNETES_SERVICE_HOST` env var is
 
 ## Storage
 
-The server uses a single RWO PVC (`carapace-data`) for its own files (per-session files, knowledge repos, generated keys, and the SQLite database when no Postgres is configured). Sandbox sessions each get a dedicated RWO PVC via StatefulSet `volumeClaimTemplates`:
+The server uses a single RWO PVC (`<release>-data`) for its own files (per-session files, knowledge repos, generated keys, and the SQLite database when no Postgres is configured). Sandbox sessions each get a dedicated RWO PVC via StatefulSet `volumeClaimTemplates`:
 
-| Consumer            | Volume                                | Mount path   | Mode |
-| ------------------- | ------------------------------------- | ------------ | ---- |
-| Server              | `carapace-data` (RWO)                 | `/data`      | RW   |
-| Sandbox StatefulSet | `session-data` (per-session PVC, RWO) | `/workspace` | RW   |
-| Sandbox StatefulSet | `session-data` (per-session PVC, RWO) | `/tmp`       | RW   |
-| Skill builder       | `<release>-builder` (RWO, 20Gi)       | `/nix`       | RW   |
+| Consumer            | Volume                                | Mount path          | Mode |
+| ------------------- | ------------------------------------- | ------------------- | ---- |
+| Server              | `<release>-data` (RWO)                | `/var/lib/carapace` | RW   |
+| Sandbox StatefulSet | `session-data` (per-session PVC, RWO) | `/workspace`        | RW   |
+| Sandbox StatefulSet | `session-data` (per-session PVC, RWO) | `/tmp`              | RW   |
+| Skill builder       | `<release>-builder` (RWO, 20Gi)       | `/nix`              | RW   |
 
 Sandbox pods have **no access** to the server's data PVC. The per-session PVC is mounted twice with `subPath`s (`workspace` and `tmp`) so workspace contents and temp files survive StatefulSet scale-down without a second claim. The workspace is populated via `git clone` from the server's Git HTTP backend on first start. Changes are persisted back via `git push`.
 
@@ -328,8 +330,9 @@ with an external-URL (`database.url`) or SQLite-on-the-data-PVC option. See the
 > Secret with the key `token` in both the release and the builder namespace and point
 > `builder.auth.existingSecret` at it (see [builder](builder.md#kubernetes)).
 
-Runtime platform settings — the model catalog and scalar `agent`/`sessions` config edited in
-the admin UI — also live in the database (`models` + `platform_settings` tables). A fresh DB
+Admins edit the model catalog, default models, default session budget and compaction settings
+under **Admin** -> **Models**. These live in the database (`models` + `platform_settings` tables).
+[Session commit defaults](quickstart.md#3-configure-from-settings) are fixed. A fresh DB
 starts **empty**; until an admin configures the catalog, the server runs on the built-in
 default models. The admin UI is the source of truth. Per-user ChatGPT subscription tokens for
 `openai-codex` models are stored in the `user_codex_credentials` table; their login works without

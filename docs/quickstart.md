@@ -7,6 +7,7 @@ This guide walks you through deploying carapace with Docker Compose. For Kuberne
 - **Docker** with the Compose plugin
 - An **Anthropic API key** (or Google API key if using Gemini models)
 - Published images support **Linux x64**. Apple Silicon developers use the [native ARM Linux Nix builds](development.md#native-linux-images-on-apple-silicon).
+- The skill builder needs unprivileged user namespaces. On hosts that restrict them (including Ubuntu 23.10+), check the [host requirements](builder.md#docker-compose) or run the builder on another machine.
 
 ## 1. Create your `.env`
 
@@ -30,7 +31,20 @@ If no enabled admin user exists yet, `CARAPACE_TOKEN` becomes the bootstrap `adm
 
 `CARAPACE_BUILDER_TOKEN` authenticates the server to the [skill builder](builder.md); any long random string works (`openssl rand -hex 20`).
 
+On Linux, the server runs as `999:999`. Make sure it can write to the host's `./data` and access `/var/run/docker.sock`. For a fresh install with rootful Docker:
+
+```bash
+mkdir data
+sudo chgrp 999 data
+chmod g+rwx data
+printf 'DOCKER_GID=%s\n' "$(stat -c '%g' /var/run/docker.sock)" >> .env
+```
+
+`DOCKER_GID` adds the socket's group to the server process (default `0`). The group needs read and write access to the socket.
+
 ## 2. Pull and start
+
+Compose publishes the proxy (`3001:80`) and the direct API (`8321:8321`) on all host interfaces by default. For local-only access, change the two `ports` entries in `docker-compose.yml` to `127.0.0.1:3001:80` and `127.0.0.1:8321:8321`, or bind only the proxy to loopback and remove the API publication.
 
 ```bash
 docker compose --profile build pull
@@ -48,9 +62,9 @@ This starts:
 Log in to the web UI as `admin` with the `CARAPACE_TOKEN` value, then open **Admin** -> **Users** to create your normal user. carapace is multi-user by default: sessions, automations, notification subscriptions, Git remotes, model defaults, and credential backends are owned by the authenticated user. You can also use the admin API after logging in and storing the session cookie:
 
 ```bash
-curl -c carapace.cookies -X POST http://localhost:3001/api/auth/login \
-  -H "Content-Type: application/json" \
-  -d '{"username":"admin","password":"'"$CARAPACE_TOKEN"'"}'
+python3 -c 'import getpass, json; print(json.dumps({"username": "admin", "password": getpass.getpass("Admin password: ")}))' |
+  curl -fsS -c carapace.cookies http://localhost:3001/api/auth/login \
+    -H "Content-Type: application/json" -d @-
 
 curl -X POST http://localhost:3001/api/admin/users \
   -b carapace.cookies \
@@ -71,11 +85,24 @@ See [auth.md](auth.md) for users, the admin API, and session-cookie behavior.
 Most first-run configuration lives in the web UI:
 
 - **Admin** -> **Models** manages the model catalog, platform default agent/sentinel/title models, OpenAI-compatible base URLs, OpenRouter API keys, reasoning options, and default session budget.
-- **Admin** -> **Users** manages local users, roles, passwords, profile fields, enabled/disabled state, and assignment of existing single-user data.
+- **Admin** -> **Users** manages local users, roles, passwords, profile fields and enabled/disabled state.
 - **Settings** -> **Account** manages each user's default models and budget, ChatGPT subscription for `openai-codex` models ([details](chatgpt-subscription.md)), Git remote, and credential backends.
 - **Automations** manages saved automations and schedules.
 
 There is no `config.yaml`: operator/bootstrap config comes from environment variables (`CARAPACE_DATA_DIR`, `CARAPACE_DATABASE_URL`, `CARAPACE_AUTH_COOKIE__SECURE`, …) and platform settings live in the database, edited through Settings. The UI keeps write-only secrets out of API responses.
+
+Compose uses `.env` for interpolation. The supplied `docker-compose.yml` does not pass cookie or notification settings through to the server. To set them, create `docker-compose.override.yml` alongside it, for example:
+
+```yaml
+services:
+  carapace:
+    environment:
+      CARAPACE_NOTIFICATIONS_DEFAULT_PREFERENCES__UNATTENDED_TURN_COMPLETED: "true"
+      # Only when serving the UI over HTTPS:
+      # CARAPACE_AUTH_COOKIE__SECURE: "true"
+```
+
+Run `docker compose up -d carapace` to recreate the server with the changed environment.
 
 On first start, carapace seeds runtime files under `data/` and bootstraps one Git-backed knowledge repo per enabled user under `data/knowledges/<normalized-user>/`. The platform defaults edited under **Models** have this shape (shown as YAML):
 
@@ -103,7 +130,7 @@ sessions:
     path_prefix: sessions
     autosave_enabled: true
     autosave_inactivity_hours: 4
-    # When true, deleting a session also removes its current committed snapshot from the knowledge repo.
+    # Deleting a public session attempts to remove its snapshot. Private sessions skip cleanup.
     delete_from_knowledge_on_session_delete: true
 ```
 
@@ -139,6 +166,7 @@ notifications:
   delivery_ttl_seconds: 600
   default_preferences:
     escalation_pending: true
+    session_foreground: true
     attended_turn_completed: true
     unattended_turn_completed: false
     unattended_turn_failed: true
@@ -154,7 +182,7 @@ Notes:
 
 ## 4. Set up credentials
 
-carapace can fetch credentials from a password manager on demand. The agent does not have blanket access — every credential request is evaluated by the sentinel agent for the `exec` it comes from, and escalated to you when the sentinel is unsure. Credentials are intended to be consumed inside the sandbox (exported by a skill command's wrapper or fetched with `ccred`) and must never be echoed or logged. Two backends are available.
+carapace can fetch credentials from a password manager on demand. By default the sentinel reviews credential requests per `exec` and can escalate them to you. YOLO mode skips that review, not the [automation limits](credentials.md#automation-limits). Credentials are intended to be consumed inside the sandbox (exported by a skill command's wrapper or fetched with `ccred`) and must never be echoed or logged. Two backends are available.
 
 ### File backend (local trusted users only)
 
@@ -277,7 +305,7 @@ If you use the file backend, add the key to your secrets file:
 echo "brave-api-key=your-brave-search-api-key" >> data/secrets.env
 ```
 
-The simplest backend for that is a file credential backend named `vault` that points at `data/secrets.env`, which makes the key `vault/brave-api-key`. Bind the slot to it in `skills/config.json` of your knowledge repo and turn the skill on there by dropping its `"enable": false`: `{"web": {"credentials": {"BRAVE_API_KEY": "vault/brave-api-key"}}}`.
+With a file backend named `vault`, leave `path` unset: the default `secrets.env` is relative to the server's data directory (`./data/secrets.env` on the host). The key is `vault/brave-api-key`. Bind the slot to it in `skills/config.json` of your knowledge repo and turn the skill on there by dropping its `"enable": false`: `{"web": {"credentials": {"BRAVE_API_KEY": "vault/brave-api-key"}}}`.
 
 You can get a Brave Search API key at <https://brave.com/search/api/>.
 

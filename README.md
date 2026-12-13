@@ -28,11 +28,11 @@
   <a href="charts/carapace/README.md">⚓ Helm Chart</a>
 </p>
 
-carapace is a self-hosted AI agent with a web UI for operators who want an assistant they can actually reason about. The agent works freely inside a containerized sandbox, and everything that leaves it (a domain, a credential, a push to its knowledge repo) is evaluated by a dedicated sentinel LLM against your natural-language security policy. Every action is recorded in an audit trail. Its durable context is not hidden inside an app-specific database: personality, policy, skills, and archived sessions live in Git-backed knowledge repos you can inspect, diff, and sync.
+carapace is a self-hosted AI agent with a web UI for operators who want an assistant they can actually reason about. The agent works freely inside a containerized sandbox. By default, a dedicated sentinel LLM evaluates what crosses the boundary (a domain, a credential, a push to its knowledge repo) against your natural-language security policy. Every action is recorded in an audit trail. Its durable context is not hidden inside an app-specific database: personality, policy, skills, and archived sessions live in Git-backed knowledge repos you can inspect, diff, and sync.
 
 ## Highlights
 
-- 🛡️ Sentinel-gated boundary. Whatever a command wants from outside the sandbox is reviewed by a dedicated security agent that keeps session context, not a static allowlist spreadsheet.
+- 🛡️ Sentinel-gated boundary. By default, a dedicated security agent reviews what a command wants from outside the sandbox. It keeps session context, not a static allowlist spreadsheet.
 - ❄️ Nix-based skills you can share. Every skill is a flake input of the knowledge repo's `skills/flake.nix`, and one `skills/flake.lock` pins the whole set. A skill from another knowledge repo or any public flake is one input line away, or one pasted repository URL on the skill pages, and every knowledge repo's skills can be browsed there as a catalog, pinned to a tag or rev or following a branch, and the skill pages show when upstream moved and apply the update with one click. Settings and credential slots, bound per instance in `skills/config.json`, keep skills free of instance specifics. carapace's own builder builds the commands, and sandboxes only substitute the finished store paths from its cache: nothing is installed at run time and dependencies don't drift, so skills break less often. The images are built with Nix too. See [docs/skill-flakes.md](docs/skill-flakes.md) and [docs/sharing-skills.md](docs/sharing-skills.md).
 - ☸️ Kubernetes-ready sandboxes. Docker and Kubernetes runtimes are both supported, with StatefulSet-backed sandbox sessions, per-session PVCs, idle-to-zero scaling, and an optional warm pool of prestarted base sandboxes for faster Kubernetes claims.
 - 🗃️ Git-native per-user knowledge repos. `SOUL.md`, `USER.md`, `SECURITY.md`, skills, and archived sessions live in files you can inspect, diff, sync, and push upstream.
@@ -162,6 +162,8 @@ That makes the system inspectable in a way most agent projects are not. You can 
 
 ## Security Model
 
+The following describes the default mode. **YOLO mode** skips sentinel review, but [automation limits](docs/automations.md#access) on credentials and knowledge pushes still apply.
+
 - Sentinel agent evaluates every boundary request (proxy domain, credential, up-front `cgate request`, knowledge-repo push) against a natural-language policy, not a rigid matrix of rules. Tool calls are not reviewed, but every one is in the action log the sentinel judges with.
 - Strict veto semantics apply: if the sentinel or the user says no, the request does not proceed.
 - Sandboxed execution provides a hard boundary for file and process activity.
@@ -173,6 +175,8 @@ That makes the system inspectable in a way most agent projects are not. You can 
 See [docs/security.md](docs/security.md), [docs/credentials.md](docs/credentials.md), and [docs/sandbox.md](docs/sandbox.md) for the full model.
 
 ## Getting Started
+
+Compose publishes both ports on all host interfaces by default. For local-only access, bind both to loopback in `docker-compose.yml` (`127.0.0.1:3001:80` for the proxy and `127.0.0.1:8321:8321` for the direct API). On Linux, follow the [Quickstart](docs/quickstart.md#1-create-your-env) to prepare `./data` and set `DOCKER_GID` when filling in `.env`.
 
 ```bash
 cp .env.example .env
