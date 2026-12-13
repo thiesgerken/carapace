@@ -119,13 +119,13 @@ carapace can optionally commit session histories into the Git-backed knowledge r
 - Every session has an `attributes.private` flag in `SessionState`
 - New sessions start public unless the caller explicitly sets them private
 - Private sessions are excluded from manual commits to knowledge and from autosave commits
-- Switching a session from public to private does **not** rewrite Git history; already-committed snapshots remain in the knowledge repo history
+- Making a public session private leaves its last committed snapshot in the **current tree** as well as in Git history. Deleting the session while it is private leaves that snapshot in place too.
 
 ### Save triggers
 
 - **Manual**: the web UI exposes a "Commit to knowledge" action for public sessions
 - **Automatic**: when `sessions.commit.autosave_enabled` is true, the server periodically checks for inactive public sessions and commits them after `sessions.commit.autosave_inactivity_hours`
-- **Deletion**: if `sessions.commit.delete_from_knowledge_on_session_delete` is true, deleting a session also removes its current committed snapshot path from the knowledge repo and records that as a Git commit
+- **Deletion**: if `sessions.commit.delete_from_knowledge_on_session_delete` is true, deleting a public session attempts to remove its snapshot and commit the removal. Cleanup failure does not stop session deletion.
 
 ## Session lifecycle
 
@@ -151,7 +151,7 @@ Important behavior:
 - `ask_mode` and `yolo_mode` are mutually exclusive
 - `PATCH /api/sessions/{id}` can switch an idle session between attended and unattended by setting `attributes.unattended`. While a turn runs, the server refuses the switch with `409`. Either switch updates the sentinel's policy. Switching to attended also rewrites completed `task_done` and `task_failed` calls in the model history as plain assistant text
 - archived sessions are hidden from the default session list but can still be listed explicitly through the API and shown in the web UI
-- archiving commits the session to knowledge and tears down its sandbox, which can't be taken back, so the web UI holds the request for five seconds behind an "Archived · Undo" toast. Undo in that window, or closing the page, leaves the session as it was
+- archiving commits public sessions to knowledge and tears down the sandbox for both public and private sessions. The web UI holds the request for five seconds behind an "Archived · Undo" toast. Undo in that window, or closing the page, leaves the session as it was
 
 The web UI also exposes turn-level controls on completed assistant turns:
 

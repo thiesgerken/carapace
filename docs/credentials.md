@@ -1,6 +1,6 @@
 # Credentials
 
-carapace keeps credentials in external vault backends and exposes them to sandboxed tools when needed. The server never persists secret values to disk, and every credential access is approved for one `exec` at a time.
+carapace keeps credentials in vault backends and exposes them to sandboxed tools when needed. By default the sentinel reviews credential access one `exec` at a time. YOLO mode skips sentinel review, not [automation limits](#automation-limits).
 
 ## Design: pull, not push
 
@@ -20,7 +20,7 @@ credentials:
   backends:
     dev:
       type: file
-      path: ./data/secrets.env
+      path: secrets.env  # relative to the server's data directory
     personal:
       type: bitwarden
       url: http://carapace-bitwarden-alice
@@ -30,8 +30,9 @@ credentials:
 ```
 
 Users edit their own backends under Settings -> Account, which saves through `PATCH /api/user/settings` (body
-`{"credentials": {...}}`). Admins can set them for any user with `PATCH /api/admin/users/{username}` (body
-`{"config": {"credentials": {...}}}`).
+`{"credentials": {...}}`). Send the full `backends` map: this replaces it, keeping the cache TTL if omitted.
+The admin route `PATCH /api/admin/users/{username}` (body `{"config": {"credentials": {...}}}`) instead
+merges the supplied fields recursively, keeping backends omitted from the patch.
 
 The file backend is disabled by default. Enable it with `CARAPACE_ALLOW_FILE_CREDENTIAL_BACKEND=true` only when the
 users who can influence credential backend configuration are trustworthy: a file backend path is read by the server
@@ -115,7 +116,7 @@ ccred get <backend>/<id> -o ~/.ssh/id_ed25519
 - `--json` returns the complete provider-specific item. Every provider supports this.
 - `--access-token` returns a short-lived access token of an OAuth entry, which Carapace refreshes; `--refresh` forces a new one, once per `exec`. The entry itself (it holds the refresh token) is refused in every other form. See [skill-flakes.md](skill-flakes.md#oauth) for its format.
 - `--login`, `--json` and `--access-token` are mutually exclusive.
-- Every command blocks until the sentinel (or the user, if it escalates) decides. A denial exits with status 1 and prints the reason on stderr, e.g. `error: Sentinel denied this operation. <explanation>`; the calling script decides how to continue.
+- When review is needed, the command blocks until the sentinel (or the user, if it escalates) decides. A denial exits with status 1 and prints the reason on stderr, e.g. `error: Sentinel denied this operation. <explanation>`; the calling script decides how to continue.
 - An approval holds for the rest of the `exec`, for the representation that was asked for: asking again for the same credential in the same form returns without another review, while `--login` or `--json` after an approved password is reviewed again. The next `exec` asks again.
 
 `ccred` reads `CARAPACE_API_URL` from the sandbox environment to reach the sandbox API with session auth.
@@ -140,19 +141,19 @@ These endpoints are served on the sandbox API port (`8322`) and require Basic au
 
 ## Approval and audit behavior
 
-- Credential requests are boundary requests: the sentinel decides them on their own, with the `exec` calls since its last decision in view, not as a check behind an already reviewed `exec` (see [security.md](security.md#boundary-requests)).
+- Credential requests are [boundary requests](security.md#boundary-requests). Outside YOLO mode the sentinel decides them with the `exec` calls since its last decision in view. YOLO bypasses are recorded in the audit log.
 - **Per-exec approval**: an approved credential (per vault path and representation) or listing needs no further review until the `exec` ends. There is no session-wide short-circuit.
-- Every first request in an `exec` goes to the sentinel, which may allow, deny, or escalate to the user.
+- For a request that needs review, the sentinel may allow, deny, or escalate to the user.
 - **No running exec**: a request from a process an earlier `exec` left behind is refused without a review. A decision that comes back after its `exec` ended is not granted either.
-- The first request per credential and `exec` is reviewed and recorded: visible in the UI (sentinel-allowed green, user-approved purple, denied red), appended to the session action log as `credential_access` and to the audit log. Repeats of an approved request within the same `exec` are not recorded again.
+- The first request per credential and `exec` is recorded: visible in the UI (sentinel-allowed green, user-approved purple, denied red), appended to the session action log as `credential_access` and to the audit log. Repeats of an approved request within the same `exec` are not recorded again.
 
 ## Server-side cache
 
 A skill command fetches its credentials every time it starts, and a Bitwarden read takes about a second. So the server keeps each value it read from a backend (per vault path and form: password, login, JSON) and each entry's metadata in memory for `cache_ttl_seconds` (in the user's `credentials` config, default 120). `cache_ttl_seconds: 0` turns the cache off, so every read goes to the vault; a negative value fails validation.
 
-- The cache stands in for the backend read only. The sentinel review, the per-`exec` grant and the session's authentication run on every request as before, so a cached value reaches only an `exec` that the vault read itself would have reached.
+- The cache stands in for the backend read only. The same authentication and approval rules apply to cache hits and misses.
 - It belongs to one user: each user has a registry of their own, and the server builds a new one, with an empty cache, whenever the user's credential settings change (a backend added or removed, exposure rules edited, the TTL changed).
-- Nothing reaches disk or the logs. Expired entries leave memory with the next read, and a write through carapace (an OAuth token refresh) drops the entry it changed. A read that was still waiting for the vault when a write happened is returned but not kept, since it may carry the value from before the write.
+- The cache stays in memory. An OAuth refresh writes the updated tokens back to the vault (on disk for the file backend) and drops the cached entry. Expired entries leave memory with the next read. A read that was still waiting for the vault when a write happened is returned but not kept, since it may carry the value from before the write.
 - The trade-off: an entry changed or deleted in the vault itself can still be served until its TTL runs out, and a value read within the TTL sits in the server's memory, not only in the vault's.
 
 ## Redaction of tool results

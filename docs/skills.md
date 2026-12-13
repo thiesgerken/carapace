@@ -2,7 +2,7 @@
 
 carapace skills are modeled on the open [AgentSkills](https://agentskills.io/) format: a `SKILL.md` with the instructions, a name and a description for the catalog, and whatever files the instructions refer to. What AgentSkills keeps in YAML frontmatter, the name and description, is declared in the skill's flake instead, so a repo that takes a skill from elsewhere can adjust it with plain Nix ([sharing-skills.md](sharing-skills.md#overriding-a-shared-skill)).
 
-Every skill is a Nix flake that the Carapace builder builds; [skill-flakes.md](skill-flakes.md) describes how to write one. The server reads its `SKILL.md` from the build, its commands are on the agent's `PATH` in every session, and they ask for what they need when they start.
+Every skill is a Nix flake that the Carapace builder builds; [skill-flakes.md](skill-flakes.md) describes how to write one. The server reads its `SKILL.md` from the build. Its commands join the agent's `PATH` after [activation in that session](#reading-a-skill-read_skill) and ask for what they need when they start.
 
 ## Skill structure
 
@@ -82,7 +82,7 @@ A skill whose manifest does not evaluate (a mistake in its flake, a missing sett
 
 ## Building skills
 
-What is built ends up on the agent's `PATH`; see [sandbox.md](sandbox.md#skill-commands-on-path).
+The session's [skill profile](sandbox.md#skill-commands-on-path) puts built commands on `PATH` after activation.
 
 Every skill `skills/flake.nix` lists is built by the [builder](builder.md), each attribute on its own, so a broken skill does not stop the others.
 
@@ -153,7 +153,7 @@ The workflow for the agent to create a skill via chat:
 3. Agent writes the files in the sandbox at `/workspace/skills/<skill-name>/`, adds the skill's input to `skills/flake.nix` and runs `nix flake lock ./skills`
 4. Agent tests the skill in the sandbox (`nix shell path:./skills/<name> -c <command>`)
 5. Agent commits and pushes via Git (the skill, `skills/flake.nix` and its lock); the sentinel evaluates the push via the pre-receive hook
-6. On approval, the skill is persisted in the workspace repository, the builder builds it, and its commands reach `PATH` in every session, `read_skill` finds it at once, and new sessions list it in their catalog
+6. On approval, the skill is persisted in the workspace repository and the builder builds it. `read_skill` activates it in the calling session, and new sessions list it in their catalog.
 
 A built-in `create-skill` skill is seeded into every new knowledge repo to guide the agent through this process; like any skill, the agent can use it once `skills/flake.nix` lists it ([Bundled skills](#bundled-skills)).
 

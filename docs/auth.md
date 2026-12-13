@@ -56,9 +56,9 @@ Log in as `admin` with that bootstrap password. Admin users get an **Admin** ent
 You can also create users through the admin API after logging in and storing the session cookie:
 
 ```bash
-curl -c carapace.cookies -X POST http://localhost:8321/api/auth/login \
-  -H "Content-Type: application/json" \
-  -d '{"username":"admin","password":"'"$CARAPACE_TOKEN"'"}'
+python3 -c 'import getpass, json; print(json.dumps({"username": "admin", "password": getpass.getpass("Admin password: ")}))' |
+  curl -fsS -c carapace.cookies http://localhost:8321/api/auth/login \
+    -H "Content-Type: application/json" -d @-
 
 curl -X POST http://localhost:8321/api/admin/users \
   -b carapace.cookies \
@@ -81,6 +81,8 @@ Changing a password increments `token_version`, which invalidates older cookies 
 Each user can create API keys under **Settings** -> **API Keys** (or `POST /api/keys`). The secret is shown once. Clients send it as `Authorization: Bearer <key>`, and the WebSocket accepts it as the `api_key` query parameter. Keys live in the `api_keys` table as hashes and are deleted together with their user.
 
 A key carries scopes of the form `<scope>:<access>` (`sessions`, `automations`, `preferences`, `notifications`, `history`, `knowledge`, `admin`; `read` or `write`, where `write` includes `read`; for `sessions` also `approve`, a right of its own next to the level) and an optional expiry. Cookie sessions are not scope-limited.
+
+On REST routes that accept either credential, a valid session cookie takes precedence over the bearer key. Omit cookies when testing a key's identity or permissions.
 
 Answering approval and escalation requests needs `sessions:approve`. It is neither implied by `write` nor implies it: a key that drives a session (say, a script that sends messages) cannot approve what its own turns ask for, and a key that only approves (say, a phone shortcut) cannot send, cancel or change anything. Approve alone does not list the pending requests or read the session either; a key that should find what to answer gets `sessions:read` next to it, which the API key dialog points out. The `admin` scope additionally requires the owner's `admin` role.
 
@@ -139,7 +141,7 @@ curl "${auth[@]}" -X DELETE "$CARAPACE_URL/api/automations/$AUTOMATION_ID"
 
 A script needs no WebSocket. To wait for a turn, poll `GET /api/sessions/$SESSION_ID` until `status.running` is `false`, then read the history; `status.needs_you` is `true` while the turn waits for an approval or escalation answer (list them with `pending-approvals`). The server parses no slash commands from REST messages: text starting with `/` goes to the agent like any other.
 
-Refusals are loud: a retry while a turn runs, a cancel with no turn running, a recall or send now of a message no longer queued, and any action on an archived session get `409`; an approval request that is unknown or already answered, and a reset target that does not exist, get `404`.
+A retry while a turn runs, a cancel with no turn running, and a recall or send now of a message no longer queued get `409`. On archived sessions, operations that require an active session (such as file uploads) also get `409`. You can still unarchive an idle session or delete an archived session. An approval request that is unknown or already answered and a reset target that does not exist get `404`.
 
 ## Owned Data
 

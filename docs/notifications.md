@@ -138,6 +138,8 @@ Clicking a turn-outcome notification opens `/?session=<id>&event=<event_index>` 
 
 Notification config comes from environment variables with the `CARAPACE_NOTIFICATIONS_` prefix (nested fields use `__`). The defaults work for local deployments; carapace can generate and persist a VAPID keypair automatically.
 
+With Compose, set these variables in the `carapace` service's [environment](quickstart.md#3-configure-from-settings), not just in `.env`.
+
 ```bash
 CARAPACE_NOTIFICATIONS_ENABLED=true
 CARAPACE_NOTIFICATIONS_PRESENCE_TTL_SECONDS=60
@@ -152,6 +154,7 @@ CARAPACE_NOTIFICATIONS_RETRY_BACKOFF_SECONDS=1.0
 CARAPACE_NOTIFICATIONS_MAX_PAYLOAD_BYTES=4096
 CARAPACE_NOTIFICATIONS_DELIVERY_TTL_SECONDS=600
 CARAPACE_NOTIFICATIONS_DEFAULT_PREFERENCES__ESCALATION_PENDING=true
+CARAPACE_NOTIFICATIONS_DEFAULT_PREFERENCES__SESSION_FOREGROUND=true
 CARAPACE_NOTIFICATIONS_DEFAULT_PREFERENCES__ATTENDED_TURN_COMPLETED=true
 CARAPACE_NOTIFICATIONS_DEFAULT_PREFERENCES__UNATTENDED_TURN_COMPLETED=false
 CARAPACE_NOTIFICATIONS_DEFAULT_PREFERENCES__UNATTENDED_TURN_FAILED=true

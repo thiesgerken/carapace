@@ -147,7 +147,9 @@ The identity goes with every exec as `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT
 
 ## Syncing from the UI and API
 
-The web UI has two Git sync panels with refresh, pull, and push buttons: **Workspace sync** in the chat view and **Knowledge remote** on the knowledge page. The account menu's Knowledge entry shows the knowledge remote's ahead/behind counts while out of sync and has a sync button (pull, then push). They call these endpoints:
+The web UI has two Git sync panels with refresh, pull, and push buttons: **Workspace sync** in the chat view and **Knowledge remote** on the knowledge page. The account menu's Knowledge entry shows the knowledge remote's ahead/behind counts while out of sync and has a sync button (pull, then push).
+
+For both panels' endpoints, [API keys](auth.md#api-keys) need `sessions:read` for status and `sessions:write` for pull and push, not the `knowledge` scope.
 
 | Endpoint                                      | Method | Description                                                                               |
 | --------------------------------------------- | ------ | ----------------------------------------------------------------------------------------- |

@@ -44,17 +44,19 @@ After `subscribe` succeeds:
    - `llm_activity`: current in-flight LLM activity metadata, if a request is active.
    - `budget`: the session's budget limits (`input_tokens`, `output_tokens`, `cost_usd`, `equivalent_cost_usd`, `tool_calls`, `autonomous_tool_calls`; `null` means no limit). The same message is broadcast after every budget change.
 
-2. **Running spans (zero or more)**: while a turn runs, a `span` message with `status: "running"` for every span of it still open, oldest first (the turn's root, tool calls, and their steps such as a skill build wait). They are the messages a client connected all along got when those spans started, `started_at` included, plus `replayed: true`, so a reconnected or reloaded chat names a running call's step again (see [`span`](#span)). LLM bars are not replayed: `llm_activity` in `status` carries the request in flight.
+2. **`queue`**: `QueueUpdate` with the full `messages` array in order, even when empty.
 
-3. **Pending tool approvals (zero or more)** — for each entry in `active.pending_approval_requests`:
+3. **Running spans (zero or more)**: while a turn runs, a `span` message with `status: "running"` for every span of it still open, oldest first (the turn's root, tool calls, and their steps such as a skill build wait). They are the messages a client connected all along got when those spans started, `started_at` included, plus `replayed: true`, so a reconnected or reloaded chat names a running call's step again (see [`span`](#span)). LLM bars are not replayed: `llm_activity` in `status` carries the request in flight.
+
+4. **Pending tool approvals (zero or more)**: for each entry in `active.pending_approval_requests`:
    - `approval_request`
 
-4. **Pending escalations (zero or more)** — for each entry in `active.pending_escalations`:
+5. **Pending escalations (zero or more)**: for each entry in `active.pending_escalations`:
    - `git_push_approval_request` if `kind == "git_push"`
    - `credential_approval_request` if `kind == "credential_access"`
    - otherwise `domain_access_approval_request` (domain / proxy escalation)
 
-5. **The running request's stream (zero or more)**: what the agent's model request has streamed so far and no saved message holds yet, so a client that connects in the middle does not start with the tail:
+6. **The running request's stream (zero or more)**: what the agent's model request has streamed so far and no saved message holds yet, so a client that connects in the middle does not start with the tail:
    - `token` with `replayed: true`: the whole text written since the last saved assistant message (the narration before a tool call is saved when that call starts, the final answer at the turn's end).
    - `thinking` with `replayed: true`: the request's thinking so far, only while thinking is what the model writes right now (no text or tool call has followed it).
    - `tool_call_start` and one `tool_call_delta` with the args written so far, for every call the model is still writing.
@@ -75,6 +77,7 @@ Each message is one JSON object with a `type` field.
 | -------------------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
 | `status`                         | On connect and after a session budget change        | `agent_running`, `usage`, `llm_activity`, `budget`                                               |
 | `queue`                          | On connect, right after `status`, and on every change of the session's queue | `messages`: the whole queue in order, each `id`, `content`, `attachments`, `trigger`, `send_now`, `created_at` (see [sessions.md](sessions.md#message-queue)) |
+| `visibility_changed`             | Session moved to the foreground or background       | `visibility`, `actor`, `reason`, `cause`, `timestamp`, `event_index`                              |
 | `llm_activity`                   | LLM request phase changed, or its output grew       | `activity` or `null`                                                                             |
 | `token`                          | Streaming assistant text; on connect, the unsaved text so far | `content`, `replayed` (true: replaces the open bubble's text, see the connect sequence) |
 | `thinking`                       | Streaming reasoning text; on connect, the open thinking so far | `content`, `replayed`                                                                 |

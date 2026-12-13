@@ -161,8 +161,8 @@ The main agent, built on [Pydantic AI](https://ai.pydantic.dev/). It receives me
 | `read_tool_output` | Return the original output of an earlier tool call whose output was compacted |
 | `move_session` | Move the session into the user's foreground (with a reason) or into the background ([sessions.md](sessions.md#foreground-and-background)) |
 
-Persistent writes to workspace files, skills, and archived session snapshots happen via `git commit` + `git push` inside the sandbox. Each push is evaluated by the security sentinel through a pre-receive hook, so the agent's persistent knowledge changes do not bypass the sentinel. The server's own commits (session archives, the memory mirror, bootstrap seeding) and the ones a user makes in the UI, such as [applying a skill update](skills.md#updates), go in without that review: they do not come from the agent.
-Skill commands are built by the builder and are on `PATH` in every session; they ask for the domains and credentials they declare when they start (`cgate`, `ccred`), and the sentinel reviews those requests per `exec` (see [skills.md](skills.md)).
+The agent persists its changes to workspace files and skills with `git commit` + `git push` inside the sandbox. A pre-receive hook sends sandbox pushes to the security sentinel unless the session is in YOLO mode. The server's own commits (session archives, the memory mirror, bootstrap seeding) and the ones a user makes in the UI, such as [applying a skill update](skills.md#updates), go in without that review: they do not come from the agent.
+`read_skill` activates a skill for the current session. Its built commands join `PATH` unless [command names collide](sandbox.md#skill-commands-on-path). They ask for the domains and credentials they declare when they start (`cgate`, `ccred`), with sentinel review per `exec` by default (see [skills.md](skills.md)).
 
 ### Security Module
 
@@ -560,7 +560,7 @@ Session commit settings control how conversation histories are copied into the k
 - `sessions.commit.path_prefix`: subtree inside the knowledge repo where `conversation.json` files are written
 - `sessions.commit.autosave_enabled`: enable the background inactivity-based commit sweep
 - `sessions.commit.autosave_inactivity_hours`: inactivity threshold before a public session is auto-committed
-- `sessions.commit.delete_from_knowledge_on_session_delete`: whether deleting a session also removes its current committed snapshot directory from the knowledge repo
+- `sessions.commit.delete_from_knowledge_on_session_delete`: whether deleting a public session attempts to remove its current snapshot from the knowledge repo (see [privacy model](sessions.md#privacy-model))
 
 LLM API keys are provided as standard environment variables (`ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`, `OPENROUTER_API_KEY`, etc.) or configured on model rows that support per-row keys.
 
