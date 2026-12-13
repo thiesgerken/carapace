@@ -285,6 +285,8 @@ When the server runs inside Kubernetes (the `KUBERNETES_SERVICE_HOST` env var is
 
 ## Storage
 
+See [Backup and restore](backup-and-restore.md#kubernetes) for a cold backup of the server data and bundled Postgres.
+
 The server uses a single RWO PVC (`<release>-data`) for its own files (per-session files, knowledge repos, generated keys, and the SQLite database when no Postgres is configured). Sandbox sessions each get a dedicated RWO PVC via StatefulSet `volumeClaimTemplates`:
 
 | Consumer            | Volume                                | Mount path          | Mode |

@@ -40,6 +40,8 @@ The [skill builder](builder.md#fetch-credentials) fetches the user's skill input
 
 ## Remote branch
 
+A remote only preserves what reached it. For sessions and server files, see [Backup and restore](backup-and-restore.md#what-survives).
+
 The `branch` setting refers exclusively to the remote branch for that user's repo. It controls which remote branch carapace fetches from and pushes to. It does not change the local branch name, which remains `main` internally. This means a user can point carapace at any existing remote branch such as `main`, `dev`, or `production` without changing how sandboxes or the agent interact with the repo locally.
 
 The configured branch must already exist on the upstream remote before carapace connects to it. carapace does not create remote branches. It performs `git fetch origin <branch>` and then fast-forwards local state to `origin/<branch>`.

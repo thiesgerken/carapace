@@ -42,6 +42,7 @@ export default defineConfig({
         { label: 'Installation', items: [
           { slug: 'docs/quickstart', label: 'Docker Compose' },
           { slug: 'docs/kubernetes', label: 'Kubernetes' },
+          'docs/backup-and-restore',
         ] },
         { label: 'Using carapace', items: [
           'docs/before-you-chat',

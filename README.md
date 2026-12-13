@@ -207,6 +207,7 @@ See [docs/architecture.md](docs/architecture.md) for the diagrams and fuller arc
 ## Core Docs
 
 - Follow the [Docker Compose quickstart on the docs site](https://thiesgerken.github.io/carapace/docs/quickstart/) or [deploy with Helm](docs/kubernetes.md).
+- [Back up and restore carapace](docs/backup-and-restore.md).
 - Use [session controls](docs/sessions.md#session-modes-and-controls), [compact a long chat](docs/compaction.md#compacting-on-demand) or [inspect a turn](docs/debug-view.md#using-it).
 - [Install a skill](docs/skills.md#installing-and-uninstalling), [write one](docs/skill-flakes.md) or [share it across repos](docs/sharing-skills.md).
 - [Schedule an automation](docs/automations.md) and [set up notifications](docs/notifications.md).
