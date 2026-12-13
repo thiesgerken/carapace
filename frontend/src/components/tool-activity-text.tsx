@@ -24,14 +24,14 @@ export function ToolActivityText({ children, activity, row = false }: {
   if (!activity) return children;
   return (
     <span className={cn("relative min-w-0", row
-      ? "flex items-[inherit] gap-[inherit]"
+      ? "flex items-baseline gap-[inherit]"
       : "inline-block max-w-full truncate align-bottom")}>
       {children}
       <span
         ref={overlay}
         aria-hidden="true"
         data-tool-activity={activity}
-        className={cn("tool-activity-sweep pointer-events-none absolute inset-0 hidden truncate select-none", row && "tool-activity-sweep-row items-[inherit] gap-[inherit]")}
+        className={cn("tool-activity-sweep pointer-events-none absolute inset-0 hidden truncate select-none", row && "tool-activity-sweep-row items-baseline gap-[inherit]")}
         style={{ animationDuration: `${SWEEP_MS}ms` }}
       >
         {children}
