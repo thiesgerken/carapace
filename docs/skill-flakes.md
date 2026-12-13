@@ -5,8 +5,8 @@
 1. Create `skills/<name>/SKILL.md` in your knowledge repo. Put the [instructions](skills.md#skillmd-and-the-description) there and the description in `flake.nix` next to it.
 2. Choose a flake. For **instructions only**, use the [notes example](#skills-with-only-instructions). For **commands**, start with [the command example](#the-flake), declare [what the commands need](#commands-and-what-they-need) and pick the helper for [Python](#python-with-uv), [Node](#node-with-npm) or [plain nixpkgs](#plain-nixpkgs).
 3. Lock the skill with `nix flake lock path:./skills/<name>`. Add its directory to Git, list it in [the skills flake](#the-skills-flake) as `path:./<name>` and run `nix flake lock ./skills` from the repo root.
-4. [Build the skill](#developing-a-skill) with `nix build path:./skills/<name>` in the sandbox. If it has commands, run one there with `nix shell path:./skills/<name> -c <command>` before pushing.
-5. Commit and push the skill, `skills/flake.nix` and both locks. Check the [build](skills.md#building-skills) in **Skills** and try the skill in a new session. To make it available to others, see [Publishing a skill](sharing-skills.md#publishing-a-skill).
+4. [Build the skill](#developing-a-skill) with `nix build path:./skills/<name>` in the sandbox. Test commands that don't need `cgate` locally. In the example, `nix shell path:./skills/weather -c weather-units` lists the units offline.
+5. Commit and push the skill, `skills/flake.nix` and both locks. Check the [build](skills.md#building-skills) in **Skills**. For `weather`, [bind the `WEATHER_TOKEN` slot](#credential-slots) and test the command after the builder has built it. To make the skill available to others, see [Publishing a skill](sharing-skills.md#publishing-a-skill).
 
 ## How the builder uses the flake
 
@@ -393,4 +393,6 @@ The commands are then `exec = "${pages}/bin/pdf-pages";` and `exec = "${pkgs.jq}
 
 ## Developing a skill
 
-`nix shell path:./skills/<name> -c <command>` builds a skill from the workspace and runs one of its commands, without pushing it. `path:` matters: inside the knowledge repo a plain `./skills/<name>` is a Git flake that only sees committed files. After changing inputs, `nix flake lock path:./skills/<name>` writes the lock file to commit. The `cgate` request then reports the workspace build's store path. The sentinel sees that path, but whether it matches what the builder built for the committed skill is not checked yet.
+`nix shell path:./skills/<name> -c <command>` builds a skill from the workspace and runs one of its commands. `path:` matters: inside the knowledge repo a plain `./skills/<name>` is a Git flake that only sees tracked files. After changing inputs, `nix flake lock path:./skills/<name>` writes the lock file to commit.
+
+A wrapper that calls `cgate` gets its settings and needs from the committed skill. A new command like `weather` can only do that after the first push and build. Before pushing, test a command without `cgate` like `weather-units`, or run the program its `exec` names directly. The `cgate` request reports the workspace build's store path. The sentinel sees that path, but whether it matches what the builder built for the committed skill is not checked yet.
