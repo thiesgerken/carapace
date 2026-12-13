@@ -833,6 +833,7 @@ export function ToolCallBadge({
             t,
           )
         : formatArgsSummary(tool, args, t);
+  const hideExecVerbOnPhone = isExecTool && argsSummary.length > 0 && !checking && !preparing;
   // A move's reason is prose next to a worded label: one line, cut, whole in the tooltip.
   const shouldClampSummary = tool !== "move_session" && argsSummary.length > MULTILINE_SUMMARY_THRESHOLD;
   const writeLang = isWriteTool ? languageFromFilePath(writePath) : "text";
@@ -959,8 +960,9 @@ export function ToolCallBadge({
                 "max-w-full truncate font-medium",
                 artifactMissing ? "text-muted-foreground" : "text-foreground/85 dark:text-foreground/90",
                 artifactSlug !== null ? "min-w-0" : "shrink-0",
-                // On phones the description replaces the ordinary exec verb, but not a review or preparation.
-                isExecTool && argsSummary && !checking && !preparing && "sr-only md:not-sr-only",
+                hideExecVerbOnPhone && "sr-only md:not-sr-only",
+                // Without the sweep, keep a visible cue that this command is still running.
+                hideExecVerbOnPhone && activity === "running" && "motion-reduce:not-sr-only",
               )}
               title={artifactSlug !== null ? toolLabel : undefined}
             >

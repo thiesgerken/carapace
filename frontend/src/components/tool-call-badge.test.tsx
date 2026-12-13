@@ -456,22 +456,28 @@ test("approval badges: none for an unreviewed call, an icon per verdict, and a t
   }
 });
 
-test("on phones an exec row hides its verb behind the description, for sighted users only; other rows keep theirs", async () => {
+test("only running execs reveal their hidden phone verb when motion is reduced", async () => {
   const restore = installDom();
   try {
-    const label = async (tool: string, args: Record<string, unknown>) => {
+    const label = async (tool: string, args: Record<string, unknown>, loading = false) => {
       const view = await renderReact(
         <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
-          <ToolCallBadge tool={tool} args={args} detail="" result="ok" />
+          <ToolCallBadge tool={tool} args={args} detail="" loading={loading} result={loading ? undefined : "ok"} />
         </NextIntlClientProvider>,
       );
       const span = view.container.querySelector("button span.font-medium");
-      const result = { text: span?.textContent, srOnlyOnPhones: span?.className.includes("sr-only md:not-sr-only") };
+      const result = {
+        text: span?.textContent,
+        srOnlyOnPhones: span?.classList.contains("sr-only"),
+        visibleWithReducedMotion: span?.classList.contains("motion-reduce:not-sr-only"),
+      };
       await view.unmount();
       return result;
     };
-    assert.deepEqual(await label("exec", { command: "ls -la /workspace" }), { text: "executed", srOnlyOnPhones: true });
-    assert.deepEqual(await label("read", { path: "/workspace/notes.md" }), { text: "read", srOnlyOnPhones: false });
+    const execArgs = { command: "ls -la /workspace" };
+    assert.deepEqual(await label("exec", execArgs, true), { text: "executing", srOnlyOnPhones: true, visibleWithReducedMotion: true });
+    assert.deepEqual(await label("exec", execArgs), { text: "executed", srOnlyOnPhones: true, visibleWithReducedMotion: false });
+    assert.deepEqual(await label("read", { path: "/workspace/notes.md" }), { text: "read", srOnlyOnPhones: false, visibleWithReducedMotion: false });
   } finally {
     restore();
   }
