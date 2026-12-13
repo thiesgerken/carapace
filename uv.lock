@@ -394,7 +394,7 @@ wheels = [
 
 [[package]]
 name = "carapace"
-version = "0.237.0"
+version = "0.238.0"
 source = { editable = "." }
 dependencies = [
     { name = "fastapi" },

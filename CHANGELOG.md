@@ -1,6 +1,21 @@
 # CHANGELOG
 
 
+## v0.238.0 (2026-12-13)
+
+### ✨ Introduce new features
+
+- feat: sweep color across active tool text
+
+### 🐛 Fix a bug
+
+- fix: keep mobile tool activity visible with reduced motion
+- fix: keep running tool badges aligned
+
+### 💄 Add or update the UI and style files
+
+- style: center the chat waiting indicator
+
 ## v0.237.0 (2026-12-13)
 
 ### ✨ Introduce new features
