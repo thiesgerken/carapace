@@ -22,6 +22,20 @@ uv sync --dev
 
 The shell provides Python 3.14, uv, Node.js 24 (with npm), Git, Helm, Skopeo, jq, process-compose, Redis and socat. uv manages `.venv`; `UV_PYTHON` selects the Nix interpreter and `UV_PYTHON_DOWNLOADS=never` prevents another interpreter download. With direnv and nix-direnv, run `direnv allow` once in each checkout or worktree to load `.envrc` automatically.
 
+## Documentation site
+
+Edit `README.md` for the landing page and `docs/*.md` for the guides. Start each guide with a single `# Title` and add its slug to the sidebar in `site/astro.config.mjs`. Use relative Markdown links as on GitHub. The site turns links to other guides into page URLs and links to other repository files and directories into GitHub links.
+
+Build and check the [published site](https://thiesgerken.github.io/carapace/) locally with `nix build .#docs`. The build checks repository targets, local links, fragments and images. For live preview in the dev shell:
+
+```sh
+cd site
+npm ci
+npm run dev
+```
+
+Open the `/carapace/` URL printed by Astro. `watchexec` watches the original README and docs. The generated content in `site/src/content/docs/` and `site/public/docs/` is disposable. Search needs the production build. The [Pages workflow](../.github/workflows/pages.yml) publishes pushes to `main` independently of releases.
+
 ## Dev stack
 
 [`process-compose.yaml`](../process-compose.yaml) runs a complete stack from the checkout. The server (`uv run carapace-server`) and the frontend (`npm run dev`) run live from the source and Redis runs natively. Only what needs Docker runs in containers: the sandboxes, the [skill builder](builder.md) and a small relay. Several stacks run side by side on one Docker daemon, one per checkout or worktree, next to a Compose deployment, and none touches another's sandboxes, networks or ports.
@@ -195,7 +209,7 @@ On Linux:
 nix flake check
 ```
 
-`checks.<system>` includes `pytest`, `pyrefly`, `ruff`, `frontend-lint`, `frontend-test`, `frontend-build`, `helm`, and the skill checks: `skill-wrapper-contract`, the examples (`skill-example-*`, `skill-examples-run`) and the bundled skills (`skill-bundled-*`, `skill-bundled-run`). For the commands below, `<system>` is `x86_64-linux` or `aarch64-linux`.
+`checks.<system>` includes `pytest`, `pyrefly`, `ruff`, `frontend-lint`, `frontend-test`, `frontend-build`, `docs`, `helm`, and the skill checks: `skill-wrapper-contract`, the examples (`skill-example-*`, `skill-examples-run`) and the bundled skills (`skill-bundled-*`, `skill-bundled-run`). For the commands below, `<system>` is `x86_64-linux` or `aarch64-linux`.
 
 SHA-256-pinned `cl100k_base` and `o200k_base` BPE files populate a shared tiktoken cache used by checks and the server image, so tokenization needs no first-use network download on a fresh pod.
 

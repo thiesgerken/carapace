@@ -17,6 +17,8 @@
 <p align="center">Git-backed knowledge. Kubernetes Sandboxes. Nix-based Skills.</p>
 
 <p align="center">
+  <a href="https://thiesgerken.github.io/carapace/">Documentation</a>
+  ·
   <a href="docs/quickstart.md">🚀 Quickstart</a>
   ·
   <a href="docs/security.md">🛡️ Security Model</a>

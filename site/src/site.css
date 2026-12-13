@@ -1,0 +1,31 @@
+:root {
+  --sl-color-accent-low: #12363e;
+  --sl-color-accent: #2f96ad;
+  --sl-color-accent-high: #89d9e3;
+}
+
+:root[data-theme='light'] {
+  --sl-color-accent-low: #d3f0f3;
+  --sl-color-accent: #19647b;
+  --sl-color-accent-high: #123f50;
+}
+
+.sl-markdown-content [align='center'] {
+  text-align: center;
+}
+
+.sl-markdown-content [align='center'] img {
+  display: inline-block;
+  vertical-align: middle;
+  margin: 0;
+}
+
+.diagram {
+  overflow: auto;
+  max-height: 75vh;
+}
+
+.diagram svg {
+  max-width: none;
+  margin-inline: auto;
+}

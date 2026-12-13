@@ -78,6 +78,9 @@ pnpm-debug.log*
 *.tsbuildinfo
 next-env.d.ts
 .next/
+/site/.astro/
+/site/src/content/docs/
+/site/public/docs/
 out/
 
 # Build output
