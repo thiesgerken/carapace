@@ -149,7 +149,7 @@ carapace can optionally commit session histories into the Git-backed knowledge r
 Important behavior:
 
 - `ask_mode` and `yolo_mode` are mutually exclusive
-- `unattended` cannot be changed in place; fork the session if you want a different approval mode
+- `PATCH /api/sessions/{id}` can switch an idle session between attended and unattended by setting `attributes.unattended`. While a turn runs, the server refuses the switch with `409`. Either switch updates the sentinel's policy. Switching to attended also rewrites completed `task_done` and `task_failed` calls in the model history as plain assistant text
 - archived sessions are hidden from the default session list but can still be listed explicitly through the API and shown in the web UI
 - archiving commits the session to knowledge and tears down its sandbox, which can't be taken back, so the web UI holds the request for five seconds behind an "Archived · Undo" toast. Undo in that window, or closing the page, leaves the session as it was
 
