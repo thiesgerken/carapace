@@ -224,15 +224,19 @@ export function WaitingIndicator({
   const stalled = !awaitsUser && agent !== null && now - lastProgressAt >= STALL_MS;
 
   return (
-    <div hidden={hidden} className="flex items-center gap-2.5 px-2 text-xs text-muted-foreground">
+    <div hidden={hidden} className="flex items-center justify-center gap-2.5 px-2 pt-2 text-xs text-muted-foreground">
       {/* 32 px: the size the props in tortoise.tsx are drawn for, big enough to tell the poses apart. */}
       <Tortoise pose={stalled ? "sleep" : pose} className="h-8 w-auto shrink-0" />
       {phrase && (
-        <span className="text-shimmer" style={{ animationDelay: shimmerDelay }}>
+        <span className="text-shimmer text-center" style={{ animationDelay: shimmerDelay }}>
           {t(`phrases.${phrase}`)}
         </span>
       )}
-      {awaitsUser ? null : agent ? <ActivityCounter activity={agent} /> : step && <Elapsed since={step.startedAt} />}
+      {!awaitsUser && (agent || step) && (
+        <span className="shrink-0 whitespace-nowrap">
+          {agent ? <ActivityCounter activity={agent} /> : step && <Elapsed since={step.startedAt} />}
+        </span>
+      )}
     </div>
   );
 }

@@ -441,6 +441,37 @@ body {
   to { background-position: 0 0; }
 }
 
+/* Paint a fixed-width glint over the text, not the badges, without changing its resting color. */
+@media (prefers-reduced-motion: no-preference) {
+  .tool-activity-sweep {
+    --tool-sweep-band: 12ch;
+    --tool-sweep-color: oklch(from var(--ring) calc(l - 0.09) calc(c * 1.16) h);
+    display: block;
+    -webkit-text-fill-color: var(--tool-sweep-color);
+    -webkit-text-stroke: 0.2px var(--tool-sweep-color);
+    mask: linear-gradient(90deg, transparent, #0003 13%, #0009 22%, #000e 32%, black 42% 58%, #000e 68%, #0009 78%, #0003 87%, transparent) no-repeat;
+    mask-size: var(--tool-sweep-band) 100%;
+    animation: tool-activity-sweep linear infinite;
+  }
+
+  .dark .tool-activity-sweep {
+    --tool-sweep-color: oklch(from var(--primary) calc(l + 0.09) calc(c * 0.88) h);
+  }
+
+  .tool-activity-sweep[data-tool-activity="checking"] {
+    --tool-sweep-color: var(--warning);
+  }
+
+  .tool-activity-sweep-row {
+    display: flex;
+  }
+}
+
+@keyframes tool-activity-sweep {
+  from { mask-position: calc(-1 * var(--tool-sweep-band)) 0; }
+  to { mask-position: calc(100% + var(--tool-sweep-band)) 0; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .braille-spinner::before { content: "⠋"; }
 }

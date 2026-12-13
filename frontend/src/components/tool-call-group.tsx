@@ -4,10 +4,10 @@ import { useTranslations } from "next-intl";
 import { useState } from "react";
 import { ChevronRight, Layers } from "lucide-react";
 import type { ReactNode } from "react";
-import { runningStep } from "@/lib/tool-call-status";
+import { isUserWait, runningStep, toolCallActivity, toolCallStatus } from "@/lib/tool-call-status";
 import type { ChatMessage } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { BrailleSpinner } from "./braille-spinner";
+import { ToolActivityText } from "./tool-activity-text";
 import { StepLabel } from "./tool-call-badge";
 
 interface ToolCallGroupProps {
@@ -135,14 +135,33 @@ export function ToolCallGroup({
   const [override, setOverride] = useState<boolean | null>(null);
   const open = override ?? inProgress;
 
-  const summary = buildSummary(items, inProgress, t);
   // Collapsed, the header is the only place that says what the group is waiting for.
   const step = open ? null : runningStep(items);
+  let hasRunning = false;
+  let hasChecking = false;
+  let hasPreparing = false;
+  if (inProgress) {
+    for (const item of items) {
+      if (item.kind !== "tool_call" || !item.loading || item.notRun) continue;
+      const activity = toolCallActivity(item, toolCallStatus(item.runningSpans));
+      if (activity === "checking") hasChecking = true;
+      if (activity === "running") {
+        if (item.argsText != null) hasPreparing = true;
+        else hasRunning = true;
+      }
+    }
+  }
+  const checking = !open && (step?.kind === "sentinel" || (!step && hasChecking && !hasRunning && !hasPreparing));
+  const animateSummary = (hasRunning || hasPreparing) && !checking && !(step && isUserWait(step));
+  const summary = hasPreparing && !hasRunning && !hasChecking
+    ? t("preparing")
+    : buildSummary(items, inProgress, t);
 
   return (
     <div className="my-1 w-full min-w-0">
       <button
         type="button"
+        aria-expanded={open}
         onClick={() => setOverride(!open)}
         className={cn(
           "flex w-full min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs text-left",
@@ -158,17 +177,15 @@ export function ToolCallGroup({
         />
         <Layers className="h-3 w-3 shrink-0 text-foreground/65 dark:text-foreground/70" />
         <span className="min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap font-medium text-foreground/75 dark:text-foreground/80">
-          {summary}
-          {step && (
+          {checking && <><ToolActivityText activity="checking">{t("checking")}</ToolActivityText>{" · "}</>}
+          <ToolActivityText activity={animateSummary ? "running" : undefined}>{summary}</ToolActivityText>
+          {step && !checking && (
             <span className="font-normal text-muted-foreground">
               {" · "}
               <StepLabel step={step} />
             </span>
           )}
         </span>
-        {inProgress && (
-          <BrailleSpinner className="ml-auto text-sm text-muted-foreground" />
-        )}
       </button>
 
       {open && (

@@ -130,7 +130,7 @@ command holding the sandbox: `wait` named `exec lock`), the Debug view to refetc
 connect the server sends the spans still running again (see [Fresh connect](#fresh-connect-server--client-in-order)).
 The web UI keeps them until they end and applies them again to the cards the history load brings, since
 that load can land after them. A disconnect takes every step off the cards, and a replayed step
-(`replayed: true`, live notices have `false`) makes its card spin again if the call has no result yet. A
+(`replayed: true`, live notices have `false`) restores active state to its card if the call has no result yet. A
 live notice never does: a new call's `tool` span starts before its card exists and, with a provider that
 reuses ids such as `call_0`, would hit an older card.
 
@@ -141,7 +141,9 @@ answer for a moment, so the line skips those spans. Otherwise it shows the newes
 nested steps of one kind (a sandbox start's stages, the sentinel reviewing a domain check) count from
 the outermost one, so the counter doesn't restart with each. A card that names no step but runs an
 `exec` span gets a phrase for a running command there ("Runs the command…" and the like); the card
-itself keeps its spinner. The line picks its phrase once per LLM request (by `request_id`) or step (by
+sweeps color across its running text. During Sentinel review the row says “checking”; when collapsed,
+the group shows “Checking” instead. Approval waits stay still, and reduced motion keeps the labels
+without the sweep. The line picks its phrase once per LLM request (by `request_id`) or step (by
 its outermost span's start), so a request or step keeps its phrase while it runs and the next one rolls
 again; a sentinel request inside a domain check keeps the check's. The card labels and a
 collapsed group's header still name a user wait's span, ranked above a newer card's step.

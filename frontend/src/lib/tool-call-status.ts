@@ -57,6 +57,19 @@ export function isUserWait(step: RunningStep): boolean {
   return step.kind === "wait" && step.name !== EXEC_LOCK_SPAN;
 }
 
+export type ToolCallActivity = "running" | "checking";
+
+export function toolCallActivity(
+  call: Pick<ToolCallMessage, "loading" | "notRun" | "approvalSource" | "approvalVerdict">,
+  step: RunningStep | null,
+): ToolCallActivity | undefined {
+  if (!call.loading || call.notRun || (step && isUserWait(step))) return undefined;
+  // A named step is authoritative. A pending review can arrive on the card before its span.
+  return step?.kind === "sentinel" || (!step && call.approvalSource === "sentinel" && call.approvalVerdict == null)
+    ? "checking"
+    : "running";
+}
+
 /**
  * The span listed on its tool call's card while it runs. The newest card with that call id gets it,
  * since some providers reuse ids such as `call_0` across responses.
