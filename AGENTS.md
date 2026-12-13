@@ -92,6 +92,7 @@ src/carapace/          # main package
     runtime.py         # abstract container runtime interface
     docker.py          # Docker runtime implementation
     kubernetes.py      # Kubernetes runtime implementation
+site/                  # Starlight docs site (nix build .#docs); edit README.md and docs/*.md, not generated pages
 frontend/              # Next.js web UI (React 19, Tailwind CSS 4)
   src/app/             # Next.js app router pages and layout
   src/components/      # React components (chat, sidebar, approval flow)

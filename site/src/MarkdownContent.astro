@@ -1,0 +1,33 @@
+---
+import MarkdownContent from '@astrojs/starlight/components/MarkdownContent.astro';
+---
+
+<MarkdownContent><slot /></MarkdownContent>
+
+<script>
+  const diagrams = document.querySelectorAll<HTMLElement>('pre[data-language="mermaid"]');
+  if (diagrams.length) {
+    const { default: mermaid } = await import('mermaid');
+    const dark = document.documentElement.dataset.theme === 'dark';
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: dark ? 'dark' : 'default',
+      fontFamily: 'system-ui',
+      flowchart: { useMaxWidth: false },
+      sequence: { useMaxWidth: false },
+    });
+    for (const [index, code] of diagrams.entries()) {
+      const { svg } = await mermaid.render(`diagram-${index}`, code.innerText);
+      const diagram = document.createElement('div');
+      diagram.className = 'diagram';
+      // Keep the canvas matched to the SVG's palette even after a theme switch.
+      diagram.style.backgroundColor = getComputedStyle(document.body).backgroundColor;
+      diagram.innerHTML = svg;
+      code.closest('.expressive-code')!.replaceWith(diagram);
+      // Wide top-down graphs can start with an empty viewport on phones.
+      if (diagram.querySelector('.flowchart')) {
+        diagram.scrollLeft = (diagram.scrollWidth - diagram.clientWidth) / 2;
+      }
+    }
+  }
+</script>

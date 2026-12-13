@@ -96,6 +96,10 @@
             inherit pkgs;
             inherit (tools) nodejs;
           };
+          docs = import ./nix/docs.nix {
+            inherit pkgs;
+            inherit (tools) nodejs;
+          };
           images = import ./nix/images.nix {
             inherit pkgs nixpkgs;
             inherit (tools) nodejs;
@@ -125,6 +129,7 @@
             tools
             backend
             frontend
+            docs
             images
             chart
             ;
@@ -139,6 +144,7 @@
         in
         {
           ci-tools = p.tools.ci;
+          inherit (p) docs;
         }
         // nixpkgs.lib.optionalAttrs (builtins.elem system linuxSystems) (
           {
@@ -160,6 +166,7 @@
         // skillExamples.${system}
         // bundledSkills.${system}
         // {
+          inherit (p) docs;
           skill-wrapper-contract = import ./nix/skills/tests.nix {
             inherit (p) pkgs;
             skillLib = skillLib.skill p.pkgs;
@@ -258,6 +265,7 @@
               pkgs.skopeo
               pkgs.jq
               pkgs.process-compose
+              pkgs.watchexec
               pkgs.redis
               pkgs.socat
             ];

@@ -1,0 +1,60 @@
+import { satteri } from '@astrojs/markdown-satteri';
+import starlight from '@astrojs/starlight';
+import { defineConfig } from 'astro/config';
+import { base, origin, sourceLinks } from './links.mjs';
+
+// Parsing embedded HTML preserves language-* classes but drops the metadata
+// Expressive Code uses to identify fences (including Mermaid).
+const fenceLanguages = {
+  name: 'fence-languages',
+  element: {
+    filter: ['code'],
+    visit(node, ctx) {
+      const language = node.properties.className?.find((name) => name.startsWith('language-'));
+      if (language) ctx.setField(node, 'data', { lang: language.slice('language-'.length) });
+    },
+  },
+};
+
+export default defineConfig({
+  site: origin,
+  base,
+  markdown: {
+    processor: satteri({
+      features: { rawHtml: true, smartPunctuation: false },
+      hastPlugins: [sourceLinks, fenceLanguages],
+    }),
+  },
+  integrations: [
+    starlight({
+      title: 'carapace',
+      logo: {
+        light: '../docs/assets/logo-light.svg',
+        dark: '../docs/assets/logo-dark.svg',
+        replacesTitle: true,
+      },
+      favicon: '/docs/assets/icon.svg',
+      expressiveCode: { shiki: { langAlias: { env: 'dotenv' } } },
+      social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/thiesgerken/carapace' }],
+      customCss: ['./src/site.css'],
+      components: { MarkdownContent: './src/MarkdownContent.astro' },
+      sidebar: [
+        { label: 'Get started', items: [
+          'docs/quickstart', 'docs/auth', 'docs/credentials', 'docs/chatgpt-subscription',
+        ] },
+        { label: 'Using carapace', items: [
+          'docs/sessions', 'docs/artifacts', 'docs/automations', 'docs/notifications',
+          'docs/memory', 'docs/persistent-context', 'docs/compaction', 'docs/debug-view',
+        ] },
+        { label: 'Skills', items: [
+          'docs/skills', 'docs/skill-flakes', 'docs/sharing-skills', 'docs/upgrading-to-skill-flakes',
+        ] },
+        { label: 'Architecture and deployment', items: [
+          'docs/architecture', 'docs/security', 'docs/sandbox', 'docs/builder',
+          'docs/git', 'docs/kubernetes',
+        ] },
+        { label: 'Development', items: ['docs/development', 'docs/websocket-session'] },
+      ],
+    }),
+  ],
+});
