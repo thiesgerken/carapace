@@ -164,6 +164,7 @@ Every new knowledge repo lists them in its seeded `skills/flake.nix`, as inputs 
 | Skill          | Purpose                                                                        |
 | -------------- | ------------------------------------------------------------------------------ |
 | `artifacts`    | Build self-contained HTML reports, dashboards, and local tools; [workflow](artifacts.md). |
+| `carapace-docs` | Answer questions about carapace using a short overview and a topic index of the [documentation](https://thiesgerken.github.io/carapace/). |
 | `create-skill` | Write and refine skills.                                                       |
 | `credentials`  | List, fetch, and use secrets from the vault.                                   |
 | `ferret`       | Personal indexed-source discovery over MCP. Off by default; [setup](../src/carapace/assets/skills/ferret/SETUP.md). |
@@ -172,6 +173,6 @@ Every new knowledge repo lists them in its seeded `skills/flake.nix`, as inputs 
 | `web`          | Web search and page fetch. Off by default; bind its `BRAVE_API_KEY` slot to a Brave Search API key in `skills/config.json` and remove its `"enable": false`. |
 | `wikipedia`    | Wikipedia search and article fetch.                                            |
 
-All of them are [skill flakes](skill-flakes.md); `artifacts`, `create-skill`, `credentials` and `mermaid` carry only instructions. In a knowledge repo they follow the Carapace helpers that `skills/flake.lock` pins. Examples of the helpers live in [`nix/skills/examples`](../nix/skills/examples).
+All of them are [skill flakes](skill-flakes.md); `artifacts`, `carapace-docs`, `create-skill`, `credentials` and `mermaid` carry only instructions. In a knowledge repo they follow the Carapace helpers that `skills/flake.lock` pins. Examples of the helpers live in [`nix/skills/examples`](../nix/skills/examples).
 
 To turn on `ferret`, `matrix` or `web`, give it its settings and credential bindings in `skills/config.json` and remove its `"enable": false`, push, and start a new session. To change its description, instructions or files, [override](sharing-skills.md#overriding-a-shared-skill) it in `skills/flake.nix`. For anything beyond that, copy its directory from the Carapace repo into `skills/` and point its input at `path:./<name>`; it is then a local skill like any other. Bootstrap writes `skills/flake.nix`, its lock and `config.json` only into a new repo, and never overwrites them, not even with `reset-assets`.

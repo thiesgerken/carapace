@@ -49,6 +49,7 @@ Every new knowledge repo comes with a few skills. Three of them stay off until y
 | Skill | What you can do with it | Needs |
 | --- | --- | --- |
 | `artifacts` | Get reports, dashboards and small tools as self-contained HTML files to open and keep. | |
+| `carapace-docs` | Ask how to use, configure or run carapace and get links to the relevant guides. | |
 | `create-skill` | Have the agent write and refine new skills for you. | |
 | `credentials` | Let the agent use secrets from your vault, each one released for a single command. | |
 | `ferret` | Search what you indexed in [Ferret](https://github.com/thiesgerken/ferret) (mail, notes, documents) instead of the public web. | Off until set up: a Ferret endpoint and API key ([setup](src/carapace/assets/skills/ferret/SETUP.md)) |
