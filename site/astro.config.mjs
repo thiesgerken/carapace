@@ -39,8 +39,9 @@ export default defineConfig({
       customCss: ['./src/site.css'],
       components: { MarkdownContent: './src/MarkdownContent.astro' },
       sidebar: [
-        { label: 'Get started', items: [
-          'docs/quickstart', 'docs/auth', 'docs/credentials', 'docs/chatgpt-subscription',
+        { label: 'Installation', items: [
+          { slug: 'docs/quickstart', label: 'Docker Compose' },
+          { slug: 'docs/kubernetes', label: 'Kubernetes' },
         ] },
         { label: 'Using carapace', items: [
           'docs/sessions', 'docs/artifacts', 'docs/automations', 'docs/notifications',
@@ -49,9 +50,11 @@ export default defineConfig({
         { label: 'Skills', items: [
           'docs/skills', 'docs/skill-flakes', 'docs/sharing-skills',
         ] },
-        { label: 'Architecture and deployment', items: [
+        { label: 'Accounts and administration', items: [
+          'docs/auth', 'docs/chatgpt-subscription', 'docs/credentials', 'docs/git',
+        ] },
+        { label: 'Architecture', items: [
           'docs/architecture', 'docs/security', 'docs/sandbox', 'docs/builder',
-          'docs/git', 'docs/kubernetes',
         ] },
         { label: 'Development', items: ['docs/development', 'docs/websocket-session'] },
       ],
