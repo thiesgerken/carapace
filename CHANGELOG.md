@@ -1,6 +1,21 @@
 # CHANGELOG
 
 
+## v0.239.0 (2026-12-13)
+
+### ✨ Introduce new features
+
+- feat: add the carapace-docs skill
+- feat: publish the existing Markdown docs as a searchable Starlight site
+
+### 🐛 Fix a bug
+
+- fix: validate repository links before mapping them to docs routes
+
+### 📌 Pin dependencies to specific versions
+
+- chore(skills): seed carapace-docs in new knowledge repos
+
 ## v0.238.2 (2026-12-13)
 
 ### 💄 Add or update the UI and style files
