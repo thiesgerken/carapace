@@ -34,6 +34,24 @@ See the [request sequence](#request-sequence) for the individual calls.
 
 ## Component responsibilities
 
+```mermaid
+flowchart TD
+    WebUI["Web UI (Next.js)"] -->|"REST + WebSocket"| Server["FastAPI Server"]
+
+    Server --> Engine[Session Engine]
+    Engine --> Agent[Pydantic AI Agent]
+    Engine --> Security[Security Module]
+    Security --> ActionLog["Action log (tool calls, unreviewed)"]
+    Security --> Sentinel["Sentinel Agent (LLM)"]
+    Sentinel --> Gate["Approval Gate → subscribers"]
+
+    Agent --> Skills[Skill Catalog]
+    Agent -->|"exec, file ops"| Sandbox["Sandbox Container\n(Docker or K8s pod)"]
+    Sandbox -->|"outbound traffic"| Proxy[HTTP Proxy]
+    Proxy --> Sentinel
+    Engine --> Knowledge["Git-backed knowledge repo"]
+```
+
 ### FastAPI Server
 
 The HTTP/WebSocket entry point. `src/carapace/server/__init__.py` is the public facade that exposes `app`, `sandbox_app`, and `main`, owns process startup/shutdown wiring, and keeps shared runtime state for compatibility with tests and route modules. Routes are split into focused modules: `server/auth.py` for cookie-session auth and admin user-management routes, `server/notifications.py` for notification and presence endpoints, `server/websocket.py` for the chat WebSocket, `server/meta.py` for server metadata, the model list and the VAPID key, `server/sandbox_api.py` for the API sandboxes call (`sandbox_app`), `server/internal_api.py` for the loopback-only pre-receive hook API (`internal_app`), and `server/state.py` for accessing the mutable facade state from extracted routes.
