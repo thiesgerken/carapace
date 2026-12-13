@@ -116,6 +116,8 @@ carapace can optionally commit session histories into the Git-backed knowledge r
 
 ### Privacy model
 
+See [Who can see what, and what remains?](before-you-chat.md#who-can-see-what-and-what-remains) for the consequences of this choice.
+
 - Every session has an `attributes.private` flag in `SessionState`
 - New sessions start public unless the caller explicitly sets them private
 - Private sessions are excluded from manual commits to knowledge and from autosave commits
@@ -386,6 +388,8 @@ Pulling from and pushing to an external Git remote are no shorthands; the web UI
 ---
 
 ## Approval gate
+
+For the two questions you can get in the chat, see [Why am I being asked?](before-you-chat.md#why-am-i-being-asked).
 
 The approval gate holds tool calls over the [autonomy limit](#autonomy-limit) for the user. Tool calls are never escalated by the sentinel; its escalations of boundary requests and pushes have their own messages (domain access, credential access, git push). The flow:
 
