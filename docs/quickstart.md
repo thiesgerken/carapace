@@ -366,7 +366,7 @@ Edit the workspace files in your own knowledge repo to shape carapace's behaviou
 ## Next steps
 
 - [Before you chat: privacy, approvals and stopping the agent](before-you-chat.md)
-- Install skills into `data/knowledges/<your-user>/skills/` by default — see [docs/skills.md](skills.md)
+- [Install a skill from Discover or a URL](skills.md#installing-and-uninstalling) or [write one in your knowledge repo](skill-flakes.md#writing-your-first-skill) (by default under `data/knowledges/<your-user>/skills/`)
 - Explore the [architecture](architecture.md) and [security model](security.md)
 - Explore [automations.md](automations.md) for scheduled and on-demand automation runs
 - [Deploy to Kubernetes](kubernetes.md) with the [Helm chart](../charts/carapace/README.md)

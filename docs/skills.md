@@ -1,5 +1,11 @@
 # Skill System
 
+- **Use a [bundled skill](#bundled-skills).** Ask the agent to use it, for example to look up an article on Wikipedia. A new knowledge repo already lists the bundled skills. Some need [settings or credentials](skill-flakes.md#skillsconfigjson) before you can turn them on.
+- **Install a skill.** In **Skills**, choose one from [Discover](#how-you-discover-skills-in-catalogs) or paste its URL into [Install skill](#installing-and-uninstalling). Check the name, instructions, commands and access it asks for before you install it. See [an example with a shared skill](sharing-skills.md#consuming-a-skill).
+- **Write a skill.** [Start with instructions or add commands](skill-flakes.md#writing-your-first-skill). You can also [ask the agent to write it](#self-improvement).
+
+## How skills work
+
 carapace skills are modeled on the open [AgentSkills](https://agentskills.io/) format: a `SKILL.md` with the instructions, a name and a description for the catalog, and whatever files the instructions refer to. What AgentSkills keeps in YAML frontmatter, the name and description, is declared in the skill's flake instead, so a repo that takes a skill from elsewhere can adjust it with plain Nix ([sharing-skills.md](sharing-skills.md#overriding-a-shared-skill)).
 
 Every skill is a Nix flake that the Carapace builder builds; [skill-flakes.md](skill-flakes.md) describes how to write one. The server reads its `SKILL.md` from the build. Its commands join the agent's `PATH` after [activation in that session](#reading-a-skill-read_skill) and ask for what they need when they start.
@@ -66,7 +72,7 @@ The agent reads nothing else. Its tool result carries the skill's icon apart fro
 
 Like every tool, the `read_skill` call itself is not reviewed, but it is in the action log together with its result, so the sentinel knows which skill the requests that follow belong to and what the skill's `SKILL.md` says ([Reading a skill as a security event](#reading-a-skill-as-a-security-event)).
 
-## Discovery (progressive disclosure)
+## How the agent discovers skills (progressive disclosure)
 
 The agent's system prompt lists every skill `skills/flake.nix` lists, each under its attribute name with the `description` from its [manifest](skill-flakes.md#the-manifest) (~100 tokens per skill). The agent sees what's available without the full instructions consuming context. The server reads the list from `skills/flake.lock`, not by evaluating Nix, and the descriptions from the builds: the builder evaluates the manifest, builds the skill directory alone (it only copies files) and reads `SKILL.md` from it before the commands build. Local skills and skills from other flakes take the same path.
 
@@ -122,7 +128,7 @@ The skill list (`/skills`) has an "Install skill" button: a flake reference (or 
 
 The field also takes the URL of a repository or folder on a forge, converted in the browser (the API takes flake references only), and shows the flake reference it sends. A repository's URL is the flake at its root; a path after it is the folder, either in the forge's view form or appended directly for the default branch (`github.com/o/r/skills/weather`), and a trailing `flake.nix` is its folder. GitHub `github.com/o/r[/tree|blob/<ref>]/<path>` becomes `github:o/r[/<ref>]?dir=<path>`, GitLab `…/-/tree|blob/<ref>/<path>` becomes `gitlab:` (with `?host=` for a self-hosted GitLab; a project in a subgroup needs this form, since otherwise the path counts as the folder), and any other host becomes `git+https://<host>/o/r?dir=<path>`, with `ref=<branch>`, `ref=refs/tags/<tag>` or `rev=<commit>` from Gitea's and Forgejo's `…/src/branch|tag|commit/<name>/<path>`. `main` and `master` are left out, so the skill follows the default branch, as for [origin links](#updates); a ref is taken to be one path segment. Anything else, a tarball URL included, is sent as typed.
 
-## Discovering skills (catalogs)
+## How you discover skills in catalogs
 
 The skill list has a **Discover** tab next to the installed skills: the skills of catalogs, to install with one click. A catalog is a flake reference to a skills flake, a flake whose outputs come from `carapace.lib.skillsFlake` ([skill-flakes.md](skill-flakes.md#the-skills-flake)), so every knowledge repo's `skills/` is one. There is no catalog format and no extra flake output.
 

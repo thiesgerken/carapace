@@ -1,5 +1,15 @@
 # Skill flakes
 
+## Writing your first skill
+
+1. Create `skills/<name>/SKILL.md` in your knowledge repo. Put the [instructions](skills.md#skillmd-and-the-description) there and the description in `flake.nix` next to it.
+2. Choose a flake. For **instructions only**, use the [notes example](#skills-with-only-instructions). For **commands**, start with [the command example](#the-flake), declare [what the commands need](#commands-and-what-they-need) and pick the helper for [Python](#python-with-uv), [Node](#node-with-npm) or [plain nixpkgs](#plain-nixpkgs).
+3. Lock the skill with `nix flake lock path:./skills/<name>`. Add its directory to Git, list it in [the skills flake](#the-skills-flake) as `path:./<name>` and run `nix flake lock ./skills` from the repo root.
+4. [Build the skill](#developing-a-skill) with `nix build path:./skills/<name>` in the sandbox. If it has commands, run one there with `nix shell path:./skills/<name> -c <command>` before pushing.
+5. Commit and push the skill, `skills/flake.nix` and both locks. Check the [build](skills.md#building-skills) in **Skills** and try the skill in a new session. To make it available to others, see [Publishing a skill](sharing-skills.md#publishing-a-skill).
+
+## How the builder uses the flake
+
 Every skill is a Nix flake: `flake.nix` and `flake.lock` live in the skill directory next to its `SKILL.md`. The flake's package holds one wrapper per command and a reference to the skill directory. The Carapace builder builds it whenever the skill changes; the server reads `SKILL.md` from the build, and a session that activates the skill with `read_skill` gets its commands on `PATH` and the skill directory in its store. The knowledge repo lists its skills in [`skills/flake.nix`](#the-skills-flake); a skill directory that is not listed there is not a skill. A skill that only carries instructions is a [flake of a few lines](#skills-with-only-instructions).
 
 The functions below come from the skills subflake of the Carapace repo, `github:thiesgerken/carapace?dir=nix/skills` ([`nix/skills/flake.nix`](../nix/skills/flake.nix)). It has only `nixpkgs` and the uv2nix stack as inputs, so a skill's `flake.lock` stays small. Three working examples live in [`nix/skills/examples`](../nix/skills/examples): uv, npm and plain nixpkgs. CI builds them against the helpers of the current checkout. The bundled skills with commands (`src/carapace/assets/skills`) are flakes too; CI builds them both against the commit their `flake.lock` pins and against the current helpers.
