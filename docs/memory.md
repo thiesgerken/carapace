@@ -6,6 +6,12 @@ Memory is built for inspection. Every record says which model, prompt version, i
 
 ---
 
+## What do you want it to remember?
+
+- **A preference for future chats**, like “Use metric units”. Put it in [`USER.md`](persistent-context.md#workspace-files) in your knowledge repo. You can [ask the agent to edit and push it](persistent-context.md#how-editing-works). You don't need a memory task for that.
+- **What came up in earlier chats.** Open [Memory → Sessions](#sessions) to see what carapace extracted or run an extraction. [Facts](#facts) lets you trace a fact back to the conversation. Set [auto mode and the budget](#budget-and-auto-mode) under [Settings → Account → Memory](#settings).
+- **Where you left off in one long chat.** Keep using that chat. If you need room, [run `/compact`](compaction.md#compacting-on-demand) there. You can tell it what to keep, for example `/compact keep the migration details`. You still see the full transcript.
+
 ## Overview
 
 ```
