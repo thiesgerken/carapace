@@ -1,6 +1,20 @@
 # CHANGELOG
 
 
+## v0.239.1 (2026-12-13)
+
+### 📌 Pin dependencies to specific versions
+
+- chore(skills): seed the updated docs index and frontmatter guidance
+
+### 🔥 Remove code or files
+
+- Remove unused v0.199.0 skill migration fixtures
+
+### 📝 Add or update documentation
+
+- docs: retire the skill flakes migration guide and script
+
 ## v0.239.0 (2026-12-13)
 
 ### ✨ Introduce new features
