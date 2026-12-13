@@ -14,6 +14,15 @@ Definitions live in the `automations` database table, one row per automation, ow
 
 Each run records lightweight run context in the target session so the UI can show which automation triggered it, when it ran, and any invocation payload that was supplied.
 
+## Run an automation by hand
+
+1. Open **Automations** in the account menu, start a new automation and name it `Word of the day`. Leave **When** empty. Without a trigger it has no schedule.
+2. Under **Do**, enter `Give me a German word, its English translation and an example sentence.`
+3. Under **Where**, keep **New session per run**. Each run starts a separate chat. To reuse a chat instead, turn off **Unattended** and choose [**Persistent session**](#persistent-session-automation), then **Use existing**. The chat keeps its own models and modes. The automation's [Access](#access) limits don't apply to persistent sessions, even with **Create on save**.
+4. Choose **Create**, then **Run now**. Under **Runs**, check the outcome of the **Manual** run. Open its row to read the word in the chat. The [run history](#run-history) also links to the turn in the debug timeline.
+
+To run it at 9 on weekday mornings, choose **Add trigger** under **When**, enter `0 9 * * 1-5`, check the [time zone](#trigger-model) and save.
+
 ## Storage model
 
 An automation definition looks like this (shown as YAML; API responses also carry the owning `user`):
