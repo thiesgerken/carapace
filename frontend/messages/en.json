@@ -145,6 +145,7 @@
             "enabledHint": "Off: the skill is ignored as if skills/flake.nix didn't list it. No build, no commands in new sessions.",
             "notKnownYet": "Its settings show once the skill has been evaluated.",
             "noSettings": "This skill has no settings.",
+            "stale": "This skill no longer uses this key. Saving removes it.",
             "required": "required",
             "reset": "Back to the default",
             "save": "Save",

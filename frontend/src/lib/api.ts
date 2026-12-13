@@ -2180,6 +2180,8 @@ export interface KnowledgeSkillConfig {
   /** Null until the skill's declarations are known. */
   settings: KnowledgeSkillSetting[] | null;
   credentials: KnowledgeSkillCredential[] | null;
+  stale_settings: string[];
+  stale_credentials: string[];
 }
 
 export interface KnowledgeSkillsConfig {

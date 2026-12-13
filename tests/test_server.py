@@ -6782,9 +6782,71 @@ def test_the_skill_config_shows_declarations_values_and_nix_errors(
                 "credentials": [
                     {"name": "API_KEY", "type": "secret", "description": "Weather API key", "binding": None},
                 ],
+                "stale_settings": [],
+                "stale_credentials": [],
             }
         ],
     }
+
+
+@pytest.mark.parametrize(("state", "enabled"), [("failed", True), ("succeeded", True), ("succeeded", False)])
+def test_saving_removes_only_the_undeclared_settings_and_slots(
+    client: TestClient, auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch, state: str, enabled: bool
+) -> None:
+    monkeypatch.setattr(srv, "_knowledge_repo_registry", KnowledgeRepoRegistry(srv._data_dir))
+    monkeypatch.setattr(srv, "_after_push", AsyncMock())
+    monkeypatch.setenv("GIT_COMMITTER_NAME", "carapace")
+    monkeypatch.setenv("GIT_COMMITTER_EMAIL", "carapace@example.com")
+    weather = {
+        "settings": {"DAYS": 3, "OLD_CITY": "Example", "FORMAT": False},
+        "credentials": {"API_KEY": "vault/weather", "OLD_TOKEN": "vault/old"},
+    }
+    if not enabled:
+        weather["enable"] = False
+    root, blob = _configured_repo(json.dumps({"weather": weather, "notes": {"enable": False}}))
+    builds = _weather_with_settings(monkeypatch)
+    build = builds.ensure_built.return_value[0]
+    builds.ensure_built.return_value = [dataclasses.replace(build, state=state, enabled=enabled)]
+
+    skill = client.get("/api/knowledge/skills/config", headers=auth_headers).json()["skills"][0]
+    assert skill["stale_settings"] == ["FORMAT", "OLD_CITY"]
+    assert skill["stale_credentials"] == ["OLD_TOKEN"]
+    assert "vault/old" not in json.dumps(skill)
+
+    response = client.put(
+        "/api/knowledge/skills/weather/config",
+        headers=auth_headers,
+        json={
+            "base": blob,
+            "enable": enabled,
+            "settings": {"FORMAT": None, "OLD_CITY": None},
+            "credentials": {"OLD_TOKEN": None},
+        },
+    )
+    assert response.status_code == 200
+    saved = response.json()["skills"][0]
+    assert saved["stale_settings"] == saved["stale_credentials"] == []
+    assert json.loads((root / "skills/config.json").read_text()) == {
+        "weather": {
+            **({} if enabled else {"enable": False}),
+            "settings": {"DAYS": 3},
+            "credentials": {"API_KEY": "vault/weather"},
+        },
+        "notes": {"enable": False},
+    }
+
+
+def test_previous_declarations_cannot_mark_new_keys_for_removal(
+    client: TestClient, auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _configured_repo('{"weather": {"settings": {"UNITS": "metric"}, "credentials": {"TOKEN": "vault/new"}}}')
+    builds = _weather_with_settings(monkeypatch)
+    previous = builds.ensure_built.return_value[0]
+    builds.declarations = lambda repo, build: previous.declarations
+    builds.ensure_built.return_value = [dataclasses.replace(previous, state="building", declarations=None)]
+
+    skill = client.get("/api/knowledge/skills/config", headers=auth_headers).json()["skills"][0]
+    assert skill["stale_settings"] == skill["stale_credentials"] == []
 
 
 def test_a_skill_config_change_is_committed_sorted_as_the_user(

@@ -52,7 +52,9 @@ const tracker: KnowledgeSkillDetail = {
 function configOf(...skills: Partial<KnowledgeSkillConfig>[]): KnowledgeSkillsConfig {
   return {
     base: "c".repeat(40),
-    skills: skills.map((skill) => ({ name: "", enabled: true, state: "succeeded", detail: "", settings: [], credentials: [], ...skill })),
+    skills: skills.map((skill) => ({
+      name: "", enabled: true, state: "succeeded", detail: "", settings: [], credentials: [], stale_settings: [], stale_credentials: [], ...skill,
+    })),
   };
 }
 

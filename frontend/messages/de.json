@@ -145,6 +145,7 @@
             "enabledHint": "Aus: Der Skill wird ignoriert, als stünde er nicht in skills/flake.nix. Kein Build, keine Befehle in neuen Sessions.",
             "notKnownYet": "Die Einstellungen erscheinen, sobald der Skill ausgewertet ist.",
             "noSettings": "Dieser Skill hat keine Einstellungen.",
+            "stale": "Der Skill verwendet diesen Schlüssel nicht mehr. Beim Speichern wird er entfernt.",
             "required": "erforderlich",
             "reset": "Zurück zum Standard",
             "save": "Speichern",
