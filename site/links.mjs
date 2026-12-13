@@ -28,13 +28,13 @@ let paths;
 function resolveLink(value, source) {
   const url = new URL(value, `${origin}/${source}`);
   const path = decodeURIComponent(url.pathname.slice(1));
-  const suffix = url.search + url.hash;
-  if (path === 'README.md' || path === 'index.md') return base + suffix;
-  if (path.startsWith('docs/')) return base + url.pathname.slice(1).replace(/\.md$/, '/') + suffix;
-
   paths ??= repositoryPaths();
   const kind = paths.get(path.replace(/\/$/, ''));
   if (!kind) throw new Error(`${source}: unknown repository target ${value}`);
+
+  const suffix = url.search + url.hash;
+  if (path === 'README.md') return base + suffix;
+  if (path.startsWith('docs/')) return base + url.pathname.slice(1).replace(/\.md$/, '/') + suffix;
   return `https://github.com/thiesgerken/carapace/${kind}/main${url.pathname}${suffix}`;
 }
 
