@@ -1355,6 +1355,45 @@ def test_admin_user_create_returns_http_error_when_git_bootstrap_fails(client, a
     git_store.commit.assert_not_awaited()
 
 
+def test_failed_account_bootstrap_removes_its_new_repo_and_allows_retry(
+    client: TestClient, admin_auth_headers: dict[str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = tmp_path / "knowledges" / "ada"
+
+    async def fail_pull() -> None:
+        (repo / "partial").write_text("unfinished")
+        raise RuntimeError("pull failed")
+
+    git = srv._knowledge_repo_registry.get_for_user("ada").git_store
+    monkeypatch.setattr(git, "pull_from_remote", fail_pull)
+    body = {"username": "ada", "password": "initial", "config": {"git": {"remote": "https://example.test/a.git"}}}
+    assert client.post("/api/admin/users", headers=admin_auth_headers, json=body).status_code == 500
+    assert not repo.exists()
+    assert srv._auth_store.get_user("ada") is None
+
+    retry = client.post("/api/admin/users", headers=admin_auth_headers, json={"username": "ada", "password": "retry"})
+    assert retry.status_code == 201
+    assert repo.is_dir() and not (repo / "partial").exists()
+
+
+def test_failed_account_bootstrap_leaves_a_replacement_directory_alone(
+    client: TestClient, admin_auth_headers: dict[str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = tmp_path / "knowledges" / "ada"
+
+    async def replace_during_pull() -> None:
+        repo.rename(repo.with_name("original"))
+        repo.mkdir()
+        (repo / "USER.md").write_text("replacement")
+        raise RuntimeError("pull failed")
+
+    git = srv._knowledge_repo_registry.get_for_user("ada").git_store
+    monkeypatch.setattr(git, "pull_from_remote", replace_during_pull)
+    body = {"username": "ada", "password": "initial", "config": {"git": {"remote": "https://example.test/a.git"}}}
+    assert client.post("/api/admin/users", headers=admin_auth_headers, json=body).status_code == 500
+    assert (repo / "USER.md").read_text() == "replacement"
+
+
 def test_admin_user_config_patch_does_not_reload_git_when_git_config_is_unchanged(
     client, admin_auth_headers, monkeypatch
 ):
@@ -2140,6 +2179,40 @@ def test_admin_user_delete_removes_other_user_and_revokes_sessions(client, admin
 
     login_resp = client.post("/api/auth/login", json={"username": "thies", "password": "secret"})
     assert login_resp.status_code == 401
+
+
+def test_recreating_a_deleted_account_cannot_expose_its_chats(
+    client: TestClient, admin_auth_headers: dict[str, str], auth_headers: dict[str, str]
+) -> None:
+    sid = client.post("/api/sessions", headers=auth_headers).json()["session_id"]
+    assert client.delete("/api/admin/users/thies", headers=admin_auth_headers).status_code == 204
+
+    response = client.post(
+        "/api/admin/users", headers=admin_auth_headers, json={"username": "thies", "password": "replacement"}
+    )
+
+    assert response.status_code == 400
+    assert "deleted account" in response.json()["detail"]
+    assert srv._auth_store.get_user("thies") is None
+    assert sid in srv._engine.session_mgr.list_sessions(user="thies")
+
+
+def test_preseeded_knowledge_is_not_adopted_or_removed(
+    client: TestClient, admin_auth_headers: dict[str, str], tmp_path: Path
+) -> None:
+    repo = tmp_path / "knowledges" / "ada"
+    repo.mkdir(parents=True)
+    (repo / "USER.md").write_text("private")
+
+    response = client.post(
+        "/api/admin/users", headers=admin_auth_headers, json={"username": "ada", "password": "replacement"}
+    )
+
+    assert response.status_code == 400
+    assert str(repo.resolve()) in response.json()["detail"]
+    assert "Move it away" in response.json()["detail"]
+    assert (repo / "USER.md").read_text() == "private"
+    assert srv._auth_store.get_user("ada") is None
 
 
 def test_admin_user_delete_cannot_delete_current_user(client, admin_auth_headers):

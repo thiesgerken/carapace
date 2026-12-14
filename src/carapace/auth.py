@@ -17,8 +17,9 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
+from .config import resolve_knowledge_repos_dir
 from .database.engine import SessionFactory, affected_rows
-from .database.models import AuthSessionRow, User
+from .database.models import AuthSessionRow, DeletedUsername, User
 from .models.config import AuthConfig
 from .models.user import UserConfig
 from .usernames import normalize_username
@@ -204,6 +205,7 @@ class AuthStore:
     def __init__(self, session_factory: SessionFactory, config: AuthConfig, data_dir: Path):
         self._session_factory = session_factory
         self._dir = data_dir / "auth"
+        self._knowledge_root = resolve_knowledge_repos_dir(data_dir)
         self._secret_path = self._dir / "session_secret"
         self._config = config
         self._lock = RLock()
@@ -248,6 +250,16 @@ class AuthStore:
             row = db.get(User, normalize_username(username))
             return _row_to_user(row) if row is not None else None
 
+    def _check_new_username(self, db: Session, username: str) -> None:
+        if db.get(DeletedUsername, username) is not None:
+            raise ValueError(f"Username {username!r} belonged to a deleted account and cannot be reused")
+        if username in {".", ".."}:
+            raise ValueError(f"Username {username!r} does not name a knowledge directory")
+        # A repo can be the only trace of a deletion from before username reservations.
+        path = self._knowledge_root / username
+        if path.exists(follow_symlinks=False):
+            raise ValueError(f"Knowledge path {path} already exists. Move it away before creating user {username!r}.")
+
     def ensure_bootstrap_admin(self) -> AuthUser | None:
         now = datetime.now(tz=UTC)
         with self._lock, self._session_factory.begin() as db:
@@ -258,6 +270,7 @@ class AuthStore:
             password = validate_bootstrap_admin_password()
             existing = db.get(User, ADMIN_USERNAME)
             if existing is None:
+                self._check_new_username(db, ADMIN_USERNAME)
                 user = AuthUser(
                     password_hash=hash_password(password),
                     display_name="Administrator",
@@ -310,6 +323,7 @@ class AuthStore:
         with self._session_factory.begin() as db:
             if db.get(User, key) is not None:
                 raise ValueError(f"User {key!r} already exists")
+            self._check_new_username(db, key)
             db.add(_user_to_row(key, user))
         return user
 
@@ -332,6 +346,7 @@ class AuthStore:
             existing = db.get(User, key)
             if existing is None:
                 raise KeyError(key)
+            db.add(DeletedUsername(username=key))
             _delete_user(db, existing)
 
     def set_password(self, username: str, password: str) -> AuthUser:

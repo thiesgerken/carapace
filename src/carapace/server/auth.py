@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import asyncio
+import os
+import shutil
 from collections.abc import Awaitable, Callable
 from functools import partial
 from typing import Annotated, Any
@@ -348,6 +351,20 @@ def _assert_user_can_be_deleted(username: str, admin_user: UserIdentity) -> None
         raise HTTPException(status_code=400, detail="Cannot remove the last enabled admin")
 
 
+async def _bootstrap_new_user_repo(username: str) -> None:
+    # Claim the directory exclusively before Git writes anything. A failed pull must not leave a
+    # partial checkout that blocks retry, nor may rollback remove a directory someone else supplied.
+    path = server._knowledge_repo_registry.knowledge_repos_dir / username
+    path.mkdir(parents=True)
+    created = path.lstat()
+    try:
+        await _bootstrap_user_knowledge_repo_if_enabled(username)
+    except Exception:
+        if path.exists(follow_symlinks=False) and os.path.samestat(created, path.lstat()):
+            await asyncio.to_thread(shutil.rmtree, path)
+        raise
+
+
 async def _bootstrap_user_knowledge_repo_if_enabled(username: str) -> None:
     normalized_username = normalize_username(username)
     user = _auth_store().get_user(normalized_username)
@@ -466,7 +483,7 @@ async def create_admin_user(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     try:
-        await _bootstrap_user_knowledge_repo_if_enabled(body.username)
+        await _bootstrap_new_user_repo(body.username)
     except Exception:
         store.rollback_user_change(body.username, created, None)
         raise
