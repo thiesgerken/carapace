@@ -15,26 +15,48 @@ The notification system has two separate concerns:
 - subscription and delivery state: subscriptions in the `notification_subscriptions` database table, the generated VAPID key under `$CARAPACE_DATA_DIR/notifications/`
 - interactive presence, tracked in memory so the server can suppress or clear notifications when a session is already being handled
 
-The backend currently emits notifications for:
+### Calls for attention
 
-- `escalation_pending`
-- `session_foreground`: a session asks for the user's attention: the agent brought it forward with a reason (also when it already was in the foreground), or carapace did for a request the user has to answer. The body is the agent's reason, or "Needs approval" for carapace's move, and a click opens the session at that move
-- `attended_turn_completed`
-- `unattended_turn_completed`
-- `unattended_turn_failed`
-- `notification_clear`
+```mermaid
+---
+config:
+  flowchart:
+    nodeSpacing: 12
+    rankSpacing: 26
+    padding: 6
+    diagramPadding: 3
+---
+flowchart TD
+    E[Escalation] --> P[Escalation alert]
+    T[Plain approval] -->|Only if brought<br/>forward for it| F[Foreground alert]
+```
 
-An attended turn that ends without an answer (the model had nothing to say) sends no `attended_turn_completed`.
+Domain, credential and git push escalations (`escalation_pending`) get no second alert for the move. The agent can also ask for attention, even from the foreground. A foreground alert (`session_foreground`) opens the session at the move and says “Needs approval” or gives the agent's reason. Your own moves send nothing.
 
-A session in the background stays quiet: its turns send no `attended_turn_completed`, `unattended_turn_completed` or `unattended_turn_failed` (whether it ends in the background counts), and a failed one shows the failure marker on its hint instead. Its agent reaches the user by bringing it forward, which sends `session_foreground`.
+### Turn outcomes
 
-One push per call for attention:
+```mermaid
+---
+config:
+  flowchart:
+    useMaxWidth: true
+    nodeSpacing: 12
+    rankSpacing: 26
+    padding: 6
+    diagramPadding: 3
+---
+flowchart TD
+    B[Ends in<br/>background?] -->|Yes| Q[No alert]
+    B -->|No| F[Unattended<br/>failure?]
+    F -->|Completed| A[Foreground alert<br/>attempted?]
+    F -->|Yes| U[Failure alert]
+    A -->|No| C[Completion<br/>alert]
+    A -->|Yes| S[No alert]
+```
 
-- The user's own moves push nothing.
-- carapace's move for a request the user has to answer pushes only when nothing else announces it. An escalation (domain, credential, git push) has its own `escalation_pending`, so its move adds none; a plain tool approval has no push of its own, so its move sends `session_foreground`.
-- A turn that sent `session_foreground` ends without `attended_turn_completed` or `unattended_turn_completed`: the agent already asked. `unattended_turn_failed` is unaffected.
+An attended turn that ends without an answer (the model had nothing to say) sends no `attended_turn_completed`. A background failure shows a marker on the session's hint instead. An unattended turn fails when it raises or when its agent ends it with `task_failed`; either sends `unattended_turn_failed`, the error or the agent's problem as its body.
 
-An unattended turn fails when it raises or when its agent ends it with `task_failed`; either sends `unattended_turn_failed`, the error or the agent's problem as its body.
+An attempt to send `session_foreground` to even one subscription suppresses the turn's completion alert for all devices. The [device preferences](#subscription-model) distinguish attended and unattended completions.
 
 ## Subscription model
 
@@ -94,9 +116,21 @@ Presence also decides whether a session is unread in the web UI's session list: 
 
 ## Suppression and clear behavior
 
-The router suppresses notification delivery when `is_session_actively_handled(session_id)` is true.
+```mermaid
+---
+config:
+  flowchart:
+    nodeSpacing: 12
+    rankSpacing: 26
+    padding: 6
+    diagramPadding: 3
+---
+flowchart TD
+    A[Alert] -->|Visible on<br/>any device| N[Suppress]
+    C[Clear by ID] -->|Even if visible| D[Remove matching<br/>notification]
+```
 
-This affects escalation and turn-outcome notifications. Clear notifications are still delivered so already-shown notifications can be removed across devices.
+When `is_session_actively_handled(session_id)` is false, the router checks each device's preferences for the alert. A `notification_clear` goes to the devices that received the original notification.
 
 Pending notification ids are cleared when the session becomes active again, including:
 

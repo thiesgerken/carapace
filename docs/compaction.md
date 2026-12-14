@@ -141,12 +141,27 @@ The check adds to the local estimate (thinking included) what the provider count
 the measured request (system prompt, tool definitions, tokenizer differences), so a small window or a
 large prompt cannot make a history look smaller than it is.
 
-1. Thinking-drop.
-2. Tool-return compaction outside the verbatim hot zone.
-3. Message-fold of everything but the newest steps that together fit half the target (by the local
-   estimate). A step is one
-   model response plus its tool returns, so the cut may land inside the running turn; a tool call
-   never loses its return, and the newest step always stays verbatim.
+Local compaction takes one of two paths. On the automatic path, stop at the target after either of the first two steps. The manual path runs every step, so it never pays for summaries the fold would discard.
+
+```mermaid
+---
+config:
+  flowchart:
+    nodeSpacing: 12
+    rankSpacing: 26
+    padding: 6
+    diagramPadding: 3
+---
+flowchart TD
+    A[Fresh count<br/>over threshold] --> B[Drop old<br/>thinking]
+    B -->|Over target| C[Summarize<br/>eligible outputs]
+    C -->|Over target| D[Fold older<br/>steps if any]
+    M["/compact"] --> N[Drop old<br/>thinking]
+    N --> O[Fold older<br/>turns]
+    O --> P[Summarize<br/>eligible outputs]
+```
+
+Only tool returns outside the verbatim hot zone are eligible. The automatic fold keeps the newest steps that together fit half the target (by the local estimate). A step is one model response plus its tool returns, so the cut may land inside the running turn; a tool call never loses its return, and the newest step always stays verbatim.
 
 A measurement taken before the session's last compaction (e.g. `/compact` between turns) describes
 a history that no longer exists and is ignored. The session state remembers the provider timestamp of
@@ -154,9 +169,6 @@ the newest measured response at each compaction, so both sides of that compariso
 provider's clock. If a fresh measurement is above the threshold and nothing is left to compact, the turn fails through the regular error path (the **Continue** action then
 applies). A failed summary fails the turn the same way: the agent never continues past the threshold
 uncompacted. The compacted history is saved with the turn, also when the turn fails later.
-
-`/compact` runs every rung regardless of the target. It folds before it summarizes tool outputs, so
-it never pays for summaries the fold would discard.
 
 ## Compacting on demand
 

@@ -141,11 +141,29 @@ The digest prompt builds `learned` only from the facts of the level below, never
 
 ### Coverage and staleness
 
-A digest records which source records it consumed (`source_id`, `source_hash`) and a `coverage_hash` over that list. A digest is **stale** when the coverage computed from the period's *current* sources differs, for example because a new session was extracted, a session was re-extracted or a session was deleted. Stale weeks make their month stale by the same rule.
+A digest records which source records it consumed (`source_id`, `source_hash`) and a `coverage_hash` over that list. A digest is **stale** when the coverage computed from the period's *current* sources differs, for example because a new session was extracted, a session was re-extracted or a session was deleted.
 
-Partial runs are allowed: a weekly digest over 12 of 14 sessions is fine. The UI shows `12/14`, and the digest turns stale when the rest arrive.
+For a queued week digest, suppose 12 of 14 sessions already have extractions. A month digest checks both session extractions and week digests for its period.
 
-A queued digest does not start while its period still has queued or running source tasks (session extractions for a week; session extractions and week digests for a month). It stays `queued` with `blocked_reason = "dependencies"` and starts once they finish. Pending, failed or cancelled sources do not hold it back, since nobody would run them: the digest then covers what exists. The task list shows both cases on the digest's row and links to the period's source tasks, and the run dialog offers to add missing pending sources, and failed ones without a current record, to the selection.
+```mermaid
+---
+config:
+  flowchart:
+    nodeSpacing: 12
+    rankSpacing: 26
+    padding: 6
+    diagramPadding: 3
+---
+flowchart TD
+    B[Queued digest:<br/>check sources]
+    B -->|Queued or<br/>running| W[Wait]
+    W -->|Finished| B
+    B -->|Only pending,<br/>failed or cancelled<br/>tasks left| C[12 of 14 covered]
+    C -->|Later extraction| D[Week stale]
+    D -->|Replace week digest| E[Month stale]
+```
+
+Waiting means `queued` with `blocked_reason = "dependencies"`. The task list shows the source tasks and partial coverage (`12/14`). The run dialog offers to include missing pending sources and failed ones without a current record. [Automatic spawning](#spawning-rules) is stricter.
 
 A record is **outdated** when it was produced with an older prompt version, another model or an older input format than the current one. Outdated records are never re-run automatically (see [Spawning rules](#spawning-rules)).
 
@@ -191,10 +209,10 @@ A `week_digest` or `month_digest` task is spawned when all of these hold:
 
 - the period has ended (in your timezone)
 - at least one current source exists
-- the period is **settled**: no open `session_extract` (for weeks) or `week_digest` (for months) task remains for it
+- the period is **settled**: no pending, queued or running session extraction (or, for a month, week digest) remains
 - the coverage differs from the current digest, or none exists
 
-The settled rule keeps a backfill from re-spawning the same weekly digest after every single extraction.
+Even pending work holds off automatic spawning during a backfill.
 
 **Only input changes spawn automatically.** A continued session (new input) gets a new task. A done, failed or cancelled task for unchanged input is never repeated by the spawner: retrying or respawning it is your call. A changed prompt, model or input format never does: the affected records show as outdated, and you respawn them in bulk (see below). Otherwise a prompt tweak plus auto mode would re-bill the whole archive.
 
