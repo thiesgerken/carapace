@@ -13,6 +13,14 @@ carapace supports Kubernetes as a sandbox runtime. Instead of Docker containers,
 
 ## Quick start
 
+### Preflight
+
+- **Sandbox traffic:** check that your CNI enforces [NetworkPolicy](#networkpolicy) and no other policy grants sandbox pods broader egress. Without that isolation a sandbox can bypass the approval proxy.
+- **Bundled Postgres:** pin `postgres.image.tag` before install. A new major needs a [database migration](#database), not just a new image.
+- **Argo CD or Kustomize `helmCharts`:** supply stable Secrets before the first sync. Set [`postgres.auth.existingSecret`](#database) for bundled Postgres and [`builder.auth.existingSecret`](builder.md#kubernetes) for the in-cluster builder. The builder Secret needs the same name and `token` in the release and builder namespaces. These renderers can't reuse generated secrets on the next sync.
+
+### Install with Helm
+
 ```bash
 # 1. Create a secret with your API key and bootstrap admin password (or use an ExternalSecret / SealedSecret).
 #    The ANTHROPIC_API_KEY line is optional: drop it and the server still starts, so an admin can
@@ -35,9 +43,6 @@ helm install carapace oci://ghcr.io/thiesgerken/charts/carapace \
   --set 'envFrom[0].secretRef.name=carapace-secrets' \
   --set postgres.auth.existingSecret=carapace-postgres \
   --set postgres.image.tag=19-alpine
-
-# 4. Upgrade to a new version
-helm upgrade carapace oci://ghcr.io/thiesgerken/charts/carapace -n carapace
 ```
 
 > The `database-url` host (`carapace-postgres`) is `<release>-postgres`; the username
@@ -53,6 +58,14 @@ Session-list caching requires Redis. The Helm chart deploys an in-cluster Redis 
 Kubernetes credential backends can be deployed through the Helm chart too. For Bitwarden/Vaultwarden, the chart runs separately addressable vault proxies protected by HTTP Basic Auth and NetworkPolicy.
 
 See the [chart README](../charts/carapace/README.md) for installation details and the full values reference.
+
+## Upgrade
+
+Keep the [Postgres major](#database) pinned to the one that initialized the data directory when upgrading the chart.
+
+```bash
+helm upgrade carapace oci://ghcr.io/thiesgerken/charts/carapace -n carapace
+```
 
 ## Application runtime hardening
 
@@ -425,6 +438,8 @@ rules:
 ```
 
 ## ArgoCD
+
+See [Preflight](#preflight) for the Postgres and builder Secrets to manage before the first sync.
 
 Sandbox StatefulSets are created at runtime and don't exist in Git. With a `Sandboxes` CR present in the workload namespace, sandboxes appear as children of that resource in the tree. If it is missing, they nest under the server Deployment (or appear as tracked resources via `argocd.argoproj.io/tracking-id` when owner refs are disabled).
 
