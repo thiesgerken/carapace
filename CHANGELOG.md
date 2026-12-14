@@ -1,6 +1,33 @@
 # CHANGELOG
 
 
+## v0.239.4 (2026-12-14)
+
+### 🐛 Fix a bug
+
+- fix: preserve code block styles when the first fence is Mermaid
+
+### 📝 Add or update documentation
+
+- docs: seed session controls and budgets in the documentation skill
+- docs: separate session controls and budgets from the session reference
+- docs: seed the expanded carapace-docs index in new knowledge repos
+- docs: split the development guide and simplify sidebar labels
+- docs: link demo screenshots to their full-size PNGs
+- docs: keep the timeline and automation legends readable without images
+- docs: show turn timing, live artifacts and run outcomes with demo data
+- docs: distinguish live coverage from queued digest dependencies
+- docs: diagram local compaction, digest coverage and push decisions
+- docs: qualify follow-up when Git sends no status report
+- docs: show when a push lands and a skill becomes usable
+- docs: show proxy checks and what survives sandbox suspension
+- docs: distinguish stalled queue order and reconnect-only cleanup
+- docs: show how messages, approvals and reconnects reach a running turn
+- docs: link the Bitwarden volume upgrade to Credentials
+- docs: give credentials, API login and push setup one home each
+- docs: put Kubernetes preflight checks before install and separate upgrades
+- docs: warn about unpushed workspace changes beside /reload
+
 ## v0.239.3 (2026-12-14)
 
 ### 💄 Add or update the UI and style files
