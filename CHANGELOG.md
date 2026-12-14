@@ -1,6 +1,25 @@
 # CHANGELOG
 
 
+## v0.239.5 (2026-12-14)
+
+### 🐛 Fix a bug
+
+- fix: revoke login sessions on failed account creation
+- fix: restore failed account fields without undoing concurrent edits
+- fix: roll back only the account changed by a failed admin request
+- fix: restrict CLI recovery messages to disabled file backends
+- fix: carry safe credential failures through cgate and ccred
+- fix: require explicit opt-in for file credentials in Compose
+
+### 📝 Add or update documentation
+
+- docs: distinguish the shared Compose vault from authenticated per-user proxies
+
+### ✅ Add, update, or pass tests
+
+- test: cover cgate stderr for backend and unrelated 503 responses
+
 ## v0.239.4 (2026-12-14)
 
 ### 🐛 Fix a bug
