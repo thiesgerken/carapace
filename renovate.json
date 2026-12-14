@@ -11,6 +11,17 @@
     "enabled": true,
     "automerge": false
   },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^flake\\.nix$/"],
+      "matchStrings": ["presswerk\\.url\\s*=\\s*\"github:jkuball/presswerk/v(?<currentValue>[0-9]+\\.[0-9]+\\.[0-9]+)\""],
+      "datasourceTemplate": "github-tags",
+      "depNameTemplate": "jkuball/presswerk",
+      "extractVersionTemplate": "^v(?<version>.*)$",
+      "versioningTemplate": "semver"
+    }
+  ],
   "packageRules": [
     {
       "description": "Group patch, pin, and digest updates into a single PR",
