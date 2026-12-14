@@ -19,6 +19,7 @@ from ..credentials import CredentialBackendError
 from ..credentials.oauth import NotOAuthStateError, OAuthStateRefusedError, fetch_for_sandbox
 from ..credentials.oauth import access_token as oauth_access_token
 from ..credentials.protocol import HiddenCredentialError, UnsupportedCredentialValueKindError
+from ..credentials.registry import FileBackendDisabledError
 from ..models.credentials import CredentialMetadata, CredentialRegistryProtocol, CredentialValueKind
 from ..sandbox.destinations import DestinationRefusedError, ip_literal
 from ..sandbox.exec_flow import EXEC_ENDED_REJECTION, ORPHANED_REQUEST_REJECTION
@@ -112,7 +113,9 @@ def _authenticate_sandbox(auth: str | None) -> str | None:
 
 
 def _credential_backend_unavailable(exc: CredentialBackendError) -> Response:
-    return Response(status_code=503, content=str(exc), media_type="text/plain")
+    # The agent sees CLI stderr. Other backend errors may include a configured URL with credentials.
+    headers = {"X-Carapace-Error": "file-backend-disabled"} if isinstance(exc, FileBackendDisabledError) else None
+    return Response(status_code=503, content=str(exc), media_type="text/plain", headers=headers)
 
 
 async def _gate_credential_request(
@@ -279,6 +282,8 @@ async def list_credentials(request: Request, q: str = "") -> Response:
 
     try:
         items = await credential_registry.search(q)
+    except FileBackendDisabledError as exc:
+        return _credential_backend_unavailable(exc)
     except CredentialBackendError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     # Filtered, not refused: a skill that searches keeps working with what it may use.

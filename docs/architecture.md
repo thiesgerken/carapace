@@ -234,7 +234,7 @@ users:
         backends:
           personal:
             type: bitwarden
-            url: http://127.0.0.1:8087
+            url: http://carapace-bitwarden-alice
             basic_auth:
               username: alice
               password: user-specific-random-proxy-password
@@ -242,7 +242,9 @@ users:
               - "9742101e-68b8-4a07-b5b1-9578b5f88e6f"
 ```
 
-File credential backends are ignored unless `CARAPACE_ALLOW_FILE_CREDENTIAL_BACKEND=true` is set on the server process.
+Here Alice has her own authenticated vault proxy. The [Compose sidecar](credentials.md#bitwarden--vaultwarden-backend-optional) instead shares one vault among all users.
+
+[File credential backends](credentials.md#file-backend-local-trusted-users-only) require `CARAPACE_ALLOW_FILE_CREDENTIAL_BACKEND=true` on the server process.
 
 ### Secrets
 

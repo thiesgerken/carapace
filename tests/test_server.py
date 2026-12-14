@@ -76,7 +76,7 @@ from carapace.models.credentials import (
 from carapace.models.git import PushedChange, SessionArtifactChange
 from carapace.models.session import SessionBudget, SessionOwner, SessionStatus, TurnTrigger
 from carapace.models.skills import SkillInfo
-from carapace.models.user import UserConfig
+from carapace.models.user import UserConfig, UserGitConfig
 from carapace.notifications.presence import NotificationPresenceRegistry
 from carapace.notifications.store import NotificationStore
 from carapace.notifications.vapid import derive_vapid_public_key, ensure_vapid_config
@@ -1280,6 +1280,58 @@ async def test_lifespan_starts_without_provider_credentials(tmp_path, monkeypatc
     sandbox_mgr.cleanup_all.assert_awaited_once()
 
 
+def test_duplicate_user_preserves_other_users_keys(client: TestClient, admin_auth_headers: dict[str, str]) -> None:
+    key = _api_key_headers("thies", [ApiKeyGrant(scope=Scope.sessions, access=Access.read)])
+    response = client.post(
+        "/api/admin/users", headers=admin_auth_headers, json={"username": "admin", "password": "duplicate"}
+    )
+
+    assert response.status_code == 400
+    assert client.get("/api/sessions", headers=key).status_code == 200
+
+
+def test_failed_git_update_does_not_restore_a_deleted_account(
+    client: TestClient, admin_auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def delete_during_reload(username: str, config: UserGitConfig) -> None:
+        srv._auth_store.delete_user(username)
+        raise RuntimeError("pull failed")
+
+    monkeypatch.setattr(srv._knowledge_git_runtime, "apply_user_config", delete_during_reload)
+    response = client.patch(
+        "/api/admin/users/thies",
+        headers=admin_auth_headers,
+        json={"config": {"git": {"remote": "https://example.test/knowledge.git"}}},
+    )
+
+    assert response.status_code == 500
+    assert srv._auth_store.get_user("thies") is None
+
+
+@pytest.mark.parametrize("later_remote", [None, "https://example.test/newer.git"])
+def test_failed_git_update_preserves_a_later_edit(
+    client: TestClient, admin_auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch, later_remote: str | None
+) -> None:
+    async def edit_during_reload(username: str, config: UserGitConfig) -> None:
+        git = UserGitConfig(remote=later_remote) if later_remote else config
+        updated = UserConfig(git=git, agent_name="A")
+        srv._auth_store.update_user(username, {"display_name": "New name", "config": updated})
+        raise RuntimeError("pull failed")
+
+    monkeypatch.setattr(srv._knowledge_git_runtime, "apply_user_config", edit_during_reload)
+    response = client.patch(
+        "/api/admin/users/thies",
+        headers=admin_auth_headers,
+        json={"config": {"git": {"remote": "https://example.test/knowledge.git"}}},
+    )
+
+    assert response.status_code == 500
+    user = srv._auth_store.get_user("thies")
+    assert user is not None and user.display_name == "New name"
+    assert user.config.agent_name == "A"
+    assert user.config.git.remote == (later_remote or "")
+
+
 def test_admin_user_create_returns_http_error_when_git_bootstrap_fails(client, admin_auth_headers, monkeypatch):
     runtime = MagicMock()
     runtime.apply_user_config = AsyncMock(side_effect=RuntimeError("pull failed"))
@@ -1999,7 +2051,25 @@ def test_user_settings_rejects_file_credentials_when_disabled(client, auth_heade
     )
 
     assert resp.status_code == 400
-    assert "disabled" in resp.json()["detail"]
+    assert "CARAPACE_ALLOW_FILE_CREDENTIAL_BACKEND=true" in resp.json()["detail"]
+
+
+def test_stored_file_credentials_when_disabled(
+    client: TestClient, auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CARAPACE_ALLOW_FILE_CREDENTIAL_BACKEND", "false")
+    backend = FileCredentialBackendConfig(path="secrets.env")
+    srv._auth_store.update_user("thies", {"config": UserConfig(credentials={"backends": {"dev": backend}})})
+
+    for path in ("/api/knowledge/credentials/dev/token", "/api/knowledge/credentials?q=token"):
+        response = client.get(path, headers=auth_headers)
+        assert response.status_code == 503
+        assert "'dev'" in response.json()["detail"]
+        assert "CARAPACE_ALLOW_FILE_CREDENTIAL_BACKEND=true" in response.json()["detail"]
+
+    removed = client.patch("/api/user/settings", headers=auth_headers, json={"credentials": {"backends": {}}})
+    assert removed.status_code == 200
+    assert client.get("/api/knowledge/credentials?q=token", headers=auth_headers).json() == []
 
 
 def test_user_settings_keeps_the_credential_cache_ttl_when_a_save_sends_only_backends(client, auth_headers):
@@ -4200,7 +4270,25 @@ def test_sandbox_list_credentials_backend_error_returns_503(client, auth_headers
     resp = TestClient(sandbox_app).get("/credentials", headers=_sandbox_basic_auth(sid))
 
     assert resp.status_code == 503
+    assert "X-Carapace-Error" not in resp.headers
     assert resp.json() == {"detail": "Bitwarden backend unavailable"}
+
+
+def test_only_disabled_file_errors_are_printable_by_the_sandbox_helpers(
+    client: TestClient, auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CARAPACE_ALLOW_FILE_CREDENTIAL_BACKEND", "false")
+    backend = FileCredentialBackendConfig(path="secrets.env")
+    srv._auth_store.update_user("thies", {"config": UserConfig(credentials={"backends": {"dev": backend}})})
+    sid = client.post("/api/sessions", headers=auth_headers).json()["session_id"]
+    _running_exec("ccred list", approved={("<list>", None)})
+    sandbox = TestClient(sandbox_app)
+    headers = _sandbox_basic_auth(sid)
+    for path in ("/credentials", "/credentials/dev/token"):
+        response = sandbox.get(path, headers=headers)
+        assert response.status_code == 503
+        assert response.headers["X-Carapace-Error"] == "file-backend-disabled"
+        assert "CARAPACE_ALLOW_FILE_CREDENTIAL_BACKEND=true" in response.text
 
 
 def test_sandbox_fetch_credential_kind_reaches_the_sentinel(client, auth_headers, monkeypatch):
@@ -4974,7 +5062,8 @@ def test_sandbox_fetch_credential_backend_error_returns_503(client, auth_headers
     sid = create_resp.json()["session_id"]
 
     mock_reg = MagicMock()
-    mock_reg.fetch_metadata = AsyncMock(side_effect=CredentialBackendError("Bitwarden backend unavailable"))
+    detail = "Bitwarden backend unavailable at https://vault.example/?token=sensitive"
+    mock_reg.fetch_metadata = AsyncMock(side_effect=CredentialBackendError(detail))
     monkeypatch.setattr(srv, "_credential_registry_for_session", AsyncMock(return_value=mock_reg), raising=False)
     srv._engine.sandbox_mgr.verify_session_token.side_effect = lambda s, t: s == sid and t == "secret"
 
@@ -4983,7 +5072,7 @@ def test_sandbox_fetch_credential_backend_error_returns_503(client, auth_headers
     resp = sb_client.get("/credentials/bw/id-1", headers={"Authorization": f"Basic {basic}"})
 
     assert resp.status_code == 503
-    assert resp.text == "Bitwarden backend unavailable"
+    assert "X-Carapace-Error" not in resp.headers
 
 
 # --- WebSocket: basic slash commands ---

@@ -433,7 +433,10 @@ async def test_build_registry_file_backend_disabled_by_default(
         backends={"x": FileCredentialBackendConfig(type="file", path=str(tmp_path / "missing.env"))}
     )
     reg = await build_credential_registry(config, tmp_path)
-    assert "x" not in reg.backend_names
+    with pytest.raises(CredentialBackendError, match=f"'x'.*{FILE_CREDENTIAL_BACKEND_ENV}=true"):
+        await reg.fetch("x/token")
+    with pytest.raises(CredentialBackendError, match=FILE_CREDENTIAL_BACKEND_ENV):
+        await reg.search()
 
 
 @pytest.mark.asyncio
@@ -443,7 +446,19 @@ async def test_build_registry_file_backend_respects_server_override(tmp_path: Pa
         backends={"dev": FileCredentialBackendConfig(type="file", path=str(env))},
     )
     reg = await build_credential_registry(config, tmp_path, file_backend_allowed=False)
-    assert "dev" not in reg.backend_names
+    with pytest.raises(CredentialBackendError, match=FILE_CREDENTIAL_BACKEND_ENV):
+        await reg.write("dev/token", "changed")
+    assert env.read_text() == "token=abc\n"
+
+
+@pytest.mark.asyncio
+async def test_disabled_file_does_not_block_other_backends(tmp_path: Path, file_backend: FileVaultBackend) -> None:
+    config = CredentialsConfig(backends={"off": FileCredentialBackendConfig(path=str(tmp_path))})
+    reg = await build_credential_registry(config, tmp_path, file_backend_allowed=False)
+    reg.register("other", file_backend)
+    assert await reg.fetch("other/github-token") == "ghp_xxx"
+    with pytest.raises(CredentialBackendError, match="'off'"):
+        await reg.fetch_metadata("off/github-token")
 
 
 @pytest.mark.asyncio

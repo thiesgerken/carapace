@@ -171,7 +171,7 @@ In the web UI, public sessions expose a "Commit to knowledge" action. Private se
 
 carapace can fetch credentials from a password manager on demand. By default the sentinel reviews credential requests per `exec` and can escalate them to you. YOLO mode skips that review, not the [automation limits](credentials.md#automation-limits). Credentials are intended to be consumed inside the sandbox (exported by a skill command's wrapper or fetched with `ccred`) and must never be echoed or logged. Two backends are available.
 
-- [File backend for trusted users](credentials.md#file-backend-local-trusted-users-only)
+- [File backend](credentials.md#file-backend-local-trusted-users-only): off by default in Compose too. Enable it only if you trust every user to choose files the server can read.
 - [Bitwarden or Vaultwarden with the Compose sidecar](credentials.md#bitwarden--vaultwarden-backend-optional)
 - [Limit which entries are visible](credentials.md#exposure-controls)
 

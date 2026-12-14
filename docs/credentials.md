@@ -46,9 +46,15 @@ Each credential is addressed by `vault_path` as `<backend>/<id>`, for example:
 
 ### File backend (local trusted users only)
 
-The file backend is disabled by default. Enable it with `CARAPACE_ALLOW_FILE_CREDENTIAL_BACKEND=true` only when the
-users who can influence credential backend configuration are trustworthy: a file backend path is read by the server
-process and can point at arbitrary files the backend can access.
+The file backend is **off by default**, including in Docker Compose. Enable it only if you trust every user:
+each can choose a path, including an absolute path, that the server reads with its own permissions.
+
+To opt in, set `CARAPACE_ALLOW_FILE_CREDENTIAL_BACKEND=true` in the server environment. With Compose,
+put it in `.env` and run `docker compose up -d carapace` to recreate the server.
+
+**Upgrading Compose:** existing file backends stay configured. With the switch off, requests to those
+backends and searches across backends fail with instructions to re-enable them. Direct requests to other
+backends still work. Remove the file backend from your account settings if you no longer need it.
 
 The `file` backend reads `key=value` pairs. With Compose, the default path is `data/secrets.env` on the host. Create it before adding the backend. For example:
 
@@ -64,9 +70,17 @@ Credentials are accessible as `dev/github-token`, `dev/smtp-password`, etc. See 
 
 ### Bitwarden / Vaultwarden backend (optional)
 
-The `bitwarden` backend talks to a `bw serve` endpoint. With Docker Compose, the endpoint defaults to `http://127.0.0.1:8087`.
+**Compose sidecar: trusted users only.** The sidecar logs in to one vault and runs `bw serve` at
+`http://127.0.0.1:8087` in the server's network namespace. Your vault login stays in the sidecar,
+but every carapace user can point a backend at that same vault. `basic_auth` only sends an HTTP
+header. The sidecar does not check it, and users control their own `expose` and `hide` filters.
 
-This uses a `bw serve` sidecar container that shares the server's network namespace. carapace never sees your vault credentials — they stay in the sidecar.
+If users need separate vaults, leave the shared sidecar off. Give each user a separate vault behind
+a proxy that authenticates that user, and configure the proxy URL and matching `basic_auth` on their
+backend. Keep the underlying `bw serve` listener reachable only by its proxy. See the
+[per-user Kubernetes example](kubernetes.md#bitwarden--vaultwarden-credential-backends).
+
+To share a vault with trusted users in Compose:
 
 1. Add your Bitwarden credentials to `.env`:
 
@@ -117,9 +131,6 @@ users:
         backends:
           personal:
             type: bitwarden
-            basic_auth:
-              username: thies
-              password: user-specific-random-proxy-password
             expose:
               - "9742101e-68b8-4a07-b5b1-9578b5f88e6f"
               - "a1b2c3d4-e5f6-7890-abcd-ef1234567890"

@@ -575,7 +575,7 @@
             "credentialNameRequired": "Name des Zugangsdaten-Backends ist erforderlich",
             "credentialNameNoSlash": "Zugangsdaten-Backend-Name {name} darf kein / enthalten",
             "credentialNameDuplicate": "Zugangsdaten-Backend-Name {name} wird bereits verwendet",
-            "fileBackendDisabled": "Dateibasierte Zugangsdaten-Backends sind auf diesem Server deaktiviert",
+            "fileBackendDisabled": "Dateibasierte Zugangsdaten sind deaktiviert. Entferne das Datei-Backend. Nur wenn alle Nutzer vertrauenswürdig sind, kann die Administration CARAPACE_ALLOW_FILE_CREDENTIAL_BACKEND=true setzen und den Server neu starten.",
             "basicAuthUsernameRequired": "Basic-Auth-Benutzername ist für {name} erforderlich",
             "basicAuthPasswordRequired": "Basic-Auth-Passwort ist für {name} erforderlich",
             "budgetWholeNumber": "{field} muss eine nicht negative ganze Zahl sein.",

@@ -33,7 +33,7 @@ alice:
       backends:
         vault:
           type: bitwarden
-          url: http://carapace-bitwarden:8087
+          url: http://carapace-bitwarden-alice
           basic_auth:
             username: alice
             password: user-specific-random-proxy-password
