@@ -200,12 +200,16 @@ class AuthStore:
             rows = db.scalars(select(User)).all()
         return UsersFile(users={row.username: _row_to_user(row) for row in rows})
 
-    def save_users(self, users_file: UsersFile) -> UsersFile:
-        """Replace the full user set (bulk operations)."""
+    def rollback_user_change(self, username: str, changed: AuthUser, previous: AuthUser | None) -> None:
+        """Undo only the write whose Git setup failed, never a later edit or deletion."""
         with self._session_factory.begin() as db:
-            db.execute(delete(User))
-            db.add_all(_user_to_row(username, user) for username, user in users_file.users.items())
-        return users_file
+            row = db.get(User, normalize_username(username), with_for_update=True)
+            if row is None or row.updated_at != changed.updated_at:
+                return
+            if previous is None:
+                db.delete(row)
+            else:
+                _apply_user_to_row(row, previous)
 
     def get_user(self, username: str) -> AuthUser | None:
         with self._session_factory() as db:

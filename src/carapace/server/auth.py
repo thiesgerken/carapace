@@ -9,7 +9,7 @@ from loguru import logger
 from pydantic import BaseModel
 
 from ..api_keys import Access, ApiKeyGrant, ApiKeyStore, Scope
-from ..auth import AuthStore, AuthUser, UserIdentity, has_admin_role, normalize_username
+from ..auth import AuthStore, UserIdentity, has_admin_role, normalize_username
 from ..bootstrap import ensure_knowledge_dir
 from ..models.credentials import BitwardenCredentialBackendConfig
 from ..models.session import SessionState
@@ -139,17 +139,6 @@ def _merge_user_config_patch(username: str, config: UserConfig) -> UserConfig:
         config.model_dump(mode="python", exclude_unset=True),
     )
     return _config_with_preserved_backend_passwords(username, UserConfig.model_validate(merged_payload))
-
-
-def _restore_user_from_snapshot(username: str, snapshot: AuthUser | None) -> None:
-    key = normalize_username(username)
-    store = _auth_store()
-    users_file = store.load_users()
-    if snapshot is None:
-        users_file.users.pop(key, None)
-    else:
-        users_file.users[key] = snapshot.model_copy(deep=True)
-    store.save_users(users_file)
 
 
 def _auth_store() -> AuthStore:
@@ -465,9 +454,8 @@ async def create_admin_user(
     _admin_user: Annotated[UserIdentity, Depends(require(Scope.admin, Access.write))],
 ) -> AdminUserResponse:
     store = _auth_store()
-    previous_user = store.get_user(body.username)
     try:
-        store.create_user(
+        created = store.create_user(
             username=body.username,
             password=body.password,
             display_name=body.display_name,
@@ -475,12 +463,12 @@ async def create_admin_user(
             roles=body.roles,
             config=_config_with_preserved_backend_passwords(None, body.config),
         )
-        await _bootstrap_user_knowledge_repo_if_enabled(body.username)
     except ValueError as exc:
-        _restore_user_from_snapshot(body.username, previous_user)
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    try:
+        await _bootstrap_user_knowledge_repo_if_enabled(body.username)
     except Exception:
-        _restore_user_from_snapshot(body.username, previous_user)
+        store.rollback_user_change(body.username, created, None)
         raise
     return _user_response(body.username)
 
@@ -495,32 +483,29 @@ async def update_admin_user(
     existing_user = store.get_user(username)
     if existing_user is None:
         raise HTTPException(status_code=404, detail="User not found")
-    previous_user = existing_user.model_copy(deep=True)
+    changed = None
     updates = body.model_dump(exclude_unset=True, exclude={"config", "password"})
     password = body.password if "password" in body.model_fields_set else None
     git_config_changed = False
     if "config" in body.model_fields_set and body.config is not None:
         merged_config = _merge_user_config_patch(username, body.config)
         updates["config"] = merged_config
-        git_config_changed = merged_config.git != previous_user.config.git
+        git_config_changed = merged_config.git != existing_user.config.git
     try:
-        was_enabled = existing_user.enabled
         if updates:
             _assert_not_removing_last_admin(username, updates)
-        if updates:
-            store.update_user(username, updates)
+            changed = store.update_user(username, updates)
         if password is not None:
-            store.set_password(username, password)
-        if ("enabled" in body.model_fields_set and body.enabled is True and not was_enabled) or git_config_changed:
+            changed = store.set_password(username, password)
+        if (body.enabled is True and not existing_user.enabled) or git_config_changed:
             await _bootstrap_user_knowledge_repo_if_enabled(username)
-    except KeyError as exc:
-        _restore_user_from_snapshot(username, previous_user)
-        raise HTTPException(status_code=404, detail="User not found") from exc
-    except ValueError as exc:
-        _restore_user_from_snapshot(username, previous_user)
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except Exception:
-        _restore_user_from_snapshot(username, previous_user)
+    except Exception as exc:
+        if changed is not None:
+            store.rollback_user_change(username, changed, existing_user)
+        if isinstance(exc, KeyError):
+            raise HTTPException(status_code=404, detail="User not found") from exc
+        if isinstance(exc, ValueError):
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         raise
     return _user_response(username)
 

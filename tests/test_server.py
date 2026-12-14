@@ -76,7 +76,7 @@ from carapace.models.credentials import (
 from carapace.models.git import PushedChange, SessionArtifactChange
 from carapace.models.session import SessionBudget, SessionOwner, SessionStatus, TurnTrigger
 from carapace.models.skills import SkillInfo
-from carapace.models.user import UserConfig
+from carapace.models.user import UserConfig, UserGitConfig
 from carapace.notifications.presence import NotificationPresenceRegistry
 from carapace.notifications.store import NotificationStore
 from carapace.notifications.vapid import derive_vapid_public_key, ensure_vapid_config
@@ -1278,6 +1278,53 @@ async def test_lifespan_starts_without_provider_credentials(tmp_path, monkeypatc
         pass
 
     sandbox_mgr.cleanup_all.assert_awaited_once()
+
+
+def test_duplicate_user_preserves_other_users_keys(client: TestClient, admin_auth_headers: dict[str, str]) -> None:
+    key = _api_key_headers("thies", [ApiKeyGrant(scope=Scope.sessions, access=Access.read)])
+    response = client.post(
+        "/api/admin/users", headers=admin_auth_headers, json={"username": "admin", "password": "duplicate"}
+    )
+
+    assert response.status_code == 400
+    assert client.get("/api/sessions", headers=key).status_code == 200
+
+
+def test_failed_git_update_does_not_restore_a_deleted_account(
+    client: TestClient, admin_auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def delete_during_reload(username: str, config: UserGitConfig) -> None:
+        srv._auth_store.delete_user(username)
+        raise RuntimeError("pull failed")
+
+    monkeypatch.setattr(srv._knowledge_git_runtime, "apply_user_config", delete_during_reload)
+    response = client.patch(
+        "/api/admin/users/thies",
+        headers=admin_auth_headers,
+        json={"config": {"git": {"remote": "https://example.test/knowledge.git"}}},
+    )
+
+    assert response.status_code == 500
+    assert srv._auth_store.get_user("thies") is None
+
+
+def test_failed_git_update_preserves_a_later_edit(
+    client: TestClient, admin_auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def edit_during_reload(username: str, config: UserGitConfig) -> None:
+        srv._auth_store.update_user(username, {"display_name": "New name"})
+        raise RuntimeError("pull failed")
+
+    monkeypatch.setattr(srv._knowledge_git_runtime, "apply_user_config", edit_during_reload)
+    response = client.patch(
+        "/api/admin/users/thies",
+        headers=admin_auth_headers,
+        json={"config": {"git": {"remote": "https://example.test/knowledge.git"}}},
+    )
+
+    assert response.status_code == 500
+    user = srv._auth_store.get_user("thies")
+    assert user is not None and user.display_name == "New name"
 
 
 def test_admin_user_create_returns_http_error_when_git_bootstrap_fails(client, admin_auth_headers, monkeypatch):
