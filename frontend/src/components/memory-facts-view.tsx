@@ -72,7 +72,7 @@ export function MemoryFactsView({ server }: { server: string }) {
     () => groupFacts(response?.items ?? []).filter((group) => factMatchesText(group, query)),
     [response, query],
   );
-  const today = new Date().toISOString().slice(0, 10);
+  const [today] = useState(() => new Date().toISOString().slice(0, 10));
   const bySubject = category === "social"
     ? [...groups.reduce((bySubjectMap, group) => {
       const subject = group.latest.subject?.trim() || t("noSubject");

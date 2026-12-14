@@ -1229,6 +1229,8 @@ export function ChatView({
   const [updatingSessionModel, setUpdatingSessionModel] = useState<"agent" | "sentinel" | null>(null);
   const [modelsUnlocked, setModelsUnlocked] = useState(false);
   const [modelUpdateError, setModelUpdateError] = useState<string | null>(null);
+  // The session the per-session UI state above belongs to; a switch resets it during render.
+  const [sessionUiSessionId, setSessionUiSessionId] = useState(sessionId);
   const [turnActionBusyIndex, setTurnActionBusyIndex] = useState<number | null>(null);
   const [knowledgeNotice, setKnowledgeNotice] = useState<{
     tone: "neutral" | "success" | "error";
@@ -1273,17 +1275,14 @@ export function ChatView({
   const doneRefetchSeqRef = useRef(0);
   const onSandboxUpdateRef = useRef(onSandboxUpdate);
   const sandboxRef = useRef(sandbox);
-  const previousSessionIdRef = useRef(sessionId);
-  const previousSessionUnattendedRef = useRef(session?.attributes.unattended ?? false);
-  const unattendedInputLockBaselineRef = useRef<number | null>(
-    session?.attributes.unattended ? 0 : null,
-  );
+  const [unattendedLock, setUnattendedLock] = useState(() => ({
+    sessionId,
+    unattended: session?.attributes.unattended ?? false,
+    baseline: session?.attributes.unattended ? 0 : null,
+  }));
 
   useEffect(() => {
-    if (updatingSessionAttribute == null) {
-      setShowDelayedSessionAttributeStatus(false);
-      return;
-    }
+    if (updatingSessionAttribute == null) return;
 
     const timeoutId = window.setTimeout(() => {
       setShowDelayedSessionAttributeStatus(true);
@@ -1321,17 +1320,12 @@ export function ChatView({
     sandboxRefreshEpochRef.current += 1;
   }, [server, sessionId, token]);
 
-  useEffect(() => {
+  if (sessionUiSessionId !== sessionId) {
+    setSessionUiSessionId(sessionId);
     setMobileInspectorOpen(false);
-  }, [sessionId]);
-
-  useEffect(() => {
     setModelUpdateError(null);
-  }, [sessionId]);
-
-  useEffect(() => {
     setModelsUnlocked(false);
-  }, [sessionId]);
+  }
 
   const handleMobileInspectorTouchStart = useCallback((event: React.TouchEvent<HTMLDivElement>) => {
     const touch = event.touches[0];
@@ -1847,7 +1841,7 @@ export function ChatView({
         // Refetch failed: the cards keep what they had; the next `done` or a reload fills them in.
       });
   }, [server, token, sessionId]);
-  const presenceClientId = useRef(getPresenceClientId()).current;
+  const [presenceClientId] = useState(getPresenceClientId);
   const url = wsUrl(server, sessionId, token, presenceClientId);
   const { status } = useWebSocket(server, token, url, onMessage, onWsDisconnect, onWsReconnect);
   useSessionPresence(server, token, sessionId, status, presenceClientId);
@@ -1927,6 +1921,8 @@ export function ChatView({
     ) => uploadSandboxFile(server, sessionId, file, opts ?? {}),
     [server, sessionId],
   );
+
+  const sessionArchived = session?.attributes.archived ?? false;
 
   function handleSend(content: string, attachments: Attachment[] = []): Promise<boolean> {
     if (sessionArchived) {
@@ -2452,19 +2448,21 @@ export function ChatView({
   const connected = status === "connected";
   const hasKnowledgeContent = messages.length > 0;
   const hasKnowledgeChanges = sessionHasKnowledgeChanges(session);
-  const sessionArchived = session?.attributes.archived ?? false;
   const sessionUnattended = session?.attributes.unattended ?? false;
   const sessionAskMode = session?.attributes.ask_mode ?? false;
   const sessionYoloMode = session?.attributes.yolo_mode ?? false;
   const submittedUserMessageCount = countSubmittedUserMessages(messages);
   const unattendedInputLockBaseline = nextUnattendedInputLockBaseline({
-    previousSessionId: previousSessionIdRef.current,
+    previousSessionId: unattendedLock.sessionId,
     sessionId,
-    previousUnattended: previousSessionUnattendedRef.current,
+    previousUnattended: unattendedLock.unattended,
     sessionUnattended,
-    previousBaseline: unattendedInputLockBaselineRef.current,
+    previousBaseline: unattendedLock.baseline,
     submittedUserMessageCount,
   });
+  if (unattendedLock.sessionId !== sessionId || unattendedLock.unattended !== sessionUnattended) {
+    setUnattendedLock({ sessionId, unattended: sessionUnattended, baseline: unattendedInputLockBaseline });
+  }
   const unattendedInputLocked = isUnattendedInputLocked(
     sessionUnattended,
     submittedUserMessageCount,
@@ -2520,12 +2518,6 @@ export function ChatView({
   // The equivalent total follows its gauge: shown with a limit or when the session used a subscription.
   const showEquivalentCost = usage?.budget_gauges?.some((gauge) => gauge.key === "equivalent_cost") ?? false;
   const automationLinkClass = "-mx-1 inline-flex items-center gap-1 rounded px-1 font-mono text-xs leading-5 text-foreground transition-colors hover:bg-muted";
-  useEffect(() => {
-    previousSessionIdRef.current = sessionId;
-    previousSessionUnattendedRef.current = sessionUnattended;
-    unattendedInputLockBaselineRef.current = unattendedInputLockBaseline;
-  }, [sessionId, sessionUnattended, unattendedInputLockBaseline]);
-
   const renderAutomationSettingsLink = (automationId: string) => {
     if (!onOpenAutomationSettings) {
       return automationId;
