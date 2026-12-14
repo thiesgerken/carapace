@@ -45,8 +45,8 @@ export default defineConfig({
           'docs/backup-and-restore',
         ] },
         { label: 'Using carapace', items: [
-          'docs/before-you-chat',
-          'docs/sessions', 'docs/artifacts', 'docs/automations', 'docs/notifications',
+          'docs/before-you-chat', 'docs/session-controls', 'docs/budgets-and-cost',
+          'docs/artifacts', 'docs/automations', 'docs/notifications',
           'docs/memory', 'docs/persistent-context', 'docs/compaction', 'docs/debug-view',
         ] },
         { label: 'Skills', items: [
@@ -57,6 +57,7 @@ export default defineConfig({
         ] },
         { label: 'Architecture', items: [
           { slug: 'docs/architecture', label: 'Overview' },
+          'docs/sessions',
           { slug: 'docs/security', label: 'Security' },
           { slug: 'docs/sandbox', label: 'Sandbox' },
           'docs/builder',

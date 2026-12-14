@@ -16,6 +16,8 @@ For server defaults and VAPID keys, see [Configuration](#configuration).
 - The web frontend reports interactive presence for active sessions.
 - The web frontend registers a service worker, can create browser push subscriptions from Preferences, and can receive `notification_clear` payloads to close matching notifications.
 
+carapace also keeps a separate notification state for each session. This state is not part of `SessionState`; it lives in a dedicated notification store plus a runtime presence registry.
+
 The notification system has two separate concerns:
 
 - subscription and delivery state: subscriptions in the `notification_subscriptions` database table, the generated VAPID key under `$CARAPACE_DATA_DIR/notifications/`
@@ -118,7 +120,7 @@ A session is considered actively handled when at least one presence entry has `f
 
 Presence uses a TTL (`notifications.presence_ttl_seconds`, default `60`). Stale entries are ignored.
 
-Presence also decides whether a session is unread in the web UI's session list: a reply that lands while the session is actively handled is read at once, and a heartbeat that marks it active marks its last reply read. See [session status](sessions.md#session-status).
+Presence also decides whether a session is unread in the web UI's session list: a reply that lands while the session is actively handled is read at once, and a heartbeat that marks it active marks its last reply read. See [session status](session-controls.md#session-status).
 
 ## Suppression and clear behavior
 
@@ -172,7 +174,7 @@ Payload shape includes:
 
 Current payload actions use a single `open` action with title `Open session`.
 
-Clicking a turn-outcome notification opens `/?session=<id>&event=<event_index>` with that event at the top, so the reader scrolls down from there instead of starting below the turn's last message. For a turn the user started the event is its first message, which they want as context. A turn counts as the user's when one of its starting messages is theirs, also next to automation runs; a message handed over mid-turn ([send now](sessions.md#message-queue)) does not change that. For an automation turn, in an attended session or not, it is the turn's terminal event: the final answer, or the error a failed automation ended with. The automation's invocation prompt is boilerplate and its tool calls are the way there, so the reader starts at the outcome.
+Clicking a turn-outcome notification opens `/?session=<id>&event=<event_index>` with that event at the top, so the reader scrolls down from there instead of starting below the turn's last message. For a turn the user started the event is its first message, which they want as context. A turn counts as the user's when one of its starting messages is theirs, also next to automation runs; a message handed over mid-turn ([send now](session-controls.md#message-queue)) does not change that. For an automation turn, in an attended session or not, it is the turn's terminal event: the final answer, or the error a failed automation ended with. The automation's invocation prompt is boilerplate and its tool calls are the way there, so the reader starts at the outcome.
 
 ## Configuration
 
@@ -274,5 +276,5 @@ The web client also posts REST presence heartbeats alongside the WebSocket conne
 ## Related docs
 
 - [quickstart.md](quickstart.md) for deployment and config setup
-- [sessions.md](sessions.md) for session semantics and status
+- [Session model](sessions.md#session-model) and [session status](session-controls.md#session-status)
 - [websocket-session.md](websocket-session.md) for WebSocket transport details

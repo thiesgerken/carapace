@@ -68,7 +68,7 @@ automations:
 | `ask_mode`              | Restrict a fresh session to read-only operations outside the sandbox while keeping sentinel review enabled |
 | `yolo_mode`             | Bypass sentinel review for a fresh session                                                                 |
 | `archive_previous_sessions` | When a fresh session is created, archive earlier still-open sessions from this automation (fresh-session automations only) |
-| `start_in_background` | Sessions the runs create start in the [background](sessions.md#foreground-and-background) (fresh-session automations only); the agent gets a note on every run there and brings the session forward with `move_session` when it needs the user |
+| `start_in_background` | Sessions the runs create start in the [background](session-controls.md#foreground-and-background) (fresh-session automations only); the agent gets a note on every run there and brings the session forward with `move_session` when it needs the user |
 | `persistent_session_id` | Reuse an existing attended session instead of creating a fresh one                                         |
 | `agent_model_name`      | Optional agent model override for fresh sessions                                                           |
 | `sentinel_model_name`   | Optional sentinel model override for fresh sessions                                                        |
@@ -138,7 +138,7 @@ Use this when you want recurring work to accumulate in one long-lived session th
 
 #### Queued runs
 
-A run that finds its persistent session busy (a turn runs, or the history is being compacted) waits in the session's [message queue](sessions.md#message-queue) like a message the user sent, with its trigger: the queue list marks it as the automation's, and the user can recall it like their own messages. Runs that pile up, and messages of the user queued alongside them, are answered together in the next turn, one trigger header per run. A turn with at least one message of the user counts as the user's for notifications. Memory works per session, not per turn, and a session follows its origin there: a chat the user started (origin `user`) is the user's either way, while in a session an automation created (origin `automation`) memory follows its latest run's automation (`memory_enabled`, `memory_context`), even after a turn that also answered a message of the user.
+A run that finds its persistent session busy (a turn runs, or the history is being compacted) waits in the session's [message queue](session-controls.md#message-queue) like a message the user sent, with its trigger: the queue list marks it as the automation's, and the user can recall it like their own messages. Runs that pile up, and messages of the user queued alongside them, are answered together in the next turn, one trigger header per run. A turn with at least one message of the user counts as the user's for notifications. Memory works per session, not per turn, and a session follows its origin there: a chat the user started (origin `user`) is the user's either way, while in a session an automation created (origin `automation`) memory follows its latest run's automation (`memory_enabled`, `memory_context`), even after a turn that also answered a message of the user.
 
 A run never restarts a stalled queue: when the session is idle but its queue still waits after a failed turn, the run only joins the queue (a turn its agent ends with `task_failed` answered and stalls nothing), and the user's next send or Retry takes everything along. A session that keeps failing therefore cannot be driven into a loop of failing turns by incoming runs; the failure marker shows the stall. With an empty queue, a run at an idle session starts its turn right away.
 
@@ -200,7 +200,7 @@ carapace records every run in the `automation_runs` table: the automation, the t
 
 - **Written** where a run is triggered (the scheduler, `POST …/run`) as `queued`, before the run reaches its session. A session that refuses it there (archived meanwhile) ends it `failed` at once.
 - **Started** (`running`) where a turn takes the run: at once at an idle session, or from the queue. The run's id travels inside the queued message (server-side only, like its run context), so the turn that takes it finds its row. A run the user marks "send now" starts in the turn it is handed to.
-- **Ended** with the turn: `ok`, or `failed` for a turn that raised or that the agent ended with `task_failed` (the session's [failure marker](sessions.md#session-status)). The user's Stop ends it `cancelled`, and so does recalling it from the queue. A turn cut off by a shutdown or a restart ends it `failed`; a run left `running` by a hard kill is ended `failed` at the next start.
+- **Ended** with the turn: `ok`, or `failed` for a turn that raised or that the agent ended with `task_failed` (the session's [failure marker](session-controls.md#session-status)). The user's Stop ends it `cancelled`, and so does recalling it from the queue. A turn cut off by a shutdown or a restart ends it `failed`; a run left `running` by a hard kill is ended `failed` at the next start.
 - **Retry** runs the turn again: its runs follow the new attempt (`running`, then its end) and take its cost. The cost of the abandoned attempt is not counted.
 - A run goes with its automation and with its session: deleting either deletes the run, so the 30-day totals drop with a deleted session.
 
@@ -208,7 +208,7 @@ A run's cost is its share of the turn's cost: every LLM request recorded for the
 
 Runs before this history come from the user events that carry a `trigger`, where the turn's end can be told (its final answer or error); a turn the user stopped and one a restart cut off both end in the same error there, so such past runs count as `cancelled`. Runs before the trigger existed, and runs of automations deleted since, are not reconstructed.
 
-Run changes reach the web UI over the session list's socket (`/api/sessions/events`, see [sessions.md](sessions.md#session-status)): `{"type": "automation_run", "run": <run>, "summary": <summary>}`, whenever a run is written or changes its outcome. A run carries its session's `session_title` (null until the session has one); the title lands after the run's turn, so the page takes it from the session's own change on that socket.
+Run changes reach the web UI over the session list's socket (`/api/sessions/events`, see [session-controls.md](session-controls.md#session-status)): `{"type": "automation_run", "run": <run>, "summary": <summary>}`, whenever a run is written or changes its outcome. A run carries its session's `session_title` (null until the session has one); the title lands after the run's turn, so the page takes it from the session's own change on that socket.
 
 ## Invocation payloads
 
@@ -294,7 +294,7 @@ Cron-triggered runs use `trigger_kind="cron"`. Manual API-triggered runs use `tr
 
 ## Related docs
 
-- [sessions.md](sessions.md) for session lifecycle and controls
+- [Session lifecycle](sessions.md#session-lifecycle) and [session controls](session-controls.md)
 - [memory.md](memory.md) for long-term memory and which sessions it includes
 - [notifications.md](notifications.md) for unattended completion notifications
 - [quickstart.md](quickstart.md) for deployment and basic configuration

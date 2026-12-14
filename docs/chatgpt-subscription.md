@@ -49,9 +49,7 @@ The server needs outbound HTTPS access to `auth.openai.com` and `chatgpt.com`.
 
 ## Usage and cost
 
-Codex requests count against the user's ChatGPT subscription limits, not an API bill, so they add nothing to a session's **cost** (the actual cost). They do count toward its **equivalent cost**: the list price of the same model on the `openai` provider, i.e. what the session would have cost on the API. `/usage` shows Codex models with that price, marked "· subscription", and adds "(≈ $X equivalent)" to the cost of a session or category that used them.
-
-The two are limited separately: `/budget cost N` caps real money (pay-per-token models only), `/budget equivalent_cost N` caps the list price of everything, Codex included. Cost limits set before the split became equivalent cost limits, so they block exactly as before. See [Actual and equivalent cost](sessions.md#actual-and-equivalent-cost).
+Codex requests count against the user's ChatGPT subscription limits, not an API bill. Their equivalent cost is the list price of the same model on the `openai` provider. See [Actual and equivalent cost](budgets-and-cost.md#actual-and-equivalent-cost) for `/usage`, the two budget limits and how older limits carry over.
 
 ## API
 
