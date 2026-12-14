@@ -51,6 +51,12 @@ class User(Base):
     last_login_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
 
 
+class DeletedUsername(Base):
+    __tablename__ = "deleted_usernames"
+
+    username: Mapped[str] = mapped_column(String(256), primary_key=True)
+
+
 class AuthSessionRow(Base):
     __tablename__ = "auth_sessions"
 

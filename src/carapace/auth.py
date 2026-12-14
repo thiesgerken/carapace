@@ -17,8 +17,9 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
+from .config import resolve_knowledge_repos_dir
 from .database.engine import SessionFactory, affected_rows
-from .database.models import AuthSessionRow, User
+from .database.models import AuthSessionRow, DeletedUsername, User
 from .models.config import AuthConfig
 from .models.user import UserConfig
 from .usernames import normalize_username
@@ -194,16 +195,11 @@ def _revoke_user_sessions(db: Session, username: str) -> int:
     return affected_rows(result)
 
 
-def _delete_user(db: Session, row: User) -> None:
-    # API keys cascade on deletion; login sessions have no user FK.
-    db.delete(row)
-    _revoke_user_sessions(db, row.username)
-
-
 class AuthStore:
     def __init__(self, session_factory: SessionFactory, config: AuthConfig, data_dir: Path):
         self._session_factory = session_factory
         self._dir = data_dir / "auth"
+        self._knowledge_root = resolve_knowledge_repos_dir(data_dir)
         self._secret_path = self._dir / "session_secret"
         self._config = config
         self._lock = RLock()
@@ -216,14 +212,11 @@ class AuthStore:
             rows = db.scalars(select(User)).all()
         return UsersFile(users={row.username: _row_to_user(row) for row in rows})
 
-    def rollback_user_change(self, username: str, changed: AuthUser, previous: AuthUser | None) -> None:
+    def rollback_user_change(self, username: str, changed: AuthUser, previous: AuthUser) -> None:
         """Undo only the write whose Git setup failed, never a later edit or deletion."""
         with self._session_factory.begin() as db:
             row = db.get(User, normalize_username(username), with_for_update=True)
             if row is None or row.created_at != changed.created_at:
-                return
-            if previous is None:
-                _delete_user(db, row)
                 return
 
             # Login and unrelated edits also bump updated_at. An unchanged Git config still needs
@@ -248,6 +241,25 @@ class AuthStore:
             row = db.get(User, normalize_username(username))
             return _row_to_user(row) if row is not None else None
 
+    def check_new_username(self, username: str) -> None:
+        with self._session_factory() as db:
+            self._check_new_username(db, normalize_username(username))
+
+    def _check_new_username(self, db: Session, username: str, provisioned_repo: os.stat_result | None = None) -> None:
+        if db.get(User, username) is not None:
+            raise ValueError(f"User {username!r} already exists")
+        if db.get(DeletedUsername, username) is not None:
+            raise ValueError(f"Username {username!r} belonged to a deleted account and cannot be reused")
+        if username in {".", ".."}:
+            raise ValueError(f"Username {username!r} does not name a knowledge directory")
+        # A repo can be the only trace of a deletion from before username reservations.
+        path = self._knowledge_root / username
+        if provisioned_repo is not None:
+            if not os.path.samestat(provisioned_repo, path.lstat()):
+                raise ValueError(f"Knowledge path {path} changed during account creation")
+        elif path.exists(follow_symlinks=False):
+            raise ValueError(f"Knowledge path {path} already exists. Move it away before creating user {username!r}.")
+
     def ensure_bootstrap_admin(self) -> AuthUser | None:
         now = datetime.now(tz=UTC)
         with self._lock, self._session_factory.begin() as db:
@@ -255,8 +267,10 @@ class AuthStore:
             if any(row.enabled and has_admin_role(list(row.roles)) for row in rows):
                 return None
 
-            password = validate_bootstrap_admin_password()
             existing = db.get(User, ADMIN_USERNAME)
+            if existing is None:
+                self._check_new_username(db, ADMIN_USERNAME)
+            password = validate_bootstrap_admin_password()
             if existing is None:
                 user = AuthUser(
                     password_hash=hash_password(password),
@@ -292,10 +306,9 @@ class AuthStore:
         email: str | None = None,
         roles: list[str] | None = None,
         config: UserConfig | None = None,
+        provisioned_repo: os.stat_result | None = None,
     ) -> AuthUser:
         key = normalize_username(username)
-        if not key:
-            raise ValueError("username must not be empty")
         now = datetime.now(tz=UTC)
         user = AuthUser(
             password_hash=hash_password(password),
@@ -308,8 +321,7 @@ class AuthStore:
             config=config or UserConfig(),
         )
         with self._session_factory.begin() as db:
-            if db.get(User, key) is not None:
-                raise ValueError(f"User {key!r} already exists")
+            self._check_new_username(db, key, provisioned_repo)
             db.add(_user_to_row(key, user))
         return user
 
@@ -332,7 +344,9 @@ class AuthStore:
             existing = db.get(User, key)
             if existing is None:
                 raise KeyError(key)
-            _delete_user(db, existing)
+            db.add(DeletedUsername(username=key))
+            db.delete(existing)  # API keys cascade; login sessions have no user FK.
+            _revoke_user_sessions(db, key)
 
     def set_password(self, username: str, password: str) -> AuthUser:
         key = normalize_username(username)

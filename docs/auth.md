@@ -11,6 +11,7 @@ Auth state lives in the database (`CARAPACE_DATABASE_URL`) and one file:
 | Location                                 | Purpose                                                           |
 | ---------------------------------------- | ----------------------------------------------------------------- |
 | `users` table                            | Stable local users, password hashes, roles, and per-user `config` |
+| `deleted_usernames` table                | Permanently reserved names of deleted accounts                   |
 | `auth_sessions` table                    | Server-side session records used for logout and revocation        |
 | `$CARAPACE_DATA_DIR/auth/session_secret` | HMAC signing secret for browser session JWT cookies               |
 
@@ -45,7 +46,7 @@ alice:
     budgets: {}
 ```
 
-Usernames are normalized to lowercase and should be stable, hand-picked names for the self-hosted users of an instance.
+Choose a lowercase username for each account. [Deleted usernames cannot be reused](#owned-data).
 Per-user credential backend secrets are stored in the user's `config` column; API responses redact backend proxy passwords, and updates
 that omit an existing proxy password keep the stored value.
 
@@ -74,6 +75,12 @@ CARAPACE_URL=http://localhost:3001
       -H "Content-Type: application/json" -d @-
 )
 ```
+
+New users can log in only after Git setup succeeds. If setup fails, retry with the same username.
+Creation also checks for an existing `knowledges/<username>/` under the server data directory. Move it
+aside before creating the account; carapace will not give a new user an existing repo. This applies to
+the initial `admin` too. If no enabled administrator remains and `admin` was deleted, startup fails
+rather than assigning that name again.
 
 The web UI logs in with username and password.
 
@@ -160,4 +167,14 @@ User ownership is a `user` column on the owned database records:
 - `automations` rows contain `user: <username>`.
 - `notification_subscriptions` rows contain `user: <username>`.
 
-Records without an owner are invalid in the current data model.
+**Disable an account instead of deleting it** if the user may need access again. Disabling blocks
+access but preserves the account and its data.
+
+Deletion is not erasure. It removes the account and its settings, revokes browser sessions and deletes
+API keys. The chats, automations and notification subscriptions above keep their original username.
+The user's [knowledge repo](git.md), including archived chats, stays on disk. Account-linked memory,
+ChatGPT credentials and artifact share links are deleted.
+
+A deleted username is permanently reserved, even if the user never started a chat. On upgrade, carapace
+also reserves names found on the records above or on login sessions without a matching account. It cannot
+identify a name that left no trace or separate data already assigned to a reused name.

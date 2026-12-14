@@ -1,8 +1,13 @@
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+import asyncio
+import os
+import shutil
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from functools import partial
 from typing import Annotated, Any
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, WebSocket, WebSocketException, status
 from loguru import logger
@@ -13,7 +18,7 @@ from ..auth import AuthStore, UserIdentity, has_admin_role, normalize_username
 from ..bootstrap import ensure_knowledge_dir
 from ..models.credentials import BitwardenCredentialBackendConfig
 from ..models.session import SessionState
-from ..models.user import UserConfig
+from ..models.user import UserConfig, UserGitConfig
 from .state import server_module
 
 server = server_module()
@@ -348,12 +353,34 @@ def _assert_user_can_be_deleted(username: str, admin_user: UserIdentity) -> None
         raise HTTPException(status_code=400, detail="Cannot remove the last enabled admin")
 
 
-async def _bootstrap_user_knowledge_repo_if_enabled(username: str) -> None:
-    normalized_username = normalize_username(username)
-    user = _auth_store().get_user(normalized_username)
-    if user is None or not user.enabled:
-        return
+@asynccontextmanager
+async def _provision_user_repo(username: str, git: UserGitConfig) -> AsyncGenerator[os.stat_result, None]:
+    # Claim the directory exclusively before Git writes anything. A failed pull must not leave a
+    # partial checkout that blocks retry, nor may rollback remove a directory someone else supplied.
+    registry = getattr(server, "_knowledge_repo_registry", None)
+    if registry is None:
+        raise HTTPException(status_code=503, detail="Knowledge repo registry is not initialized")
+    path = registry.knowledge_repos_dir / username
+    try:
+        path.mkdir(parents=True)
+    except FileExistsError as exc:
+        raise ValueError(f"Knowledge path {path} already exists") from exc
+    created = path.lstat()
+    try:
+        await _bootstrap_user_knowledge_repo(username, git, creating=True)
+        yield created
+    except (Exception, asyncio.CancelledError):
+        if path.exists(follow_symlinks=False) and os.path.samestat(created, path.lstat()):
+            # A replacement can appear under the username while deletion waits for a worker.
+            failed = path.rename(path.with_name(f".failed-{uuid4().hex}"))
+            if not os.path.samestat(created, failed.lstat()):
+                raise RuntimeError(f"Knowledge directory changed during cleanup; preserved at {failed}") from None
+            await asyncio.to_thread(shutil.rmtree, failed)
+        raise
 
+
+async def _bootstrap_user_knowledge_repo(username: str, git: UserGitConfig, *, creating: bool = False) -> None:
+    normalized_username = normalize_username(username)
     repo_registry = getattr(server, "_knowledge_repo_registry", None)
     runtime = getattr(server, "_knowledge_git_runtime", None)
     if repo_registry is None:
@@ -362,7 +389,7 @@ async def _bootstrap_user_knowledge_repo_if_enabled(username: str) -> None:
         raise HTTPException(status_code=503, detail="Git runtime is not initialized")
 
     try:
-        await runtime.apply_user_config(normalized_username, user.config.git)
+        await runtime.apply_user_config(normalized_username, git)
     except HTTPException:
         raise
     except Exception as exc:
@@ -375,6 +402,8 @@ async def _bootstrap_user_knowledge_repo_if_enabled(username: str) -> None:
             partial(ensure_knowledge_dir, handle.knowledge_dir), "🔧 bootstrap: seed default files"
         )
     except RuntimeError as exc:
+        if creating:
+            raise HTTPException(status_code=500, detail="Could not seed the knowledge repository") from exc
         logger.warning(f"Bootstrap knowledge seed commit failed for user {normalized_username}: {exc}")
         return
     if committed and handle.git_store.remote_configured:
@@ -455,21 +484,23 @@ async def create_admin_user(
 ) -> AdminUserResponse:
     store = _auth_store()
     try:
-        created = store.create_user(
-            username=body.username,
-            password=body.password,
-            display_name=body.display_name,
-            email=body.email,
-            roles=body.roles,
-            config=_config_with_preserved_backend_passwords(None, body.config),
-        )
+        store.check_new_username(body.username)
+        if not body.password:
+            raise ValueError("password must not be empty")
+        config = _config_with_preserved_backend_passwords(None, body.config)
+        # A chat created during setup would outlive a rollback and be inherited on retry.
+        async with _provision_user_repo(body.username, config.git) as repo:
+            store.create_user(
+                username=body.username,
+                password=body.password,
+                display_name=body.display_name,
+                email=body.email,
+                roles=body.roles,
+                config=config,
+                provisioned_repo=repo,
+            )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    try:
-        await _bootstrap_user_knowledge_repo_if_enabled(body.username)
-    except Exception:
-        store.rollback_user_change(body.username, created, None)
-        raise
     return _user_response(body.username)
 
 
@@ -497,8 +528,8 @@ async def update_admin_user(
             changed = store.update_user(username, updates)
         if password is not None:
             changed = store.set_password(username, password)
-        if (body.enabled is True and not existing_user.enabled) or git_config_changed:
-            await _bootstrap_user_knowledge_repo_if_enabled(username)
+        if changed is not None and changed.enabled and (not existing_user.enabled or git_config_changed):
+            await _bootstrap_user_knowledge_repo(username, changed.config.git)
     except Exception as exc:
         if changed is not None:
             store.rollback_user_change(username, changed, existing_user)
