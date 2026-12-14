@@ -5,6 +5,16 @@ import MarkdownContent from '@astrojs/starlight/components/MarkdownContent.astro
 <MarkdownContent><slot /></MarkdownContent>
 
 <script>
+  // Use the page's own headers when wide rows stack on phones.
+  for (const table of document.querySelectorAll<HTMLTableElement>('.sl-markdown-content table')) {
+    const headers = table.tHead?.rows[0].cells;
+    if (!headers || headers.length < 3) continue;
+    for (const cell of table.querySelectorAll('td')) {
+      cell.dataset.label = headers[cell.cellIndex].textContent;
+    }
+    table.classList.add('stack-on-phone');
+  }
+
   const diagrams = document.querySelectorAll<HTMLElement>('pre[data-language="mermaid"]');
   if (diagrams.length) {
     const { default: mermaid } = await import('mermaid');
