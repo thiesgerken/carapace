@@ -97,7 +97,7 @@ Wire fields after subscription:
 
 ## Client → server
 
-Nothing. The socket only sends: a client that sends anything gets the socket closed with `1003`. Sending a message, cancelling, answering approvals and escalations, retrying and resetting are REST calls (`POST /api/sessions/{id}/messages`, `…/cancel`, `…/approvals/{request_id}`, `…/retry`, `…/reset`; see [Scripting with the HTTP API](auth.md#scripting-with-the-http-api)), and so are what the web UI offers as slash shorthands ([sessions.md](sessions.md#chat-shorthands)). Their effects arrive here like any other: a sent message that starts a turn comes back as `user_message`, then the turn streams; one sent while a turn runs shows up in the next `queue` notice, and as `user_message` once a turn takes it.
+Nothing. The socket only sends: a client that sends anything gets the socket closed with `1003`. Sending a message, cancelling, answering approvals and escalations, retrying and resetting are REST calls (`POST /api/sessions/{id}/messages`, `…/cancel`, `…/approvals/{request_id}`, `…/retry`, `…/reset`; see [Scripting with the HTTP API](auth.md#scripting-with-the-http-api)), and so are what the web UI offers as slash shorthands ([session-controls.md](session-controls.md#chat-shorthands)). Their effects arrive here like any other: a sent message that starts a turn comes back as `user_message`, then the turn streams; one sent while a turn runs shows up in the next `queue` notice, and as `user_message` once a turn takes it.
 
 ## Server → client messages
 
@@ -106,7 +106,7 @@ Each message is one JSON object with a `type` field.
 | `type`                           | When                                                | Main fields                                                                                      |
 | -------------------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
 | `status`                         | On connect and after a session budget change        | `agent_running`, `usage`, `llm_activity`, `budget`                                               |
-| `queue`                          | On connect, right after `status`, and on every change of the session's queue | `messages`: the whole queue in order, each `id`, `content`, `attachments`, `trigger`, `send_now`, `created_at` (see [sessions.md](sessions.md#message-queue)) |
+| `queue`                          | On connect, right after `status`, and on every change of the session's queue | `messages`: the whole queue in order, each `id`, `content`, `attachments`, `trigger`, `send_now`, `created_at` (see [session-controls.md](session-controls.md#message-queue)) |
 | `visibility_changed`             | Session moved to the foreground or background       | `visibility`, `actor`, `reason`, `cause`, `timestamp`, `event_index`                              |
 | `llm_activity`                   | LLM request phase changed, or its output grew       | `activity` or `null`                                                                             |
 | `token`                          | Streaming assistant text; on connect, the unsaved text so far | `content`, `replayed` (true: replaces the open bubble's text, see the connect sequence) |
@@ -268,8 +268,8 @@ Present when something decided about the call. An agent tool call that just runs
 2. `llm_activity` and optional `thinking` chunks while the model is working.
 3. Many `token` chunks (streaming).
 4. `tool_call_start` / `tool_call_delta` / `tool_call_end` while the model writes a tool call, then interleaved `tool_call` / `tool_result` pairs while tools run.
-5. Possible: a mid-turn `user_message` for a queued message marked send now, which the agent got with the tool results before its next model call; it carries the running turn's `turn_id` ([sessions.md](sessions.md#message-queue)).
-6. Possible: `approval_request` or escalation requests — the client answers over REST (`POST /api/sessions/{id}/approvals/{request_id}`); the turn stays blocked until then. If the turn ends first (cancel, failure, restart), or for an escalation the `exec` that asked, the server records a system denial for the request instead (see [sessions.md](sessions.md#unanswered-requests)).
+5. Possible: a mid-turn `user_message` for a queued message marked send now, which the agent got with the tool results before its next model call; it carries the running turn's `turn_id` ([session-controls.md](session-controls.md#message-queue)).
+6. Possible: `approval_request` or escalation requests — the client answers over REST (`POST /api/sessions/{id}/approvals/{request_id}`); the turn stays blocked until then. If the turn ends first (cancel, failure, restart), or for an escalation the `exec` that asked, the server records a system denial for the request instead (see [session-controls.md](session-controls.md#unanswered-requests)).
 7. `done` with final text and optional `usage`.
 
 ## Reconnect behaviour

@@ -250,7 +250,7 @@ class SessionSpanRow(Base):
 
 
 class SessionQueueRow(Base):
-    """A user message or run waiting for the agent (see docs/sessions.md, "Message queue").
+    """A user message or run waiting for the agent (see docs/session-controls.md#message-queue).
 
     Its own table, not the session state: a running turn writes the state back whole, and would
     undo a change to the queue made meanwhile.
