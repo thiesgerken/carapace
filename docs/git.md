@@ -117,13 +117,42 @@ A push with a path longer than 4 KiB is refused. The pack limit is set at startu
 A review can wait for the user for as long as the agent's `git push` runs. Two limits are paused meanwhile:
 
 - **Time.** The upload and Git's own work get 120 seconds, which start anew after each review. A client that stalls during the upload is cut off with HTTP 504. Once the time is up, Git gets 5 more seconds to finish, then it is stopped with its hook and the objects it has unpacked are removed. The push gives up its turn only after that, so nothing lands after a 504.
-- **Turns.** Each repo unpacks and reviews one push at a time, so that pushes do not pile up processes and memory. A push gives up its turn for the review and waits for it again afterwards. So an open question to the user holds up no other push, neither to the same repo nor to others.
+- **Turns.** Each repo gives one push at a time a turn to unpack, so that pushes do not pile up processes and memory.
 
 At most 8 pushes per repo can be in progress, those under review included, because each keeps a few processes and its unpacked objects around. A further one is refused, and the agent is told to push again once another has ended.
 
-Since other pushes and the server's own commits go ahead during a review, the hook checks at the end that the pushed refs have not moved. If one has, it refuses the push and asks the agent to fetch, merge and push again.
+```mermaid
+---
+config:
+  sequence:
+    width: 82
+    actorMargin: 16
+    diagramMarginX: 4
+    messageMargin: 24
+    height: 45
+    mirrorActors: false
+    messageFontSize: 14
+    noteFontSize: 14
+---
+sequenceDiagram
+    participant A as Push A
+    participant R as Repo
+    A->>R: Upload and unpack
+    Note over A,R: Release push slot<br/>for review
+    Note over A,R: Another writer can<br/>advance the branch
+    Note over A,R: Last ref approved<br/>Take landing lock
+    A->>R: Recheck refs
+    alt A ref moved
+        R-->>A: Refused
+    else Unchanged
+        A->>R: Land push
+    end
+    Note over A,R: Git ends: unlock<br/>Check Git's report
+```
 
-Landing a push and the server's own work in the repo exclude each other. One lock per repo is shared by the server's commits (session archives, the memory mirror, seeding, what a user does in the UI), the merge of an upstream pull, the periodic repack, and a push from the approval of its last ref until Git has ended. The server writes its files only under that lock as well. Otherwise Git could update the working tree for a push while a server commit moves the branch, and leave the repo with the push's content staged and the server's files removed, which refuses every later push. A push holds the lock neither during its upload nor during a review, so a server commit waits at most for Git's own work on an approved push, also if the client keeps its request open afterwards. A pull from the upstream fetches before it takes the lock.
+If a ref moved, fetch, merge and push again. Approval alone doesn't update the branch.
+
+The landing lock is shared with the server's commits (session archives, the memory mirror, seeding, what a user does in the UI), the merge of an upstream pull and the periodic repack. The server writes its files only under that lock as well. Otherwise Git could update the working tree for a push while a server commit moves the branch, and leave the repo with the push's content staged and the server's files removed, which refuses every later push. A slow client keeping its request open after Git exits does not hold the lock. A pull from the upstream fetches before it takes the lock.
 
 | While the user is asked | What happens to the push |
 | --- | --- |
@@ -133,7 +162,9 @@ Landing a push and the server's own work in the repo exclude each other. One loc
 | Only the client leaves (the agent interrupts `git push`, the UI's push button gives up after 10 minutes) | The request stays open. If the user approves, the push lands. Otherwise it ends with the exec, the turn or the session, or when a new push to the same branch replaces its request. |
 | The server stops | Refused: the hook loses its connection. At the next start, the open request is closed. |
 
-After every push that lands, the server builds the changed skills and updates the upstream, whether or not the client is still there. There is one exception: if the server stops after the approval and just before Git has finished, the push can land without it. A push that is approved but then refused, because its branch has moved, gets no follow-up work. A client that leaves during the upload does not get that far: Git discards the incomplete push.
+After approval, the server starts builds for changed skills and updates the upstream unless Git reports only refusals (for example, because a branch moved). Without a status report, the server can start that work even if nothing landed. The client need not request a report, and a timeout can leave the server without one.
+
+A push can also land without that follow-up if the server stops after approval and just before Git finishes. A client that leaves during the upload does not get that far: Git discards the incomplete push.
 
 ### Git identity
 
