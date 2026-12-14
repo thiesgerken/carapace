@@ -158,12 +158,14 @@ flowchart TD
     B[Queued digest:<br/>check sources]
     B -->|Queued or<br/>running| W[Wait]
     W -->|Finished| B
-    B -->|Only pending,<br/>failed or cancelled<br/>tasks left| C[12 of 14 covered]
+    B -->|None queued<br/>or running| C[Use available<br/>records]
     C -->|Later extraction| D[Week stale]
     D -->|Replace week digest| E[Month stale]
 ```
 
-Waiting means `queued` with `blocked_reason = "dependencies"`. The task list shows the source tasks and partial coverage (`12/14`). The run dialog offers to include missing pending sources and failed ones without a current record. [Automatic spawning](#spawning-rules) is stricter.
+Waiting means `queued` with `blocked_reason = "dependencies"`. Pending, failed or cancelled sources don't block the digest. If neither missing extraction has run, the Timeline shows `12/14`. If one succeeds while the digest waits, the week can use `13/14`.
+
+The task row links to waiting or missing sources. The run dialog offers to include missing pending sources and failed ones without a current record. [Automatic spawning](#spawning-rules) is stricter.
 
 A record is **outdated** when it was produced with an older prompt version, another model or an older input format than the current one. Outdated records are never re-run automatically (see [Spawning rules](#spawning-rules)).
 
