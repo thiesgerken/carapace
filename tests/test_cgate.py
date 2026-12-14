@@ -131,6 +131,24 @@ def test_denial_exits_1_with_the_reason(monkeypatch: pytest.MonkeyPatch, capsys:
     assert capsys.readouterr().err == "error: User denied this operation. Not now.\n"
 
 
+@pytest.mark.parametrize("backend_error", [True, False])
+def test_upfront_request_prints_only_safe_backend_errors(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], backend_error: bool
+) -> None:
+    message = "File backend disabled. Set CARAPACE_ALLOW_FILE_CREDENTIAL_BACKEND=true."
+    headers = {"X-Carapace-Error": "credential-backend"} if backend_error else {}
+
+    def fail(request: urllib.request.Request) -> Any:
+        raise urllib.error.HTTPError(
+            request.full_url, 503, "Service Unavailable", headers, io.BytesIO(message.encode())
+        )
+
+    monkeypatch.setattr(urllib.request, "urlopen", fail)
+    assert _run(monkeypatch, "request", "--credential", "dev/key") == 1
+    expected = message if backend_error else "503 Service Unavailable"
+    assert capsys.readouterr() == ("", f"error: {expected}\n")
+
+
 def test_a_tunnel_that_did_not_open_exits_1_with_the_reason(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
