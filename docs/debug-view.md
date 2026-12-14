@@ -76,33 +76,23 @@ In the chat, the bubble that ended a turn with a timeline has a debug icon in it
 `&view=debug&tab=timeline&turn=<turn_id>`: the answer of a successful turn, or the error box of a
 failed, budget-stopped or stopped one.
 
-- **Turns**: a list of the session's turns with timing, newest first, one row each: start time,
-  the prompt's first characters, a duration bar scaled to the longest turn in the list, and the
-  duration. Finished turns are blue, failed and stopped ones take the red and grey of errors and
-  interruptions, and running ones grow live. Past a few rows the list gets its own scrollbar. Clicking a row shows its turn. The
-  newest turn is shown by default, and new turns are followed live as long as the newest one is
-  picked. Turns from before timing was recorded have no timeline.
-- **Summary**: wall time, system time, and the time spent waiting for you (approvals, domain
-  access, credential release). A stacked bar splits the wall time by category: preparation
-  (`turn.prepare`), the agent's LLM requests (until the first token, thinking, output), sentinel
-  (sentinel calls and their LLM requests, proxy domain checks, and the gates of older turns), sandbox, skills, exec and
-  files, credentials, compaction (with its LLM requests), other (e.g. a tool's own time outside its
-  exec), and **not covered**. Each instant of the turn counts once, for the sequential main path: starting at the
+The newest turn is selected by default. The timeline follows new turns live until you select an older one.
+The list scales durations to the longest turn. Turns from before timing was recorded have no timeline.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/turn-timeline-dark.png">
+  <img src="assets/screenshots/turn-timeline.png" alt="A pancake recipe turn with its wall-time breakdown above the expanded read_skill and exec spans. The sentinel request sits inside the domain check on the same time axis." width="1000">
+</picture>
+
+- **Summary**: the bars in the waterfall can overlap. Each instant of the turn counts once, for the sequential main path: starting at the
   turn, it steps into the running child that started first, level by level, and the instant
   belongs to where that stops, so parallel work never counts twice. Anything inside a `wait` span
   is waiting for you, except the `exec lock` wait: that is a call queued behind another command, so its
   time goes to the main path like any other. Instants that stop at the turn itself are not covered: time no span measured.
-- **Waterfall**: one row per span, drawn as a tree with guide lines, with its bar placed within the
-  turn (on a phone the label sits above the bar). A chevron collapses or expands a row's children;
-  that state lasts while the turn is shown. Running spans grow until they end. Errors are red,
-  interrupted spans grey, waits hatched. An LLM bar shows its phases: waiting for the first
-  token, thinking, output; a phase without its timestamp collapses into its neighbour.
-- A row's icon names its kind (hover for the kind and name) in its summary category's color. Its
-  text is what the span did: the command of an `exec`, operation and path of a `file`, the domain,
-  the tool or step name. Facts follow: the sentinel's verdict as a colored badge; a denied gate, a
-  blocked domain or a non-zero exit code in red. An LLM request's output tokens and tokens per
-  second of generation (from the first token on) sit in the row's tooltip and its details, so the
-  name and a duration up to minutes keep their room.
+- **Waterfall**: collapsing a span hides its children while the turn is shown. Running spans grow until
+  they end. Hover over the icon for the span kind and name. An LLM phase without its timestamp
+  collapses into its neighbour. The tooltip and details show output tokens and tokens per second
+  of generation, measured from the first token.
 - A span whose only child covers at least three quarters of it merges with that child into one
   row, and so on down, once both have ended `ok`; running, failed and interrupted spans keep their
   own rows. A sentinel call and its LLM request become one `sentinel` row with the verdict (in older

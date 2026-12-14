@@ -38,14 +38,14 @@ reload revalidates instead of showing a cached revision. Opaque-origin subresour
 requests do not carry the app's `SameSite=Lax` session cookie, so the page must be
 self-contained.
 
-The first reference to a slug in a session renders as **Artifact · &lt;title&gt;**,
-later ones as **Artifact updated · &lt;title&gt;**. Both start collapsed and render
-outside collapsed tool-activity groups, with a separate icon after the title that
-opens the current version in a new tab. When a new reference to a slug arrives, every
-reference to that slug in the open chat reloads its title and preview. There is no
-server push: changes pushed without a new reference show on the next page load. A
-renamed or deleted artifact renders its row as **Artifact · &lt;slug&gt; · no longer
-exists**, muted, without the new-tab icon and without anything to expand.
+The first reference and later updates (“Artifact updated”) start collapsed outside tool-activity groups. Even the first reference here shows the monthly trend added later:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/live-dashboard-dark.png">
+  <img src="assets/screenshots/live-dashboard.png" alt="The original Q3 sales reference expanded with the latest monthly trend. Content lists the current dashboard and the struck-through sales-draft beside it." width="1000">
+</picture>
+
+When a new reference arrives, all references to that slug in the open chat reload their titles and previews. Changes pushed without a new reference show on the next page load. A renamed or deleted artifact shows its slug and “no longer exists” instead of a preview or link.
 
 `send_file` copies a sandbox file into the session as a sent file, which keeps the
 content it had when sent. Sent HTML files render their inline snapshot without a
@@ -53,12 +53,7 @@ live-view link. Older sessions that sent an artifact's `index.html` this way kee
 as such an ordinary sent file.
 
 Opening an artifact directory or its `index.html` shows the live artifact directly.
-Both use the same `ArtifactToolbar` as the sidebar-free `/artifacts?slug=<slug>`
-viewer: the HTML title (falling back to the slug), sharing/link/copy, source, and
-open-in-new-tab actions. Inline live views also offer full screen; the full-screen
-viewer adds knowledge and back navigation instead. The query parameter keeps the
-page compatible with static export. The artifact listing shows a shared badge
-from owner-scoped metadata, without exposing tokens.
+Inline views offer full screen. The sidebar-free `/artifacts?slug=<slug>` viewer adds knowledge and back navigation instead. The query parameter keeps the page compatible with static export. The toolbar falls back to the slug if there is no title. The artifact listing shows a shared badge from owner-scoped metadata, without exposing tokens.
 
 The live toolbar links to the session that created the artifact and, when different,
 the session that last updated it. These references come from the oldest and newest
@@ -73,11 +68,7 @@ no session references. History is read once per artifact view, not for listing r
 The **Content** tab of the chat's inspector has an **Artifacts** section below **Memory** that lists the
 session artifacts: the artifacts whose `index.html` this session changed through its own
 commits. Referencing an artifact with `show_artifact` doesn't make it a session artifact.
-Each entry shows the title, **new** if the session created it, and when
-the session last changed it (**changed 5 minutes ago**), and links to `/artifacts?slug=<slug>`. A deleted or renamed
-artifact stays listed, struck through and without a link, because the session did change
-it. A rename appears as the old slug (deleted) plus the new one (created). The section is
-hidden while the list is empty.
+Each live entry links to `/artifacts?slug=<slug>`. Deletion keeps the entry but removes its link: the session still changed it. A rename counts as deleting the old slug and creating the new one. The section is hidden while the list is empty.
 
 `GET /api/sessions/<session_id>/artifacts` computes the list on every call from one
 `git log --no-renames --name-status` over `artifacts/`, narrowed with `--grep` and then
