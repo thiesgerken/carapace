@@ -33,7 +33,9 @@ import MarkdownContent from '@astrojs/starlight/components/MarkdownContent.astro
       // Keep the canvas matched to the SVG's palette even after a theme switch.
       diagram.style.backgroundColor = getComputedStyle(document.body).backgroundColor;
       diagram.innerHTML = svg;
-      code.closest('.expressive-code')!.replaceWith(diagram);
+      // The first fence carries the stylesheet for every code block on the page.
+      const block = code.closest('.expressive-code')!;
+      block.replaceWith(...block.querySelectorAll('link[rel="stylesheet"]'), diagram);
       // Wide top-down graphs can start with an empty viewport on phones.
       if (diagram.querySelector('.flowchart')) {
         diagram.scrollLeft = (diagram.scrollWidth - diagram.clientWidth) / 2;
