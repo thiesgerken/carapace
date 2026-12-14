@@ -1,6 +1,28 @@
 # CHANGELOG
 
 
+## v0.239.3 (2026-12-14)
+
+### 💄 Add or update the UI and style files
+
+- style: keep reference table labels beside their values on phones
+
+### 📝 Add or update documentation
+
+- docs: keep test status out of the backup procedure
+- docs: limit workspace exclusion and spell out rollback risks
+- docs: pin the bundled index with backup and restore
+- docs: cover cold backups of server files and bundled Postgres
+- docs: distinguish lasting preferences, long-term memory and chat compaction
+- docs: explain what a manual run does without a click path
+- docs: walk through a manual run before scheduling an automation
+- docs: distinguish offline skill tests from gated commands
+- docs: lead with using, installing and writing skills
+- docs: link first-run symptoms to the relevant checks and fixes
+- docs: put the component map above the component descriptions
+- docs: describe the detailed graph by its connections
+- docs: lead Architecture with a request and move the module map to Development
+
 ## v0.239.2 (2026-12-13)
 
 ### 📌 Pin dependencies to specific versions
