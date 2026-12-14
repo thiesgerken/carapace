@@ -7,7 +7,7 @@
 //
 // Writes DIR/NAME-light.png and DIR/NAME-dark.png per page (NAME-phone-light.png and
 // NAME-phone-dark.png with --phone). DIR defaults to a fresh temp directory, never the repo.
-// See "Screenshots" in docs/development.md.
+// See docs/screenshots.md.
 
 import { spawn } from "node:child_process";
 import { once } from "node:events";

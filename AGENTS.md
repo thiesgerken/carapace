@@ -10,13 +10,13 @@ carapace is a security-first personal AI agent with LLM-powered security gating.
 - Install the base deps (shared by server and skill builder): `uv sync`
 - Install server stack: `uv sync --extra server`
 - Install with dev deps: `uv sync --dev` (includes the `server` extra)
-- Start the dev stack (server, frontend, Redis, builder, sandboxes): `process-compose up` in the dev shell; ports from `CARAPACE_DEV_STACK` in `.env` (stack 0: frontend 7500, server 7501), demo data via `process-compose process start demo`. See "Dev stack" in `docs/development.md`
+- Start the dev stack (server, frontend, Redis, builder, sandboxes): `process-compose up` in the dev shell; ports from `CARAPACE_DEV_STACK` in `.env` (stack 0: frontend 7500, server 7501), demo data via `process-compose process start demo`. See `docs/development.md#dev-stack`
 - Start frontend: `cd frontend && npm ci && npm run dev`
 - Run type checks: `uv run pyrefly check`
 - Run tests: `uv run pytest -n auto`
 - Run single test: `uv run pytest tests/test_session_status.py -k unread`
 - Build runtime images: `nix build .#packages.<system>.{server,frontend,bitwarden,sandbox,builder}-image`; use `aarch64-linux` via the native Linux builder on Apple Silicon.
-- Nix checks: `nix flake check` on Linux, or `nix flake check --system aarch64-linux` through the builder. See `docs/development.md`.
+- Nix checks: `nix flake check` on Linux, or `nix flake check --system aarch64-linux` through the builder. See `docs/checks-and-releases.md#checks-and-runtime-smoke`.
 
 ## Code style
 
@@ -132,7 +132,7 @@ data/                  # runtime data directory (SQLite database, session files,
 - Secrets come from a password manager, never stored in the repo
 - Frontend colors come from the semantic tokens in `frontend/src/app/globals.css` (`primary`, `success`, `info`, `warning`, `destructive`, the `surface`/`inset` levels), never from raw Tailwind palette classes; only categorical series (debug timeline, context breakdown, budget gauges, prompt sections) keep a palette. Panels differ by background, not by bordered cards
 - Healthy resting states (ok, saved, built, up to date) are muted: colour marks only exceptions and actions. Lists are rows in inset blocks, like the sidebar's sessions, not tables
-- UI PRs get screenshots of the changed pages (before/after, light/dark, phone if the layout changes), demo data only, attached with `gh pr edit --attach`; see "Screenshots" in `docs/development.md`
+- UI PRs get screenshots of the changed pages (before/after, light/dark, phone if the layout changes), demo data only, attached with `gh pr edit --attach`; see `docs/screenshots.md`
 - The archived `conversation.json` is a contract with readers outside this repo (search indexes such as ferret's carapace plugin) that parse it and gate on its `schema_version`: any breaking change to its shape (a renamed, removed or re-typed field) bumps `_SCHEMA_VERSION` in `session/archive.py` and is described under "Knowledge commits" in `docs/sessions.md`
 - Sandbox setup must survive a pod replacement (Kubernetes may evict or restart a sandbox pod at any time, #550): nothing a session depends on may live only in the container layer (global git config, files in `/etc` or `$HOME`). Per-session settings go in the per-exec env, persistent data on the PVC (`/workspace`, `/tmp`), and anything else is reconciled on every exec, like the skill profile. See "Runtime state" in `docs/sandbox.md`
 - Prefix caching is a hard requirement, not an optimization: a miss re-bills the whole system prompt and conversation (as a cache write on Anthropic). LLM system prompts put the stable shared prefix first (`prompt_prefix.shared_prompt_prefix()`), then role instructions, and anything volatile (current time, session ID, per-call data) last. Never put volatile text or a per-role split before the long shared text, and don't change tool definitions or instructions mid-session. The requirement is stability within a session's lifetime; reuse across sessions or roles is a nice-to-have: a prefix may differ per session (e.g. an automation's filtered skill catalog) as long as it stays fixed for that session. Anything that has to break the prefix needs a stated reason and a mention in `docs/persistent-context.md` (see its known breaks)

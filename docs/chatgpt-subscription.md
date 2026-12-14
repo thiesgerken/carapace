@@ -1,4 +1,4 @@
-# ChatGPT Subscription Models
+# ChatGPT subscription models
 
 carapace can run models on a user's own ChatGPT subscription instead of a platform API key. It uses Pydantic AI's [`openai-codex` provider](https://pydantic.dev/docs/ai/models/openai-codex/), which talks to the Codex backend with the OAuth credentials of a ChatGPT login. Every user connects their own subscription; requests in a session always use the credentials of the session owner.
 

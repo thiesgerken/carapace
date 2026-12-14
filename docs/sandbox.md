@@ -1,4 +1,4 @@
-# Sandbox Architecture
+# Sandbox architecture
 
 All agent tool invocations — script execution, shell commands, file operations — run inside a sandboxed container. carapace itself (the server) runs on the host (or in its own container/pod), but every agent action runs inside an isolated container.
 

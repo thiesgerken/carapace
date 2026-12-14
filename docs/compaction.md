@@ -1,4 +1,4 @@
-# Session Compaction
+# Session compaction
 
 Long sessions eventually approach the agent model's context window. Compaction shrinks the
 model history that is sent to the LLM while keeping the full human-readable transcript intact.

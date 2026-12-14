@@ -1,4 +1,4 @@
-# Long-Term Memory
+# Long-term memory
 
 carapace archives every session, and long-term memory distills those archives into something you can read and the agent can use: one structured extraction per session, rolled up into weekly and monthly digests of what was on your mind and what was learned about you.
 

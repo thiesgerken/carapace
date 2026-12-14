@@ -34,7 +34,7 @@ The server keeps its service account token to manage sandboxes. Frontend and Bit
 
 The frontend container listens on 8080 behind the existing port-80 Service.
 
-Vaultwarden **1.35.5+** is required for API-key login with the bundled Bitwarden CLI. Only x64 images are published; ARM Linux images remain a [local Nix development target](../../docs/development.md).
+Vaultwarden **1.35.5+** is required for API-key login with the bundled Bitwarden CLI. Only x64 images are published; ARM Linux images remain a [local Nix development target](../../docs/checks-and-releases.md#native-linux-images-on-apple-silicon).
 
 ## Install
 
