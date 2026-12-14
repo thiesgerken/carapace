@@ -204,12 +204,28 @@ class AuthStore:
         """Undo only the write whose Git setup failed, never a later edit or deletion."""
         with self._session_factory.begin() as db:
             row = db.get(User, normalize_username(username), with_for_update=True)
-            if row is None or row.updated_at != changed.updated_at:
+            if row is None or row.created_at != changed.created_at:
                 return
             if previous is None:
                 db.delete(row)
-            else:
-                _apply_user_to_row(row, previous)
+                return
+
+            # Login and unrelated edits also bump updated_at. An unchanged Git config still needs
+            # restoring, or retrying the failed remote would look like a no-op.
+            for field in AuthUser.model_fields:
+                if field == "config":
+                    continue
+                before, written = getattr(previous, field), getattr(changed, field)
+                if before != written and getattr(row, field) == written:
+                    setattr(row, field, before)
+            restored = {
+                field: getattr(previous.config, field)
+                for field in UserConfig.model_fields
+                if getattr(previous.config, field) != getattr(changed.config, field)
+                and getattr(row.config, field) == getattr(changed.config, field)
+            }
+            if restored:
+                row.config = row.config.model_copy(update=restored)
 
     def get_user(self, username: str) -> AuthUser | None:
         with self._session_factory() as db:

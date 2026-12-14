@@ -1308,11 +1308,14 @@ def test_failed_git_update_does_not_restore_a_deleted_account(
     assert srv._auth_store.get_user("thies") is None
 
 
+@pytest.mark.parametrize("later_remote", [None, "https://example.test/newer.git"])
 def test_failed_git_update_preserves_a_later_edit(
-    client: TestClient, admin_auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
+    client: TestClient, admin_auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch, later_remote: str | None
 ) -> None:
     async def edit_during_reload(username: str, config: UserGitConfig) -> None:
-        srv._auth_store.update_user(username, {"display_name": "New name"})
+        git = UserGitConfig(remote=later_remote) if later_remote else config
+        updated = UserConfig(git=git, agent_name="A")
+        srv._auth_store.update_user(username, {"display_name": "New name", "config": updated})
         raise RuntimeError("pull failed")
 
     monkeypatch.setattr(srv._knowledge_git_runtime, "apply_user_config", edit_during_reload)
@@ -1325,6 +1328,8 @@ def test_failed_git_update_preserves_a_later_edit(
     assert response.status_code == 500
     user = srv._auth_store.get_user("thies")
     assert user is not None and user.display_name == "New name"
+    assert user.config.agent_name == "A"
+    assert user.config.git.remote == (later_remote or "")
 
 
 def test_admin_user_create_returns_http_error_when_git_bootstrap_fails(client, admin_auth_headers, monkeypatch):

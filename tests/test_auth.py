@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -21,6 +22,7 @@ from carapace.auth import (
     validate_bootstrap_admin_password,
     verify_password,
 )
+from carapace.database.engine import SessionFactory
 from carapace.models.config import AuthConfig, JwtCookieConfig
 from carapace.models.user import UserConfig
 
@@ -116,6 +118,17 @@ def test_create_user_persists_and_verifies_password(db_factory, tmp_path) -> Non
     assert persisted["thies"].config.default_models.agent == "anthropic:test"
     assert store.verify_password("thies", "secret") is not None
     assert store.verify_password("thies", "wrong") is None
+
+
+def test_late_creation_rollback_leaves_the_replacement_account(db_factory: SessionFactory, tmp_path: Path) -> None:
+    store = AuthStore(db_factory, AuthConfig(), tmp_path)
+    failed = store.create_user(username="ada", password="old")
+    store.rollback_user_change("ada", failed, None)
+    store.create_user(username="ada", password="new")
+
+    store.rollback_user_change("ada", failed, None)
+
+    assert store.verify_password("ada", "new") is not None
 
 
 def test_verify_password_rejects_invalid_username_format(db_factory, tmp_path) -> None:
