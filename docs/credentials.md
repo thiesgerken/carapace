@@ -46,9 +46,15 @@ Each credential is addressed by `vault_path` as `<backend>/<id>`, for example:
 
 ### File backend (local trusted users only)
 
-The file backend is disabled by default. Enable it with `CARAPACE_ALLOW_FILE_CREDENTIAL_BACKEND=true` only when the
-users who can influence credential backend configuration are trustworthy: a file backend path is read by the server
-process and can point at arbitrary files the backend can access.
+The file backend is **off by default**, including in Docker Compose. Enable it only if you trust every user:
+each can choose a path, including an absolute path, that the server reads with its own permissions.
+
+To opt in, set `CARAPACE_ALLOW_FILE_CREDENTIAL_BACKEND=true` in the server environment. With Compose,
+put it in `.env` and run `docker compose up -d carapace` to recreate the server.
+
+**Upgrading Compose:** existing file backends stay configured. With the switch off, requests to those
+backends and searches across backends fail with instructions to re-enable them. Direct requests to other
+backends still work. Remove the file backend from your account settings if you no longer need it.
 
 The `file` backend reads `key=value` pairs. With Compose, the default path is `data/secrets.env` on the host. Create it before adding the backend. For example:
 

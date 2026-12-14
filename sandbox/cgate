@@ -65,7 +65,8 @@ def cmd_request(args: argparse.Namespace) -> None:
     except urllib.error.HTTPError as e:
         # 403 is a denial by the sentinel or the user, 400/404 a bad request, 502 a tunnel that did not open;
         # their body says why.
-        message = e.read().decode() if e.code in (400, 403, 404, 502) else f"{e.code} {e.reason}"
+        file_disabled = e.code == 503 and e.headers.get("X-Carapace-Error") == "file-backend-disabled"
+        message = e.read().decode() if e.code in (400, 403, 404, 502) or file_disabled else f"{e.code} {e.reason}"
         print(f"error: {message}", file=sys.stderr)
         sys.exit(1)
     if args.command:

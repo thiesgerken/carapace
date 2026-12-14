@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
 from ..api_keys import Access, Scope
 from ..auth import AuthStore, UserIdentity, normalize_username
-from ..credentials.registry import file_credential_backend_allowed_from_env
+from ..credentials.registry import file_backend_disabled_message, file_credential_backend_allowed_from_env
 from ..memory.models import ModelRole
 from ..models.credentials import (
     BitwardenCredentialBackendConfig,
@@ -271,10 +271,7 @@ def _assert_credentials_supported(existing: CredentialsConfig, credentials: Cred
             isinstance(existing_backend, FileCredentialBackendConfig) and existing_backend == backend
         )
         if isinstance(backend, FileCredentialBackendConfig) and not unchanged_file_backend:
-            raise HTTPException(
-                status_code=400,
-                detail=f"File credential backend {name!r} is disabled on this server",
-            )
+            raise HTTPException(status_code=400, detail=file_backend_disabled_message(name))
 
 
 def _credentials_with_preserved_backend_passwords(username: str, credentials: CredentialsConfig) -> CredentialsConfig:

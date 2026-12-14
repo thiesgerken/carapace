@@ -575,7 +575,7 @@
             "credentialNameRequired": "Credential backend name is required",
             "credentialNameNoSlash": "Credential backend name {name} must not contain /",
             "credentialNameDuplicate": "Credential backend name {name} is already used",
-            "fileBackendDisabled": "File credential backends are disabled on this server",
+            "fileBackendDisabled": "File credentials are disabled. Remove the file backend or ask the administrator to set CARAPACE_ALLOW_FILE_CREDENTIAL_BACKEND=true and restart the server only if all users are trusted.",
             "basicAuthUsernameRequired": "Basic Auth username is required for {name}",
             "basicAuthPasswordRequired": "Basic Auth password is required for {name}",
             "budgetWholeNumber": "{field} must be a non-negative whole number.",
