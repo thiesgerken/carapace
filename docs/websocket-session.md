@@ -36,7 +36,7 @@ There is currently no separate WebSocket `presence_update` message type. Presenc
 
 ## Fresh connect (server → client, in order)
 
-Saved history comes from REST independently of the socket. On each connection the web UI drops its open text and thinking bubbles before the first socket message.
+Saved history comes from REST independently of the socket. On reconnect the web UI drops its open text and thinking bubbles before the first socket message. A replay opens a bubble if none exists.
 
 ```mermaid
 ---
