@@ -20,7 +20,7 @@ from ..models.credentials import (
 from ..spans import span
 from .bitwarden import BitwardenBackend
 from .file import FileVaultBackend
-from .protocol import UnsupportedCredentialValueKindError, VaultBackend
+from .protocol import CredentialBackendError, UnsupportedCredentialValueKindError, VaultBackend
 
 FILE_CREDENTIAL_BACKEND_ENV = "CARAPACE_ALLOW_FILE_CREDENTIAL_BACKEND"
 _TRUE_ENV_VALUES = {"1", "true", "yes", "on"}
@@ -37,8 +37,15 @@ def file_credential_backend_allowed_from_env() -> bool:
     raise ValueError(f"{FILE_CREDENTIAL_BACKEND_ENV} must be a boolean value (true/false, yes/no, on/off, or 1/0)")
 
 
+def file_backend_disabled_message(name: str) -> str:
+    return (
+        f"File credential backend {name!r} is disabled. Remove it from your settings or, only if all users "
+        f"are trusted, set {FILE_CREDENTIAL_BACKEND_ENV}=true and restart the server."
+    )
+
+
 class UnknownBackendError(KeyError):
-    """Vault path names a backend that is not registered (unknown or disabled).
+    """Vault path names a backend that is not configured.
 
     Distinct from a plain ``KeyError`` (backend exists but has no such identifier),
     so callers can tell "backend not configured" apart from "secret missing".
@@ -54,6 +61,7 @@ class CredentialRegistry:
 
     def __init__(self, *, cache_ttl_seconds: float = 0, clock: Callable[[], float] = time.monotonic) -> None:
         self._backends: dict[str, VaultBackend] = {}
+        self._disabled_files: list[str] = []
         # Only the backend read is cached: the gate, the sentinel and the exec's grant still decide every request
         # before it reaches the registry. 0 keeps nothing, so every read goes to the vault.
         self._cache_ttl_seconds = cache_ttl_seconds
@@ -67,16 +75,24 @@ class CredentialRegistry:
     def register(self, name: str, backend: VaultBackend) -> None:
         self._backends[name] = backend
 
-    def _resolve(self, vault_path: str) -> tuple[VaultBackend, str]:
-        """Split *vault_path* into backend + identifier and return both.
+    def register_disabled_file(self, name: str) -> None:
+        self._disabled_files.append(name)
+        logger.warning(file_backend_disabled_message(name))
 
-        Raises ``UnknownBackendError`` if the backend prefix is unknown or disabled.
-        """
+    def _require_complete_search(self) -> None:
+        # A partial listing would make stored credentials look as if they had been deleted.
+        if self._disabled_files:
+            raise CredentialBackendError(file_backend_disabled_message(self._disabled_files[0]))
+
+    def _resolve(self, vault_path: str) -> tuple[VaultBackend, str]:
+        """Split *vault_path* into backend + identifier and return both."""
         prefix, _, identifier = vault_path.partition("/")
         if not identifier:
             raise UnknownBackendError(f"Invalid vault_path (missing backend prefix): {vault_path!r}")
         backend = self._backends.get(prefix)
         if backend is None:
+            if prefix in self._disabled_files:
+                raise CredentialBackendError(file_backend_disabled_message(prefix))
             raise UnknownBackendError(f"Unknown credential backend: {prefix!r}")
         return backend, identifier
 
@@ -126,6 +142,7 @@ class CredentialRegistry:
         return list(self._backends)
 
     async def search(self, query: str = "") -> list[CredentialMetadata]:
+        self._require_complete_search()
         results: list[CredentialMetadata] = []
         for backend in self._backends.values():
             results.extend(await backend.search(query))
@@ -136,6 +153,7 @@ class CredentialRegistry:
         return await backend.fetch_entry(identifier)
 
     async def search_entries(self, query: str) -> list[CredentialEntry]:
+        self._require_complete_search()
         results: list[CredentialEntry] = []
         for backend in self._backends.values():
             results.extend(await backend.search_entries(query))
@@ -195,10 +213,7 @@ async def build_credential_registry(
         match cfg:
             case FileCredentialBackendConfig():
                 if not is_file_backend_allowed:
-                    logger.warning(
-                        f"File credential backend '{name}' is disabled; set {FILE_CREDENTIAL_BACKEND_ENV}=true "
-                        "only when credential backend configs are managed by trusted users"
-                    )
+                    registry.register_disabled_file(name)
                     continue
                 if cfg.path:
                     raw = Path(cfg.path)

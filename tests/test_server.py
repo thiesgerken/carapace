@@ -1999,7 +1999,25 @@ def test_user_settings_rejects_file_credentials_when_disabled(client, auth_heade
     )
 
     assert resp.status_code == 400
-    assert "disabled" in resp.json()["detail"]
+    assert "CARAPACE_ALLOW_FILE_CREDENTIAL_BACKEND=true" in resp.json()["detail"]
+
+
+def test_stored_file_credentials_when_disabled(
+    client: TestClient, auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CARAPACE_ALLOW_FILE_CREDENTIAL_BACKEND", "false")
+    backend = FileCredentialBackendConfig(path="secrets.env")
+    srv._auth_store.update_user("thies", {"config": UserConfig(credentials={"backends": {"dev": backend}})})
+
+    for path in ("/api/knowledge/credentials/dev/token", "/api/knowledge/credentials?q=token"):
+        response = client.get(path, headers=auth_headers)
+        assert response.status_code == 503
+        assert "'dev'" in response.json()["detail"]
+        assert "CARAPACE_ALLOW_FILE_CREDENTIAL_BACKEND=true" in response.json()["detail"]
+
+    removed = client.patch("/api/user/settings", headers=auth_headers, json={"credentials": {"backends": {}}})
+    assert removed.status_code == 200
+    assert client.get("/api/knowledge/credentials?q=token", headers=auth_headers).json() == []
 
 
 def test_user_settings_keeps_the_credential_cache_ttl_when_a_save_sends_only_backends(client, auth_headers):
