@@ -320,7 +320,7 @@ The interactive client. A Next.js web app connects to the carapace server via We
 | `/api/sessions/{id}/artifacts`        | `GET`    | List the session artifacts (see [artifacts](artifacts.md#session-artifacts))   |
 | `/api/sessions/{id}/sandbox/up`       | `POST`   | Start or warm the sandbox                                                      |
 | `/api/sessions/{id}/sandbox/down`     | `POST`   | Stop or scale down the sandbox                                                 |
-| `/api/sessions/{id}/sandbox/wipe`     | `POST`   | Destroy sandbox workspace state and start fresh later                          |
+| `/api/sessions/{id}/sandbox/wipe`     | `POST`   | Destroy the workspace and start fresh later. **Unpushed changes are lost.** To sync, use [Pull](git.md#syncing-from-the-ui-and-api). |
 
 `GET /api/sessions` pages in a fixed order: active sessions before archived ones, pinned first within each, then most recently active. Active means unarchived and in the foreground; archived sessions come whatever their visibility.
 
@@ -378,7 +378,7 @@ The web UI's composer offers slash shorthands. The server parses no commands: th
 | `/usage`                                        | `GET /api/sessions/{id}/usage`                                 |
 | `/compact [focus]`                              | `POST /api/sessions/{id}/compaction` (see [compaction.md](compaction.md#compacting-on-demand)) |
 | `/uncompact`                                    | `DELETE /api/sessions/{id}/compaction` (debug aid)            |
-| `/reload`                                       | `POST /api/sessions/{id}/sandbox/wipe`                         |
+| `/reload`                                       | `POST /api/sessions/{id}/sandbox/wipe`. **Deletes the workspace, including unpushed commits and edits.** To sync, use [Pull](git.md#syncing-from-the-ui-and-api). |
 | `/models`                                       | `GET /api/models`                                              |
 | `/model [all] [NAME\|reset]`                    | `PATCH /api/sessions/{id}` with every `*_model_name` (`null` resets) |
 | `/model [agent\|sentinel\|title\|compaction] [NAME\|reset]` | `PATCH` with that role's model; for `title` then `POST …/title/generate`, so the new model retitles the session |
