@@ -112,7 +112,10 @@ def _authenticate_sandbox(auth: str | None) -> str | None:
 
 
 def _credential_backend_unavailable(exc: CredentialBackendError) -> Response:
-    return Response(status_code=503, content=str(exc), media_type="text/plain")
+    # Only CredentialBackendError messages are safe for the sandbox helpers to print, not arbitrary 503 bodies.
+    return Response(
+        status_code=503, content=str(exc), media_type="text/plain", headers={"X-Carapace-Error": "credential-backend"}
+    )
 
 
 async def _gate_credential_request(
@@ -280,7 +283,7 @@ async def list_credentials(request: Request, q: str = "") -> Response:
     try:
         items = await credential_registry.search(q)
     except CredentialBackendError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+        return _credential_backend_unavailable(exc)
     # Filtered, not refused: a skill that searches keeps working with what it may use.
     limit = await _credential_limit(active)
     return JSONResponse([i.model_dump() for i in items if limit is None or i.vault_path in limit])

@@ -4218,7 +4218,8 @@ def test_sandbox_list_credentials_backend_error_returns_503(client, auth_headers
     resp = TestClient(sandbox_app).get("/credentials", headers=_sandbox_basic_auth(sid))
 
     assert resp.status_code == 503
-    assert resp.json() == {"detail": "Bitwarden backend unavailable"}
+    assert resp.headers["X-Carapace-Error"] == "credential-backend"
+    assert resp.text == "Bitwarden backend unavailable"
 
 
 def test_sandbox_fetch_credential_kind_reaches_the_sentinel(client, auth_headers, monkeypatch):
@@ -5001,6 +5002,7 @@ def test_sandbox_fetch_credential_backend_error_returns_503(client, auth_headers
     resp = sb_client.get("/credentials/bw/id-1", headers={"Authorization": f"Basic {basic}"})
 
     assert resp.status_code == 503
+    assert resp.headers["X-Carapace-Error"] == "credential-backend"
     assert resp.text == "Bitwarden backend unavailable"
 
 
