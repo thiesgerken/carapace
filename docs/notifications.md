@@ -1,14 +1,20 @@
 # Notifications
 
-This document describes carapace's notification backend as it exists today.
+## Push on one device
 
-Current status:
+Push is a subscription for one browser, not a switch for the whole account. The browser or installed PWA needs a secure context (HTTPS or localhost), Web Push, a service worker and notification permission.
+
+Enable push in **Preferences** on the device you want to notify. **Send test notification** targets just that subscription. Each device has its own [preferences](#subscription-model). For example, successful unattended runs are quiet by default, failed ones aren't.
+
+A test can arrive while a real chat stays quiet. If any device [reports the chat as visible](#presence-model), carapace [suppresses](#suppression-and-clear-behavior) escalation and turn notifications. [Background sessions](#overview) don't announce turn outcomes either.
+
+For server defaults and VAPID keys, see [Configuration](#configuration).
+
+## Overview
 
 - Subscription storage, presence tracking, routing, suppression, clearing, and Web Push delivery are implemented on the backend.
 - The web frontend reports interactive presence for active sessions.
 - The web frontend registers a service worker, can create browser push subscriptions from Preferences, and can receive `notification_clear` payloads to close matching notifications.
-
-## Overview
 
 The notification system has two separate concerns:
 
@@ -138,7 +144,7 @@ Clicking a turn-outcome notification opens `/?session=<id>&event=<event_index>` 
 
 Notification config comes from environment variables with the `CARAPACE_NOTIFICATIONS_` prefix (nested fields use `__`). The defaults work for local deployments; carapace can generate and persist a VAPID keypair automatically.
 
-With Compose, set these variables in the `carapace` service's [environment](quickstart.md#server-environment), not just in `.env`.
+With Compose, set these variables in the `carapace` service's [environment](#compose-override), not just in `.env`. Delivery is on by default and needs at least one [subscription](#subscription-lifecycle) for the user. These are the defaults:
 
 ```bash
 CARAPACE_NOTIFICATIONS_ENABLED=true
@@ -166,6 +172,21 @@ VAPID behavior:
 - Generated private keys are persisted at `$CARAPACE_DATA_DIR/notifications/vapid_private_key.pem` and reused on later restarts.
 - If `vapid_subject` is omitted, carapace uses `mailto:carapace@localhost`.
 - The public key is derived from the private key and exposed through `/api/config/vapid-public-key`.
+
+### Compose override
+
+Compose uses `.env` for interpolation. The supplied `docker-compose.yml` does not pass cookie or notification settings through to the server. To set them, create `docker-compose.override.yml` alongside it, for example:
+
+```yaml
+services:
+  carapace:
+    environment:
+      CARAPACE_NOTIFICATIONS_DEFAULT_PREFERENCES__UNATTENDED_TURN_COMPLETED: "true"
+      # Only when serving the UI over HTTPS:
+      # CARAPACE_AUTH_COOKIE__SECURE: "true"
+```
+
+Run `docker compose up -d carapace` to recreate the server with the changed environment.
 
 ## API
 

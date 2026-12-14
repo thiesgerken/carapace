@@ -65,6 +65,8 @@ Check `docker compose logs carapace` for builder warnings at startup.
 
 Open <http://localhost:3001> and log in as `admin` with the `CARAPACE_TOKEN` value. Open **Admin** -> **Users** and create your normal user. carapace is multi-user by default: sessions, automations, notification subscriptions, Git remotes, model defaults, and credential backends are owned by the authenticated user.
 
+For scripts, see [creating a user through the admin API](auth.md#creating-users), [session cookies](auth.md#session-cookies) and [API keys](auth.md#api-keys).
+
 ### Choosing a provider
 
 With `ANTHROPIC_API_KEY` set, leave the [built-in models](architecture.md#configuration) as they are and go to [your first chat](#4-your-first-chat).
@@ -99,23 +101,6 @@ You should get a link to the [Ada Lovelace article](https://en.wikipedia.org/wik
 
 ## Settings and defaults
 
-### Creating users through the API
-
-You can also create users through the admin API after logging in and storing the session cookie:
-
-```bash
-python3 -c 'import getpass, json; print(json.dumps({"username": "admin", "password": getpass.getpass("Admin password: ")}))' |
-  curl -fsS -c carapace.cookies http://localhost:3001/api/auth/login \
-    -H "Content-Type: application/json" -d @-
-
-curl -X POST http://localhost:3001/api/admin/users \
-  -b carapace.cookies \
-  -H "Content-Type: application/json" \
-  -d '{"username":"alice","password":"change-me","display_name":"Alice"}'
-```
-
-See [auth.md](auth.md) for users, the admin API, and session-cookie behavior.
-
 ### Web UI
 
 The frontend listens on 8080 internally. The web UI uses the same origin for frontend and API requests, so it only prompts for username and password on first connect.
@@ -133,18 +118,7 @@ Set `CARAPACE_IMAGE_TAG` to a matching release or PR tag when you need a version
 
 There is no `config.yaml`: operator/bootstrap config comes from environment variables (`CARAPACE_DATA_DIR`, `CARAPACE_DATABASE_URL`, `CARAPACE_AUTH_COOKIE__SECURE`, …) and platform settings live in the database, edited through Settings. The UI keeps write-only secrets out of API responses.
 
-Compose uses `.env` for interpolation. The supplied `docker-compose.yml` does not pass cookie or notification settings through to the server. To set them, create `docker-compose.override.yml` alongside it, for example:
-
-```yaml
-services:
-  carapace:
-    environment:
-      CARAPACE_NOTIFICATIONS_DEFAULT_PREFERENCES__UNATTENDED_TURN_COMPLETED: "true"
-      # Only when serving the UI over HTTPS:
-      # CARAPACE_AUTH_COOKIE__SECURE: "true"
-```
-
-Run `docker compose up -d carapace` to recreate the server with the changed environment.
+Compose uses `.env` for interpolation. For cookie and notification settings, see the [Compose override example](notifications.md#compose-override).
 
 The Redis URL is the environment variable `CARAPACE_CACHE_REDIS_URL` (Compose sets `redis://redis:6379/0`).
 
@@ -191,166 +165,19 @@ In the web UI, public sessions expose a "Commit to knowledge" action. Private se
 
 ## Optional: configure notification delivery
 
-Full backend behavior and API details live in [notifications.md](notifications.md).
-
-carapace can auto-generate a VAPID keypair on startup and reuse it from `data/notifications/vapid_private_key.pem` if you do not configure one explicitly.
-
-Notification delivery is on by default and configured through `CARAPACE_NOTIFICATIONS_*` environment variables, with `__` for nested keys (e.g. `CARAPACE_NOTIFICATIONS_DEFAULT_PREFERENCES__UNATTENDED_TURN_COMPLETED=true`). The settings and their defaults:
-
-```yaml
-notifications:
-  enabled: true
-  presence_ttl_seconds: 60
-  subscription_ttl_days: 30
-  # Optional. If omitted, carapace generates and persists a private key automatically.
-  # vapid_private_key: "<private-key-pem>"
-  # Optional. Defaults to "mailto:carapace@localhost".
-  # vapid_subject: "mailto:you@example.com"
-  send_timeout_seconds: 10
-  retry_attempts: 2
-  retry_backoff_seconds: 1.0
-  max_payload_bytes: 4096
-  delivery_ttl_seconds: 600
-  default_preferences:
-    escalation_pending: true
-    session_foreground: true
-    attended_turn_completed: true
-    unattended_turn_completed: false
-    unattended_turn_failed: true
-```
-
-Notes:
-
-- If `vapid_private_key` is omitted, carapace generates one on startup and reuses it from `data/notifications/vapid_private_key.pem` on later restarts.
-- If `vapid_subject` is omitted, carapace uses `mailto:carapace@localhost`.
-- The public key is derived from the private key and exposed through `/api/config/vapid-public-key`.
-- Delivery also requires at least one client subscription registered through the `/api/notifications/*` endpoints.
-- Notification subscriptions are grouped by the authenticated username.
+[Enable and test push on one device](notifications.md) or [configure delivery on the server](notifications.md#configuration). The defaults work for local deployments.
 
 ## Optional: set up credentials
 
 carapace can fetch credentials from a password manager on demand. By default the sentinel reviews credential requests per `exec` and can escalate them to you. YOLO mode skips that review, not the [automation limits](credentials.md#automation-limits). Credentials are intended to be consumed inside the sandbox (exported by a skill command's wrapper or fetched with `ccred`) and must never be echoed or logged. Two backends are available.
 
-### File backend (local trusted users only)
-
-The file backend is disabled by default because its configured path is read by the server process. Only enable it with
-`CARAPACE_ALLOW_FILE_CREDENTIAL_BACKEND=true` when the users who can influence credential backend config are
-trustworthy.
-
-Create a `.env`-format secrets file:
-
-```bash
-echo "github-token=ghp_xxxxxxxxxxxx" > data/secrets.env
-echo "smtp-password=myapppassword" >> data/secrets.env
-```
-
-Add the backend in **Settings** -> **Account** -> **Credentials**. The equivalent backing user config is:
-
-```yaml
-users:
-  alice:
-    config:
-      credentials:
-        backends:
-          dev:
-            type: file
-            # path defaults to <data_dir>/secrets.env
-```
-
-Credentials are accessible as `dev/github-token`, `dev/smtp-password`, etc.
-
-### Bitwarden / Vaultwarden backend (optional)
-
-This uses a `bw serve` sidecar container that shares the server's network namespace. carapace never sees your vault credentials — they stay in the sidecar.
-
-1. Add your Bitwarden credentials to `.env`:
-
-```env
-# Optional. Empty means US cloud; the sidecar applies that once via `bw config server bitwarden.com`,
-# records it under $BW_DATA_DIR/carapace-state/ (Compose mounts a named volume on /var/lib/bitwarden-cli), and only
-# runs logout + `bw config server` again if you change this value. EU / self-hosted: set explicitly.
-# BW_SERVER_URL=
-
-BW_EMAIL=you@example.com
-BW_CLIENTID=user.xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
-BW_CLIENTSECRET=xxxxxxxxxxxxxxxxxxxx
-BW_MASTER_PASSWORD=your-master-password
-```
-
-`BW_EMAIL` is required when using password login (no API key). `BW_CLIENTID` and `BW_CLIENTSECRET` are API keys generated in the Bitwarden web UI (Account Settings → Keys). Use them if your account has 2FA — password-only login would prompt for a TOTP code, which cannot work non-interactively in the sidecar.
-
-If the logs show password login but you intended API key login, both `BW_CLIENTID` and `BW_CLIENTSECRET` must be non-empty in the environment Compose sees (check `.env` spelling and that variables are not commented out).
-
-Self-hosted **Vaultwarden 1.35.5 or newer** is required for API-key login with the bundled Bitwarden CLI 2026.4.2. Older servers can fail with `TypeError: ... toWrappedAccountCryptographicState`; upgrade Vaultwarden (see [vaultwarden#6912](https://github.com/dani-garcia/vaultwarden/issues/6912)).
-
-2. Start the sidecar:
-
-```bash
-docker compose up -d --scale bw=1
-```
-
-Startup messages from the entrypoint go to the **`bw` container** — use `docker compose logs -f bw` (not only `carapace`). Without a TTY, stdout is often block-buffered and lines can appear late or only after exit; this stack allocates a TTY for `bw` and logs progress to stderr so `docker compose logs` shows them as they run. The `bitwarden-cli-data` volume keeps Bitwarden CLI login/device state and the cached server URL across container recreation; removing that volume applies `BW_SERVER_URL` from scratch on the next start.
-
-**Existing Compose installs:** the Bitwarden container runs as UID/GID 999. If its named volume was created by the root-running image, stop the stack with `docker compose down`, then remove only `<project>_bitwarden-cli-data` with `docker volume rm <project>_bitwarden-cli-data` once, or change that volume's ownership to `999:999`. This cache contains login/session state, not the vault itself. Recreating it triggers a login and may send one “new login” email. Do not use `docker compose down -v`, which would also delete the database volume.
-
-3. Add the backend in **Settings** -> **Account** -> **Credentials**. The equivalent backing user config is:
-
-```yaml
-users:
-  alice:
-    config:
-      credentials:
-        backends:
-          personal:
-            type: bitwarden
-            # url defaults to http://127.0.0.1:8087
-            basic_auth:
-              username: alice
-              password: user-specific-random-proxy-password
-```
-
-Credentials are accessible by their Bitwarden UUID: `personal/9742101e-68b8-4a07-b5b1-...`. Look up UUIDs in the Bitwarden web UI or via `bw list items`.
-
-### Exposure control
-
-By default, all credentials in a backend are accessible (subject to sentinel + user approval). To restrict which credentials carapace can see, set expose/hide rules in **Settings** -> **Account** -> **Credentials**. The equivalent backing user config is:
-
-```yaml
-users:
-  alice:
-    config:
-      credentials:
-        backends:
-          personal:
-            type: bitwarden
-            basic_auth:
-              username: alice
-              password: user-specific-random-proxy-password
-            expose: # allowlist — only these UUIDs are accessible
-              - "9742101e-68b8-4a07-b5b1-9578b5f88e6f"
-              - "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
-            # OR:
-            # hide:  # blocklist — these UUIDs are excluded
-            #   - "deadbeef-..."
-```
+- [File backend for trusted users](credentials.md#file-backend-local-trusted-users-only)
+- [Bitwarden or Vaultwarden with the Compose sidecar](credentials.md#bitwarden--vaultwarden-backend-optional)
+- [Limit which entries are visible](credentials.md#exposure-controls)
 
 ### Test the bundled web skill
 
-To check the credential flow too, try a web search.
-
-The bundled `web` skill uses Brave Search by default. Its credential slot `BRAVE_API_KEY` needs a binding to the entry that holds your key, which carapace hands to the skill as `BRAVE_API_KEY` when it runs.
-
-If you use the file backend, add the key to your secrets file:
-
-```bash
-echo "brave-api-key=your-brave-search-api-key" >> data/secrets.env
-```
-
-With a file backend named `vault`, leave `path` unset: the default `secrets.env` is relative to the server's data directory (`./data/secrets.env` on the host). The key is `vault/brave-api-key`. Bind the slot to it in `skills/config.json` of your knowledge repo and turn the skill on there by dropping its `"enable": false`: `{"web": {"credentials": {"BRAVE_API_KEY": "vault/brave-api-key"}}}`.
-
-You can get a Brave Search API key at <https://brave.com/search/api/>.
-
-Once that is in place, ask the agent to search the web with the `web` skill. If the search succeeds, you have verified the credential lookup and its approval.
+[Bind the Brave Search key and enable the skill](credentials.md#bind-a-brave-search-key). Once the build finishes, ask the agent in a new chat to search the web with the `web` skill. A successful `web_search` checks the credential lookup and, with sentinel review on, its approval. Fetching a URL with `web_fetch` doesn't use the key.
 
 ## Personalise
 

@@ -2,6 +2,8 @@
 
 carapace uses database-backed users and HttpOnly session cookies for the web UI, REST, WebSocket API, and admin API. Scripts and integrations can use [API keys](#api-keys) instead. `CARAPACE_TOKEN` is only used as the initial password for the bootstrap `admin` user when no enabled admin user exists yet.
 
+For [scripting and API access](#scripting-with-the-http-api), use a scoped [API key](#api-keys). For the first account, see [Creating Users](#creating-users).
+
 ## Storage
 
 Auth state lives in the database (`CARAPACE_DATABASE_URL`) and one file:
@@ -55,15 +57,22 @@ Log in as `admin` with that bootstrap password. Admin users get an **Admin** ent
 
 You can also create users through the admin API after logging in and storing the session cookie:
 
-```bash
-python3 -c 'import getpass, json; print(json.dumps({"username": "admin", "password": getpass.getpass("Admin password: ")}))' |
-  curl -fsS -c carapace.cookies http://localhost:8321/api/auth/login \
-    -H "Content-Type: application/json" -d @-
+Set `CARAPACE_URL` to your instance's base URL. The example uses the Compose proxy (`http://localhost:3001`), which forwards `/api`. If you connect to the server directly, use `http://localhost:8321` instead.
 
-curl -X POST http://localhost:8321/api/admin/users \
-  -b carapace.cookies \
-  -H "Content-Type: application/json" \
-  -d '{"username":"alice","password":"change-me","display_name":"Alice"}'
+```bash
+CARAPACE_URL=http://localhost:3001
+(
+  set -eo pipefail
+  cookies=$(mktemp)
+  trap 'rm -f "$cookies"' EXIT
+  python3 -c 'import getpass, json; print(json.dumps({"username": "admin", "password": getpass.getpass("Admin password: ")}))' |
+    curl -fsS -c "$cookies" "$CARAPACE_URL/api/auth/login" \
+      -H "Content-Type: application/json" -d @-
+
+  python3 -c 'import getpass, json; print(json.dumps({"username": "alice", "password": getpass.getpass("New password for Alice: "), "display_name": "Alice"}))' |
+    curl -fsS -b "$cookies" "$CARAPACE_URL/api/admin/users" \
+      -H "Content-Type: application/json" -d @-
+)
 ```
 
 The web UI logs in with username and password.

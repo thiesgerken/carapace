@@ -23,7 +23,7 @@ The entrypoint is [`entrypoint.sh`](./entrypoint.sh). Build with `nix build .#bi
 
 The entrypoint sets **`BITWARDENCLI_APPDATA_DIR`** to `$BW_DATA_DIR/appdata` (Bitwarden CLI upstream) so login/device state is stored on disk. Without a volume on `BW_DATA_DIR`, a new container looks like a new client and many vaults send a “new login” email.
 
-Compose volumes created by the root-running image may need a one-time cache reset or ownership change to `999:999`; follow the [upgrade instructions](../docs/quickstart.md). Kubernetes applies the existing fsGroup 999 recursively when mounting the PVC, so chart users do not need a manual migration.
+Compose volumes created by the root-running image may need a one-time cache reset or ownership change to `999:999`; follow the [upgrade instructions](../docs/credentials.md#bitwarden--vaultwarden-backend-optional). Kubernetes applies the existing fsGroup 999 recursively when mounting the PVC, so chart users do not need a manual migration.
 
 ## Secret files (optional)
 

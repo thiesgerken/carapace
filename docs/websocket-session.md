@@ -6,6 +6,8 @@ For the broader notification backend, including presence, suppression, and push 
 
 The socket is one-way: the server reports what happens in the session, and every action goes over REST (see [Client → server](#client--server)).
 
+[Scripting and API access](auth.md#scripting-with-the-http-api) covers the REST calls, [key scopes](auth.md#api-keys) and how to wait for a turn without opening a socket.
+
 ## Endpoint and authentication
 
 - **URL:** `ws://<host>/api/chat/{session_id}` or `wss://…` for HTTPS deployments.
