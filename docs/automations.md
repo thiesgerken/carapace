@@ -16,12 +16,13 @@ Each run records lightweight run context in the target session so the UI can sho
 
 ## Run an automation by hand
 
-1. Open **Automations** in the account menu, start a new automation and name it `Word of the day`. Leave **When** empty. Without a trigger it has no schedule.
-2. Under **Do**, enter `Give me a German word, its English translation and an example sentence.`
-3. Under **Where**, keep **New session per run**. Each run starts a separate chat. To reuse a chat instead, turn off **Unattended** and choose [**Persistent session**](#persistent-session-automation), then **Use existing**. The chat keeps its own models and modes. The automation's [Access](#access) limits don't apply to persistent sessions, even with **Create on save**.
-4. Choose **Create**, then **Run now**. Under **Runs**, check the outcome of the **Manual** run. Open its row to read the word in the chat. The [run history](#run-history) also links to the turn in the debug timeline.
+An automation needs no schedule. For example, save `Word of the day` without a trigger and run it by hand with this prompt:
 
-To run it at 9 on weekday mornings, choose **Add trigger** under **When**, enter `0 9 * * 1-5`, check the [time zone](#trigger-model) and save.
+> Give me a German word, its English translation and an example sentence.
+
+With a [fresh session](#fresh-session-automation) each word gets its own chat. A [persistent session](#persistent-session-automation) keeps the words in one conversation. It must be attended and keeps its own models and modes. The automation's [access limits](#access) don't apply to a persistent session, whether you picked an existing chat or had the automation create one on save.
+
+The [run history](#run-history) shows how the run ended and links to the chat. To get a word at 9 every weekday morning, add the [cron trigger](#trigger-model) `0 9 * * 1-5` with your time zone.
 
 ## Storage model
 
