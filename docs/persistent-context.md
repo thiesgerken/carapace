@@ -2,6 +2,8 @@
 
 Persistent context is ordinary content in the Git-backed knowledge repo: top-level workspace files, skills, archived session snapshots, and the generated `memory/` mirror.
 
+For a lasting preference, [edit `USER.md`](#how-editing-works), not the generated mirror. To [inspect facts from earlier chats](memory.md#facts) or [make room in the current one](compaction.md#compacting-on-demand), you don't need to edit a file.
+
 ---
 
 ## Workspace files

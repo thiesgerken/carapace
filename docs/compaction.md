@@ -3,6 +3,8 @@
 Long sessions eventually approach the agent model's context window. Compaction shrinks the
 model history that is sent to the LLM while keeping the full human-readable transcript intact.
 
+To make room in this chat, [run `/compact`](#compacting-on-demand). To carry something over to future chats, see [What do you want it to remember?](memory.md#what-do-you-want-it-to-remember) for the difference between [`USER.md`](persistent-context.md#workspace-files) and long-term memory.
+
 For the agent, carapace treats compaction the same way it treats the rest of its state: nothing is
 hidden. The model sees a compacted cut, but the originals stay in the events transcript and the
 Git-backed session archive, and every compaction is visible in the web UI. The sentinel's shadow
