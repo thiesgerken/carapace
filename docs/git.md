@@ -147,7 +147,7 @@ sequenceDiagram
     else Unchanged
         A->>R: Land push
     end
-    Note over A,R: Git ends: unlock<br/>Follow up only if landed
+    Note over A,R: Git ends: unlock<br/>Check Git's report
 ```
 
 If a ref moved, fetch, merge and push again. Approval alone doesn't update the branch.
@@ -162,7 +162,9 @@ The landing lock is shared with the server's commits (session archives, the memo
 | Only the client leaves (the agent interrupts `git push`, the UI's push button gives up after 10 minutes) | The request stays open. If the user approves, the push lands. Otherwise it ends with the exec, the turn or the session, or when a new push to the same branch replaces its request. |
 | The server stops | Refused: the hook loses its connection. At the next start, the open request is closed. |
 
-After every push that lands, the server builds the changed skills and updates the upstream, whether or not the client is still there. There is one exception: if the server stops after the approval and just before Git has finished, the push can land without it. A push that is approved but then refused, because its branch has moved, gets no follow-up work. A client that leaves during the upload does not get that far: Git discards the incomplete push.
+After approval, the server starts builds for changed skills and updates the upstream unless Git reports only refusals (for example, because a branch moved). Without a status report, the server can start that work even if nothing landed. The client need not request a report, and a timeout can leave the server without one.
+
+A push can also land without that follow-up if the server stops after approval and just before Git finishes. A client that leaves during the upload does not get that far: Git discards the incomplete push.
 
 ### Git identity
 
