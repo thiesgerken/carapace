@@ -123,11 +123,15 @@ def test_create_user_persists_and_verifies_password(db_factory, tmp_path) -> Non
 def test_late_creation_rollback_leaves_the_replacement_account(db_factory: SessionFactory, tmp_path: Path) -> None:
     store = AuthStore(db_factory, AuthConfig(), tmp_path)
     failed = store.create_user(username="ada", password="old")
+    old_token = store.issue_session_token(store.create_session(username="ada"))
     store.rollback_user_change("ada", failed, None)
     store.create_user(username="ada", password="new")
+    new_token = store.issue_session_token(store.create_session(username="ada"))
 
     store.rollback_user_change("ada", failed, None)
 
+    assert store.validate_session_token(old_token) is None
+    assert store.validate_session_token(new_token) is not None
     assert store.verify_password("ada", "new") is not None
 
 

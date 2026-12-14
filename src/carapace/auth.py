@@ -15,6 +15,7 @@ from loguru import logger
 from pwdlib import PasswordHash
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import delete, select, update
+from sqlalchemy.orm import Session
 
 from .database.engine import SessionFactory, affected_rows
 from .database.models import AuthSessionRow, User
@@ -184,6 +185,21 @@ def _row_to_session(row: AuthSessionRow) -> AuthSession:
     )
 
 
+def _revoke_user_sessions(db: Session, username: str) -> int:
+    result = db.execute(
+        update(AuthSessionRow)
+        .where(AuthSessionRow.user == username, AuthSessionRow.revoked_at.is_(None))
+        .values(revoked_at=datetime.now(tz=UTC))
+    )
+    return affected_rows(result)
+
+
+def _delete_user(db: Session, row: User) -> None:
+    # API keys cascade on deletion; login sessions have no user FK.
+    db.delete(row)
+    _revoke_user_sessions(db, row.username)
+
+
 class AuthStore:
     def __init__(self, session_factory: SessionFactory, config: AuthConfig, data_dir: Path):
         self._session_factory = session_factory
@@ -207,7 +223,7 @@ class AuthStore:
             if row is None or row.created_at != changed.created_at:
                 return
             if previous is None:
-                db.delete(row)
+                _delete_user(db, row)
                 return
 
             # Login and unrelated edits also bump updated_at. An unchanged Git config still needs
@@ -312,17 +328,11 @@ class AuthStore:
 
     def delete_user(self, username: str) -> None:
         key = normalize_username(username)
-        now = datetime.now(tz=UTC)
         with self._session_factory.begin() as db:
             existing = db.get(User, key)
             if existing is None:
                 raise KeyError(key)
-            db.delete(existing)  # api_keys cascade-delete via their ON DELETE CASCADE FK
-            db.execute(
-                update(AuthSessionRow)
-                .where(AuthSessionRow.user == key, AuthSessionRow.revoked_at.is_(None))
-                .values(revoked_at=now)
-            )
+            _delete_user(db, existing)
 
     def set_password(self, username: str, password: str) -> AuthUser:
         key = normalize_username(username)
@@ -405,15 +415,8 @@ class AuthStore:
             return affected_rows(result) > 0
 
     def revoke_user_sessions(self, username: str) -> int:
-        key = normalize_username(username)
-        now = datetime.now(tz=UTC)
         with self._session_factory.begin() as db:
-            result = db.execute(
-                update(AuthSessionRow)
-                .where(AuthSessionRow.user == key, AuthSessionRow.revoked_at.is_(None))
-                .values(revoked_at=now)
-            )
-            return affected_rows(result)
+            return _revoke_user_sessions(db, normalize_username(username))
 
     def prune_sessions(self, *, now: datetime | None = None) -> int:
         current = now or datetime.now(tz=UTC)
