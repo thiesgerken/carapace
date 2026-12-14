@@ -1,6 +1,16 @@
 # CHANGELOG
 
 
+## v0.239.7 (2026-12-14)
+
+### ⬆️ Upgrade dependencies
+
+- chore: upgrade Presswerk to v0.30.1 and migrate publisher credentials
+
+### 🔧 Add or update configuration files
+
+- chore: track the Presswerk input tag with Renovate
+
 ## v0.239.6 (2026-12-14)
 
 ### 🐛 Fix a bug
