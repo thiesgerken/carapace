@@ -218,10 +218,12 @@ Manual and API-triggered runs may include an optional free-form payload string. 
 
 The Automations page (`/automations`, in the account menu) is one page with two views:
 
+<a href="assets/screenshots/automation-overview.png" aria-label="Automation run outcomes (full size)">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/automation-overview-dark.png">
   <img src="assets/screenshots/automation-overview.png" alt="Automation overview: Backup check is paused after a successful run, Price watch failed but is still scheduled, Paper inbox has never run, and Mail triage shows several recent runs." width="1000">
 </picture>
+</a>
 
 - **Overview** (`/automations`): pausing stops scheduled runs. A failed last run doesn't pause the schedule. The switch takes effect immediately, as does a manual run (`trigger_kind: "manual"`). The rest of the card opens the automation. Without automations the page offers one action, creating the first.
 

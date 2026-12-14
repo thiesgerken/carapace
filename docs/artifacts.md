@@ -40,10 +40,12 @@ self-contained.
 
 The first reference and later updates (“Artifact updated”) start collapsed outside tool-activity groups. Even the first reference here shows the monthly trend added later:
 
+<a href="assets/screenshots/live-dashboard.png" aria-label="Live dashboard and session artifacts (full size)">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/live-dashboard-dark.png">
   <img src="assets/screenshots/live-dashboard.png" alt="The original Q3 sales reference expanded with the latest monthly trend. Content lists the current dashboard and the struck-through sales-draft beside it." width="1000">
 </picture>
+</a>
 
 When a new reference arrives, all references to that slug in the open chat reload their titles and previews. Changes pushed without a new reference show on the next page load. A renamed or deleted artifact shows its slug and “no longer exists” instead of a preview or link.
 

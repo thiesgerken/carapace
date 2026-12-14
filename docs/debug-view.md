@@ -79,10 +79,12 @@ failed, budget-stopped or stopped one.
 The newest turn is selected by default. The timeline follows new turns live until you select an older one.
 The list scales durations to the longest turn. Turns from before timing was recorded have no timeline.
 
+<a href="assets/screenshots/turn-timeline.png" aria-label="Turn timing and nested spans (full size)">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/turn-timeline-dark.png">
   <img src="assets/screenshots/turn-timeline.png" alt="A pancake recipe turn with its wall-time breakdown above the expanded read_skill and exec spans. The sentinel request sits inside the domain check on the same time axis." width="1000">
 </picture>
+</a>
 
 - **Summary**: wall time is system time plus time spent waiting for you. The agent's LLM time splits
   into waiting for the first token, thinking and output. **Sentinel** covers sentinel calls, their LLM
