@@ -44,6 +44,11 @@ def file_backend_disabled_message(name: str) -> str:
     )
 
 
+class FileBackendDisabledError(CredentialBackendError):
+    def __init__(self, name: str) -> None:
+        super().__init__(file_backend_disabled_message(name))
+
+
 class UnknownBackendError(KeyError):
     """Vault path names a backend that is not configured.
 
@@ -82,7 +87,7 @@ class CredentialRegistry:
     def _require_complete_search(self) -> None:
         # A partial listing would make stored credentials look as if they had been deleted.
         if self._disabled_files:
-            raise CredentialBackendError(file_backend_disabled_message(self._disabled_files[0]))
+            raise FileBackendDisabledError(self._disabled_files[0])
 
     def _resolve(self, vault_path: str) -> tuple[VaultBackend, str]:
         """Split *vault_path* into backend + identifier and return both."""
@@ -92,7 +97,7 @@ class CredentialRegistry:
         backend = self._backends.get(prefix)
         if backend is None:
             if prefix in self._disabled_files:
-                raise CredentialBackendError(file_backend_disabled_message(prefix))
+                raise FileBackendDisabledError(prefix)
             raise UnknownBackendError(f"Unknown credential backend: {prefix!r}")
         return backend, identifier
 

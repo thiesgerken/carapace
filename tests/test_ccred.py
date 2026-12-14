@@ -68,7 +68,7 @@ def test_disabled_file_backend_explains_how_to_reenable(
             request.full_url,
             503,
             "Service Unavailable",
-            {"X-Carapace-Error": "credential-backend"},
+            {"X-Carapace-Error": "file-backend-disabled"},
             io.BytesIO(message.encode()),
         )
 

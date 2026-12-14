@@ -136,7 +136,7 @@ def test_upfront_request_prints_only_safe_backend_errors(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], backend_error: bool
 ) -> None:
     message = "File backend disabled. Set CARAPACE_ALLOW_FILE_CREDENTIAL_BACKEND=true."
-    headers = {"X-Carapace-Error": "credential-backend"} if backend_error else {}
+    headers = {"X-Carapace-Error": "file-backend-disabled"} if backend_error else {}
 
     def fail(request: urllib.request.Request) -> Any:
         raise urllib.error.HTTPError(

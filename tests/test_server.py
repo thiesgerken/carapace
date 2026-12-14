@@ -4218,8 +4218,25 @@ def test_sandbox_list_credentials_backend_error_returns_503(client, auth_headers
     resp = TestClient(sandbox_app).get("/credentials", headers=_sandbox_basic_auth(sid))
 
     assert resp.status_code == 503
-    assert resp.headers["X-Carapace-Error"] == "credential-backend"
-    assert resp.text == "Bitwarden backend unavailable"
+    assert "X-Carapace-Error" not in resp.headers
+    assert resp.json() == {"detail": "Bitwarden backend unavailable"}
+
+
+def test_only_disabled_file_errors_are_printable_by_the_sandbox_helpers(
+    client: TestClient, auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CARAPACE_ALLOW_FILE_CREDENTIAL_BACKEND", "false")
+    backend = FileCredentialBackendConfig(path="secrets.env")
+    srv._auth_store.update_user("thies", {"config": UserConfig(credentials={"backends": {"dev": backend}})})
+    sid = client.post("/api/sessions", headers=auth_headers).json()["session_id"]
+    _running_exec("ccred list", approved={("<list>", None)})
+    sandbox = TestClient(sandbox_app)
+    headers = _sandbox_basic_auth(sid)
+    for path in ("/credentials", "/credentials/dev/token"):
+        response = sandbox.get(path, headers=headers)
+        assert response.status_code == 503
+        assert response.headers["X-Carapace-Error"] == "file-backend-disabled"
+        assert "CARAPACE_ALLOW_FILE_CREDENTIAL_BACKEND=true" in response.text
 
 
 def test_sandbox_fetch_credential_kind_reaches_the_sentinel(client, auth_headers, monkeypatch):
@@ -4993,7 +5010,8 @@ def test_sandbox_fetch_credential_backend_error_returns_503(client, auth_headers
     sid = create_resp.json()["session_id"]
 
     mock_reg = MagicMock()
-    mock_reg.fetch_metadata = AsyncMock(side_effect=CredentialBackendError("Bitwarden backend unavailable"))
+    detail = "Bitwarden backend unavailable at https://vault.example/?token=sensitive"
+    mock_reg.fetch_metadata = AsyncMock(side_effect=CredentialBackendError(detail))
     monkeypatch.setattr(srv, "_credential_registry_for_session", AsyncMock(return_value=mock_reg), raising=False)
     srv._engine.sandbox_mgr.verify_session_token.side_effect = lambda s, t: s == sid and t == "secret"
 
@@ -5002,8 +5020,7 @@ def test_sandbox_fetch_credential_backend_error_returns_503(client, auth_headers
     resp = sb_client.get("/credentials/bw/id-1", headers={"Authorization": f"Basic {basic}"})
 
     assert resp.status_code == 503
-    assert resp.headers["X-Carapace-Error"] == "credential-backend"
-    assert resp.text == "Bitwarden backend unavailable"
+    assert "X-Carapace-Error" not in resp.headers
 
 
 # --- WebSocket: basic slash commands ---

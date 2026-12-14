@@ -66,7 +66,7 @@ def _fail(e: urllib.error.HTTPError, vault_path: str | None = None) -> NoReturn:
             message = e.read().decode()
         case 404 if vault_path is not None:
             message = f"credential not found: {vault_path}"
-        case 503 if e.headers.get("X-Carapace-Error") == "credential-backend":
+        case 503 if e.headers.get("X-Carapace-Error") == "file-backend-disabled":
             message = e.read().decode()
         case _:
             message = f"{e.code} {e.reason}"
