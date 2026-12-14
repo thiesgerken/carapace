@@ -76,6 +76,7 @@ CARAPACE_URL=http://localhost:3001
 )
 ```
 
+New users can log in only after Git setup succeeds. If setup fails, retry with the same username.
 Creation also checks for an existing `knowledges/<username>/` under the server data directory. Move it
 aside before creating the account; carapace will not give a new user an existing repo. This applies to
 the initial `admin` too. If no enabled administrator remains and `admin` was deleted, startup fails
