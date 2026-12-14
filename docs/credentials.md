@@ -64,9 +64,17 @@ Credentials are accessible as `dev/github-token`, `dev/smtp-password`, etc. See 
 
 ### Bitwarden / Vaultwarden backend (optional)
 
-The `bitwarden` backend talks to a `bw serve` endpoint. With Docker Compose, the endpoint defaults to `http://127.0.0.1:8087`.
+**Compose sidecar: trusted users only.** The sidecar logs in to one vault and runs `bw serve` at
+`http://127.0.0.1:8087` in the server's network namespace. Your vault login stays in the sidecar,
+but every carapace user can point a backend at that same vault. `basic_auth` only sends an HTTP
+header. The sidecar does not check it, and users control their own `expose` and `hide` filters.
 
-This uses a `bw serve` sidecar container that shares the server's network namespace. carapace never sees your vault credentials — they stay in the sidecar.
+If users need separate vaults, leave the shared sidecar off. Give each user a separate vault behind
+a proxy that authenticates that user, and configure the proxy URL and matching `basic_auth` on their
+backend. Keep the underlying `bw serve` listener reachable only by its proxy. See the
+[per-user Kubernetes example](kubernetes.md#bitwarden--vaultwarden-credential-backends).
+
+To share a vault with trusted users in Compose:
 
 1. Add your Bitwarden credentials to `.env`:
 
@@ -117,9 +125,6 @@ users:
         backends:
           personal:
             type: bitwarden
-            basic_auth:
-              username: thies
-              password: user-specific-random-proxy-password
             expose:
               - "9742101e-68b8-4a07-b5b1-9578b5f88e6f"
               - "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
