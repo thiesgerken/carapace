@@ -84,13 +84,20 @@ The list scales durations to the longest turn. Turns from before timing was reco
   <img src="assets/screenshots/turn-timeline.png" alt="A pancake recipe turn with its wall-time breakdown above the expanded read_skill and exec spans. The sentinel request sits inside the domain check on the same time axis." width="1000">
 </picture>
 
-- **Summary**: the bars in the waterfall can overlap. Each instant of the turn counts once, for the sequential main path: starting at the
+- **Summary**: wall time is system time plus time spent waiting for you. The agent's LLM time splits
+  into waiting for the first token, thinking and output. **Sentinel** covers sentinel calls, their LLM
+  requests, proxy domain checks and the gates of older turns. **Compaction** includes its own LLM
+  requests. Preparation (`turn.prepare`), sandbox, skills, exec and files, and credentials count
+  separately. **Other** is measured work without a category, like a tool's own time outside its `exec`.
+
+  The bars in the waterfall can overlap. Each instant counts once, for the sequential main path: starting at the
   turn, it steps into the running child that started first, level by level, and the instant
   belongs to where that stops, so parallel work never counts twice. Anything inside a `wait` span
   is waiting for you, except the `exec lock` wait: that is a call queued behind another command, so its
   time goes to the main path like any other. Instants that stop at the turn itself are not covered: time no span measured.
-- **Waterfall**: collapsing a span hides its children while the turn is shown. Running spans grow until
-  they end. Hover over the icon for the span kind and name. An LLM phase without its timestamp
+- **Waterfall**: errors are red, interrupted spans grey and waits hatched. Collapsing a span hides its
+  children while the turn is shown. Running spans grow until they end. Hover over the icon for the
+  span kind and name. An LLM phase without its timestamp
   collapses into its neighbour. The tooltip and details show output tokens and tokens per second
   of generation, measured from the first token.
 - A span whose only child covers at least three quarters of it merges with that child into one

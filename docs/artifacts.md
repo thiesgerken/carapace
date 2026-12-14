@@ -68,6 +68,7 @@ no session references. History is read once per artifact view, not for listing r
 The **Content** tab of the chat's inspector has an **Artifacts** section below **Memory** that lists the
 session artifacts: the artifacts whose `index.html` this session changed through its own
 commits. Referencing an artifact with `show_artifact` doesn't make it a session artifact.
+**New** means this session created the artifact. The time shown is when this session last changed it.
 Each live entry links to `/artifacts?slug=<slug>`. Deletion keeps the entry but removes its link: the session still changed it. A rename counts as deleting the old slug and creating the new one. The section is hidden while the list is empty.
 
 `GET /api/sessions/<session_id>/artifacts` computes the list on every call from one
