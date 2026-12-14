@@ -1,6 +1,18 @@
 # CHANGELOG
 
 
+## v0.239.6 (2026-12-14)
+
+### 🐛 Fix a bug
+
+- fix: provision Git before publishing a login and isolate checkout cleanup
+- fix: reserve deleted usernames so new accounts cannot inherit earlier data
+- fix: resolve React Compiler rule violations in chat and memory views
+
+### ⬆️ Upgrade dependencies
+
+- chore: replace ESLint with Oxlint and upgrade TypeScript to 7
+
 ## v0.239.5 (2026-12-14)
 
 ### 🐛 Fix a bug
