@@ -168,11 +168,24 @@ Retry and reset are WebSocket actions; fork is a REST action.
 
 A message sent while a turn runs waits in the session's **queue** instead of being refused. The queue lives in its own table (`session_queue`), not in the session state that a running turn writes back whole, so it survives reloads, other devices and restarts. It holds any number of messages, each with its attachments and, for an automation run, its trigger.
 
-- **Send**: `POST /api/sessions/{id}/messages` with `content`, `attachments` and `interrupt` (default `false`). The server decides: an idle session starts a turn and answers `{"outcome": "started", "turn_id": …}`. A busy session (a turn runs, or the history is being compacted) queues the message and answers `{"outcome": "queued", "queued_message_id": …}`. The decision and the claim of the session happen with nothing in between, so a send at the moment a turn ends neither fails nor races.
-- **Starting takes the queue along.** A turn that starts in an idle session takes the whole queue in order, then the new message, as one turn with several user messages ([Turns with several user messages](#turns-with-several-user-messages)). Retry does the same after the retried turn's messages.
-- **Flush.** The end of a turn that answered or was stopped starts the next turn from the whole queue. A turn the agent of an unattended session ends with `task_failed` answered: it counts as [failed](#session-status), but its queue goes on, so one verdict like "could not do it today" does not stall the runs that follow. The end of a history compaction (`/compact`, `/uncompact`, also a failed one) starts it for what was queued during the compaction: always when the queue was empty before, and for a queue a turn that failed without an answer left only when the user sent a message or marked one "send now" meanwhile, as an idle send or send now takes it along. A run alone never restarts a stalled queue. Any other end of a turn leaves the queue alone: a turn cut off by a shutdown or a deploy (the queue waits across the restart), and a turn that failed without an answer (budget reached, model disabled, provider not connected, an unexpected error), so that a session that keeps failing does not run into the same failure again by itself. The queue then waits for the next send or Retry.
-- **Interrupt** is "queue, then stop": with `interrupt: true` the message joins the end of the queue and the running turn is stopped, and its end starts the next turn from the queue. During a compaction it only queues.
-- **Send now**: `POST /api/sessions/{id}/queue/{queued_message_id}/send-now` (`204`) marks a queued message, and the running turn hands it to the agent at its next model call: after the current tool results, in the same request, before the agent decides its next step. The run after an answered approval picks it up too. A marked message overtakes older unmarked ones. It becomes a user message of the running turn where the agent read it (a user event with the turn's `turn_id`, a `user_message` notice, an action log entry), and it restarts the [autonomy limit](#autonomy-limit)'s count, like any user message. If the turn answers without another model call, the marked message stays queued and the turn's end starts the next turn with it like any other. A turn that ends any other way (failed without an answer, cut off by a restart) unmarks it: send now means nothing without a running turn, so it waits like any queued message. In an idle session (a queue a turn that failed without an answer left) send now starts a turn with the whole queue, in order. `409` once the message is no longer queued. Only the user marks: automations never mark their own runs.
+```mermaid
+stateDiagram-v2
+    state "Next turn" as Next
+    state "Queued" as Q
+    state "This turn" as Now
+    state "Stalled" as Wait
+    [*] --> Q: Busy send
+    Q --> Now: Send now<br/>Next model call
+    Q --> Wait: Failure with no<br/>answer or restart
+    Wait --> Next: Send, Retry<br/>or Send now
+    Q --> Next: Answer, even<br/>task_failed, or<br/>Stop / Interrupt
+```
+
+- **Send**: `POST /api/sessions/{id}/messages` with `content`, `attachments` and `interrupt` (default `false`) returns `{"outcome": "started", "turn_id": …}` or `{"outcome": "queued", "queued_message_id": …}`. Busy means a turn or compaction is running. The decision and the claim of the session happen with nothing in between, so a send at the moment a turn ends neither fails nor races.
+- **Order.** A new turn takes the whole queue in order, even when **Send now** restarts a stalled queue. An idle send starts a turn with the new message after the queue ([Turns with several user messages](#turns-with-several-user-messages)). Retry takes the queue after the retried turn's messages. An unattended `task_failed` verdict counts as [failed](#session-status) but is an answer. Failure without an answer (budget reached, model disabled, provider not connected, unexpected error) leaves the queue waiting rather than repeating the failure. A shutdown or deploy also leaves it waiting across the restart.
+- **Interrupt** (`interrupt: true`) appends the message before stopping the turn. During compaction it only queues.
+- **Send now**: `POST /api/sessions/{id}/queue/{queued_message_id}/send-now` (`204`) marks the message if the session is busy. Only a running turn can take a marked message ahead of older unmarked ones. It joins the request after the current tool results, even on resuming after approval. It becomes a user message of the running turn where the agent read it (a user event with the turn's `turn_id`, a `user_message` notice, an action log entry), and it restarts the [autonomy limit](#autonomy-limit)'s count, like any user message. If no further model call comes, the message follows the ordinary queue path. A failure without an answer or a restart clears the mark. `409` once the message is no longer queued. Only the user marks: automations never mark their own runs.
+- **Compaction.** The end of a history compaction (`/compact`, `/uncompact`, also a failed one) starts a turn for what was queued during the compaction: always when the queue was empty before, and for a queue a turn that failed without an answer left only when the user sent a message or marked one "send now" meanwhile, as an idle send or send now takes it along. A run alone never restarts a stalled queue.
 - **Recall**: `DELETE /api/sessions/{id}/queue/{queued_message_id}` takes the message out and answers `{"content", "attachments", "trigger"}`. Once a turn has taken the message (or another client recalled it first), the answer is `409`. To change a queued message, recall it, edit it and send it again: it goes to the end of the queue.
 - Reset leaves the queue alone, a fork does not copy it, and archiving keeps it. An archived session refuses send, send now and recall with `409`. A restored session's queue waits for the next send.
 - Every change of the queue, and every connect, sends the whole queue to the session's sockets as a `queue` notice ([websocket-session.md](websocket-session.md)). A queued message is no `user_message` yet: that comes when a turn takes it.
@@ -391,26 +404,39 @@ Pulling from and pushing to an external Git remote are no shorthands; the web UI
 
 For the two questions you can get in the chat, see [Why am I being asked?](before-you-chat.md#why-am-i-being-asked).
 
-The approval gate holds tool calls over the [autonomy limit](#autonomy-limit) for the user. Tool calls are never escalated by the sentinel; its escalations of boundary requests and pushes have their own messages (domain access, credential access, git push). The flow:
+The approval gate holds tool calls over the [autonomy limit](#autonomy-limit) for the user. Tool calls are never escalated by the sentinel; its escalations of boundary requests and pushes have their own messages (domain access, credential access, git push). An attended turn can pause twice, even for one `exec`:
 
-1. Agent loop receives `DeferredToolRequests` (tools that need approval)
-2. `ApprovalRequest` is broadcast to all session subscribers (WebSocket clients)
-3. The request includes the reason ("Autonomy limit reached (N tool calls without you)"), tool name, and arguments
-4. Agent loop blocks waiting on the approval queue
-5. User approves or denies in the web UI, or a script with `POST /api/sessions/{id}/approvals/{request_id}`
-6. `ApprovalResponse` is routed back through the approval queue
-7. Agent resumes with the approved tools (denied tools receive a `ToolDenied` message)
+```mermaid
+---
+config:
+  sequence:
+    width: 82
+    actorMargin: 16
+    diagramMarginX: 4
+    messageMargin: 24
+    height: 45
+    mirrorActors: false
+    messageFontSize: 14
+    noteFontSize: 14
+---
+sequenceDiagram
+    participant S as Server
+    participant U as You
+    Note over S,U: Autonomy limit reached<br/>before the tool runs
+    S->>U: WebSocket: continue?
+    Note over S,U: Expires with the turn
+    U->>S: REST: continue
+    Note over S,U: New host during exec<br/>Sentinel escalates
+    S->>U: WebSocket: allow host?
+    Note over S,U: Expires with this exec
+    U->>S: REST: allow or deny
+```
+
+Both answers go to `POST /api/sessions/{id}/approvals/{request_id}`. For `DeferredToolRequests`, the agent loop waits on the approval queue. Each `ApprovalRequest` gives subscribers the reason (“Autonomy limit reached (N tool calls without you)”), tool name and arguments. Once the loop has an `ApprovalResponse` for each call, approved calls run and denied ones get `ToolDenied`.
 
 ### Proxy domain approvals
 
-A separate approval flow handles domain requests from sandbox containers:
-
-1. Sandbox container makes an outbound request through the proxy
-2. Proxy checks the domain against what the running exec has been approved for
-3. If unknown, proxy calls the sentinel via the security module
-4. If sentinel escalates, a `DomainAccessApprovalRequest` is sent to subscribers
-5. User decides (allow/deny)
-6. Decision is applied and the proxy responds
+A proxy request for a domain already granted to this `exec` needs no new domain verdict. Otherwise the security module checks it. Only an escalation sends subscribers a `DomainAccessApprovalRequest`. Denial blocks the request, not the whole command.
 
 ### Unanswered requests
 

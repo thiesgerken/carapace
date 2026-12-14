@@ -38,7 +38,39 @@ There is currently no separate WebSocket `presence_update` message type. Presenc
 
 ## Fresh connect (server → client, in order)
 
-After `subscribe` succeeds:
+Saved history comes from REST independently of the socket. On reconnect the web UI drops its open text and thinking bubbles before the first socket message. A replay opens a bubble if none exists.
+
+```mermaid
+---
+config:
+  sequence:
+    width: 82
+    actorMargin: 16
+    diagramMarginX: 4
+    messageMargin: 24
+    height: 45
+    mirrorActors: false
+    messageFontSize: 14
+    noteFontSize: 14
+---
+sequenceDiagram
+    participant S as Server
+    participant C as Client
+    par History
+        S-->>C: REST: saved messages
+    and Socket subscription
+        Note over S,C: Snapshot unsaved stream,<br/>buffer live events
+        S->>C: Status, then queue
+        S->>C: Open spans
+        S->>C: Pending approvals,<br/>then escalations
+        S->>C: Unsaved stream replay
+        Note over S,C: Replace open text<br/>or thinking
+        S->>C: Buffered events, then live
+        Note over S,C: Append in order
+    end
+```
+
+Wire fields after subscription:
 
 1. **`status`** — `StatusUpdate`
    - `agent_running`: whether an agent turn task is still running (e.g. after reconnect).
@@ -58,14 +90,10 @@ After `subscribe` succeeds:
    - `credential_approval_request` if `kind == "credential_access"`
    - otherwise `domain_access_approval_request` (domain / proxy escalation)
 
-6. **The running request's stream (zero or more)**: what the agent's model request has streamed so far and no saved message holds yet, so a client that connects in the middle does not start with the tail:
+6. **Unsaved stream replay (zero or more)**:
    - `token` with `replayed: true`: the whole text written since the last saved assistant message (the narration before a tool call is saved when that call starts, the final answer at the turn's end).
    - `thinking` with `replayed: true`: the request's thinking so far, only while thinking is what the model writes right now (no text or tool call has followed it).
    - `tool_call_start` and one `tool_call_delta` with the args written so far, for every call the model is still writing.
-
-   A replayed `token` or `thinking` replaces the text of the client's open bubble (or opens one); live chunks are appended. The web UI also drops its open text and thinking bubbles when the socket reconnects, before the first message: what was saved while it was down comes with the history, the rest with this replay. So a socket that reconnects without a reload shows nothing twice.
-
-If an agent turn was already in progress, new subscribers then receive **broadcast** events (`token`, `tool_call`, etc.) as they occur. Broadcasts that happen during the handshake are held back and sent after it, in order: the first live chunk continues exactly where the replayed text ends.
 
 ## Client → server
 
@@ -246,9 +274,7 @@ Present when something decided about the call. An agent tool call that just runs
 
 ## Reconnect behaviour
 
-- Pending **tool** approvals and **escalations** are **re-sent** on every new subscription so a refreshed browser can answer them.
-- Ongoing streaming and tool events only arrive while connected. On connect the socket replays what the running model request has streamed and no saved message holds yet (see the connect sequence); everything saved comes from the history API.
-- A reconnect with the same `client_id` marks the session active again in the presence registry, which can clear any pending push notifications for that session.
+[Every subscription](#fresh-connect-server--client-in-order) restores pending questions, so a refreshed browser can answer them. A reconnect with the same `client_id` marks the session active again in the presence registry, which can clear any pending push notifications for that session.
 
 ## Related code
 
