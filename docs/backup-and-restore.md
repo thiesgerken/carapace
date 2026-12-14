@@ -51,8 +51,6 @@ Check that UID/GID `999:999` can write to `./data` and that the knowledge repos 
 
 ## Kubernetes
 
-> **Untested:** The Helm restore procedure below hasn't been verified end to end. Don't rely on it for recovery yet.
-
 The examples use the [Helm quick start](kubernetes.md#quick-start) names: release and namespace `carapace`, database and role `carapace`. Substitute your actual names throughout. Keep your chart version, values, referenced Secrets and ConfigMaps, including the [Postgres credentials](kubernetes.md#database). A password generated for a new database doesn't change the password in an existing one.
 
 ### Access the server volume while the server is stopped
