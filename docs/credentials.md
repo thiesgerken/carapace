@@ -34,36 +34,80 @@ Users edit their own backends under Settings -> Account, which saves through `PA
 The admin route `PATCH /api/admin/users/{username}` (body `{"config": {"credentials": {...}}}`) instead
 merges the supplied fields recursively, keeping backends omitted from the patch.
 
-The file backend is disabled by default. Enable it with `CARAPACE_ALLOW_FILE_CREDENTIAL_BACKEND=true` only when the
-users who can influence credential backend configuration are trustworthy: a file backend path is read by the server
-process and can point at arbitrary files the backend can access.
-
 Each user can point at their own vault proxy and authentication boundary. Admin API responses redact backend proxy
 passwords, and updates that omit an existing proxy password keep the stored value.
 
-Password fields are write-only in Settings -> Account: responses report whether a password is configured, but never
-return the stored value. The file backend is only accepted when `CARAPACE_ALLOW_FILE_CREDENTIAL_BACKEND=true` is set on
-the server process.
-
-Supported backend types:
-
-- `file`: reads `key=value` pairs from a secrets file (`path` defaults to `<data_dir>/secrets.env`). This backend is
-  ignored unless `CARAPACE_ALLOW_FILE_CREDENTIAL_BACKEND=true` is set on the server process.
-- `bitwarden`: talks to an externally managed `bw serve` endpoint (typically a companion container or a separate Pod behind a proxy). The Docker Compose `bw` service uses env vars such as `BW_SERVER_URL` (vault base URL for the CLI login). Empty `BW_SERVER_URL` is applied as US cloud via `bw config server bitwarden.com` when it first differs from the value stored under the Bitwarden CLI data directory (`$BW_DATA_DIR/carapace-state/`, e.g. on a Docker volume or Kubernetes PVC); the Bitwarden CLI process only logs out and re-runs `bw config server` when that env changes. See `docs/quickstart.md` for the full Docker Compose variable list.
-
-For a standalone Kubernetes `bw serve` Pod, keep `bw serve` bound to localhost inside that Pod and expose an nginx
-proxy with HTTP Basic Auth. The proxy has to send `Host: 127.0.0.1:<port>` upstream and no `Origin` header: `bw serve`
-answers 403 to any other Host and to any request with an Origin (the chart's sidecar does both). Configure the matching `basic_auth` block on the user's Bitwarden backend. carapace redacts
-the proxy password from auth/admin API responses, but stores it in the user's `config` column in the database.
+Password fields are write-only in Settings -> Account: responses report whether a password is configured, but never return the stored value.
 
 Each credential is addressed by `vault_path` as `<backend>/<id>`, for example:
 
 - `dev/github-token`
 - `personal/9742101e-68b8-4a07-b5b1-9578b5f88e6f`
 
+### File backend (local trusted users only)
+
+The file backend is disabled by default. Enable it with `CARAPACE_ALLOW_FILE_CREDENTIAL_BACKEND=true` only when the
+users who can influence credential backend configuration are trustworthy: a file backend path is read by the server
+process and can point at arbitrary files the backend can access.
+
+The `file` backend reads `key=value` pairs. With Compose, the default path is `data/secrets.env` on the host. Create it before adding the backend. For example:
+
+```env
+github-token=ghp_xxxxxxxxxxxx
+smtp-password=myapppassword
+brave-api-key=your-brave-search-api-key
+```
+
+In your account's credential settings, name the backend `dev` and leave `path` unset. It defaults to `<data_dir>/secrets.env`. If the server has already loaded the file, restart it after editing the file: the backend reads it into memory once.
+
+Credentials are accessible as `dev/github-token`, `dev/smtp-password`, etc. See [Bind a Brave Search key](#bind-a-brave-search-key) for an example.
+
+### Bitwarden / Vaultwarden backend (optional)
+
+The `bitwarden` backend talks to a `bw serve` endpoint. With Docker Compose, the endpoint defaults to `http://127.0.0.1:8087`.
+
+This uses a `bw serve` sidecar container that shares the server's network namespace. carapace never sees your vault credentials — they stay in the sidecar.
+
+1. Add your Bitwarden credentials to `.env`:
+
+```env
+# Optional. Empty means US cloud; the sidecar applies that once via `bw config server bitwarden.com`,
+# records it under $BW_DATA_DIR/carapace-state/ (Compose mounts a named volume on /var/lib/bitwarden-cli), and only
+# runs logout + `bw config server` again if you change this value. EU / self-hosted: set explicitly.
+# BW_SERVER_URL=
+
+BW_EMAIL=you@example.com
+BW_CLIENTID=user.xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
+BW_CLIENTSECRET=xxxxxxxxxxxxxxxxxxxx
+BW_MASTER_PASSWORD=your-master-password
+```
+
+`BW_EMAIL` is required when using password login (no API key). `BW_CLIENTID` and `BW_CLIENTSECRET` are API keys generated in the Bitwarden web UI (Account Settings → Keys). Use them if your account has 2FA — password-only login would prompt for a TOTP code, which cannot work non-interactively in the sidecar.
+
+If the logs show password login but you intended API key login, both `BW_CLIENTID` and `BW_CLIENTSECRET` must be non-empty in the environment Compose sees (check `.env` spelling and that variables are not commented out).
+
+Self-hosted **Vaultwarden 1.35.5 or newer** is required for API-key login with the bundled Bitwarden CLI 2026.4.2. Older servers can fail with `TypeError: ... toWrappedAccountCryptographicState`; upgrade Vaultwarden (see [vaultwarden#6912](https://github.com/dani-garcia/vaultwarden/issues/6912)).
+
+2. Start the sidecar:
+
+```bash
+docker compose up -d --scale bw=1
+```
+
+Startup messages from the entrypoint go to the **`bw` container** — use `docker compose logs -f bw` (not only `carapace`). Without a TTY, stdout is often block-buffered and lines can appear late or only after exit; this stack allocates a TTY for `bw` and logs progress to stderr so `docker compose logs` shows them as they run. The `bitwarden-cli-data` volume keeps Bitwarden CLI login/device state and the cached server URL across container recreation; removing that volume applies `BW_SERVER_URL` from scratch on the next start.
+
+**Existing Compose installs:** the Bitwarden container runs as UID/GID 999. If its named volume was created by the root-running image, stop the stack with `docker compose down`, then remove only `<project>_bitwarden-cli-data` with `docker volume rm <project>_bitwarden-cli-data` once, or change that volume's ownership to `999:999`. This cache contains login/session state, not the vault itself. Recreating it triggers a login and may send one “new login” email. Do not use `docker compose down -v`, which would also delete the database volume.
+
+Set the backend type to `bitwarden` in your account's credential settings. With the Compose sidecar, leave the URL at its default. Credentials are accessible by their Bitwarden UUID: `personal/9742101e-68b8-4a07-b5b1-...`. Look up UUIDs in the Bitwarden web UI or via `bw list items`.
+
+For a standalone Kubernetes `bw serve` Pod, keep `bw serve` bound to localhost inside that Pod and expose an nginx
+proxy with HTTP Basic Auth. The proxy has to send `Host: 127.0.0.1:<port>` upstream and no `Origin` header: `bw serve`
+answers 403 to any other Host and to any request with an Origin (the chart's sidecar does both). Configure the matching `basic_auth` block on the user's Bitwarden backend. carapace redacts
+the proxy password from auth/admin API responses, but stores it in the user's `config` column in the database.
+
 ### Exposure controls
 
-Each backend can restrict visible credentials:
+By default, the backend lists all its entries. To restrict which credentials carapace can see, set `expose` or `hide` in your account's credential settings:
 
 ```yaml
 users:
@@ -78,6 +122,7 @@ users:
               password: user-specific-random-proxy-password
             expose:
               - "9742101e-68b8-4a07-b5b1-9578b5f88e6f"
+              - "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
             # or:
             # hide:
             #   - "deadbeef-..."
@@ -95,6 +140,18 @@ A skill declares the credentials its commands need as credential slots in its fl
 A command that needs a credential in a file writes it itself (`ccred get <vault_path> -o <file>`) and removes it when done.
 
 The web UI binds slots with a server-side search ([skill-flakes.md](skill-flakes.md#skillsconfigjson)): `GET /api/knowledge/credentials?q=…` and `GET /api/knowledge/credentials/<vault path>` (browser session only, no sentinel review, since the user looks at their own vault) return name, username, URI host, folder, entry type and backend, never values (the search only logins and untyped entries, the ones whose password a slot can use), and apply the exposure controls like every other access. Those extra fields exist only there: the sandbox's listing below keeps to name, vault path and description.
+
+### Bind a Brave Search key
+
+The bundled `web` skill uses Brave Search by default. Its credential slot `BRAVE_API_KEY` needs a binding to the entry that holds your key, which carapace hands to the skill as `BRAVE_API_KEY` when it runs.
+
+You can get a Brave Search API key at <https://brave.com/search/api/>. Store the key as `brave-api-key` in the [file backend](#file-backend-local-trusted-users-only) named `dev`. In the settings for `web`, search for `brave-api-key` in the `BRAVE_API_KEY` picker, bind `dev/brave-api-key` and enable the skill. The [saved entry](skill-flakes.md#skillsconfigjson) in `skills/config.json` contains the path, not the key:
+
+```json
+{"web": {"credentials": {"BRAVE_API_KEY": "dev/brave-api-key"}}}
+```
+
+If you edit the file by hand, remove `"enable": false` from the entry and push the change. [Test the binding with a search](quickstart.md#test-the-bundled-web-skill).
 
 ## On-demand use with `ccred`
 
