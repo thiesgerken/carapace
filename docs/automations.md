@@ -148,7 +148,7 @@ They apply only to the sessions the automation created: the server finds the aut
 
 **The skill list is not a sandbox.** For a session of the automation:
 
-- the [skill catalog](skills.md#discovery-progressive-disclosure) in the system prompt and `list_skills` hold only its skills (the catalog is still taken once per session, so the prompt prefix stays fixed for the session's lifetime);
+- the [skill catalog](skills.md#how-the-agent-discovers-skills-progressive-disclosure) in the system prompt and `list_skills` hold only its skills (the catalog is still taken once per session, so the prompt prefix stays fixed for the session's lifetime);
 - `read_skill` refuses any other skill, so no other skill's commands reach the sandbox's `PATH`;
 - `cgate request --command` for a command of another skill is refused.
 

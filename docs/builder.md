@@ -73,7 +73,7 @@ Installing and uninstalling a skill from the web UI ([skills.md](skills.md#insta
 
 ### Catalogs
 
-`POST /catalog` reads a [catalog](skills.md#discovering-skills-catalogs), a skills flake elsewhere:
+`POST /catalog` reads a [catalog](skills.md#how-you-discover-skills-in-catalogs), a skills flake elsewhere:
 
 - `nix flake metadata --json --no-update-lock-file <ref>` resolves the reference in a throwaway store with a fetcher cache of its own, as an update check fetches: a catalog follows a branch, and the shared cache would hand a private repository's head to anyone who names it. The result has the locked URL, the locked attributes and the catalog's `flake.lock`. A reference to a local path (`path:`, `file:`, `git+file:`, a plain path) is refused before anything runs. What it resolved to is checked again before anything evaluates it, since an indirect reference resolves through the builder's registries, and so is every input of its lock.
 - When the request's `known` is that locked URL, nothing is evaluated (`"skills": null`): the server still has the skills of that version.
