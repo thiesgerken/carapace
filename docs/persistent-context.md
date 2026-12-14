@@ -1,4 +1,4 @@
-# Persistent Context and Workspace Files
+# Persistent context and workspace files
 
 Persistent context is ordinary content in the Git-backed knowledge repo: top-level workspace files, skills, archived session snapshots, and the generated `memory/` mirror.
 

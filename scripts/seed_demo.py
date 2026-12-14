@@ -3,7 +3,7 @@
 
 Usage: ``uv run python scripts/seed_demo.py DATA_DIR``, or ``--dev-stack data`` for a dev stack's own
 data dir (the stack's ``demo`` process does that). Run it against the data dir of an already started
-server (see "Screenshots" in docs/development.md): server startup closes approval requests left open
+server (see docs/screenshots.md): server startup closes approval requests left open
 by a previous process, and two demo sessions show open requests.
 
 Nothing here calls an LLM. All sessions are written directly as events, with fixed IDs and

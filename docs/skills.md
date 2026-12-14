@@ -1,4 +1,4 @@
-# Skill System
+# Skill system
 
 - **Use a [bundled skill](#bundled-skills).** Ask the agent to use it, for example to look up an article on Wikipedia. A new knowledge repo already lists the bundled skills. Some start off and may need [settings or credentials](skill-flakes.md#skillsconfigjson) for all their commands to work.
 - **Install a skill.** In **Skills**, choose one from [Discover](#how-you-discover-skills-in-catalogs) or paste its URL into [Install skill](#installing-and-uninstalling). Check the name, instructions, commands and access it asks for before you install it. See [an example with a shared skill](sharing-skills.md#consuming-a-skill).

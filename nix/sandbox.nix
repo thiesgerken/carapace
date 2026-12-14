@@ -4,7 +4,7 @@
   nodejs,
   mcpBridgeEnv,
   # The Native Linux Builder on a Mac fails once one build opens about 100k files, and nixpkgs
-  # alone has 90k; local images leave it out and fetch it on first use (see docs/development.md).
+  # alone has 90k; local images leave it out and fetch it on first use (see docs/checks-and-releases.md#native-linux-images-on-apple-silicon).
   withNixpkgsSource ? true,
 }:
 let

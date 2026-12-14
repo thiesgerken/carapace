@@ -6,7 +6,7 @@ This guide walks you through deploying carapace with Docker Compose. For Kuberne
 
 - **Git** and **Docker** with the Compose plugin
 - An **Anthropic API key** for the default models. For other providers, see [Choosing a provider](#choosing-a-provider).
-- Published images support **Linux x64**. Apple Silicon developers use the [native ARM Linux Nix builds](development.md#native-linux-images-on-apple-silicon).
+- Published images support **Linux x64**. Apple Silicon developers use the [native ARM Linux Nix builds](checks-and-releases.md#native-linux-images-on-apple-silicon).
 - The skill builder needs unprivileged user namespaces. On hosts that restrict them (including Ubuntu 23.10+), check the [host requirements](builder.md#docker-compose) or run the builder on another machine.
 
 ## 1. Create your `.env`

@@ -190,7 +190,7 @@ docker compose up -d
 
 This starts the proxy at `http://localhost:3001`, serving the frontend and routing `/api` to the backend internally.
 
-Published images target Linux x64. On Apple Silicon, build native ARM Linux images ([instructions](docs/development.md#native-linux-images-on-apple-silicon)) and run them in Compose as described in [testing images locally](docs/development.md#testing-images-locally), instead of x86 emulation. Nix is the single build/check definition for all images, the sandbox included. The maintained Compose and Helm configurations run the application images non-root with read-only roots.
+Published images target Linux x64. On Apple Silicon, build native ARM Linux images ([instructions](docs/checks-and-releases.md#native-linux-images-on-apple-silicon)) and run them in Compose as described in [testing images locally](docs/development.md#testing-images-locally), instead of x86 emulation. Nix is the single build/check definition for all images, the sandbox included. The maintained Compose and Helm configurations run the application images non-root with read-only roots.
 
 The web UI uses the same username/password login and stores the session in an HttpOnly cookie. Admin users manage local users and platform model defaults under **Admin**; every user manages their own account defaults, Git remote, and credential backends in **Settings**.
 
@@ -239,7 +239,7 @@ To run carapace from the checkout, start the dev stack in the dev shell. It runs
 process-compose up          # frontend on http://127.0.0.1:7500 for stack 0
 ```
 
-The dev shell supplies Python 3.14, uv, Node.js 24 (with npm), Helm, Skopeo, process-compose, Redis, and socat. See [docs/development.md](docs/development.md) for the dev stack, demo data, sandboxed checks, image builds, and dependency refreshes.
+The dev shell supplies Python 3.14, uv, Node.js 24 (with npm), Helm, Skopeo, process-compose, Redis, and socat. See [Dev setup](docs/development.md) for the dev stack and demo data, and [Checks, CI and releases](docs/checks-and-releases.md) for sandboxed checks, image builds, and dependency refreshes.
 
 ### Brand assets
 

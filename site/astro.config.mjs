@@ -56,9 +56,15 @@ export default defineConfig({
           'docs/auth', 'docs/chatgpt-subscription', 'docs/credentials', 'docs/git',
         ] },
         { label: 'Architecture', items: [
-          'docs/architecture', 'docs/security', 'docs/sandbox', 'docs/builder',
+          { slug: 'docs/architecture', label: 'Overview' },
+          { slug: 'docs/security', label: 'Security' },
+          { slug: 'docs/sandbox', label: 'Sandbox' },
+          'docs/builder',
         ] },
-        { label: 'Development', items: ['docs/development', 'docs/websocket-session'] },
+        { label: 'Development', items: [
+          'docs/development', 'docs/screenshots', 'docs/checks-and-releases',
+          'docs/python-module-map', 'docs/websocket-session',
+        ] },
       ],
     }),
   ],

@@ -1,4 +1,4 @@
-# Debug View
+# Debug view
 
 The debug view shows, per session and live, where each turn's time went (the **timeline**) and the
 latest **LLM context** of every agent role: exactly what went to the model in its last request, and
