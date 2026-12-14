@@ -67,7 +67,7 @@ If you add or change a user's `git` settings while the server is running (Settin
 1. Saving applies them right away to that user's repo only: carapace registers the new remote (or removes it), pulls the configured branch, and reapplies the Git identity in that user's running sandboxes. If this fails, the save is rejected and the previous settings stay in place. A save through the admin API also seeds missing bootstrap files and pushes them.
 2. Running sandboxes are not hot-migrated. They keep the clone they already have.
 3. New sessions for that user clone the refreshed repo.
-4. To sync an existing sandbox with the server repo, use **Pull** in the session's workspace sync controls, or `/reload` for a fresh clone.
+4. To sync an existing sandbox with the server repo, use [**Pull** in Workspace sync](#syncing-from-the-ui-and-api). Only use `/reload` for a fresh clone: **you lose unpushed workspace changes**, even local commits.
 
 ## Sandbox Git workflow
 
@@ -162,7 +162,7 @@ For both panels' endpoints, [API keys](auth.md#api-keys) need `sessions:read` fo
 | `/api/git/pull`                               | `POST` | Fetch and fast-forward merge from the user's upstream remote into their server repo.      |
 | `/api/git/push`                               | `POST` | Push the user's server repo to their upstream remote. Fails if no remote is configured.   |
 
-The `/reload` shorthand (`POST /api/sessions/{id}/sandbox/wipe`) destroys the session's sandbox and re-creates it on the next command. The new sandbox reclones the same owner's repo and picks up any changes pulled or pushed.
+**`/reload` discards unpushed workspace changes**, including local commits. The shorthand (`POST /api/sessions/{id}/sandbox/wipe`) destroys the session's sandbox and re-creates it on the next command. The new sandbox reclones the same owner's repo and picks up any changes pulled or pushed. To update the existing clone instead, **Pull** in **Workspace sync** runs `git pull --ff-only`.
 
 ## Local-only mode
 
