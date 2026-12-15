@@ -1,6 +1,12 @@
 # CHANGELOG
 
 
+## v0.239.8 (2026-12-15)
+
+### 🚸 Improve user experience / usability
+
+- ux: archive a chat from its own header button
+
 ## v0.239.7 (2026-12-14)
 
 ### ⬆️ Upgrade dependencies
