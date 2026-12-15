@@ -1404,6 +1404,7 @@
         }
     },
     "chatView": {
+        "archiveWhileRunning": "Archivieren geht erst, wenn der Agent fertig ist",
         "archivedNotice": "Die Session ist archiviert. Wenn du eine Nachricht sendest, wird sie automatisch aus dem Archiv zurückgeholt.",
         "inputDisabled": {
             "unattended": "Diese Session ist unbeaufsichtigt. Forke sie zuerst, um hier weiterzumachen."

@@ -18,20 +18,56 @@ export function sessionMove(session: Pick<SessionInfo, "visibility" | "attribute
   return session.attributes.archived ? null : { inBackground: session.visibility === "background", onMove };
 }
 
+type SessionArchiveAction = {
+  archived: boolean;
+  canArchive: boolean;
+  onToggleArchived: () => void;
+};
+
 type SessionAttributeActions = {
   pinned: boolean;
   favorite: boolean;
-  archived: boolean;
-  canArchive: boolean;
   attributesDisabled: boolean;
   onTogglePinned: () => void;
   onToggleFavorite: () => void;
-  onToggleArchived: () => void;
   /** Moves the session between foreground and background; null where it cannot move, like an archived row. */
   move: SessionMove | null;
 };
 
-/** The session's actions behind a `⋯` button in the chat header. */
+/**
+ * Archiving as a button of its own in the chat header, left of the menu: a chat lives until its request is done, so
+ * archiving is its everyday end. Phones show the icon only. Hidden on a session with nothing to archive yet.
+ */
+export function SessionArchiveButton({
+  archived,
+  canArchive,
+  onToggleArchived,
+  disabled,
+  disabledReason,
+}: SessionArchiveAction & {
+  disabled: boolean;
+  /** Why archiving has to wait; disables the button and becomes its tooltip. */
+  disabledReason: string | null;
+}) {
+  const t = useTranslations("chatView.actions");
+  if (!archived && !canArchive) return null;
+  const label = t(archived ? "unarchive" : "archive");
+  return (
+    <button
+      type="button"
+      onClick={onToggleArchived}
+      disabled={disabled || disabledReason !== null}
+      aria-label={label}
+      title={disabledReason ?? label}
+      className="inline-flex h-9 w-9 items-center justify-center gap-2 rounded-lg text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent sm:w-auto sm:px-2.5"
+    >
+      {archived ? <ArchiveRestore className="h-4 w-4 shrink-0" /> : <Archive className="h-4 w-4 shrink-0" />}
+      <span className="hidden sm:inline">{label}</span>
+    </button>
+  );
+}
+
+/** The session's actions behind a `⋯` button in the chat header; archiving has its own button there. */
 export function SessionMenu({
   sessionId,
   deleteDisabled,
@@ -54,7 +90,7 @@ export function SessionMenu({
 
   return (
     <ActionMenu icon={busy ? <Loader2 className="animate-spin" /> : <Ellipsis />} triggerClassName="h-9 w-9 rounded-lg">
-      <SessionAttributeItems {...attributeActions} />
+      <SessionAttributeItems {...attributeActions} archive={null} />
       <Link role="menuitem" href={`/?session=${encodeURIComponent(sessionId)}&view=debug`} className={itemClassName}>
         <Bug className="h-4 w-4 shrink-0 text-muted-foreground" />
         {t("sessionView.debug")}
@@ -75,8 +111,11 @@ export function SessionMenu({
 export function SessionRowMenu({
   className,
   onDelete,
+  archived,
+  canArchive,
+  onToggleArchived,
   ...attributeActions
-}: SessionAttributeActions & {
+}: SessionAttributeActions & SessionArchiveAction & {
   className: string;
   /** Gets the click, so Shift can skip the confirmation. */
   onDelete: (event: MouseEvent<HTMLButtonElement>) => void;
@@ -84,7 +123,7 @@ export function SessionRowMenu({
   const t = useTranslations();
   return (
     <ActionMenu icon={<Ellipsis />} className={className} triggerClassName="h-7 w-7 rounded-md">
-      <SessionAttributeItems {...attributeActions} />
+      <SessionAttributeItems {...attributeActions} archive={{ archived, canArchive, onToggleArchived }} />
       <MenuSeparator />
       <MenuButton icon={<Trash2 />} disabled={false} onClick={onDelete} destructive>
         {t("chatView.actions.delete")}
@@ -156,14 +195,12 @@ function ActionMenu({
 function SessionAttributeItems({
   pinned,
   favorite,
-  archived,
-  canArchive,
   attributesDisabled,
   onTogglePinned,
   onToggleFavorite,
-  onToggleArchived,
   move,
-}: SessionAttributeActions) {
+  archive,
+}: SessionAttributeActions & { archive: SessionArchiveAction | null }) {
   const t = useTranslations("chatView.actions");
   const tBackground = useTranslations("sidebar.background");
   return (
@@ -174,9 +211,9 @@ function SessionAttributeItems({
       <MenuButton icon={favorite ? <StarOff /> : <Star />} disabled={attributesDisabled} onClick={onToggleFavorite}>
         {t(favorite ? "unfavorite" : "favorite")}
       </MenuButton>
-      {archived || canArchive ? (
-        <MenuButton icon={archived ? <ArchiveRestore /> : <Archive />} disabled={attributesDisabled} onClick={onToggleArchived}>
-          {t(archived ? "unarchive" : "archive")}
+      {archive && (archive.archived || archive.canArchive) ? (
+        <MenuButton icon={archive.archived ? <ArchiveRestore /> : <Archive />} disabled={attributesDisabled} onClick={archive.onToggleArchived}>
+          {t(archive.archived ? "unarchive" : "archive")}
         </MenuButton>
       ) : null}
       {move ? (

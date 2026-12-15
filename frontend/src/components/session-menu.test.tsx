@@ -4,7 +4,7 @@ import { NextIntlClientProvider } from "next-intl";
 
 import english from "../../messages/en.json";
 import { click, dispatchDocumentEvent, installDom, renderReact, runInAct } from "../../test/react-test-utils";
-import { SessionMenu, SessionRowMenu, sessionMove } from "./session-menu";
+import { SessionArchiveButton, SessionMenu, SessionRowMenu, sessionMove } from "./session-menu";
 
 function renderMenu(overrides: Partial<Parameters<typeof SessionMenu>[0]> = {}, calls: string[] = []) {
   return renderReact(
@@ -13,14 +13,11 @@ function renderMenu(overrides: Partial<Parameters<typeof SessionMenu>[0]> = {}, 
         sessionId="s 1"
         pinned={false}
         favorite={true}
-        archived={false}
-        canArchive={true}
         attributesDisabled={false}
         deleteDisabled={false}
         busy={false}
         onTogglePinned={() => calls.push("pin")}
         onToggleFavorite={() => calls.push("favorite")}
-        onToggleArchived={() => calls.push("archive")}
         move={{ inBackground: false, onMove: () => calls.push("move") }}
         onDelete={() => calls.push("delete")}
         {...overrides}
@@ -31,7 +28,7 @@ function renderMenu(overrides: Partial<Parameters<typeof SessionMenu>[0]> = {}, 
 
 const items = (container: Element) => Array.from(container.querySelectorAll('[role="menuitem"]'), (item) => item.textContent);
 
-test("the session menu lists labelled actions with delete last and closes after one", async () => {
+test("the session menu lists labelled actions with delete last and closes after one, archive has its own button", async () => {
   const restore = installDom();
   try {
     const calls: string[] = [];
@@ -39,7 +36,7 @@ test("the session menu lists labelled actions with delete last and closes after 
     assert.deepEqual(items(view.container), []);
 
     await click(view.container.querySelector('button[aria-haspopup="menu"]')!);
-    assert.deepEqual(items(view.container), ["Pin", "Remove favorite", "Archive", "Move to background", "Debug view", "Copy ID", "Delete"]);
+    assert.deepEqual(items(view.container), ["Pin", "Remove favorite", "Move to background", "Debug view", "Copy ID", "Delete"]);
     assert.equal(view.container.querySelector('a[role="menuitem"]')?.getAttribute("href"), "/?session=s%201&view=debug");
 
     await click(Array.from(view.container.querySelectorAll('[role="menuitem"]')).at(-1)!);
@@ -51,10 +48,10 @@ test("the session menu lists labelled actions with delete last and closes after 
   }
 });
 
-test("the session menu hides archive when the session cannot be archived and closes on Escape", async () => {
+test("the session menu closes on Escape", async () => {
   const restore = installDom();
   try {
-    const view = await renderMenu({ canArchive: false, pinned: true });
+    const view = await renderMenu({ pinned: true });
     await click(view.container.querySelector('button[aria-haspopup="menu"]')!);
     assert.deepEqual(items(view.container), ["Unpin", "Remove favorite", "Move to background", "Debug view", "Copy ID", "Delete"]);
 
@@ -153,4 +150,48 @@ test("the move entry is offered for live sessions in both directions and never f
   assert.deepEqual(sessionMove({ visibility: "foreground", attributes }, onMove), { inBackground: false, onMove });
   assert.deepEqual(sessionMove({ visibility: "background", attributes }, onMove), { inBackground: true, onMove });
   assert.equal(sessionMove({ visibility: "foreground", attributes: { ...attributes, archived: true } }, onMove), null);
+});
+
+function renderArchiveButton(overrides: Partial<Parameters<typeof SessionArchiveButton>[0]> = {}, calls: string[] = []) {
+  return renderReact(
+    <NextIntlClientProvider locale="en" messages={english} timeZone="UTC">
+      <SessionArchiveButton
+        archived={false}
+        canArchive={true}
+        onToggleArchived={() => calls.push("archive")}
+        disabled={false}
+        disabledReason={null}
+        {...overrides}
+      />
+    </NextIntlClientProvider>,
+  );
+}
+
+test("the header's archive button archives, restores, waits for a running turn and hides on an empty session", async () => {
+  const restore = installDom();
+  try {
+    const calls: string[] = [];
+    const button = (container: Element) => container.querySelector("button");
+
+    let view = await renderArchiveButton({}, calls);
+    assert.equal(button(view.container)?.getAttribute("aria-label"), "Archive");
+    await click(button(view.container)!);
+    assert.deepEqual(calls, ["archive"]);
+    await view.unmount();
+
+    view = await renderArchiveButton({ archived: true, canArchive: false });
+    assert.equal(button(view.container)?.getAttribute("aria-label"), "Unarchive");
+    await view.unmount();
+
+    view = await renderArchiveButton({ disabledReason: "Wait" });
+    assert.equal(button(view.container)?.disabled, true);
+    assert.equal(button(view.container)?.title, "Wait");
+    await view.unmount();
+
+    view = await renderArchiveButton({ canArchive: false });
+    assert.equal(button(view.container), null);
+    await view.unmount();
+  } finally {
+    restore();
+  }
 });

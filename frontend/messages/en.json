@@ -1404,6 +1404,7 @@
         }
     },
     "chatView": {
+        "archiveWhileRunning": "Archiving waits until the agent is done",
         "archivedNotice": "This session is archived. Sending a message brings it back from the archive automatically.",
         "inputDisabled": {
             "unattended": "This session is unattended. Fork it first to continue here."
