@@ -107,7 +107,7 @@ import { hasSessionArtifacts, SessionArtifactsSection, useSessionArtifacts } fro
 import { ChatInput } from "./chat-input";
 import { OwnerBadge } from "./owner-badge";
 import { SessionHeader } from "./session-header";
-import { SessionMenu, sessionMove } from "./session-menu";
+import { SessionArchiveButton, SessionMenu, sessionMove } from "./session-menu";
 
 interface ChatViewProps {
   server: string;
@@ -2203,7 +2203,7 @@ export function ChatView({
     if (!session || updatingSessionAttribute || deletingSession) return;
 
     if (!session.attributes.archived) {
-      // Settles only after the undo window, so it doesn't hold the menu's spinner.
+      // Settles only after the undo window, so it doesn't leave the header busy.
       if (canArchiveSession(session)) void onSetSessionArchived(sessionId, true);
       return;
     }
@@ -2946,18 +2946,22 @@ export function ChatView({
             badge={session?.owner ? <OwnerBadge owner={session.owner} onOpen={onOpenAutomationSettings} /> : null}
             idAccessory={<SandboxHeaderStatus sandbox={sandbox} t={t} />}
           >
+            <SessionArchiveButton
+              archived={sessionArchived}
+              canArchive={sessionCanArchive}
+              onToggleArchived={() => void handleToggleArchived()}
+              disabled={!session || !!updatingSessionAttribute || deletingSession}
+              disabledReason={waiting ? t("archiveWhileRunning") : null}
+            />
             <SessionMenu
               sessionId={sessionId}
               pinned={sessionPinned}
               favorite={sessionFavorite}
-              archived={sessionArchived}
-              canArchive={sessionCanArchive}
               attributesDisabled={!session || !!updatingSessionAttribute || deletingSession || !onUpdateSessionAttributes}
               deleteDisabled={waiting || !!sandboxPowerAction || wipingSandbox || deletingSession || !onDeleteSession}
               busy={!!updatingSessionAttribute || deletingSession}
               onTogglePinned={() => void handleTogglePinned()}
               onToggleFavorite={() => void handleToggleFavorite()}
-              onToggleArchived={() => void handleToggleArchived()}
               move={session && onMoveSession ? sessionMove(session, () => void handleToggleVisibility()) : null}
               onDelete={() => void handleDeleteSession()}
             />

@@ -14,7 +14,7 @@ Important behavior:
 - `ask_mode` and `yolo_mode` are mutually exclusive
 - `PATCH /api/sessions/{id}` can switch an idle session between attended and unattended by setting `attributes.unattended`. While a turn runs, the server refuses the switch with `409`. Either switch updates the sentinel's policy. Switching to attended also rewrites completed `task_done` and `task_failed` calls in the model history as plain assistant text
 - archived sessions are hidden from the default session list but can still be listed explicitly through the API and shown in the web UI
-- archiving commits public sessions to knowledge and tears down the sandbox for both public and private sessions. The web UI holds the request for five seconds behind an "Archived · Undo" toast. Undo in that window, or closing the page, leaves the session as it was
+- archiving commits public sessions to knowledge and tears down the sandbox for both public and private sessions. The web UI holds the request for five seconds behind an "Archived · Undo" toast. Undo in that window, or closing the page, leaves the session as it was. The chat header shows archiving as a button of its own (disabled while a turn runs, "Unarchive" on an archived session); a sidebar row offers it in its menu
 
 The web UI also exposes turn-level controls on completed assistant turns:
 
