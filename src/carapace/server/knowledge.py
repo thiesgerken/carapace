@@ -899,7 +899,7 @@ async def get_credential(
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
-@router.get("/knowledge/browse", response_model=None)
+@router.get("/knowledge/browse", response_model=None, operation_id="browse_knowledge_root")
 @router.get("/knowledge/browse/{path:path}", response_model=None)
 async def browse_knowledge(
     user: Annotated[UserIdentity, Depends(require(Scope.knowledge, Access.read))],

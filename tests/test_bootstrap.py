@@ -22,6 +22,7 @@ def test_a_new_repo_lists_its_bundled_skills_in_skills_flake(tmp_path: Path) -> 
     # All come from carapace as inputs; nothing is copied.
     assert {(skill.name, skill.directory) for skill in listed} == {
         ("artifacts", None),
+        ("carapace-api", None),
         ("carapace-docs", None),
         ("create-skill", None),
         ("credentials", None),
@@ -34,6 +35,7 @@ def test_a_new_repo_lists_its_bundled_skills_in_skills_flake(tmp_path: Path) -> 
     assert not [path for path in (tmp_path / "skills").iterdir() if path.is_dir()]
     # The ones that need a server, a key or an endpoint first are off.
     assert json.loads((tmp_path / "skills" / "config.json").read_text()) == {
+        "carapace-api": {"enable": False},
         "ferret": {"enable": False},
         "matrix": {"enable": False},
         "web": {"enable": False},

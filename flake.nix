@@ -145,6 +145,8 @@
         {
           ci-tools = p.tools.ci;
           inherit (p) docs;
+          # The bundled carapace-api skill's command, for the repo's Claude Code skill of the same name.
+          carapace-cli = p.pkgs.callPackage ./src/carapace/assets/skills/carapace-api/cli.nix { };
         }
         // nixpkgs.lib.optionalAttrs (builtins.elem system linuxSystems) (
           {

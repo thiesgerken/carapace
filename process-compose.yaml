@@ -153,7 +153,7 @@ processes:
       http_get:
         host: 127.0.0.1
         port: ${CARAPACE_DEV_SERVER_PORT}
-        path: /openapi.json
+        path: /api/openapi.json
       # The probe keeps running after start-up and each one is an access-log line, so not too often.
       initial_delay_seconds: 5
       period_seconds: 10
