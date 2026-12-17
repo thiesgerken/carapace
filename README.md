@@ -41,11 +41,12 @@ carapace is a self-hosted AI agent with a web UI for operators who want an assis
 
 ## Bundled skills
 
-Every new knowledge repo comes with a few skills. Three of them stay off until you give them what they need in `skills/config.json`. Details are in [docs/skills.md](docs/skills.md#bundled-skills).
+Every new knowledge repo comes with a few skills. Four of them stay off until you give them what they need in `skills/config.json`. Details are in [docs/skills.md](docs/skills.md#bundled-skills).
 
 | Skill | What you can do with it | Needs |
 | --- | --- | --- |
 | `artifacts` | Get reports, dashboards and small tools as self-contained HTML files to open and keep. | |
+| `carapace-api` | Have the agent look into your other chats, start or message one, rename, archive or budget them, and manage your automations and settings. | Off until set up: an API key and the instance's URL ([setup](src/carapace/assets/skills/carapace-api/SETUP.md)) |
 | `carapace-docs` | Ask how to use, configure or run carapace and get links to the relevant guides. | |
 | `create-skill` | Have the agent write and refine new skills for you. | |
 | `credentials` | Let the agent use secrets from your vault, each one released for a single command. | |

@@ -50,6 +50,31 @@
         "type": "github"
       }
     },
+    "carapace-api": {
+      "inputs": {
+        "carapace": [
+          "carapace"
+        ],
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "dir": "src/carapace/assets/skills/carapace-api",
+        "lastModified": 1797543364,
+        "narHash": "sha256-O/wlHx4SfHgB+S0TFglK9i7HtGGyWG+Lc0dLt+jMC4g=",
+        "owner": "thiesgerken",
+        "repo": "carapace",
+        "rev": "1da28598bffcdf8f0e5e3887c7f204efcd138a6a",
+        "type": "github"
+      },
+      "original": {
+        "dir": "src/carapace/assets/skills/carapace-api",
+        "owner": "thiesgerken",
+        "repo": "carapace",
+        "type": "github"
+      }
+    },
     "carapace-docs": {
       "inputs": {
         "carapace": [
@@ -270,6 +295,7 @@
       "inputs": {
         "artifacts": "artifacts",
         "carapace": "carapace",
+        "carapace-api": "carapace-api",
         "carapace-docs": "carapace-docs",
         "create-skill": "create-skill",
         "credentials": "credentials",
