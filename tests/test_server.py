@@ -520,6 +520,43 @@ def test_api_key_management_requires_cookie_not_key():
     assert client.get("/api/keys", headers=key_headers).status_code == 401
 
 
+def test_auth_me_lists_an_api_keys_scopes():
+    headers = _api_key_headers(
+        "thies",
+        [ApiKeyGrant(scope=Scope.sessions, access=Access.write), ApiKeyGrant(scope=Scope.history, access=Access.read)],
+    )
+    client = TestClient(app)
+    resp = client.get("/api/auth/me", headers=headers)
+    assert resp.status_code == 200
+    assert resp.json()["username"] == "thies"
+    assert resp.json()["scopes"] == ["history:read", "sessions:write"]
+    # The settings are for keys that may read them.
+    assert resp.json()["config"] == {}
+
+
+def test_auth_me_shows_the_settings_to_a_key_with_preferences_read():
+    headers = _api_key_headers("thies", [ApiKeyGrant(scope=Scope.preferences, access=Access.read)])
+    resp = TestClient(app).get("/api/auth/me", headers=headers)
+    assert resp.json()["scopes"] == ["preferences:read"]
+    assert "timezone" in resp.json()["config"]
+
+
+def test_auth_me_has_no_scopes_for_a_session_cookie(client, auth_headers):
+    resp = client.get("/api/auth/me", headers=auth_headers)
+    assert resp.status_code == 200
+    assert resp.json()["scopes"] is None
+    assert "timezone" in resp.json()["config"]
+
+
+def test_openapi_schema_is_under_api_with_unique_operation_ids(client):
+    """OpenAPI clients such as restish turn every operation id into a command, so a duplicate would shadow a route."""
+    resp = client.get("/api/openapi.json")
+    assert resp.status_code == 200
+    ids = [operation["operationId"] for path in resp.json()["paths"].values() for operation in path.values()]
+    assert len(ids) == len(set(ids)), sorted(ident for ident in ids if ids.count(ident) > 1)
+    assert "list_sessions" in ids
+
+
 def test_list_api_keys_omits_secret():
     cookie = _headers_for_user("thies")
     client = TestClient(app)

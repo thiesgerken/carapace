@@ -112,3 +112,16 @@ copy sandbox carapace-sandbox
 copy builder carapace-builder
 CARAPACE_IMAGE_TAG=dev docker compose up -d
 ```
+
+## Debugging an instance over its API
+
+The repo's Claude Code skill [`carapace-api`](../.claude/skills/carapace-api/SKILL.md) runs the bundled [`carapace` skill](skills.md#bundled-skills)'s command from the checkout: [restish](https://rest.sh) with one subcommand per operation of the instance's [OpenAPI schema](auth.md#scripting-with-the-http-api), so you or an agent can list sessions, read their history and pending approvals, or drive a turn while debugging.
+
+It reads the instance from the main checkout's `.env`, also when it runs in a worktree, and only these two keys:
+
+```env
+CARAPACE_REMOTE_URL=https://carapace.example.com
+CARAPACE_REMOTE_API_KEY=ck_...
+```
+
+The server ignores them. `CARAPACE_URL` and `CARAPACE_API_KEY` in the environment take precedence, so the same skill reaches a dev stack, e.g. stack 1 at `http://127.0.0.1:7511` with a key created there. Run it as `.claude/skills/carapace-api/carapace-api <operation>` from the checkout; `--help` lists the operations.
