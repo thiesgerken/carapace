@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The bundled carapace skill's command (src/carapace/assets/skills/carapace), built from this checkout, against the
+# The bundled carapace-api skill's command (src/carapace/assets/skills/carapace-api), built from this checkout, against the
 # instance in the main checkout's .env. CARAPACE_URL and CARAPACE_API_KEY in the environment win, e.g. for a dev stack.
 set -euo pipefail
 

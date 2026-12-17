@@ -1,6 +1,6 @@
 # restish builds its commands from the instance's OpenAPI schema on every run, so they always match the server.
-: "${CARAPACE_URL:?CARAPACE_URL is not set (a setting of the carapace skill)}"
-: "${CARAPACE_API_KEY:?CARAPACE_API_KEY is not set (a credential slot of the carapace skill)}"
+: "${CARAPACE_URL:?CARAPACE_URL is not set (a setting of the carapace-api skill)}"
+: "${CARAPACE_API_KEY:?CARAPACE_API_KEY is not set (a credential slot of the carapace-api skill)}"
 url="${CARAPACE_URL%/}"
 
 restish_dir="$(mktemp -d)"

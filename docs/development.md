@@ -115,7 +115,7 @@ CARAPACE_IMAGE_TAG=dev docker compose up -d
 
 ## Debugging an instance over its API
 
-The repo's Claude Code skill [`carapace-api`](../.claude/skills/carapace-api/SKILL.md) runs the bundled [`carapace` skill](skills.md#bundled-skills)'s command from the checkout: [restish](https://rest.sh) with one subcommand per operation of the instance's [OpenAPI schema](auth.md#scripting-with-the-http-api), so you or an agent can list sessions, read their history and pending approvals, or drive a turn while debugging.
+The repo's Claude Code skill [`carapace-api`](../.claude/skills/carapace-api/SKILL.md) runs the `carapace` command of the bundled [skill of the same name](skills.md#bundled-skills) from the checkout: [restish](https://rest.sh) with one subcommand per operation of the instance's [OpenAPI schema](auth.md#scripting-with-the-http-api), so you or an agent can list sessions, read their history and pending approvals, or drive a turn while debugging.
 
 It reads the instance from the main checkout's `.env`, also when it runs in a worktree, and only these two keys:
 

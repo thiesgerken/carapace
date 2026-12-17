@@ -44,9 +44,9 @@ host reopens only that name; never allow the server's network as a whole.
 
 A knowledge repo created after the skill was bundled lists it in `skills/flake.nix`. An older one
 installs it with "Install skill" on the skill list, from
-`github:thiesgerken/carapace?dir=src/carapace/assets/skills/carapace` under the name `carapace`.
+`github:thiesgerken/carapace?dir=src/carapace/assets/skills/carapace-api` under the name `carapace-api`.
 
-In `skills/config.json`, replace carapace's `"enable": false` with
+In `skills/config.json`, replace carapace-api's `"enable": false` with
 `{"settings": {"CARAPACE_URL": "https://carapace.example.com"}, "credentials": {"CARAPACE_API_KEY": "<backend>/<id>"}}`,
 or set the same in the skill's settings form, and push. A new session lists the skill in its
 catalog.

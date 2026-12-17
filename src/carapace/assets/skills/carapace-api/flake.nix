@@ -21,7 +21,7 @@
         {
           default = skill.mkSkill {
             # Operator setup: SETUP.md.
-            name = "carapace";
+            name = "carapace-api";
             icon = "lucide:shell";
             description = "Manage the user's Carapace itself over its REST API: list, read and search other sessions and their history, start a session or send one a message, rename, archive or budget sessions, and list, create, change or run automations and change the user's settings. Use when the user asks about or wants to change their other chats, automations or Carapace settings.";
             src = ./.;

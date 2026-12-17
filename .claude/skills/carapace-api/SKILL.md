@@ -5,8 +5,8 @@ description: Inspect and drive a Carapace instance over its REST API from this r
 
 # Carapace API
 
-This is the bundled `carapace` skill's command, run from this checkout instead of a sandbox. Read
-`src/carapace/assets/skills/carapace/SKILL.md` and use it as described there, with
+This is the bundled `carapace-api` skill's `carapace` command, run from this checkout instead of a sandbox. Read
+`src/carapace/assets/skills/carapace-api/SKILL.md` and use it as described there, with
 `.claude/skills/carapace-api/carapace-api` (from the repository root) in place of `carapace`:
 
 ```bash

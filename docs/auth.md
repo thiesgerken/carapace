@@ -106,7 +106,7 @@ Answering approval and escalation requests needs `sessions:approve`. It is neith
 
 Scripts and integrations talk to the REST API with an API key. Every route and its models are in the server's OpenAPI schema at `/api/openapi.json` (Swagger UI at `/api/docs`), e.g. `https://carapace.example.com/api/openapi.json`. Each operation's id is the name of its route function (`list_sessions`, `get_session_history`), so clients generated from the schema, such as [restish](https://rest.sh), get readable commands. `GET /api/auth/me` tells a key whom it belongs to and lists its `scopes` (`null` for a browser session); the account's settings in its `config` need `preferences:read`.
 
-The bundled [`carapace` skill](skills.md#bundled-skills) lets the agent itself drive these routes with a key of its own, and the repo's `carapace-api` skill for Claude Code does the same from a dev machine ([development.md](development.md#debugging-an-instance-over-its-api)).
+The bundled [`carapace-api` skill](skills.md#bundled-skills) lets the agent itself drive these routes with a key of its own, and the repo's Claude Code skill of the same name does the same from a dev machine ([development.md](development.md#debugging-an-instance-over-its-api)).
 
 ```bash
 export CARAPACE_URL=https://carapace.example.com CARAPACE_API_KEY=...   # a key with the scopes below
