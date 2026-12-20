@@ -1,4 +1,7 @@
 {
+  "carapace-api": {
+    "enable": false
+  },
   "ferret": {
     "enable": false
   },

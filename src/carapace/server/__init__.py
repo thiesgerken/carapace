@@ -21,6 +21,7 @@ from dotenv import load_dotenv
 from fastapi import APIRouter, FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.routing import APIRoute
 from genai_prices import UpdatePrices
 from loguru import logger
 from pydantic_ai.models import Model
@@ -875,7 +876,24 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
     logger.info("Shutdown complete")
 
 
-app = FastAPI(title="carapace", version=_APP_VERSION, lifespan=_lifespan)
+def _operation_id(route: APIRoute) -> str:
+    """The route function's name, so OpenAPI clients get readable commands (`list-sessions`, docs/auth.md).
+
+    FastAPI's default appends path and method, which makes every id unique but unreadable; a test keeps these unique.
+    """
+    return route.name
+
+
+# Under /api, the only prefix the frontend's proxy forwards, so the schema is reachable at the instance's public URL.
+app = FastAPI(
+    title="carapace",
+    version=_APP_VERSION,
+    lifespan=_lifespan,
+    openapi_url="/api/openapi.json",
+    docs_url="/api/docs",
+    redoc_url=None,
+    generate_unique_id_function=_operation_id,
+)
 
 router = APIRouter(prefix="/api")
 

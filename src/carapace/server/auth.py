@@ -37,6 +37,8 @@ class PublicUserIdentity(BaseModel):
     email: str | None = None
     roles: list[str] = []
     config: dict[str, Any] = {}
+    # The API key's grants as `<scope>:<access>`, so a client can check what its key may do; None for a session cookie.
+    scopes: list[str] | None = None
 
 
 class LoginResponse(BaseModel):
@@ -451,8 +453,17 @@ async def logout(
 
 
 @router.get("/auth/me", response_model=PublicUserIdentity)
-async def me(user: Annotated[UserIdentity, Depends(current_user)]) -> PublicUserIdentity:
-    return _public_identity(user)
+async def me(ctx: Annotated[AuthContext, Depends(current_auth_context)]) -> PublicUserIdentity:
+    identity = _public_identity(ctx.identity)
+    if ctx.grants is None:
+        return identity
+    # Any key may ask who it is and what it may do. The settings are what preferences:read reads.
+    return identity.model_copy(
+        update={
+            "scopes": sorted(grant.to_str() for grant in ctx.grants),
+            "config": identity.config if ctx.allows(Scope.preferences, Access.read) else {},
+        }
+    )
 
 
 @router.post("/auth/ws-ticket", response_model=WebSocketTicketResponse)

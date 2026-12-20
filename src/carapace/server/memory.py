@@ -107,7 +107,7 @@ async def spawn_outdated(user: _Writer) -> OutdatedSpawnResponse:
 
 
 @router.get("/sessions", response_model=SessionMemoryListResponse)
-async def list_sessions(
+async def list_memory_sessions(
     user: _Reader,
     week: str | None = None,
     state: Annotated[list[ExtractionState] | None, Query()] = None,
@@ -130,7 +130,7 @@ async def list_sessions(
 
 
 @router.get("/sessions/{session_id}", response_model=SessionMemoryDetail)
-async def get_session(session_id: str, user: _Reader) -> SessionMemoryDetail:
+async def get_memory_session(session_id: str, user: _Reader) -> SessionMemoryDetail:
     detail = await _service().session_detail(user.username, session_id)
     if detail is None:
         raise HTTPException(status_code=404, detail="Session not found")

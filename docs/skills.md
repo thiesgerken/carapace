@@ -195,11 +195,12 @@ A built-in `create-skill` skill is seeded into every new knowledge repo to guide
 
 ## Bundled skills
 
-Every new knowledge repo lists them in its seeded `skills/flake.nix`, as inputs on Carapace's `main` branch: nothing is copied ([skill-flakes.md](skill-flakes.md#the-skills-flake)). The seeded `skills/config.json` turns off `ferret`, `matrix` and `web`, which need an endpoint, a key or a login first ([settings and credential slots](skill-flakes.md#skillsconfigjson)):
+Every new knowledge repo lists them in its seeded `skills/flake.nix`, as inputs on Carapace's `main` branch: nothing is copied ([skill-flakes.md](skill-flakes.md#the-skills-flake)). The seeded `skills/config.json` turns off `carapace-api`, `ferret`, `matrix` and `web`, which need an endpoint, a key or a login first ([settings and credential slots](skill-flakes.md#skillsconfigjson)):
 
 | Skill          | Purpose                                                                        |
 | -------------- | ------------------------------------------------------------------------------ |
 | `artifacts`    | Build self-contained HTML reports, dashboards, and local tools; [workflow](artifacts.md). |
+| `carapace-api` | Manage the user's own sessions, automations and settings over the [REST API](auth.md#scripting-with-the-http-api) with an API key of the user's: its `carapace` command is [restish](https://rest.sh), with one subcommand per operation of the instance's OpenAPI schema. Refuses a key that may approve or administer; the sentinel escalates messages to other sessions and changes to automations and settings. Off by default; [setup](../src/carapace/assets/skills/carapace-api/SETUP.md). |
 | `carapace-docs` | Answer questions about carapace using a short overview and a topic index of the [documentation](https://thiesgerken.github.io/carapace/). |
 | `create-skill` | Write and refine skills.                                                       |
 | `credentials`  | List, fetch, and use secrets from the vault.                                   |
@@ -211,4 +212,4 @@ Every new knowledge repo lists them in its seeded `skills/flake.nix`, as inputs 
 
 All of them are [skill flakes](skill-flakes.md); `artifacts`, `carapace-docs`, `create-skill`, `credentials` and `mermaid` carry only instructions. In a knowledge repo they follow the Carapace helpers that `skills/flake.lock` pins. Examples of the helpers live in [`nix/skills/examples`](../nix/skills/examples).
 
-To turn on `ferret`, `matrix` or `web`, give it its settings and credential bindings in `skills/config.json` and remove its `"enable": false`, push, and start a new session. To change its description, instructions or files, [override](sharing-skills.md#overriding-a-shared-skill) it in `skills/flake.nix`. For anything beyond that, copy its directory from the Carapace repo into `skills/` and point its input at `path:./<name>`; it is then a local skill like any other. Bootstrap writes `skills/flake.nix`, its lock and `config.json` only into a new repo, and never overwrites them, not even with `reset-assets`.
+To turn on `carapace-api`, `ferret`, `matrix` or `web`, give it its settings and credential bindings in `skills/config.json` and remove its `"enable": false`, push, and start a new session. To change its description, instructions or files, [override](sharing-skills.md#overriding-a-shared-skill) it in `skills/flake.nix`. For anything beyond that, copy its directory from the Carapace repo into `skills/` and point its input at `path:./<name>`; it is then a local skill like any other. Bootstrap writes `skills/flake.nix`, its lock and `config.json` only into a new repo, and never overwrites them, not even with `reset-assets`.
