@@ -1,6 +1,25 @@
 # CHANGELOG
 
 
+## v0.240.0 (2026-12-20)
+
+### ✨ Introduce new features
+
+- feat(skills): bundled carapace skill, the agent drives its own instance over the REST API
+
+### 📌 Pin dependencies to specific versions
+
+- chore(skills): pin the seeded carapace-api skill to its reviewed commit
+- chore(skills): list carapace-api in the seeded skills flake, off until set up
+
+### 🔒️ Fix security or privacy issues
+
+- fix(skills): carapace sends its key to the configured instance only
+
+### 🚚 Move or rename resources (e.g.: files, paths, routes)
+
+- refactor(skills): name the bundled skill carapace-api
+
 ## v0.239.9 (2026-12-20)
 
 ### ⬆️ Upgrade dependencies
