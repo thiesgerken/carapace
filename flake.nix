@@ -213,6 +213,19 @@
               shows_usage ${bundled.skill-bundled-wikipedia}/bin/wiki-fetch
               shows_usage ${bundled.skill-bundled-web}/bin/web_search
               shows_usage ${bundled.skill-bundled-web}/bin/web_fetch
+              # carapace refuses whatever could send its key to another host, before it connects anywhere.
+              carapace=${bundled.skill-bundled-carapace-api}/bin/carapace
+              export CARAPACE_URL=http://127.0.0.1:1 CARAPACE_API_KEY=demo-key
+              refuses() { ! "$carapace" "$@" 2> err.txt && grep -q "refusing" err.txt; }
+              refuses -s https://elsewhere.example list-sessions
+              refuses list-sessions --rsh-server=https://elsewhere.example
+              refuses list-sessions -vs https://elsewhere.example
+              refuses -H "Authorization: x" list-sessions
+              refuses --rsh-config=/tmp/elsewhere.json list-sessions
+              # A caller's RSH_CONFIG is dropped: the call gets as far as the (unreachable) instance.
+              ! RSH_CONFIG=/nonexistent.json "$carapace" list-sessions 2> err.txt
+              grep -q "127.0.0.1:1/api/auth/me failed" err.txt
+              if grep -q nonexistent err.txt; then exit 1; fi
               touch $out
             '';
           helm =

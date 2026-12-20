@@ -47,6 +47,10 @@ carapace get-session "$ID" -f body.status
 Lists come a page at a time: while `has_more` is true, pass `next_cursor` as `--cursor` for the
 next page. A failed call exits non-zero with the server's `detail` on stdout.
 
+Of restish's own flags, only those for output and the request pass (`-o json`, `-f`, `-q`, `-t`;
+`--help-all` lists them all). Those that change the host or the auth (`-s`, `-H`, `-p`, `--rsh-config`,
+the TLS ones) are refused, so the key only ever goes to this instance.
+
 ## Sessions
 
 ```bash

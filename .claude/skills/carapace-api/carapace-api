@@ -7,8 +7,10 @@ checkout="$(git rev-parse --show-toplevel)"
 # A worktree has no .env of its own; the main checkout's sits next to the shared .git directory.
 env_file="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/.env"
 
-# Only these keys, never the whole file: it holds model keys too.
-env_value() { sed -n "s/^$1=//p" "$env_file" | tail -n 1; }
+# Only these keys, never the whole file: it holds model keys too. Takes `export KEY=…` and one pair of quotes, as dotenv does.
+env_value() {
+  sed -E -n "s/^(export )?$1=//p" "$env_file" | tail -n 1 | sed -E "s/^\"(.*)\"\$/\1/; s/^'(.*)'\$/\1/"
+}
 
 CARAPACE_URL="${CARAPACE_URL:-$(env_value CARAPACE_REMOTE_URL)}"
 CARAPACE_API_KEY="${CARAPACE_API_KEY:-$(env_value CARAPACE_REMOTE_API_KEY)}"

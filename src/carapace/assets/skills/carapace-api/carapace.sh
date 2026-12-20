@@ -3,6 +3,24 @@
 : "${CARAPACE_API_KEY:?CARAPACE_API_KEY is not set (a credential slot of the carapace-api skill)}"
 url="${CARAPACE_URL%/}"
 
+# The key must reach no other host. Only this wrapper configures restish: a caller's RSH_CONFIG could point the
+# `carapace` API elsewhere, and of restish's own flags only these shape the output and the request, while the others
+# (--rsh-server, --rsh-config, --rsh-header, --rsh-profile, --rsh-auth, the TLS ones) redirect the key or replace it.
+for name in "${!RSH_@}"; do unset "$name"; done
+long_flags='^--(rsh-(content-type|ignore-status-code|max-body-size|query|timeout|columns|filter|filter-lang|headers|output-format|print|silent|sort-by|status|collect|max-items|max-pages|no-paginate|no-cache|retry|retry-max-wait|verbose)|help|help-all)(=|$)'
+short_flags='^-[cqtfoSvh]+$'
+for arg in "$@"; do
+  case "$arg" in
+    --rsh-* | --help*) [[ $arg =~ $long_flags ]] || refused="$arg" ;;
+    --*) ;; # the operation's own options, and --
+    -?*) [[ $arg =~ $short_flags ]] || refused="$arg" ;;
+  esac
+  if [ -n "${refused:-}" ]; then
+    echo "carapace: refusing $refused: only output and request flags of restish are allowed (carapace --help-all)" >&2
+    exit 1
+  fi
+done
+
 restish_dir="$(mktemp -d)"
 trap 'rm -rf "$restish_dir"' EXIT
 # The key stays in the environment: restish reads it through `env:`, so it is neither on disk nor in an argument.

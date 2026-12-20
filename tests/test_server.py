@@ -552,9 +552,17 @@ def test_openapi_schema_is_under_api_with_unique_operation_ids(client):
     """OpenAPI clients such as restish turn every operation id into a command, so a duplicate would shadow a route."""
     resp = client.get("/api/openapi.json")
     assert resp.status_code == 200
-    ids = [operation["operationId"] for path in resp.json()["paths"].values() for operation in path.values()]
+    operations = [
+        (method, operation["operationId"])
+        for path in resp.json()["paths"].values()
+        for method, operation in path.items()
+    ]
+    ids = [ident for _method, ident in operations]
     assert len(ids) == len(set(ids)), sorted(ident for ident in ids if ids.count(ident) > 1)
     assert "list_sessions" in ids
+    # The bundled carapace-api skill tells the sentinel that these prefixes only read.
+    reads = [(method, ident) for method, ident in operations if ident.startswith(("list_", "get_", "search_"))]
+    assert reads and all(method == "get" for method, _ident in reads), [read for read in reads if read[0] != "get"]
 
 
 def test_list_api_keys_omits_secret():
