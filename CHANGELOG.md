@@ -1,6 +1,14 @@
 # CHANGELOG
 
 
+## v0.239.9 (2026-12-20)
+
+### ⬆️ Upgrade dependencies
+
+- chore: upgrade actions/upload-pages-artifact action to v5.0.1
+- chore: upgrade croniter to 8.0.0
+- chore: upgrade mermaid to 13.0.0
+
 ## v0.239.8 (2026-12-15)
 
 ### 🚸 Improve user experience / usability
