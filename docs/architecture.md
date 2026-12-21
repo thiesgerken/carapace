@@ -167,7 +167,7 @@ The `$CARAPACE_DATA_DIR` environment variable (defaults to `./data`) points to t
 
 ## Configuration
 
-Platform configuration (model catalog, agent/sentinel/title defaults, session budget) is stored in the **database** (`models` + `platform_settings` tables) and edited from **Admin** -> **Models**. The built-in default model shape:
+Platform configuration (model catalog, agent/sentinel/title defaults, session budget) is stored in the **database** (`models` + `platform_settings` tables) and edited from **Admin** -> **Models** (the catalog, `/api/admin/platform/models`) and **Admin** -> **Defaults** (everything else, `/api/admin/platform/defaults`). Each tab saves only its own part. A model that a role uses can be neither removed nor disabled until the role points to another one. The built-in default model shape:
 
 ```yaml
 agent:

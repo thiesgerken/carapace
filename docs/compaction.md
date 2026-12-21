@@ -193,7 +193,8 @@ written. It takes a focus and runs `/compact [focus]`; its collapsed *Debug* sec
 
 ## Configuration
 
-Compaction is configured per platform in **Admin → Models** (admin only). Values are stored in
+Compaction is configured per platform in **Admin → Defaults**, the threshold per model in
+**Admin → Models** (admin only). Values are stored in
 the DB-backed platform settings (the `agent` scalar row), not a config file:
 
 | Setting | Where | Default | Meaning |

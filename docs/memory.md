@@ -379,7 +379,7 @@ The page without an open session (`/`) stays minimal: a composer, a turtle and w
 
 - **Settings → Account → Memory** (`/settings/account#memory`): auto mode, the six budget limits, timezone, the `memory_low` and `memory_high` models, and the memory prompt budget (tokens of memory in a new session's agent prompt; empty uses the platform default, 0 turns it off).
 - **Settings → System prompts** (`/settings/prompts`): the complete simulated system prompt of every role (agent, sentinel, titler, compaction, session extraction, week and month digests) with its model, each section with its token count, the total, where the cacheable prefix ends and, for the agent, how much of the memory budget is used. A bar above the sections shows each section's share of the tokens; clicking a segment opens that section. Sections show rendered Markdown by default, or the exact raw text; the tool definitions are highlighted JSON and the memory block is raw text either way, since it is distilled from untrusted session content.
-- **Admin → Models**: platform defaults for `memory_low` and `memory_high`.
+- **Admin → Defaults**: platform defaults for `memory_low` and `memory_high`.
 - **Automations**: "Include in memory" (`memory_enabled`) and "Give the automation memory context" (`memory_context`) per automation.
 
 ---
@@ -403,7 +403,7 @@ All endpoints live under `/api/memory`, are scoped to the authenticated user and
 | `GET /periods/{level}/{key}` | digest (current and history) and its sources |
 | `GET /facts` | facts of current extractions; filter by category, subject, confidence, durability, source kind, period |
 
-Memory settings use the existing user-settings and platform-settings endpoints.
+Memory settings use the existing user-settings and platform-defaults endpoints.
 
 `GET /api/home` sits outside `/api/memory` but uses the same scope, and feeds the home page's notices: sessions waiting for an approval, failed tasks, outdated records, and the cost limit (actual or equivalent, day or month) that has used the largest share, once that share reaches 80%.
 
