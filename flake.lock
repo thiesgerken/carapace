@@ -199,16 +199,16 @@
         "treefmt-nix": "treefmt-nix_2"
       },
       "locked": {
-        "lastModified": 1797163863,
-        "narHash": "sha256-gfeaXCshCFUdwFpotf7GaBABXb2VrYRF9xS44U+0JVg=",
+        "lastModified": 1797885240,
+        "narHash": "sha256-ouwEDQIrtsmGtwzYcIzERIfr6SSOQHFeruXqrAImW08=",
         "owner": "jkuball",
         "repo": "presswerk",
-        "rev": "3aa32a133c7a92e54af191b4e4fb6e1b53447095",
+        "rev": "0fbdbc7771964f040ae0898bcc78e985c60d2818",
         "type": "github"
       },
       "original": {
         "owner": "jkuball",
-        "ref": "v0.30.1",
+        "ref": "v0.30.2",
         "repo": "presswerk",
         "type": "github"
       }

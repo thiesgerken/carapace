@@ -1,6 +1,16 @@
 # CHANGELOG
 
 
+## v0.240.3 (2026-12-21)
+
+### 🐛 Fix a bug
+
+- fix(sessions): stay on the open session when an archive or delete finishes
+
+### ✅ Add, update, or pass tests
+
+- test(sessions): render the app shell once per navigation test
+
 ## v0.240.2 (2026-12-21)
 
 ### 🐛 Fix a bug

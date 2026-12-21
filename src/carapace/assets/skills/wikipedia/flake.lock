@@ -11,11 +11,11 @@
       },
       "locked": {
         "dir": "nix/skills",
-        "lastModified": 1797074544,
-        "narHash": "sha256-48xtbB/iyVPNh5TreQ3/2JPe5stOED5AO102ZgY/irg=",
+        "lastModified": 1797887185,
+        "narHash": "sha256-ea3SLoFtL2ZZ09Ahhyq1X9l21Y67fmUZJPLNsQ3sIvg=",
         "owner": "thiesgerken",
         "repo": "carapace",
-        "rev": "b66695452f0cd7664bcce51116a65d7f33f8eba2",
+        "rev": "c9a0a9e4392b11d3625ec709eef563b6d4f46c8c",
         "type": "github"
       },
       "original": {
