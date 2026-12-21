@@ -200,7 +200,7 @@ Every new knowledge repo lists them in its seeded `skills/flake.nix`, as inputs 
 | Skill          | Purpose                                                                        |
 | -------------- | ------------------------------------------------------------------------------ |
 | `artifacts`    | Build self-contained HTML reports, dashboards, and local tools; [workflow](artifacts.md). |
-| `carapace-api` | Manage the user's own sessions, automations and settings over the [REST API](auth.md#scripting-with-the-http-api) with an API key of the user's: its `carapace` command is [restish](https://rest.sh), with one subcommand per operation of the instance's OpenAPI schema. Refuses a key that may approve or administer; the sentinel escalates messages to other sessions and changes to automations and settings. Off by default; [setup](../src/carapace/assets/skills/carapace-api/SETUP.md). |
+| `carapace-api` | Manage the user's own sessions, automations and settings over the [REST API](auth.md#scripting-with-the-http-api) with an API key of the user's: its `carapace` command is [restish](https://rest.sh), with one subcommand per operation of the instance's OpenAPI schema. The sentinel escalates messages to other sessions and changes to automations and settings. Off by default; [setup](../src/carapace/assets/skills/carapace-api/SETUP.md). |
 | `carapace-docs` | Answer questions about carapace using a short overview and a topic index of the [documentation](https://thiesgerken.github.io/carapace/). |
 | `create-skill` | Write and refine skills.                                                       |
 | `credentials`  | List, fetch, and use secrets from the vault.                                   |

@@ -14,10 +14,9 @@ Under **Settings** → **API Keys**, create a key for the skill with exactly the
 - `automations:write`: list, create, change and run automations
 - `preferences:write`: read and change the user's settings
 
-Never `sessions:approve` and never `admin`: the agent must not answer approval and escalation
-requests, its own included, or administer the instance. `carapace` checks the key's scopes on
-every call (`GET /api/auth/me`) and refuses to run with either. Leave out `knowledge` and
-`notifications` as well: the agent has its knowledge repo in the sandbox already.
+Add `sessions:approve` only if the agent should answer approval and escalation requests, its own
+included, and `admin` only if it should administer the instance. `knowledge` and `notifications`
+it does not need: the agent has its knowledge repo in the sandbox already.
 
 `preferences:write` covers the git remote and token and the credential backends, and
 `sessions:write` covers turning on `yolo_mode`, which skips the sentinel for that session. The

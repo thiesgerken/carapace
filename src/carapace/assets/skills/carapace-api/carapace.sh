@@ -33,20 +33,9 @@ jq -n --arg url "$url" '{apis: {carapace: {
 chmod 600 "$restish_dir/restish.json"
 export RSH_CONFIG_DIR="$restish_dir" RSH_CACHE_DIR="$restish_dir/cache"
 
-# Answering approvals and escalations, its own included, and administering the instance are the user's alone.
-# Also the first call, which loads the schema: restish ignores the output flags of a call that does (2.3.0).
+# Loads the schema first: restish ignores the output flags of the call that loads it (2.3.0).
 if ! me="$(restish carapace me </dev/null)"; then
   echo "carapace: GET $url/api/auth/me failed: $me" >&2
-  exit 1
-fi
-scopes="$(jq '.scopes' <<<"$me")"
-if ! jq -e 'type == "array"' >/dev/null <<<"$scopes"; then
-  echo "carapace: $url does not report the API key's scopes (GET /api/auth/me); it needs a newer Carapace" >&2
-  exit 1
-fi
-forbidden="$(jq -r '[.[] | select(. == "sessions:approve" or startswith("admin:"))] | join(", ")' <<<"$scopes")"
-if [ -n "$forbidden" ]; then
-  echo "carapace: refusing to run with an API key that has $forbidden; give the skill a key without them (SETUP.md)" >&2
   exit 1
 fi
 

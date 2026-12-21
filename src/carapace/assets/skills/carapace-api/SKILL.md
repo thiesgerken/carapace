@@ -11,8 +11,7 @@ carapace update-session --help       # its arguments, options and request body s
 ```
 
 It acts with an API key of the user's. Its scopes decide what works: a call outside them gets
-`403`. It never has `sessions:approve` or `admin`: answering approvals and escalations is the
-user's alone, and `carapace` refuses to run with a key that could.
+`403`.
 
 ## Rules
 
