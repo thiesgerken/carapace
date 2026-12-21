@@ -339,7 +339,11 @@ async def _stream_lookup_in_pieces(
 async def test_writing_a_tool_call_shows_as_its_own_phase_with_the_tool_name(tmp_path: Path, db_factory) -> None:
     engine, active, subscriber = _session(tmp_path, db_factory)
 
-    with engine.llm_request_recording(active):
+    # The real interval passes between two pieces when the runner is busy.
+    with (
+        patch("carapace.session.usage_budget.LLM_PROGRESS_INTERVAL_S", float("inf")),
+        engine.llm_request_recording(active),
+    ):
         await _agent(FunctionModel(stream_function=_stream_lookup_in_pieces)).run("ping")
 
     # The arguments' later pieces only move the counter, within the throttle interval: no update.
