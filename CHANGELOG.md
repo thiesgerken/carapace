@@ -1,6 +1,16 @@
 # CHANGELOG
 
 
+## v0.240.1 (2026-12-21)
+
+### 📌 Pin dependencies to specific versions
+
+- chore(skills): pin the seeded carapace-api skill to the commit without the scope refusal
+
+### 🔥 Remove code or files
+
+- fix(skills): carapace runs with whatever key the user gives it
+
 ## v0.240.0 (2026-12-20)
 
 ### ✨ Introduce new features
