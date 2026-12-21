@@ -1,6 +1,21 @@
 # CHANGELOG
 
 
+## v0.240.4 (2026-12-21)
+
+### ⬆️ Upgrade dependencies
+
+- chore: Lock file maintenance
+- chore: upgrade all routine dependency updates
+
+### 📌 Pin dependencies to specific versions
+
+- chore: lock presswerk v0.30.2
+
+### ✅ Add, update, or pass tests
+
+- test: the tool call phase test no longer races the throttle
+
 ## v0.240.3 (2026-12-21)
 
 ### 🐛 Fix a bug
