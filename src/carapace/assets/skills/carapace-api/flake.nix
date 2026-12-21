@@ -2,7 +2,7 @@
   description = "Manage the user's Carapace sessions, automations and settings over its REST API";
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
     carapace = {
       url = "github:thiesgerken/carapace?dir=nix/skills";
       inputs.nixpkgs.follows = "nixpkgs";

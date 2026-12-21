@@ -2,7 +2,7 @@
   description = "Example skill packaged with the Carapace npm helper";
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
     carapace = {
       url = "github:thiesgerken/carapace?dir=nix/skills";
       inputs.nixpkgs.follows = "nixpkgs";
