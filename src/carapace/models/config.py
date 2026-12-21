@@ -276,24 +276,24 @@ class AgentConfig(ConfigModel):
         if self.sentinel_domain_batch_window_ms < 0:
             raise ValueError("agent.sentinel_domain_batch_window_ms must be >= 0")
         catalog = {e.model_id: e for e in self.available_models}
-        for field_name in (
-            "model",
-            "sentinel_model",
-            "title_model",
-            "compaction_model",
-            "memory_low_model",
-            "memory_high_model",
-        ):
-            mid = getattr(self, field_name)
-            if mid is None:
+        broken = []
+        for role, model_id in {
+            "agent": self.model,
+            "sentinel": self.sentinel_model,
+            "title": self.title_model,
+            "compaction": self.compaction_model,
+            "memory extraction": self.memory_low_model,
+            "memory digests": self.memory_high_model,
+        }.items():
+            if model_id is None:
                 continue
-            entry = catalog.get(mid)
+            entry = catalog.get(model_id)
             if entry is None:
-                raise ValueError(
-                    f"agent.{field_name}={mid!r} must match an entry in agent.available_models (as id or provider:name)"
-                )
-            if not entry.enabled:
-                raise ValueError(f"agent.{field_name}={mid!r} refers to a disabled model")
+                broken.append(f"The {role} role uses {model_id!r}, which is not in the model catalog.")
+            elif not entry.enabled:
+                broken.append(f"The {role} role uses {model_id!r}, which is disabled.")
+        if broken:
+            raise ValueError(" ".join(broken))
         return self
 
 

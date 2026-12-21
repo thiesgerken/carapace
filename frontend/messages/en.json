@@ -17,6 +17,7 @@
         "preferences": "Preferences",
         "admin": "Admin",
         "models": "Models",
+        "defaults": "Defaults",
         "users": "Users",
         "sandboxes": "Sandboxes",
         "disconnect": "Disconnect",
@@ -709,8 +710,7 @@
     "platformSettings": {
         "status": {
             "loading": "Loading platform settings",
-            "unavailable": "Platform settings are unavailable",
-            "readOnly": "Config file is read-only."
+            "unavailable": "Platform settings are unavailable"
         },
         "notices": {
             "saved": "Saved."
@@ -727,9 +727,7 @@
             "rawSecretRequired": "Paste an API key for {id}, or choose another secret source.",
             "secretValueRequired": "Secret reference is required for {id}.",
             "defaultRequired": "{field} default model is required.",
-            "defaultUnknown": "{field} default model {id} is not in the catalog.",
-            "minInt": "{field} must be a whole number of at least {min}.",
-            "defaultDisabled": "{field} default model {id} is disabled."
+            "minInt": "{field} must be a whole number of at least {min}."
         },
         "sections": {
             "defaultModels": "Default models",
@@ -806,7 +804,6 @@
         "units": {
             "tokens": "tokens"
         },
-        "modelRow": "Model {index}",
         "compaction": {
             "modelDefault": "Default (title model)",
             "keepTurns": "Keep recent turns",

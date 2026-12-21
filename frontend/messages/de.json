@@ -17,6 +17,7 @@
         "preferences": "Allgemein",
         "admin": "Admin",
         "models": "Modelle",
+        "defaults": "Standardwerte",
         "users": "Benutzer",
         "sandboxes": "Sandboxes",
         "disconnect": "Trennen",
@@ -709,8 +710,7 @@
     "platformSettings": {
         "status": {
             "loading": "Plattformeinstellungen werden geladen",
-            "unavailable": "Plattformeinstellungen sind nicht verfügbar",
-            "readOnly": "Die Konfigurationsdatei ist schreibgeschützt."
+            "unavailable": "Plattformeinstellungen sind nicht verfügbar"
         },
         "notices": {
             "saved": "Gespeichert."
@@ -727,9 +727,7 @@
             "rawSecretRequired": "Füge einen API-Key für {id} ein oder wähle eine andere Secret-Quelle.",
             "secretValueRequired": "Secret-Referenz ist für {id} erforderlich.",
             "defaultRequired": "{field}-Standardmodell ist erforderlich.",
-            "defaultUnknown": "{field}-Standardmodell {id} ist nicht im Katalog.",
-            "minInt": "{field} muss eine ganze Zahl ≥ {min} sein.",
-            "defaultDisabled": "{field}-Standardmodell {id} ist deaktiviert."
+            "minInt": "{field} muss eine ganze Zahl ≥ {min} sein."
         },
         "sections": {
             "defaultModels": "Standardmodelle",
@@ -806,7 +804,6 @@
         "units": {
             "tokens": "Tokens"
         },
-        "modelRow": "Modell {index}",
         "compaction": {
             "modelDefault": "Standard (Titelmodell)",
             "keepTurns": "Letzte Turns behalten",

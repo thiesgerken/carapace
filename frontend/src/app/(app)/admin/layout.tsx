@@ -7,7 +7,7 @@ import { useTranslations } from "next-intl";
 import { useAppShell } from "@/components/app-shell-context";
 import { useBrand } from "@/hooks/use-brand";
 import { ADMIN_TABS, type AdminTab } from "@/lib/admin-tabs";
-import { handleTabListKeyDown, tabbedPageClassName, tabLinkClassName } from "@/lib/tabs";
+import { handleTabListKeyDown, scrollingTabLinkClassName, scrollingTabListClassName, tabbedPageClassName } from "@/lib/tabs";
 
 export default function AdminLayout({ children }: { children: ReactNode }) {
   const t = useTranslations();
@@ -31,6 +31,12 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
     document.title = `${t(`navigation.${activeTab}`)} • ${brand}`;
   }, [activeTab, brand, t]);
 
+  // On phones the tab row scrolls horizontally; keep the active tab visible after navigation. It renders only once
+  // the roles are known, hence isAdmin.
+  useEffect(() => {
+    document.getElementById(`admin-tab-${activeTab}`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [activeTab, isAdmin]);
+
   if (!isAdmin) {
     return null;
   }
@@ -44,7 +50,7 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
           role="tablist"
           onKeyDown={handleTabListKeyDown}
           aria-label={t("admin.sections")}
-          className="flex items-end gap-1 border-b border-border/80"
+          className={scrollingTabListClassName}
         >
           {ADMIN_TABS.map((tab) => {
             const selected = activeTab === tab;
@@ -57,7 +63,7 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
                 aria-selected={selected}
                 aria-controls={`admin-panel-${tab}`}
                 tabIndex={selected ? 0 : -1}
-                className={tabLinkClassName(selected)}
+                className={scrollingTabLinkClassName(selected)}
               >
                 {t(`navigation.${tab}`)}
               </Link>

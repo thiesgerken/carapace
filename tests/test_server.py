@@ -65,7 +65,13 @@ from carapace.git.store import ConcurrentChangeError, GitStore
 from carapace.knowledge import KnowledgeRepoRegistry
 from carapace.memory.prompt_block import MemoryBlock
 from carapace.models.automations import AutomationDefinition
-from carapace.models.config import AgentConfig, AvailableModelEntry, SandboxConfig, Secret
+from carapace.models.config import (
+    AgentConfig,
+    AvailableModelEntry,
+    SandboxConfig,
+    Secret,
+    agent_available_model_entries,
+)
 from carapace.models.credentials import (
     BasicAuthConfig,
     BitwardenCredentialBackendConfig,
@@ -1599,171 +1605,190 @@ def test_admin_user_git_config_patch_rolls_back_when_bootstrap_fails(client, adm
     assert user.config.git.token == "secret-token"
 
 
-def test_admin_platform_settings_requires_admin_role(client, auth_headers, admin_auth_headers):
-    unauthenticated_resp = client.get("/api/admin/platform/settings")
-    assert unauthenticated_resp.status_code == 401
-
-    non_admin_resp = client.get("/api/admin/platform/settings", headers=auth_headers)
-    assert non_admin_resp.status_code == 403
-
-    admin_resp = client.get("/api/admin/platform/settings", headers=admin_auth_headers)
-    assert admin_resp.status_code == 200
-    assert admin_resp.json()["settings"]["default_models"]["agent"] == srv._config.agent.model
+HAIKU = "anthropic:claude-haiku-5-5"
+SONNET = "anthropic:claude-sonnet-4-6"
 
 
-def test_admin_platform_settings_always_writable(client, admin_auth_headers):
-    # Platform settings are DB-backed; the file-writability gate is gone.
-    resp = client.get("/api/admin/platform/settings", headers=admin_auth_headers)
+def _platform_defaults(**roles: str | None) -> dict[str, Any]:
+    models = {"agent": SONNET, "sentinel": HAIKU, "title": HAIKU, "compaction": None, "memory_low": None}
+    return {
+        "default_models": models | {"memory_high": None} | roles,
+        "default_budget": {},
+        "compaction": {"keep_turns": 8, "verbatim_tool_turns": 4, "tool_output_floor_tokens": 4000},
+    }
+
+
+def _use_agent_config(**agent: Any) -> None:
+    srv.__dict__["_config"] = srv._config.model_copy(update={"agent": AgentConfig(**agent)})
+
+
+def _use_local_model(**entry: Any) -> None:
+    _use_agent_config(
+        model="local:test",
+        sentinel_model="local:test",
+        title_model="local:test",
+        available_models=[
+            AvailableModelEntry(
+                provider="openai",
+                name="gpt-4o-mini",
+                id="local:test",
+                base_url="http://127.0.0.1:1234/v1",
+                api_key=Secret(raw="existing-secret"),
+                **entry,
+            )
+        ],
+    )
+
+
+@pytest.mark.parametrize("path", ["/api/admin/platform/defaults", "/api/admin/platform/models"])
+def test_admin_platform_settings_require_admin_role(client, auth_headers, admin_auth_headers, path: str):
+    assert client.get(path).status_code == 401
+    assert client.get(path, headers=auth_headers).status_code == 403
+    assert client.put(path, headers=auth_headers, json={}).status_code == 403
+    assert client.get(path, headers=admin_auth_headers).status_code == 200
+
+
+def test_admin_platform_defaults_leave_the_catalog_untouched(client, admin_auth_headers):
+    catalog = client.get("/api/admin/platform/models", headers=admin_auth_headers).json()
+    body = _platform_defaults(agent=HAIKU, compaction=SONNET, memory_low=HAIKU) | {
+        "default_budget": {"cost_usd": "2.50", "tool_calls": 8},
+        "compaction": {"keep_turns": 4, "verbatim_tool_turns": 1, "tool_output_floor_tokens": 800},
+    }
+
+    resp = client.put("/api/admin/platform/defaults", headers=admin_auth_headers, json=body)
+
     assert resp.status_code == 200
-    assert resp.json()["config_writable"] is True
+    assert resp.json()["default_models"] == body["default_models"]
+    assert resp.json()["compaction"] == body["compaction"]
+    assert client.get("/api/admin/platform/models", headers=admin_auth_headers).json() == catalog
+    assert srv._engine.config.agent.model == HAIKU
+    assert srv._config.agent.compaction.keep_turns == 4
+    assert srv._config.agent.default_session_budget.tool_calls == 8
+    stored = srv._platform_store.assemble_agent_config(AgentConfig())
+    assert stored.model == HAIKU
+    assert stored.compaction_model == SONNET
+    assert stored.available_models == agent_available_model_entries(srv._config.agent)
 
 
-def test_admin_platform_settings_updates_db_and_runtime(client, admin_auth_headers):
-    resp = client.patch(
-        "/api/admin/platform/settings",
+def test_admin_platform_models_leave_the_defaults_untouched(client, admin_auth_headers):
+    changed = _platform_defaults(compaction=HAIKU) | {"default_budget": {"tool_calls": 8}}
+    client.put("/api/admin/platform/defaults", headers=admin_auth_headers, json=changed)
+    defaults = client.get("/api/admin/platform/defaults", headers=admin_auth_headers).json()
+
+    resp = client.put(
+        "/api/admin/platform/models",
         headers=admin_auth_headers,
         json={
-            "default_models": {
-                "agent": "local:test",
-                "sentinel": "local:test",
-                "title": "local:test",
-            },
-            "default_budget": {"cost_usd": "2.50", "tool_calls": 8},
-            "available_models": [
-                {"provider": "anthropic", "name": "claude-haiku-4-5"},
+            "models": [
+                {"provider": "anthropic", "name": "claude-sonnet-4-6", "vision": True},
+                {"provider": "anthropic", "name": "claude-haiku-5-5", "compaction_threshold_tokens": 90_000},
                 {
                     "provider": "openai",
                     "name": "gpt-4o-mini",
                     "id": "local:test",
                     "base_url": "http://127.0.0.1:1234/v1",
                     "api_key": {"source": "env", "value": "ANTHROPIC_API_KEY"},
-                    "max_input_tokens": 1234,
-                    "thinking_budget_tokens": 0,
                 },
-            ],
+            ]
         },
     )
 
     assert resp.status_code == 200
-    body = resp.json()["settings"]
-    assert body["default_models"] == {
-        "agent": "local:test",
-        "sentinel": "local:test",
-        "title": "local:test",
-        "compaction": None,
-        "memory_low": None,
-        "memory_high": None,
+    models = {m["id"]: m for m in resp.json()["models"]}
+    assert models[SONNET]["vision"] is True
+    assert models[HAIKU]["vision"] is False
+    assert models[HAIKU]["compaction_threshold_tokens"] == 90_000
+    assert client.get("/api/admin/platform/defaults", headers=admin_auth_headers).json() == defaults
+    assert "local:test" in {e.model_id for e in srv._engine.config.agent.available_models}
+    stored = srv._platform_store.assemble_agent_config(AgentConfig())
+    assert stored.compaction_model == HAIKU
+    assert stored.default_session_budget.tool_calls == 8
+    by_id = {m.model_id: m for m in stored.available_models}
+    assert by_id["local:test"].api_key == Secret(env="ANTHROPIC_API_KEY")
+    assert by_id[SONNET].vision is True
+
+
+def test_admin_platform_defaults_reject_a_model_outside_the_catalog(client, admin_auth_headers):
+    resp = client.put(
+        "/api/admin/platform/defaults",
+        headers=admin_auth_headers,
+        json=_platform_defaults(compaction="anthropic:not-in-catalog"),
+    )
+
+    assert resp.status_code == 422
+    assert resp.json()["detail"] == (
+        "The compaction role uses 'anthropic:not-in-catalog', which is not in the model catalog."
+    )
+    assert srv._config.agent.compaction_model is None
+
+
+def test_admin_platform_models_cannot_remove_or_disable_a_role_model(client, admin_auth_headers):
+    _use_agent_config(
+        model=SONNET,
+        sentinel_model=HAIKU,
+        title_model=HAIKU,
+        available_models=[AvailableModelEntry.model_validate(SONNET), AvailableModelEntry.model_validate(HAIKU)],
+    )
+
+    resp = client.put(
+        "/api/admin/platform/models",
+        headers=admin_auth_headers,
+        json={"models": [{"provider": "anthropic", "name": "claude-haiku-5-5", "enabled": False}]},
+    )
+
+    assert resp.status_code == 422
+    assert resp.json()["detail"] == (
+        f"The agent role uses '{SONNET}', which is not in the model catalog. "
+        f"The sentinel role uses '{HAIKU}', which is disabled. The title role uses '{HAIKU}', which is disabled."
+    )
+    assert {e.model_id for e in srv._config.agent.available_models} == {SONNET, HAIKU}
+
+
+def test_admin_platform_models_name_the_invalid_model(client, admin_auth_headers):
+    resp = client.put(
+        "/api/admin/platform/models",
+        headers=admin_auth_headers,
+        json={
+            "models": [{"provider": "anthropic", "name": "claude-haiku-5-5", "compaction_threshold_tokens": 999_999}]
+        },
+    )
+
+    assert resp.status_code == 422
+    assert resp.json()["detail"].startswith(f"model '{HAIKU}': compaction_threshold_tokens must be below")
+
+
+def test_admin_platform_settings_preserve_agent_settings_without_a_form(client, admin_auth_headers):
+    scalars = {
+        "max_parallel_llm": 7,
+        "max_sentinel_calls_per_exec": 3,
+        "sentinel_domain_batch_window_ms": 250,
+        "sentinel_timeout_seconds": 42,
+        "tool_output_max_chars": 12345,
     }
-    assert srv._config.agent.model == "local:test"
-    assert srv._engine.config.agent.model == "local:test"
-    # Persisted to the DB model catalog, not config.yaml.
-    persisted = {m.model_id: m for m in srv._platform_store.load_models()}
-    assert persisted["local:test"].api_key == Secret(env="ANTHROPIC_API_KEY")
-    assert srv._platform_store.load_section("agent")["model"] == "local:test"
-
-
-def test_admin_platform_settings_roundtrips_vision_flag(client, admin_auth_headers):
-    resp = client.patch(
-        "/api/admin/platform/settings",
-        headers=admin_auth_headers,
-        json={
-            "default_models": {
-                "agent": "anthropic:claude-sonnet-4-6",
-                "sentinel": "anthropic:claude-haiku-4-5",
-                "title": "anthropic:claude-haiku-4-5",
-            },
-            "default_budget": {},
-            "available_models": [
-                {"provider": "anthropic", "name": "claude-sonnet-4-6", "vision": True},
-                {"provider": "anthropic", "name": "claude-haiku-4-5"},
-            ],
-        },
+    _use_agent_config(
+        model=HAIKU,
+        sentinel_model=HAIKU,
+        title_model=HAIKU,
+        available_models=[AvailableModelEntry.model_validate(HAIKU)],
+        **scalars,
     )
+
+    resp = client.put("/api/admin/platform/defaults", headers=admin_auth_headers, json=_platform_defaults(agent=HAIKU))
 
     assert resp.status_code == 200
-    models = {m["id"]: m for m in resp.json()["settings"]["available_models"]}
-    assert models["anthropic:claude-sonnet-4-6"]["vision"] is True
-    assert models["anthropic:claude-haiku-4-5"]["vision"] is False
-    by_id = {e.model_id: e for e in srv._config.agent.available_models}
-    assert by_id["anthropic:claude-sonnet-4-6"].vision is True
-    persisted = {m.model_id: m for m in srv._platform_store.load_models()}
-    assert persisted["anthropic:claude-sonnet-4-6"].vision is True
-    assert persisted["anthropic:claude-haiku-4-5"].vision is False
-
-
-def test_admin_platform_settings_preserves_existing_agent_scalars(client, admin_auth_headers):
-    # Scalar agent fields not exposed in the PATCH body are carried over from the in-memory config.
-    srv.__dict__["_config"] = srv._config.model_copy(
-        update={
-            "agent": AgentConfig(
-                model="anthropic:claude-haiku-4-5",
-                sentinel_model="anthropic:claude-haiku-4-5",
-                title_model="anthropic:claude-haiku-4-5",
-                available_models=[AvailableModelEntry.model_validate("anthropic:claude-haiku-4-5")],
-                max_parallel_llm=7,
-                max_sentinel_calls_per_exec=3,
-                sentinel_domain_batch_window_ms=250,
-                sentinel_timeout_seconds=42,
-                tool_output_max_chars=12345,
-            )
-        }
-    )
-
-    resp = client.patch(
-        "/api/admin/platform/settings",
-        headers=admin_auth_headers,
-        json={
-            "default_models": {
-                "agent": "anthropic:claude-haiku-4-5",
-                "sentinel": "anthropic:claude-haiku-4-5",
-                "title": "anthropic:claude-haiku-4-5",
-            },
-            "default_budget": {},
-            "available_models": [{"provider": "anthropic", "name": "claude-haiku-4-5"}],
-        },
-    )
-
-    assert resp.status_code == 200
-    scalars = srv._platform_store.load_section("agent")
-    assert scalars["max_parallel_llm"] == 7
-    assert scalars["max_sentinel_calls_per_exec"] == 3
-    assert scalars["sentinel_domain_batch_window_ms"] == 250
-    assert scalars["sentinel_timeout_seconds"] == 42
-    assert scalars["tool_output_max_chars"] == 12345
+    stored = srv._platform_store.load_section("agent")
+    assert {key: stored[key] for key in scalars} == scalars
     assert srv._config.agent.max_parallel_llm == 7
 
 
-def test_admin_platform_settings_preserves_raw_secret_when_value_omitted(client, admin_auth_headers):
-    srv.__dict__["_config"] = srv._config.model_copy(
-        update={
-            "agent": AgentConfig(
-                model="local:test",
-                sentinel_model="local:test",
-                title_model="local:test",
-                available_models=[
-                    AvailableModelEntry(
-                        provider="openai",
-                        name="gpt-4o-mini",
-                        id="local:test",
-                        base_url="http://127.0.0.1:1234/v1",
-                        api_key=Secret(raw="existing-secret"),
-                    )
-                ],
-            )
-        }
-    )
+def test_admin_platform_models_keep_a_raw_secret_when_value_omitted(client, admin_auth_headers):
+    _use_local_model()
 
-    resp = client.patch(
-        "/api/admin/platform/settings",
+    resp = client.put(
+        "/api/admin/platform/models",
         headers=admin_auth_headers,
         json={
-            "default_models": {
-                "agent": "local:test",
-                "sentinel": "local:test",
-                "title": "local:test",
-            },
-            "default_budget": {},
-            "available_models": [
+            "models": [
                 {
                     "provider": "openai",
                     "name": "gpt-4o-mini",
@@ -1771,56 +1796,23 @@ def test_admin_platform_settings_preserves_raw_secret_when_value_omitted(client,
                     "base_url": "http://127.0.0.1:1234/v1",
                     "api_key": {"source": "raw"},
                 }
-            ],
+            ]
         },
     )
 
     assert resp.status_code == 200
     persisted = {m.model_id: m for m in srv._platform_store.load_models()}
     assert persisted["local:test"].api_key == Secret(raw="existing-secret")
-    returned_model = resp.json()["settings"]["available_models"][0]
-    assert returned_model["api_key"] == {"source": "raw", "value": None, "configured": True}
+    assert resp.json()["models"][0]["api_key"] == {"source": "raw", "value": None, "configured": True}
 
 
-def test_admin_platform_settings_drops_openai_secret_when_provider_changes(client, admin_auth_headers):
-    srv.__dict__["_config"] = srv._config.model_copy(
-        update={
-            "agent": AgentConfig(
-                model="local:test",
-                sentinel_model="local:test",
-                title_model="local:test",
-                available_models=[
-                    AvailableModelEntry(
-                        provider="openai",
-                        name="gpt-4o-mini",
-                        id="local:test",
-                        base_url="http://127.0.0.1:1234/v1",
-                        api_key=Secret(raw="existing-secret"),
-                        thinking_budget_tokens=128,
-                    )
-                ],
-            )
-        }
-    )
+def test_admin_platform_models_drop_openai_fields_when_provider_changes(client, admin_auth_headers):
+    _use_local_model(thinking_budget_tokens=128)
 
-    resp = client.patch(
-        "/api/admin/platform/settings",
+    resp = client.put(
+        "/api/admin/platform/models",
         headers=admin_auth_headers,
-        json={
-            "default_models": {
-                "agent": "local:test",
-                "sentinel": "local:test",
-                "title": "local:test",
-            },
-            "default_budget": {},
-            "available_models": [
-                {
-                    "provider": "anthropic",
-                    "name": "claude-haiku-4-5",
-                    "id": "local:test",
-                }
-            ],
-        },
+        json={"models": [{"provider": "anthropic", "name": "claude-haiku-5-5", "id": "local:test"}]},
     )
 
     assert resp.status_code == 200
@@ -1831,13 +1823,10 @@ def test_admin_platform_settings_drops_openai_secret_when_provider_changes(clien
     assert persisted.thinking_budget_tokens is None
 
 
-def test_admin_platform_settings_validates_runtime_before_persisting(
-    admin_auth_headers,
-    monkeypatch: pytest.MonkeyPatch,
+def test_admin_platform_settings_validate_runtime_before_persisting(
+    client, admin_auth_headers, monkeypatch: pytest.MonkeyPatch
 ):
-    # Seed a baseline catalog so we can assert it is left untouched on failure.
     srv._platform_store.save_agent_config(srv._config.agent)
-    baseline = {m.model_id for m in srv._platform_store.load_models()}
 
     def _failing_model_factory(_config, _codex_provider_for):
         def _factory(_name: str, *, user: str):
@@ -1847,33 +1836,12 @@ def test_admin_platform_settings_validates_runtime_before_persisting(
 
     monkeypatch.setattr(platform_settings, "make_model_factory", _failing_model_factory)
 
-    local_client = TestClient(app, raise_server_exceptions=False)
-    resp = local_client.patch(
-        "/api/admin/platform/settings",
-        headers=admin_auth_headers,
-        json={
-            "default_models": {
-                "agent": "local:test",
-                "sentinel": "local:test",
-                "title": "local:test",
-            },
-            "default_budget": {},
-            "available_models": [
-                {
-                    "provider": "openai",
-                    "name": "gpt-4o-mini",
-                    "id": "local:test",
-                    "base_url": "http://127.0.0.1:1234/v1",
-                    "api_key": {"source": "env", "value": "ANTHROPIC_API_KEY"},
-                }
-            ],
-        },
-    )
+    resp = client.put("/api/admin/platform/defaults", headers=admin_auth_headers, json=_platform_defaults(agent=HAIKU))
 
     assert resp.status_code == 422
-    # DB catalog and in-memory config unchanged: persistence happens only after model build.
-    assert {m.model_id for m in srv._platform_store.load_models()} == baseline
-    assert srv._config.agent.model == "anthropic:claude-sonnet-4-6"
+    assert resp.json()["detail"] == "runtime model validation failed"
+    assert srv._platform_store.load_section("agent")["model"] == SONNET
+    assert srv._config.agent.model == SONNET
 
 
 def test_admin_user_update_can_clear_email(client, admin_auth_headers):
@@ -6001,75 +5969,6 @@ def test_history_annotations_carry_model_facing_text(auth_headers):
     assert folded and all(r["compaction"]["summary"] == "SUMMARY OF EARLY TURNS" for r in folded)
     tool = next(r for r in rows if r["role"] == "tool_result" and r.get("compaction"))
     assert "3 lines" in tool["compaction"]["model_text"]
-
-
-def test_admin_platform_settings_roundtrips_compaction(client, admin_auth_headers):
-    # GET exposes compaction with current (default) values.
-    initial = client.get("/api/admin/platform/settings", headers=admin_auth_headers).json()
-    assert "compaction" in initial["settings"]
-
-    resp = client.patch(
-        "/api/admin/platform/settings",
-        headers=admin_auth_headers,
-        json={
-            "default_models": {
-                "agent": "anthropic:claude-sonnet-4-6",
-                "sentinel": "anthropic:claude-haiku-4-5",
-                "title": "anthropic:claude-haiku-4-5",
-                "compaction": "anthropic:claude-haiku-4-5",
-            },
-            "default_budget": {},
-            "compaction": {
-                "keep_turns": 4,
-                "verbatim_tool_turns": 1,
-                "tool_output_floor_tokens": 800,
-            },
-            "available_models": [
-                {"provider": "anthropic", "name": "claude-sonnet-4-6"},
-                {"provider": "anthropic", "name": "claude-haiku-4-5", "compaction_threshold_tokens": 90_000},
-            ],
-        },
-    )
-
-    assert resp.status_code == 200
-    settings = resp.json()["settings"]
-    assert settings["default_models"]["compaction"] == "anthropic:claude-haiku-4-5"
-    assert settings["compaction"] == {
-        "keep_turns": 4,
-        "verbatim_tool_turns": 1,
-        "tool_output_floor_tokens": 800,
-    }
-    models = {m["id"]: m for m in settings["available_models"]}
-    assert models["anthropic:claude-haiku-4-5"]["compaction_threshold_tokens"] == 90_000
-    assert models["anthropic:claude-sonnet-4-6"]["compaction_threshold_tokens"] is None
-    # Applied to runtime config and persisted to the DB scalar row and model catalog.
-    assert srv._config.agent.compaction.keep_turns == 4
-    persisted = {m.model_id: m for m in srv._platform_store.load_models()}
-    assert persisted["anthropic:claude-haiku-4-5"].compaction_threshold_tokens == 90_000
-    assert srv._config.agent.compaction.verbatim_tool_turns == 1
-    assert srv._config.agent.compaction_model == "anthropic:claude-haiku-4-5"
-    assert srv._platform_store.load_section("agent")["compaction_model"] == "anthropic:claude-haiku-4-5"
-
-
-def test_admin_platform_settings_rejects_unknown_compaction_model(client, admin_auth_headers):
-    resp = client.patch(
-        "/api/admin/platform/settings",
-        headers=admin_auth_headers,
-        json={
-            "default_models": {
-                "agent": "anthropic:claude-sonnet-4-6",
-                "sentinel": "anthropic:claude-haiku-4-5",
-                "title": "anthropic:claude-haiku-4-5",
-                "compaction": "anthropic:not-in-catalog",
-            },
-            "default_budget": {},
-            "available_models": [
-                {"provider": "anthropic", "name": "claude-sonnet-4-6"},
-                {"provider": "anthropic", "name": "claude-haiku-4-5"},
-            ],
-        },
-    )
-    assert resp.status_code >= 400
 
 
 def test_prompt_preview_returns_the_role_preview(client: TestClient, auth_headers, monkeypatch) -> None:

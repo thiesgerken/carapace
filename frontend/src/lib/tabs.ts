@@ -10,6 +10,17 @@ export const tabLinkClassName = (selected: boolean): string => cn(
     : "border-transparent text-muted-foreground hover:border-border/60 hover:bg-surface hover:text-foreground",
 );
 
+/** A tab row that scrolls horizontally on phones, for its `role="tablist"` element. */
+export const scrollingTabListClassName =
+  "flex items-end gap-1 overflow-x-auto shadow-[inset_0_-1px_0_var(--border)] [scrollbar-width:none] md:flex-wrap md:overflow-visible md:border-b md:border-border/80 md:shadow-none";
+
+/** The scrolling row clips anything outside its box, so there the active tab cannot overlap the border below it and
+ * the focus ring has to sit inside. */
+export const scrollingTabLinkClassName = (selected: boolean): string => cn(
+  tabLinkClassName(selected),
+  "max-md:mb-0 max-md:focus-visible:ring-inset max-md:focus-visible:ring-offset-0",
+);
+
 const TAB_KEYS = new Set(["ArrowLeft", "ArrowRight", "Home", "End"]);
 
 /**

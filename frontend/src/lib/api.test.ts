@@ -5,7 +5,8 @@ import {
   createAdminUser,
   deleteAdminUser,
   deleteNotificationSubscription,
-  getPlatformSettings,
+  getPlatformDefaults,
+  getPlatformModels,
   getUserSettings,
   getWebSocketTicket,
   getCurrentUser,
@@ -14,7 +15,7 @@ import {
   listAdminUsers,
   sendTestNotification,
   updateAdminUser,
-  updatePlatformSettings,
+  updatePlatformModels,
   updateUserSettings,
   wsUrl,
 } from "./api";
@@ -453,92 +454,48 @@ test("user settings helpers decode write-only status and patch payloads", async 
   });
 });
 
-test("platform settings helpers parse model secrets and send patches", async () => {
+test("platform models helpers parse model secrets and replace the catalog", async () => {
   const calls: Request[] = [];
   setFetch(async (input, init) => {
-    const request = new Request(input, init);
-    calls.push(request);
-    return new Response(
-      JSON.stringify({
-        config_path: "/var/lib/carapace-config/config.yaml",
-        config_writable: true,
-        settings: {
-          default_models: {
-            agent: "local:test",
-            sentinel: "local:test-low",
-            title: "anthropic:claude-haiku-4-5",
-          },
-          default_budget: { cost_usd: "2.50" },
-          available_models: [
-            {
-              id: "local:test",
-              provider: "openai",
-              name: "gpt-4o-mini",
-              base_url: "http://127.0.0.1:1234/v1",
-              thinking_budget_tokens: 128,
-              api_key: {
-                source: "env",
-                value: "LOCAL_API_KEY",
-                configured: true,
-              },
-            },
-            {
-              id: "anthropic:claude-haiku-4-5",
-              provider: "anthropic",
-              name: "claude-haiku-4-5",
-              api_key: { source: "raw", configured: true },
-            },
-          ],
-        },
-      }),
-      { status: 200, headers: { "Content-Type": "application/json" } },
-    );
-  });
-
-  const settings = await getPlatformSettings(
-    "https://carapace.example.test",
-    "",
-  );
-  const patched = await updatePlatformSettings(
-    "https://carapace.example.test",
-    "",
-    {
-      default_models: settings.settings.default_models,
-      default_budget: { cost_usd: "2.50" },
-      compaction: {
-        keep_turns: 6,
-        verbatim_tool_turns: 2,
-        tool_output_floor_tokens: 500,
-      },
-      available_models: [
+    calls.push(new Request(input, init));
+    return Response.json({
+      models: [
         {
+          id: "local:test",
           provider: "openai",
           name: "gpt-4o-mini",
-          id: "local:test",
           base_url: "http://127.0.0.1:1234/v1",
-          api_key: { source: "env", value: "LOCAL_API_KEY" },
+          thinking_budget_tokens: 128,
+          api_key: { source: "env", value: "LOCAL_API_KEY", configured: true },
+        },
+        {
+          id: "anthropic:claude-haiku-4-5",
+          provider: "anthropic",
+          name: "claude-haiku-4-5",
+          api_key: { source: "raw", configured: true },
         },
       ],
-    },
-  );
+    });
+  });
 
-  assert.equal(settings.config_writable, true);
-  assert.equal(
-    settings.settings.available_models[0]?.api_key.value,
-    "LOCAL_API_KEY",
-  );
-  assert.equal(settings.settings.available_models[1]?.api_key.source, "raw");
-  assert.equal(patched.settings.default_models.agent, "local:test");
-  assert.equal(
-    calls[0]?.url,
-    "https://carapace.example.test/api/admin/platform/settings",
-  );
-  assert.equal(calls[1]?.method, "PATCH");
-  assert.deepEqual(
-    JSON.parse(await calls[1]!.text()).available_models[0].api_key,
-    {
-      source: "env",
-      value: "LOCAL_API_KEY",
-    },
-  );
+  const models = await getPlatformModels("https://carapace.example.test", "");
+  const entry = {
+    provider: "openai",
+    name: "gpt-4o-mini",
+    id: "local:test",
+    api_key: { source: "env" as const, value: "LOCAL_API_KEY" },
+  };
+  await updatePlatformModels("https://carapace.example.test", "", [entry]);
+
+  assert.equal(models[0]?.api_key.value, "LOCAL_API_KEY");
+  assert.equal(models[1]?.api_key.source, "raw");
+  assert.equal(calls[1]?.url, "https://carapace.example.test/api/admin/platform/models");
+  assert.equal(calls[1]?.method, "PUT");
+  assert.deepEqual(JSON.parse(await calls[1]!.text()), { models: [entry] });
+});
+
+test("platform defaults without a required role are an invalid response", async () => {
+  setFetch(async () => Response.json({ default_models: { agent: "local:test" }, default_budget: {}, compaction: {} }));
+
+  await assert.rejects(getPlatformDefaults("https://carapace.example.test", ""), /missing sentinel/);
 });
