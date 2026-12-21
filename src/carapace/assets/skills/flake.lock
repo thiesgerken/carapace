@@ -61,11 +61,11 @@
       },
       "locked": {
         "dir": "src/carapace/assets/skills/carapace-api",
-        "lastModified": 1797807639,
-        "narHash": "sha256-IVJK/iXlSozV4omdT57yDVR9Ky4gysm0GXMpqj6dcZM=",
+        "lastModified": 1797886881,
+        "narHash": "sha256-LDGcBWXFRJTyt+HiliyuG037zO/ty4lj0M6tuyNTmUs=",
         "owner": "thiesgerken",
         "repo": "carapace",
-        "rev": "f50ee0e6f4d927b3f51b032661e8cfbce0f018d9",
+        "rev": "bef2ff9bbcb492e4eaced17ad33afe5e4365b498",
         "type": "github"
       },
       "original": {
