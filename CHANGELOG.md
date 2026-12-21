@@ -1,6 +1,12 @@
 # CHANGELOG
 
 
+## v0.240.2 (2026-12-21)
+
+### 🐛 Fix a bug
+
+- fix(server): API GETs send Cache-Control: no-store only
+
 ## v0.240.1 (2026-12-21)
 
 ### 📌 Pin dependencies to specific versions
