@@ -28,7 +28,7 @@
     };
     # The CLI runs from this input (`nix run --inputs-from . presswerk`), so CLI and declaration
     # schema always move together. Its own nixpkgs stays: that is the combination upstream tests.
-    presswerk.url = "github:jkuball/presswerk/v0.30.1";
+    presswerk.url = "github:jkuball/presswerk/v0.30.2";
   };
 
   outputs =
