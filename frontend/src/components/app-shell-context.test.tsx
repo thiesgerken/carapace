@@ -106,9 +106,11 @@ for (const [name, action] of [
   ["archiving", (shell: AppShell) => shell.onUpdateSessionAttributes("a", { archived: true })],
   ["deleting", (shell: AppShell) => shell.onDeleteSession("a", { skipUnpushedWarning: true })],
 ] as const) {
-  test(`${name} the open session goes home, unless another one was opened while the request ran`, async (t) => {
+  test(`${name} the open session goes home`, async (t) => {
     assert.deepEqual(await navigationsAfter(t, action, "a"), ["/"]);
-    t.mock.restoreAll();
+  });
+
+  test(`${name} a session stays on another one opened while the request ran`, async (t) => {
     assert.deepEqual(await navigationsAfter(t, action, "b"), []);
   });
 }
