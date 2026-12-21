@@ -13,7 +13,6 @@ from loguru import logger
 from pydantic_ai import Agent, ModelMessage, ModelRetry, RunContext, ToolOutput
 from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.models import infer_model
-from pydantic_ai.settings import ModelSettings
 from pydantic_ai.usage import UsageLimits
 
 from ..builder.skill_builds import SkillBuild, SkillBuilds
@@ -23,8 +22,10 @@ from ..llm import (
     ProviderCompaction,
     ProviderCompactionRejectionCapability,
     SlotLimitedModel,
+    model_settings_for_entry,
     with_prompt_cache,
 )
+from ..models.config import AvailableModelEntry
 from ..models.git import PushedChange
 from ..spans import ToolSpanCapability, span
 from ..usage import (
@@ -357,11 +358,11 @@ class Sentinel:
         knowledge_dir: Path,
         skill_builds: SkillBuilds,
         llm_slots: asyncio.Semaphore | None,
+        model_entry_resolver: Callable[[str], AvailableModelEntry],
         unattended: bool = False,
         ask_mode: bool = False,
         timeout: timedelta = timedelta(seconds=600),
         model_factory: ModelFactory | None = None,
-        model_settings_resolver: Callable[[str], ModelSettings | None] | None = None,
         compactor: SentinelCompactor | None = None,
         provider_compaction: Callable[[str], ProviderCompaction | None] | None = None,
         on_provider_compaction_rejected: Callable[[str, str], None] | None = None,
@@ -377,7 +378,7 @@ class Sentinel:
         self._ask_mode = ask_mode
         self._timeout = timeout
         self._model_factory = model_factory
-        self._model_settings_resolver = model_settings_resolver
+        self._model_entry_resolver = model_entry_resolver
         # None only where the sentinel never evaluates a growing conversation (prompt previews, tests).
         self._compactor = compactor
         # Server-side compaction for a sentinel model, looked up again whenever the model changes.
@@ -410,12 +411,12 @@ class Sentinel:
         *,
         model: str | None = None,
         model_factory: ModelFactory | None,
-        model_settings_resolver: Callable[[str], ModelSettings | None] | None,
+        model_entry_resolver: Callable[[str], AvailableModelEntry],
     ) -> None:
         if model is not None:
             self._model = model
         self._model_factory = model_factory
-        self._model_settings_resolver = model_settings_resolver
+        self._model_entry_resolver = model_entry_resolver
         self._agent = self._create_agent()
 
     def set_policy(self, *, ask_mode: bool | None = None, unattended: bool | None = None) -> None:
@@ -630,7 +631,11 @@ class Sentinel:
         in_flight: LlmSource = "compaction"
         # Response by response: an evaluation that times out, raises or dies with the server still counts the
         # requests it finished, e.g. those that read skill files.
-        usage_recorder = RunUsageRecorder(usage_tracker, self._model, "sentinel") if usage_tracker else None
+        usage_recorder = (
+            RunUsageRecorder(usage_tracker, self._model_entry_resolver(self._model), "sentinel")
+            if usage_tracker
+            else None
+        )
 
         try:
             if assert_llm_budget_available is not None:
@@ -784,9 +789,8 @@ class Sentinel:
         )
         if self._llm_slots is not None:
             resolved = SlotLimitedModel(resolved, self._llm_slots)
-        model_settings = (
-            self._model_settings_resolver(self._model) if self._model_settings_resolver is not None else None
-        )
+        entry = self._model_entry_resolver(self._model)
+        model_settings = model_settings_for_entry(entry, default_thinking=True)
         output_model = UnattendedSentinelVerdict if self._unattended else SentinelVerdict
         agent: Agent[SentinelDeps, _SentinelOutput] = Agent(
             resolved,
@@ -795,7 +799,7 @@ class Sentinel:
             instructions=self._load_system_prompt,
             capabilities=[
                 *self._compaction_capabilities(),
-                LlmRequestLogCapability(source="sentinel", model_id=self._model),
+                LlmRequestLogCapability(source="sentinel", model=entry),
                 ToolSpanCapability(),
             ],
             # The shadow conversation only grows, so every evaluation reads the previous one from the cache.

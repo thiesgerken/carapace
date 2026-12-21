@@ -13,7 +13,7 @@ from pydantic import BaseModel
 
 from .. import get_version
 from ..knowledge import KnowledgeRepoResolver
-from ..llm import ModelFactory
+from ..llm import ModelFactory, resolve_available_model_entry
 from ..models.config import Config
 from ..models.session import SessionState
 from ..models.user import UserConfig
@@ -118,12 +118,14 @@ class _LlmCall:
 def _estimate(config: Config, call: _LlmCall, model: str) -> TaskEstimate:
     output_cap = capped_model_settings(config, model, call.output_cap)["max_tokens"]
     input_tokens = prompt_tokens(call.system, call.user_prompt, model)
+    origin = resolve_available_model_entry(config, model).origin
     return TaskEstimate(
         model=model,
+        origin=origin,
         input_tokens=input_tokens,
         output_tokens_cap=output_cap,
         equivalent_cost_usd=estimate_cost(
-            model, input_tokens, output_cap, cached_tokens=system_tokens(call.system, model)
+            origin, input_tokens, output_cap, cached_tokens=system_tokens(call.system, model)
         ),
     )
 
@@ -139,11 +141,13 @@ async def _run_llm[OutputT: BaseModel](
 ) -> tuple[OutputT, Provenance]:
     """Run the call; a billed failure raises ``TaskRunError`` carrying what it cost."""
     ensure_fits_context(config, model, prompt_tokens(call.system, call.user_prompt, model))
+    entry = resolve_available_model_entry(config, model)
 
     def provenance(usage: CallUsage) -> Provenance:
         return Provenance(
             carapace_version=get_version(),
             model=model,
+            origin=entry.origin,
             prompt_version=call.template.version(output_type),
             input_format_version=call.input_format_version,
             input_hash=call.input_hash,
@@ -160,7 +164,7 @@ async def _run_llm[OutputT: BaseModel](
             call.system,
             output_type,
             call.user_prompt,
-            model=model,
+            model=entry,
             user=task.user,
             model_factory=model_factory,
             model_settings=capped_model_settings(config, model, call.output_cap),

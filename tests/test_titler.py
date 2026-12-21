@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from carapace.session.titler import MAX_MESSAGE_CHARS, MAX_PROMPT_CHARS, generate_title
+from tests.model_entries import model_entry
 
 
 async def _title_prompt(events: list[dict[str, Any]], *, previous_title: str | None = None) -> str:
@@ -28,7 +29,7 @@ async def _title_prompt(events: list[dict[str, Any]], *, previous_title: str | N
         out = await generate_title(
             events,
             previous_title=previous_title,
-            model="anthropic:claude-3-5-haiku-latest",
+            model=model_entry("anthropic:claude-3-5-haiku-latest"),
             user="thies",
             model_factory=lambda _m, *, user: MagicMock(),
         )

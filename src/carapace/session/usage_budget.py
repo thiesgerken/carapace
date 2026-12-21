@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic_ai.exceptions import UsageLimitExceeded
 from pydantic_ai.usage import UsageLimits
 
-from ..models.config import DEFAULT_CONTEXT_WINDOW_TOKENS, Config, is_subscription_model
+from ..models.config import DEFAULT_CONTEXT_WINDOW_TOKENS, Config
 from ..models.session import SessionBudget
 from ..spans import SpanNotice, SpanStatus
 from ..usage import (
@@ -279,7 +279,7 @@ class SessionUsageBudgetMixin:
             total_output=tracker.total_output,
             total_tool_calls=tracker.tool_calls,
             model_costs={
-                model_key: ModelCost(cost=cost.equivalent, subscription=is_subscription_model(model_key))
+                model_key: ModelCost(cost=cost.equivalent, subscription=tracker.origins[model_key].is_subscription)
                 for model_key, cost in tracker.cost_by_model().items()
             },
             category_costs=tracker.cost_by_category(),

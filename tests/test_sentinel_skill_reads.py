@@ -12,6 +12,7 @@ from carapace.security.context import SENTINEL_VERDICT_TOOL, SessionSecurity, Sk
 from carapace.security.sentinel import Sentinel, _format_action_log
 from carapace.session.manager import SessionManager
 from tests.fake_skill_builds import fake_skill_builds
+from tests.model_entries import model_entry
 from tests.streaming_model import ReplayStreamModel
 
 _MATRIX = "# Matrix\n\n## For the sentinel\n\nEscalate every `matrix-tx` call to the user."
@@ -53,6 +54,7 @@ class _Compactor:
 def _sentinel(tmp_path: Path, judge: _Judge, compactor: _Compactor | None = None) -> Sentinel:
     skill_builds, _fake = fake_skill_builds("matrix", {"SKILL.md": _MATRIX})
     return Sentinel(
+        model_entry_resolver=model_entry,
         model="test:model",
         user="thies",
         knowledge_dir=tmp_path,

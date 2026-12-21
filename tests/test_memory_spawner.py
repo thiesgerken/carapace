@@ -36,6 +36,7 @@ from carapace.models.config import Config
 from carapace.models.session import SessionAutomationRunContext, SessionOrigin, SessionState
 from carapace.models.user import UserConfig
 from carapace.session import SessionManager
+from tests.model_entries import model_entry
 
 NOW = datetime(2026, 9, 21, 12, tzinfo=UTC)  # Monday of 2026-W39
 LONG_AGO = NOW - timedelta(days=10)
@@ -52,7 +53,13 @@ class FakeHandler:
         if self.fail_estimate is not None:
             raise self.fail_estimate
         self.estimated.append((user, target, model))
-        return TaskEstimate(model=model, input_tokens=100, output_tokens_cap=10, equivalent_cost_usd=Decimal("0.001"))
+        return TaskEstimate(
+            model=model,
+            origin=model_entry(model).origin,
+            input_tokens=100,
+            output_tokens_cap=10,
+            equivalent_cost_usd=Decimal("0.001"),
+        )
 
     async def run(self, task: MemoryTask, model: str | None) -> TaskOutcome:
         raise AssertionError("the spawner never runs tasks")
@@ -136,7 +143,9 @@ class Env:
             spawned_by=SpawnedBy.manual,
             now=at,
             session_week_key=week,
-            estimate=TaskEstimate(model="m", input_tokens=1, output_tokens_cap=1, equivalent_cost_usd=None),
+            estimate=TaskEstimate(
+                model="m", origin=model_entry("m").origin, input_tokens=1, output_tokens_cap=1, equivalent_cost_usd=None
+            ),
         )
         assert task is not None
         self.store.run("alice", TaskSelection(ids=[task.id]), None, at)
@@ -144,6 +153,7 @@ class Env:
         provenance = Provenance(
             carapace_version="0",
             model="m",
+            origin=model_entry("m").origin,
             prompt_version="p",
             input_format_version=format_version,
             input_hash=input_hash,
@@ -332,7 +342,9 @@ async def test_week_digest_respawns_only_when_coverage_changes(env: Env):
         "2026-W37",
         spawned_by=SpawnedBy.auto,
         now=LONG_AGO,
-        estimate=TaskEstimate(model="m", input_tokens=1, output_tokens_cap=1, equivalent_cost_usd=None),
+        estimate=TaskEstimate(
+            model="m", origin=model_entry("m").origin, input_tokens=1, output_tokens_cap=1, equivalent_cost_usd=None
+        ),
     )
     assert digest_task is not None
     env.store.run("alice", TaskSelection(ids=[digest_task.id]), None, LONG_AGO)
@@ -348,6 +360,7 @@ async def test_week_digest_respawns_only_when_coverage_changes(env: Env):
     provenance = Provenance(
         carapace_version="0",
         model="m",
+        origin=model_entry("m").origin,
         prompt_version="p",
         input_format_version=1,
         input_hash="i",
@@ -428,7 +441,9 @@ def _finish_week_digest(env: Env, week: str, *, fail: bool = False) -> None:
         week,
         spawned_by=SpawnedBy.auto,
         now=NOW,
-        estimate=TaskEstimate(model="m", input_tokens=1, output_tokens_cap=1, equivalent_cost_usd=None),
+        estimate=TaskEstimate(
+            model="m", origin=model_entry("m").origin, input_tokens=1, output_tokens_cap=1, equivalent_cost_usd=None
+        ),
     )
     assert task is not None
     env.store.run("alice", TaskSelection(ids=[task.id]), None, NOW)
@@ -447,6 +462,7 @@ def _finish_week_digest(env: Env, week: str, *, fail: bool = False) -> None:
     provenance = Provenance(
         carapace_version="0",
         model="m",
+        origin=model_entry("m").origin,
         prompt_version="p",
         input_format_version=1,
         input_hash="i",

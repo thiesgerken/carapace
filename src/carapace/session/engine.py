@@ -343,7 +343,7 @@ class SessionEngine(
             ask_mode=state.attributes.ask_mode,
             timeout=timedelta(seconds=self._config.agent.sentinel_timeout_seconds),
             model_factory=self._model_factory,
-            model_settings_resolver=self._resolve_model_settings,
+            model_entry_resolver=self._resolve_model_entry,
             compactor=lambda messages, system_prompt: self.compact_sentinel_conversation(
                 session_id, messages, system_prompt
             ),
@@ -1254,17 +1254,16 @@ class SessionEngine(
             async with self._llm_semaphore:
                 with self.llm_request_recording(active, track_activity=track_activity):
                     self._assert_llm_budget_available(active)
+                    title_model = active.title_model_name or self._config.agent.title_model
                     title = await generate_title(
                         events,
                         previous_title=previous_title,
-                        model=active.title_model_name or self._config.agent.title_model,
+                        model=self._resolve_model_entry(title_model),
                         usage_tracker=active.usage_tracker,
                         before_llm_call=lambda: self._assert_llm_budget_available(active),
                         model_factory=self._model_factory,
                         user=active.owner,
-                        model_settings=self._resolve_model_settings(
-                            active.title_model_name or self._config.agent.title_model
-                        ),
+                        model_settings=self._resolve_model_settings(title_model),
                         usage_limits=self._remaining_aux_usage_limits(active),
                     )
             if title:

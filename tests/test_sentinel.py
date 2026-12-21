@@ -11,6 +11,7 @@ from carapace.models.git import LeftOutPaths, PushedChange, TouchedPath
 from carapace.security.context import AgentResponseEntry, ApprovalEntry, SentinelVerdict, SessionSecurity, ToolCallEntry
 from carapace.security.sentinel import Sentinel, _format_entry
 from tests.fake_skill_builds import FakeSkillBuilds, fake_skill_builds
+from tests.model_entries import model_entry
 from tests.pushed_change import pushed_change
 
 
@@ -19,6 +20,7 @@ def _make_sentinel(tmp_path: Path, *, timeout: timedelta | None = None) -> tuple
     knowledge_dir.mkdir()
     skill_builds, fake = fake_skill_builds("moneydb", {"SKILL.md": "# MoneyDB\n"})
     sentinel = Sentinel(
+        model_entry_resolver=model_entry,
         model="test:model",
         user="thies",
         knowledge_dir=knowledge_dir,

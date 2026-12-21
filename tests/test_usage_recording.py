@@ -25,6 +25,7 @@ from carapace.usage import (
 )
 from carapace.ws_models import TurnMessage
 from tests.fake_skill_builds import fake_skill_builds
+from tests.model_entries import model_entry
 from tests.session_helpers import _make_engine, _patch_sentinel, _until
 
 from .streaming_model import ReplayStreamModel
@@ -72,7 +73,7 @@ async def test_recording_each_response_adds_up_to_recording_the_run_at_its_end()
     tracker = UsageTracker()
     changes: list[int] = []
     tracker.observe(lambda: changes.append(tracker.models["test:m"].requests))
-    recorder = RunUsageRecorder(tracker, "test:m", "agent")
+    recorder = RunUsageRecorder(tracker, model_entry("test:m"), "agent")
 
     result = await _agent().run("start", capabilities=[recorder])
     recorder.record_growth(result.usage)
@@ -80,8 +81,10 @@ async def test_recording_each_response_adds_up_to_recording_the_run_at_its_end()
     expected = UsageTracker()
     own, compaction = split_provider_compaction_usage(result.usage)
     assert compaction is not None
-    expected.record("test:m", "agent", own, cost_usd=provider_cost_usd_from_messages(result.all_messages()))
-    expected.record("test:m", "compaction", compaction)
+    expected.record(
+        model_entry("test:m"), "agent", own, cost_usd=provider_cost_usd_from_messages(result.all_messages())
+    )
+    expected.record(model_entry("test:m"), "compaction", compaction)
     assert tracker.model_dump() == expected.model_dump()
     assert tracker.models["test:m"].cost_usd == Decimal("0.06")
     # Counted as each response arrived, not only at the end.
@@ -148,6 +151,7 @@ async def test_budget_checks_during_a_turn_see_the_agents_spend_so_far(tmp_path:
 def _sentinel(tmp_path: Path, respond, *, timeout: timedelta = timedelta(seconds=30)) -> Sentinel:
     skill_builds, _fake = fake_skill_builds("matrix", {"SKILL.md": "# Matrix"})
     return Sentinel(
+        model_entry_resolver=model_entry,
         model="test:model",
         user="thies",
         knowledge_dir=tmp_path,

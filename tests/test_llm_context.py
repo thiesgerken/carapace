@@ -39,6 +39,7 @@ from carapace.usage import (
     note_llm_stream_event,
     price_for_usage,
 )
+from tests.model_entries import model_entry
 from tests.session_helpers import _FakeSubscriber, _make_engine, _patch_sentinel
 from tests.streaming_model import ReplayStreamModel
 
@@ -62,7 +63,9 @@ class TaskReport(BaseModel):
 
 def _agent(model: FunctionModel, model_id: str = "test:model") -> Agent[None, str]:
     agent = Agent(
-        model, instructions="Be terse.", capabilities=[LlmRequestLogCapability(source="agent", model_id=model_id)]
+        model,
+        instructions="Be terse.",
+        capabilities=[LlmRequestLogCapability(source="agent", model=model_entry(model_id))],
     )
 
     @agent.tool_plain
@@ -75,6 +78,7 @@ def _agent(model: FunctionModel, model_id: str = "test:model") -> Agent[None, st
 def _sentinel(tmp_path: Path, model: FunctionModel, *, timeout: timedelta) -> Sentinel:
     (tmp_path / "skills").mkdir(exist_ok=True)
     return Sentinel(
+        model_entry_resolver=model_entry,
         model="test:model",
         user="thies",
         knowledge_dir=tmp_path,
@@ -247,9 +251,9 @@ async def test_each_role_keeps_only_its_latest_context(tmp_path: Path, db_factor
 
 def test_compaction_context_names_what_it_compacted() -> None:
     with pytest.raises(ValueError):
-        LlmRequestLogCapability(source="compaction", model_id="test:model")
+        LlmRequestLogCapability(source="compaction", model=model_entry("test:model"))
     with pytest.raises(ValueError):
-        LlmRequestLogCapability(source="agent", model_id="test:model", compaction_target="agent")
+        LlmRequestLogCapability(source="agent", model=model_entry("test:model"), compaction_target="agent")
 
 
 def _priced_reply(_messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
@@ -277,7 +281,8 @@ async def test_completed_context_is_priced_with_the_carapace_model_id(
     assert context is not None
     assert context.model_name == model_id
     expected = price_for_usage(
-        model_id, ModelUsage(input_tokens=10_000, output_tokens=500, cache_read_tokens=2_000, cost_usd=Decimal("0.01"))
+        model_entry(model_id).origin,
+        ModelUsage(input_tokens=10_000, output_tokens=500, cache_read_tokens=2_000, cost_usd=Decimal("0.01")),
     )
     assert expected is not None and expected > Decimal("0.01")
     assert context.cost == RequestCost(
@@ -387,7 +392,7 @@ async def test_writing_an_output_tool_call_is_generating_the_answer(tmp_path: Pa
     agent = Agent(
         FunctionModel(stream_function=report),
         output_type=ToolOutput(TaskReport, name="task_done"),
-        capabilities=[LlmRequestLogCapability(source="agent", model_id="test:model")],
+        capabilities=[LlmRequestLogCapability(source="agent", model=model_entry("test:model"))],
     )
     with engine.llm_request_recording(active):
         await agent.run("ping")

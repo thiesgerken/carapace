@@ -27,6 +27,7 @@ from carapace.database.engine import SessionFactory
 from carapace.llm import make_model_factory
 from carapace.models.config import AuthConfig, Config
 from carapace.usage import UsageTracker
+from tests.model_entries import model_entry
 
 _CODEX_MODEL = "openai-codex:gpt-5.5"
 
@@ -338,9 +339,9 @@ async def test_codex_request_with_revoked_grant_raises_refresh_error(
 def test_codex_usage_is_priced_like_the_openai_api() -> None:
     usage = RunUsage(input_tokens=10_000, output_tokens=2_000, requests=1)
     codex = UsageTracker()
-    codex.record("openai-codex:gpt-5.4", "agent", usage)
+    codex.record(model_entry("openai-codex:gpt-5.4"), "agent", usage)
     api = UsageTracker()
-    api.record("openai:gpt-5.4", "agent", usage)
+    api.record(model_entry("openai:gpt-5.4"), "agent", usage)
 
     codex_cost = codex.total_cost()
     assert codex_cost.equivalent > Decimal(0)

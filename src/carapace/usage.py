@@ -52,7 +52,7 @@ from pydantic_ai.models import ModelRequestContext
 from pydantic_ai.tools import AgentDepsT, RunContext, ToolDefinition
 from pydantic_ai.usage import RequestUsage, RunUsage, UsageLimits
 
-from .models.config import is_subscription_model
+from .models.config import OPENAI_COMPATIBLE_PROVIDERS, AvailableModelEntry, ModelOrigin
 from .models.session import SessionBudget
 from .spans import current_span_ref
 
@@ -69,29 +69,39 @@ class ModelUsage(BaseModel):
     cost_usd: Decimal = Decimal(0)
 
 
-def price_for_usage(model_key: str, u: ModelUsage) -> Decimal | None:
-    provider_cost = u.cost_usd if u.cost_usd else None
-    provider_id, _, model_ref = model_key.partition(":")
-    if not model_ref:
-        model_ref, provider_id = provider_id, None
-    try:
-        token_cost = calc_price(
-            PriceUsage(
-                input_tokens=u.input_tokens,
-                output_tokens=u.output_tokens,
-                cache_read_tokens=u.cache_read_tokens,
-                cache_write_tokens=u.cache_write_tokens,
-                input_audio_tokens=u.input_audio_tokens,
-                output_audio_tokens=u.output_audio_tokens,
-                cache_audio_read_tokens=u.cache_audio_read_tokens,
-            ),
-            model_ref=model_ref,
-            provider_id=provider_id,
-        ).total_price
-    except LookupError:
-        logger.debug(f"No pricing data for model {model_key}")
-        return provider_cost
-    return max(provider_cost, token_cost) if provider_cost is not None else token_cost
+# genai-prices' name for the LiteLLM proxy: it takes the provider from a ``gemini/`` style prefix of the model
+# name, and without one looks for the provider that offers a model of that name.
+_LITELLM_PRICING = "litellm"
+
+
+def _list_price(origin: ModelOrigin, u: ModelUsage) -> Decimal | None:
+    """None when the model has no known pricing."""
+    providers = [origin.provider]
+    if origin.provider in OPENAI_COMPATIBLE_PROVIDERS:
+        # Such an endpoint may be a proxy that offers other vendors' models.
+        providers.append(_LITELLM_PRICING)
+    usage = PriceUsage(
+        input_tokens=u.input_tokens,
+        output_tokens=u.output_tokens,
+        cache_read_tokens=u.cache_read_tokens,
+        cache_write_tokens=u.cache_write_tokens,
+        input_audio_tokens=u.input_audio_tokens,
+        output_audio_tokens=u.output_audio_tokens,
+        cache_audio_read_tokens=u.cache_audio_read_tokens,
+    )
+    for provider_id in providers:
+        try:
+            return calc_price(usage, model_ref=origin.name, provider_id=provider_id).total_price
+        except LookupError:
+            continue
+    logger.debug(f"No pricing data for {origin}")
+    return None
+
+
+def price_for_usage(origin: ModelOrigin, u: ModelUsage) -> Decimal | None:
+    """The higher of list price and provider-reported cost; None when neither is known."""
+    known = [price for price in (u.cost_usd or None, _list_price(origin, u)) if price is not None]
+    return max(known, default=None)
 
 
 @dataclass(frozen=True)
@@ -107,13 +117,13 @@ class CostSplit:
         return CostSplit(actual=self.actual + other.actual, equivalent=self.equivalent + other.equivalent)
 
 
-def cost_split(model_key: str, equivalent: Decimal) -> CostSplit:
+def cost_split(origin: ModelOrigin, equivalent: Decimal) -> CostSplit:
     """Split a list price: a subscription model bills nothing per token, any other model its list price."""
-    return CostSplit(actual=Decimal(0) if is_subscription_model(model_key) else equivalent, equivalent=equivalent)
+    return CostSplit(actual=Decimal(0) if origin.is_subscription else equivalent, equivalent=equivalent)
 
 
-def usage_cost(model_key: str, usage: ModelUsage) -> CostSplit:
-    return cost_split(model_key, price_for_usage(model_key, usage) or Decimal(0))
+def usage_cost(origin: ModelOrigin, usage: ModelUsage) -> CostSplit:
+    return cost_split(origin, price_for_usage(origin, usage) or Decimal(0))
 
 
 def _merge_run_usage_into_bucket(bucket: ModelUsage, usage: RunUsage | RequestUsage) -> None:
@@ -200,9 +210,9 @@ class RunUsageRecorder(AbstractCapability[Any]):
     from the run's messages afterwards: compaction inside the run may have folded some of them away by then.
     """
 
-    def __init__(self, tracker: UsageTracker, model_id: str, category: str) -> None:
+    def __init__(self, tracker: UsageTracker, model: AvailableModelEntry, category: str) -> None:
         self._tracker = tracker
-        self._model_id = model_id
+        self._model = model
         self._category = category
         self._recorded = RunUsage()
 
@@ -221,9 +231,9 @@ class RunUsageRecorder(AbstractCapability[Any]):
         if not grown.has_values() and cost_usd is None:
             return
         own, compaction = split_provider_compaction_usage(grown)
-        self._tracker.record(self._model_id, self._category, own, cost_usd=cost_usd)
+        self._tracker.record(self._model, self._category, own, cost_usd=cost_usd)
         if compaction is not None:
-            self._tracker.record(self._model_id, "compaction", compaction)
+            self._tracker.record(self._model, "compaction", compaction)
 
 
 class RequestCost(BaseModel):
@@ -236,15 +246,15 @@ class RequestCost(BaseModel):
     provider_cost_usd: Decimal | None
 
 
-def request_cost(model_id: str, response: ModelResponse) -> RequestCost:
-    """Price one response; *model_id* is the carapace model id (provider:model), not the API model name."""
+def request_cost(origin: ModelOrigin, response: ModelResponse) -> RequestCost:
+    """Price one response of the model from *origin*, whose name the API may report differently."""
     provider_cost = provider_cost_usd_from_messages([response])
     usage = ModelUsage()
     _merge_run_usage_into_bucket(usage, response.usage)
     _merge_cost_into_bucket(usage, provider_cost)
-    equivalent = price_for_usage(model_id, usage)
+    equivalent = price_for_usage(origin, usage)
     return RequestCost(
-        cost_usd=None if equivalent is None else cost_split(model_id, equivalent).actual,
+        cost_usd=None if equivalent is None else cost_split(origin, equivalent).actual,
         equivalent_cost_usd=equivalent,
         provider_cost_usd=provider_cost,
     )
@@ -252,6 +262,8 @@ def request_cost(model_id: str, response: ModelResponse) -> RequestCost:
 
 class UsageTracker(BaseModel):
     models: dict[str, ModelUsage] = {}
+    # Of every model ID the usage is keyed by.
+    origins: dict[str, ModelOrigin] = {}
     categories: dict[str, ModelUsage] = {}
     category_by_model: dict[str, dict[str, ModelUsage]] = {}
     tool_calls: int = 0
@@ -265,15 +277,18 @@ class UsageTracker(BaseModel):
         if self._on_change is not None:
             self._on_change()
 
-    def record(self, model: str, category: str, usage: RunUsage, *, cost_usd: Decimal | None = None) -> None:
+    def record(
+        self, model: AvailableModelEntry, category: str, usage: RunUsage, *, cost_usd: Decimal | None = None
+    ) -> None:
+        self.origins[model.model_id] = model.origin
         for bucket in (
-            self.models.setdefault(model, ModelUsage()),
+            self.models.setdefault(model.model_id, ModelUsage()),
             self.categories.setdefault(category, ModelUsage()),
         ):
             _merge_run_usage_into_bucket(bucket, usage)
             _merge_cost_into_bucket(bucket, cost_usd)
         cm = self.category_by_model.setdefault(category, {})
-        m_bucket = cm.setdefault(model, ModelUsage())
+        m_bucket = cm.setdefault(model.model_id, ModelUsage())
         _merge_run_usage_into_bucket(m_bucket, usage)
         _merge_cost_into_bucket(m_bucket, cost_usd)
         self._changed()
@@ -292,15 +307,15 @@ class UsageTracker(BaseModel):
 
     @property
     def has_subscription_usage(self) -> bool:
-        return any(is_subscription_model(model_key) for model_key in self.models)
+        return any(origin.is_subscription for origin in self.origins.values())
 
     def cost_by_model(self) -> dict[str, CostSplit]:
-        return {model_key: usage_cost(model_key, u) for model_key, u in self.models.items()}
+        return {model_key: usage_cost(self.origins[model_key], u) for model_key, u in self.models.items()}
 
     def cost_by_category(self) -> dict[str, CostSplit]:
         """Cost per usage category, priced per model since a category can span several."""
         return {
-            category: sum((usage_cost(model_key, u) for model_key, u in by_model.items()), CostSplit())
+            category: sum((usage_cost(self.origins[model_key], u) for model_key, u in by_model.items()), CostSplit())
             for category, by_model in self.category_by_model.items()
         }
 
@@ -1052,9 +1067,9 @@ class LlmRequestLogCapability(AbstractCapability[AgentDepsT]):
     """
 
     source: LlmSource
-    # The carapace model id (provider:model): pricing and subscription checks key on it, and the
-    # provider's API model name is often a short or dated alias of it.
-    model_id: str
+    # Its ID goes into the records and its origin decides the price, never the model name in the response:
+    # that is often a short or dated alias.
+    model: AvailableModelEntry
     compaction_target: CompactionTarget | None = None
 
     def __post_init__(self) -> None:
@@ -1110,12 +1125,12 @@ class LlmRequestLogCapability(AbstractCapability[AgentDepsT]):
             source=self.source,
             turn_id=turn_id,
             span_id=span_id,
-            model_name=self.model_id,
+            model_name=self.model.model_id,
             started_at=datetime.now(tz=UTC),
         )
         _current_llm_request_state.set(state)
         context = _request_llm_context(
-            request_context, state=state, model_id=self.model_id, compaction_target=self.compaction_target
+            request_context, state=state, model_id=self.model.model_id, compaction_target=self.compaction_target
         )
         _current_llm_context.set(context)
         if sink is not None:
@@ -1146,17 +1161,17 @@ class LlmRequestLogCapability(AbstractCapability[AgentDepsT]):
             state = LlmRequestState(
                 request_id=secrets.token_hex(8),
                 source=self.source,
-                model_name=self.model_id,
+                model_name=self.model.model_id,
                 started_at=completed_at,
             )
-        cost = request_cost(self.model_id, response)
+        cost = request_cost(self.model.origin, response)
         record = LlmRequestRecord(
             ts=completed_at,
             request_id=state.request_id,
             source=self.source,
             turn_id=state.turn_id,
             span_id=state.span_id,
-            model_name=self.model_id,
+            model_name=self.model.model_id,
             input_tokens=usage.input_tokens or 0,
             output_tokens=usage.output_tokens or 0,
             cache_read_tokens=usage.cache_read_tokens,

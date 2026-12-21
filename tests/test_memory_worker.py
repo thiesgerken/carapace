@@ -33,6 +33,7 @@ from carapace.memory.store import MemoryStore
 from carapace.memory.worker import MemoryWorker, WorkerTiming
 from carapace.models.config import Config
 from carapace.models.user import MemoryBudget, UserConfig, UserMemoryConfig
+from tests.model_entries import model_entry
 
 NOW = datetime(2026, 9, 21, 12, tzinfo=UTC)
 
@@ -41,6 +42,7 @@ def _provenance(task: MemoryTask, model: str, cost: str) -> Provenance:
     return Provenance(
         carapace_version="0",
         model=model,
+        origin=model_entry(model).origin,
         prompt_version="p",
         input_format_version=1,
         input_hash="h",
@@ -64,7 +66,13 @@ class ExtractHandler:
         self.block: asyncio.Event | None = None
 
     async def estimate(self, user: str, target: str, model: str) -> TaskEstimate:
-        return TaskEstimate(model=model, input_tokens=100, output_tokens_cap=10, equivalent_cost_usd=self.cost)
+        return TaskEstimate(
+            model=model,
+            origin=model_entry(model).origin,
+            input_tokens=100,
+            output_tokens_cap=10,
+            equivalent_cost_usd=self.cost,
+        )
 
     async def run(self, task: MemoryTask, model: str | None) -> TaskOutcome:
         self.runs.append((task.target, model))
@@ -93,7 +101,13 @@ class WeekDigestHandler:
 
     async def estimate(self, user: str, target: str, model: str) -> TaskEstimate:
         self.estimates += 1
-        return TaskEstimate(model=model, input_tokens=100, output_tokens_cap=10, equivalent_cost_usd=self.cost)
+        return TaskEstimate(
+            model=model,
+            origin=model_entry(model).origin,
+            input_tokens=100,
+            output_tokens_cap=10,
+            equivalent_cost_usd=self.cost,
+        )
 
     async def run(self, task: MemoryTask, model: str | None) -> TaskOutcome:
         assert model is not None
@@ -182,6 +196,7 @@ class Env:
             session_week_key="2026-W37",
             estimate=TaskEstimate(
                 model=Config().agent.title_model,
+                origin=model_entry(Config().agent.title_model).origin,
                 input_tokens=100,
                 output_tokens_cap=10,
                 equivalent_cost_usd=Decimal(cost),
@@ -204,6 +219,7 @@ class Env:
             now=self.now,
             estimate=TaskEstimate(
                 model=Config().agent.title_model,
+                origin=model_entry(Config().agent.title_model).origin,
                 input_tokens=100,
                 output_tokens_cap=10,
                 equivalent_cost_usd=Decimal("0.10"),
@@ -406,7 +422,11 @@ async def test_a_released_digest_drops_its_block_even_without_a_free_slot(db_fac
         now=env.now,
         session_week_key="2026-W38",
         estimate=TaskEstimate(
-            model=Config().agent.title_model, input_tokens=100, output_tokens_cap=10, equivalent_cost_usd=None
+            model=Config().agent.title_model,
+            origin=model_entry(Config().agent.title_model).origin,
+            input_tokens=100,
+            output_tokens_cap=10,
+            equivalent_cost_usd=None,
         ),
     )
     assert other_week is not None
