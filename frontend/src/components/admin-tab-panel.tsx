@@ -1,16 +1,19 @@
 "use client";
 
 import { useAppShell } from "@/components/app-shell-context";
+import { AdminDefaultsView } from "@/components/admin-defaults-view";
+import { AdminModelsView } from "@/components/admin-models-view";
 import { AdminSandboxesView } from "@/components/admin-sandboxes-view";
 import { AdminUsersPage } from "@/components/admin-users-page";
-import { PlatformSettingsView } from "@/components/platform-settings-view";
 import type { AdminTab } from "@/lib/admin-tabs";
 
 function AdminTabContent({ tab }: { tab: AdminTab }) {
   const shell = useAppShell();
   switch (tab) {
     case "models":
-      return <PlatformSettingsView server={shell.server} token={shell.token} />;
+      return <AdminModelsView server={shell.server} token={shell.token} />;
+    case "defaults":
+      return <AdminDefaultsView server={shell.server} token={shell.token} />;
     case "users":
       return <AdminUsersPage key={shell.server} embedded server={shell.server} currentUsername={shell.currentUser?.username ?? null} />;
     case "sandboxes":

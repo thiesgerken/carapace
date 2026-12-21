@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from pathlib import Path
+from collections.abc import Generator
+from contextlib import contextmanager
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -36,9 +37,9 @@ class PlatformDefaultModels(PlatformSettingsModel):
     agent: str
     sentinel: str
     title: str
-    compaction: str | None = None  # None -> fall back to the title model
-    memory_low: str | None = None  # None -> sentinel model
-    memory_high: str | None = None  # None -> agent model
+    compaction: str | None  # None -> fall back to the title model
+    memory_low: str | None  # None -> sentinel model
+    memory_high: str | None  # None -> agent model
 
     @field_validator("compaction", "memory_low", "memory_high", mode="before")
     @classmethod
@@ -72,25 +73,22 @@ class PublicPlatformModelEntry(PlatformSettingsModel):
 class PlatformCompaction(PlatformSettingsModel):
     """Compaction tuning exposed in the admin UI (mirrors ``agent.compaction``)."""
 
-    keep_turns: int = Field(default=8, ge=1)
-    verbatim_tool_turns: int = Field(default=4, ge=0)
-    tool_output_floor_tokens: int = Field(default=4000, ge=1)
+    keep_turns: int = Field(ge=1)
+    verbatim_tool_turns: int = Field(ge=0)
+    tool_output_floor_tokens: int = Field(ge=1)
 
 
-class PlatformSettingsPayload(PlatformSettingsModel):
+class PlatformDefaults(PlatformSettingsModel):
     default_models: PlatformDefaultModels
     default_budget: SessionBudget
     compaction: PlatformCompaction
-    available_models: list[PublicPlatformModelEntry]
 
 
-class PlatformSettingsResponse(PlatformSettingsModel):
-    config_path: str
-    config_writable: bool
-    settings: PlatformSettingsPayload
+class PlatformModels(PlatformSettingsModel):
+    models: list[PublicPlatformModelEntry]
 
 
-class PlatformSecretPatch(PlatformSettingsModel):
+class PlatformSecretInput(PlatformSettingsModel):
     source: Literal["raw", "env", "file"] | None = None
     value: str | None = None
 
@@ -103,7 +101,7 @@ class PlatformSecretPatch(PlatformSettingsModel):
         return normalized or None
 
 
-class PlatformModelEntryPatch(PlatformSettingsModel):
+class PlatformModelEntryInput(PlatformSettingsModel):
     provider: str
     name: str
     id: str | None = None
@@ -114,7 +112,7 @@ class PlatformModelEntryPatch(PlatformSettingsModel):
     base_url: str | None = None
     vision: bool = False
     enabled: bool = True
-    api_key: PlatformSecretPatch | None = None
+    api_key: PlatformSecretInput | None = None
 
     @field_validator("provider", "name", "id", "base_url", mode="before")
     @classmethod
@@ -125,7 +123,7 @@ class PlatformModelEntryPatch(PlatformSettingsModel):
         return normalized or None
 
     @model_validator(mode="after")
-    def _validate_required_strings(self) -> PlatformModelEntryPatch:
+    def _validate_required_strings(self) -> PlatformModelEntryInput:
         if not self.provider:
             raise ValueError("model provider is required")
         if not self.name:
@@ -137,23 +135,8 @@ class PlatformModelEntryPatch(PlatformSettingsModel):
         return self.id if self.id is not None else f"{self.provider}:{self.name}"
 
 
-class PlatformSettingsPatch(PlatformSettingsModel):
-    default_models: PlatformDefaultModels
-    default_budget: SessionBudget = SessionBudget()
-    compaction: PlatformCompaction = PlatformCompaction()
-    available_models: list[PlatformModelEntryPatch]
-
-    @model_validator(mode="after")
-    def _validate_available_models_nonempty(self) -> PlatformSettingsPatch:
-        if not self.available_models:
-            raise ValueError("at least one model must be configured")
-        return self
-
-
-def _config_path() -> Path:
-    # No config file anymore; report the data dir (informational only — the catalog is DB-backed).
-    data_dir = getattr(server, "_data_dir", None)
-    return data_dir if isinstance(data_dir, Path) else Path(".")
+class PlatformModelsInput(PlatformSettingsModel):
+    models: list[PlatformModelEntryInput]
 
 
 def _public_secret(secret: Secret | None) -> PublicModelSecret:
@@ -184,46 +167,44 @@ def _public_model_entry(entry: AvailableModelEntry) -> PublicPlatformModelEntry:
     )
 
 
-def _response() -> PlatformSettingsResponse:
-    # Platform settings are DB-backed; config_path reports the data dir (informational only) and
-    # the catalog is always editable.
-    return PlatformSettingsResponse(
-        config_path=str(_config_path()),
-        config_writable=True,
-        settings=PlatformSettingsPayload(
-            default_models=PlatformDefaultModels(
-                agent=server._config.agent.model,
-                sentinel=server._config.agent.sentinel_model,
-                title=server._config.agent.title_model,
-                compaction=server._config.agent.compaction_model,
-                memory_low=server._config.agent.memory_low_model,
-                memory_high=server._config.agent.memory_high_model,
-            ),
-            default_budget=server._config.agent.default_session_budget,
-            compaction=PlatformCompaction.model_validate(server._config.agent.compaction.model_dump(mode="json")),
-            available_models=[
-                _public_model_entry(entry) for entry in agent_available_model_entries(server._config.agent)
-            ],
+def _defaults_response() -> PlatformDefaults:
+    agent = server._config.agent
+    return PlatformDefaults(
+        default_models=PlatformDefaultModels(
+            agent=agent.model,
+            sentinel=agent.sentinel_model,
+            title=agent.title_model,
+            compaction=agent.compaction_model,
+            memory_low=agent.memory_low_model,
+            memory_high=agent.memory_high_model,
         ),
+        default_budget=agent.default_session_budget,
+        compaction=PlatformCompaction.model_validate(agent.compaction.model_dump(mode="json")),
     )
 
 
-def _secret_from_patch(patch: PlatformSecretPatch | None, existing: Secret | None) -> Secret | None:
-    if patch is None:
+def _models_response() -> PlatformModels:
+    return PlatformModels(
+        models=[_public_model_entry(entry) for entry in agent_available_model_entries(server._config.agent)]
+    )
+
+
+def _secret_from_input(secret: PlatformSecretInput | None, existing: Secret | None) -> Secret | None:
+    if secret is None:
         return existing.model_copy(deep=True) if existing is not None else None
-    if patch.source is None:
+    if secret.source is None:
         return None
-    if patch.source == "raw":
-        if patch.value is not None:
-            return Secret(raw=patch.value)
+    if secret.source == "raw":
+        if secret.value is not None:
+            return Secret(raw=secret.value)
         if existing is not None and existing.raw is not None:
             return existing.model_copy(deep=True)
         raise HTTPException(status_code=400, detail="Raw API key value is required for new raw secrets")
-    if patch.value is None:
-        raise HTTPException(status_code=400, detail=f"{patch.source} API key value is required")
-    if patch.source == "env":
-        return Secret(env=patch.value)
-    return Secret(file=patch.value)
+    if secret.value is None:
+        raise HTTPException(status_code=400, detail=f"{secret.source} API key value is required")
+    if secret.source == "env":
+        return Secret(env=secret.value)
+    return Secret(file=secret.value)
 
 
 def _openai_compatible_provider(provider: str) -> bool:
@@ -234,48 +215,53 @@ def _provider_supports_api_key(provider: str) -> bool:
     return provider in PROVIDERS_WITH_MODEL_API_KEYS
 
 
-def _agent_config_from_patch(body: PlatformSettingsPatch, existing_agent: AgentConfig) -> AgentConfig:
-    existing_by_id = {entry.model_id: entry for entry in agent_available_model_entries(existing_agent)}
-    entries = []
-    for patch in body.available_models:
-        existing = existing_by_id.get(patch.model_id)
-        openai_compatible = _openai_compatible_provider(patch.provider)
-        supports_api_key = _provider_supports_api_key(patch.provider)
-        entries.append(
-            AvailableModelEntry(
-                provider=patch.provider,
-                name=patch.name,
-                id=patch.id,
-                max_input_tokens=patch.max_input_tokens,
-                compaction_threshold_tokens=patch.compaction_threshold_tokens,
-                thinking=patch.thinking,
-                thinking_budget_tokens=patch.thinking_budget_tokens if openai_compatible else None,
-                base_url=patch.base_url if openai_compatible else None,
-                vision=patch.vision,
-                enabled=patch.enabled,
-                api_key=(
-                    _secret_from_patch(patch.api_key, existing.api_key if existing is not None else None)
-                    if supports_api_key
-                    else None
-                ),
-            )
-        )
-    return AgentConfig(
-        model=body.default_models.agent,
-        sentinel_model=body.default_models.sentinel,
-        title_model=body.default_models.title,
-        compaction_model=body.default_models.compaction,
-        memory_low_model=body.default_models.memory_low,
-        memory_high_model=body.default_models.memory_high,
-        compaction=CompactionConfig.model_validate(body.compaction.model_dump(mode="json")),
-        default_session_budget=body.default_budget,
-        available_models=entries,
-        max_parallel_llm=existing_agent.max_parallel_llm,
-        max_sentinel_calls_per_exec=existing_agent.max_sentinel_calls_per_exec,
-        sentinel_domain_batch_window_ms=existing_agent.sentinel_domain_batch_window_ms,
-        sentinel_timeout_seconds=existing_agent.sentinel_timeout_seconds,
-        tool_output_max_chars=existing_agent.tool_output_max_chars,
+def _entry_from_input(model: PlatformModelEntryInput, stored: AvailableModelEntry | None) -> AvailableModelEntry:
+    openai_compatible = _openai_compatible_provider(model.provider)
+    return AvailableModelEntry(
+        provider=model.provider,
+        name=model.name,
+        id=model.id,
+        max_input_tokens=model.max_input_tokens,
+        compaction_threshold_tokens=model.compaction_threshold_tokens,
+        thinking=model.thinking,
+        thinking_budget_tokens=model.thinking_budget_tokens if openai_compatible else None,
+        base_url=model.base_url if openai_compatible else None,
+        vision=model.vision,
+        enabled=model.enabled,
+        api_key=(
+            _secret_from_input(model.api_key, stored.api_key if stored is not None else None)
+            if _provider_supports_api_key(model.provider)
+            else None
+        ),
     )
+
+
+def _error_detail(exc: ValueError | UserError) -> str:
+    if isinstance(exc, ValidationError):
+        # str(exc) also prints the rejected input, i.e. the whole agent config.
+        return "; ".join(error["msg"].removeprefix("Value error, ") for error in exc.errors())
+    return str(exc)
+
+
+@contextmanager
+def _rejecting_invalid_settings() -> Generator[None]:
+    try:
+        yield
+    except (ValueError, UserError) as exc:
+        raise HTTPException(status_code=422, detail=_error_detail(exc)) from exc
+
+
+def _catalog_from_input(
+    models: list[PlatformModelEntryInput], existing: list[AvailableModelEntry]
+) -> list[AvailableModelEntry]:
+    existing_by_id = {entry.model_id: entry for entry in existing}
+    entries = []
+    for model in models:
+        try:
+            entries.append(_entry_from_input(model, existing_by_id.get(model.model_id)))
+        except ValidationError as exc:
+            raise ValueError(f"model {model.model_id!r}: {_error_detail(exc)}") from exc
+    return entries
 
 
 def _runtime_model_factory(config: Config, *, user: str) -> ModelFactory:
@@ -297,27 +283,62 @@ def _apply_runtime_config(config: Config, *, model_factory: ModelFactory) -> Non
     server._engine.apply_platform_model_config(config, model_factory=model_factory)
 
 
-@router.get("/admin/platform/settings", response_model=PlatformSettingsResponse)
-async def get_platform_settings(
-    _admin: Annotated[object, Depends(require(Scope.admin, Access.read))],
-) -> PlatformSettingsResponse:
-    return _response()
-
-
-@router.patch("/admin/platform/settings", response_model=PlatformSettingsResponse)
-async def update_platform_settings(
-    body: PlatformSettingsPatch,
-    admin: Annotated[UserIdentity, Depends(require(Scope.admin, Access.write))],
-) -> PlatformSettingsResponse:
-    # Build + validate the new agent config (AgentConfig() re-runs the defaults∈catalog check),
-    # then a candidate Config so the runtime model factory can be built before we persist anything.
-    try:
-        agent = _agent_config_from_patch(body, server._config.agent)
+def _change_agent_config(changes: dict[str, object], *, user: str) -> None:
+    """Validate *changes* on top of the running agent config, then persist and apply the result."""
+    with _rejecting_invalid_settings():
+        # Not model_copy(update=...), which would skip the check of the role models against the catalog.
+        agent = AgentConfig.model_validate(dict(server._config.agent) | changes)
         config = server._config.model_copy(update={"agent": agent})
-        model_factory = _runtime_model_factory(config, user=admin.username)
-    except (ValueError, ValidationError, UserError) as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    # Persist to the DB (model catalog + scalar agent row) in one transaction, then swap runtime.
+        model_factory = _runtime_model_factory(config, user=user)
+    # Defaults and catalog are stored together even though only one of them changed: with one of them missing in
+    # the database, a release with other built-in values could no longer start on the stored half.
     server._platform_store.save_agent_config(agent)
     _apply_runtime_config(config, model_factory=model_factory)
-    return _response()
+
+
+@router.get("/admin/platform/defaults")
+async def get_platform_defaults(
+    _admin: Annotated[object, Depends(require(Scope.admin, Access.read))],
+) -> PlatformDefaults:
+    return _defaults_response()
+
+
+@router.put("/admin/platform/defaults")
+async def update_platform_defaults(
+    body: PlatformDefaults,
+    admin: Annotated[UserIdentity, Depends(require(Scope.admin, Access.write))],
+) -> PlatformDefaults:
+    """Replace the role models, the default budget and the compaction settings."""
+    _change_agent_config(
+        {
+            "model": body.default_models.agent,
+            "sentinel_model": body.default_models.sentinel,
+            "title_model": body.default_models.title,
+            "compaction_model": body.default_models.compaction,
+            "memory_low_model": body.default_models.memory_low,
+            "memory_high_model": body.default_models.memory_high,
+            "default_session_budget": body.default_budget,
+            "compaction": CompactionConfig.model_validate(body.compaction.model_dump(mode="json")),
+        },
+        user=admin.username,
+    )
+    return _defaults_response()
+
+
+@router.get("/admin/platform/models")
+async def get_platform_models(
+    _admin: Annotated[object, Depends(require(Scope.admin, Access.read))],
+) -> PlatformModels:
+    return _models_response()
+
+
+@router.put("/admin/platform/models")
+async def update_platform_models(
+    body: PlatformModelsInput,
+    admin: Annotated[UserIdentity, Depends(require(Scope.admin, Access.write))],
+) -> PlatformModels:
+    """Replace the model catalog."""
+    with _rejecting_invalid_settings():
+        catalog = _catalog_from_input(body.models, agent_available_model_entries(server._config.agent))
+    _change_agent_config({"available_models": catalog}, user=admin.username)
+    return _models_response()

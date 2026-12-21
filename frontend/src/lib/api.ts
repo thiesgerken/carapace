@@ -1385,25 +1385,18 @@ export interface PlatformDefaultModelsSettings {
   memory_high: string | null;
 }
 
-export interface PlatformSettingsInfo {
+export interface PlatformDefaultsInfo {
   default_models: PlatformDefaultModelsSettings;
   default_budget: SessionBudgetSettings;
   compaction: PlatformCompactionSettings;
-  available_models: PlatformModelEntryInfo[];
 }
 
-export interface PlatformSettingsResponseInfo {
-  config_path: string;
-  config_writable: boolean;
-  settings: PlatformSettingsInfo;
-}
-
-export interface PlatformSecretPatchInput {
+export interface PlatformSecretInput {
   source: "raw" | "env" | "file" | null;
   value?: string | null;
 }
 
-export interface PlatformModelEntryPatchInput {
+export interface PlatformModelEntryInput {
   provider: string;
   name: string;
   id?: string | null;
@@ -1414,14 +1407,7 @@ export interface PlatformModelEntryPatchInput {
   base_url?: string | null;
   vision?: boolean | null;
   enabled?: boolean;
-  api_key?: PlatformSecretPatchInput | null;
-}
-
-export interface PlatformSettingsPatchInput {
-  default_models: PlatformDefaultModelsSettings;
-  default_budget: SessionBudgetSettings;
-  compaction: PlatformCompactionSettings;
-  available_models: PlatformModelEntryPatchInput[];
+  api_key?: PlatformSecretInput | null;
 }
 
 function readBoolean(
@@ -1612,45 +1598,34 @@ function decodePlatformModelEntry(raw: unknown): PlatformModelEntryInfo | null {
   };
 }
 
-function decodePlatformSettingsResponse(
-  raw: unknown,
-): PlatformSettingsResponseInfo {
-  if (!isRecord(raw)) throw new Error("Invalid platform settings response");
-  const settings = isRecord(raw.settings) ? raw.settings : {};
-  const defaults = isRecord(settings.default_models)
-    ? settings.default_models
-    : {};
-  const models = Array.isArray(settings.available_models)
-    ? settings.available_models
-        .map((item) => decodePlatformModelEntry(item))
-        .filter((item): item is PlatformModelEntryInfo => item !== null)
-    : [];
+function decodePlatformDefaults(raw: unknown): PlatformDefaultsInfo {
+  if (!isRecord(raw) || !isRecord(raw.default_models) || !isRecord(raw.compaction)) {
+    throw new Error("Invalid platform defaults response");
+  }
+  const { default_models: models, compaction } = raw;
   return {
-    config_path: readString(raw, "config_path") ?? "",
-    config_writable: readBoolean(raw, "config_writable"),
-    settings: {
-      default_models: {
-        agent: readString(defaults, "agent") ?? "",
-        sentinel: readString(defaults, "sentinel") ?? "",
-        title: readString(defaults, "title") ?? "",
-        compaction: readString(defaults, "compaction") ?? null,
-        memory_low: readString(defaults, "memory_low") ?? null,
-        memory_high: readString(defaults, "memory_high") ?? null,
-      },
-      default_budget: decodeBudget(settings.default_budget),
-      compaction: decodeCompaction(settings.compaction),
-      available_models: models,
+    default_models: {
+      agent: requireString(models, "agent"),
+      sentinel: requireString(models, "sentinel"),
+      title: requireString(models, "title"),
+      compaction: readString(models, "compaction") ?? null,
+      memory_low: readString(models, "memory_low") ?? null,
+      memory_high: readString(models, "memory_high") ?? null,
+    },
+    default_budget: decodeBudget(raw.default_budget),
+    compaction: {
+      keep_turns: requireNumber(compaction, "keep_turns"),
+      verbatim_tool_turns: requireNumber(compaction, "verbatim_tool_turns"),
+      tool_output_floor_tokens: requireNumber(compaction, "tool_output_floor_tokens"),
     },
   };
 }
 
-function decodeCompaction(raw: unknown): PlatformCompactionSettings {
-  const r = isRecord(raw) ? raw : {};
-  return {
-    keep_turns: readNumber(r, "keep_turns") ?? 8,
-    verbatim_tool_turns: readNumber(r, "verbatim_tool_turns") ?? 4,
-    tool_output_floor_tokens: readNumber(r, "tool_output_floor_tokens") ?? 4000,
-  };
+function decodePlatformModels(raw: unknown): PlatformModelEntryInfo[] {
+  if (!isRecord(raw) || !Array.isArray(raw.models)) throw new Error("Invalid platform models response");
+  return raw.models
+    .map((item) => decodePlatformModelEntry(item))
+    .filter((item): item is PlatformModelEntryInfo => item !== null);
 }
 
 export function decodeAvailableModel(raw: unknown): AvailableModelInfo | null {
@@ -1799,35 +1774,44 @@ export async function disconnectCodex(
     );
 }
 
-export async function getPlatformSettings(
-  server: string,
-  token: string,
-): Promise<PlatformSettingsResponseInfo> {
-  const res = await fetch(`${server}/api/admin/platform/settings`, {
-    headers: headers(token),
-  });
-  if (!res.ok)
-    throw new Error(
-      await readErrorMessage(res, "Failed to load platform settings"),
-    );
-  return decodePlatformSettingsResponse(await res.json());
+export async function getPlatformDefaults(server: string, token: string): Promise<PlatformDefaultsInfo> {
+  const res = await fetch(`${server}/api/admin/platform/defaults`, { headers: headers(token) });
+  if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to load platform defaults"));
+  return decodePlatformDefaults(await res.json());
 }
 
-export async function updatePlatformSettings(
+export async function updatePlatformDefaults(
   server: string,
   token: string,
-  body: PlatformSettingsPatchInput,
-): Promise<PlatformSettingsResponseInfo> {
-  const res = await fetch(`${server}/api/admin/platform/settings`, {
-    method: "PATCH",
+  defaults: PlatformDefaultsInfo,
+): Promise<PlatformDefaultsInfo> {
+  const res = await fetch(`${server}/api/admin/platform/defaults`, {
+    method: "PUT",
     headers: headers(token),
-    body: JSON.stringify(body),
+    body: JSON.stringify(defaults),
   });
-  if (!res.ok)
-    throw new Error(
-      await readErrorMessage(res, "Failed to update platform settings"),
-    );
-  return decodePlatformSettingsResponse(await res.json());
+  if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to update platform defaults"));
+  return decodePlatformDefaults(await res.json());
+}
+
+export async function getPlatformModels(server: string, token: string): Promise<PlatformModelEntryInfo[]> {
+  const res = await fetch(`${server}/api/admin/platform/models`, { headers: headers(token) });
+  if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to load the model catalog"));
+  return decodePlatformModels(await res.json());
+}
+
+export async function updatePlatformModels(
+  server: string,
+  token: string,
+  models: PlatformModelEntryInput[],
+): Promise<PlatformModelEntryInfo[]> {
+  const res = await fetch(`${server}/api/admin/platform/models`, {
+    method: "PUT",
+    headers: headers(token),
+    body: JSON.stringify({ models }),
+  });
+  if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to update the model catalog"));
+  return decodePlatformModels(await res.json());
 }
 
 export async function listAutomations(

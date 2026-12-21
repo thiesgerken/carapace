@@ -182,12 +182,13 @@ Set the server log level via `logLevel` (default `info`; `debug`, `warning`, `er
 
 The chart no longer accepts application `config.yaml` through Helm values and does not render a ConfigMap for it. Platform and user settings are managed from the web UI after install:
 
-- **Settings** -> **Admin** -> **Platform** for model catalog, default models, OpenAI-compatible base URLs, OpenRouter API keys, reasoning options, and default budgets.
+- **Admin** -> **Models** for model catalog, OpenAI-compatible base URLs, OpenRouter API keys, and reasoning options.
+- **Admin** -> **Defaults** for default models, default budgets, and compaction settings.
 - **Settings** -> **Admin** -> **Users** for local users, roles, passwords, and assignment of existing data.
 - **Settings** -> **Account** for per-user model defaults, ChatGPT subscription login for `openai-codex` models, Git, and credential backends.
 - **Settings** -> **Automations** for saved automations and schedules.
 
-The model catalog and the scalar `agent`/`sessions` settings edited in **Platform** are stored in the database (`models` + `platform_settings` tables). A fresh database starts **empty**; until an admin configures the catalog the server runs on the built-in default models. The admin UI is the source of truth.
+The model catalog and the scalar `agent`/`sessions` settings edited in **Models** and **Defaults** are stored in the database (`models` + `platform_settings` tables). A fresh database starts **empty**; until an admin configures the catalog the server runs on the built-in default models. The admin UI is the source of truth.
 
 There is no `config.yaml`. The server reads its data root from `CARAPACE_DATA_DIR`
 (the chart sets `/var/lib/carapace`, the data PVC) and all other operator/bootstrap settings
