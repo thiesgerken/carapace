@@ -30,6 +30,9 @@ _MEMORY_COSTS = (
     ("memory_session_extractions", "id", "provenance"),
     ("memory_digests", "id", "provenance"),
 )
+_tasks = sa.table(
+    "memory_tasks", sa.column("id", sa.BigInteger), sa.column("status", sa.String), sa.column("estimate", _JSON)
+)
 
 
 def _origin_from_id(model_id: str) -> dict:
@@ -47,7 +50,20 @@ def _change_records(table: str, key: str, column: str, change: Callable[[dict], 
             bind.execute(records.update().where(records.c[key] == record_key).values({column: change(value)}))
 
 
+def _drop_unpriced_estimates() -> None:
+    """A task that may still run reuses its estimate, so one without a price would pass the budget gate as free.
+
+    Without an estimate, the task is estimated again, now with the price of its catalog entry.
+    """
+    bind = op.get_bind()
+    may_run = sa.select(_tasks.c.id, _tasks.c.estimate).where(_tasks.c.status.not_in(["done", "cancelled"]))
+    for task_id, estimate in bind.execute(may_run).all():
+        if estimate is not None and estimate["equivalent_cost_usd"] is None:
+            bind.execute(_tasks.update().where(_tasks.c.id == task_id).values(estimate=sa.null()))
+
+
 def upgrade() -> None:
+    _drop_unpriced_estimates()
     catalog = {
         model_id: {"provider": provider, "name": name}
         for model_id, provider, name in op.get_bind().execute(

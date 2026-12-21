@@ -12,6 +12,8 @@ from carapace.usage import UsageTracker
 
 _NOW = datetime(2026, 12, 21, tzinfo=UTC)
 _TOKENS = {"input_tokens": 1_000_000, "output_tokens": 100_000}
+_UNPRICED = {"model": "proxy:flash", "equivalent_cost_usd": None}
+_PRICED = {"model": "openai:gpt-5.4", "equivalent_cost_usd": "0.01"}
 _IN_CATALOG = {"provider": "openai-chat", "name": "gemini/gemini-3.5-flash"}
 
 
@@ -30,12 +32,15 @@ def _insert_sessions(conn: Connection, table: dict[str, Table]) -> None:
     conn.execute(table["session_usage"].insert(), {"session_id": "s", "tracker": tracker})
 
 
-def _insert_memory_task(conn: Connection, table: dict[str, Table]) -> None:
+def _insert_memory_tasks(conn: Connection, table: dict[str, Table]) -> None:
     task = {"user": "u", "kind": "session_extract", "spawned_by": "auto", "created_at": _NOW, "attempts": 1}
     billed = {"billed_input_tokens": 0, "billed_output_tokens": 0, "billed_cost_micro_usd": 0}
     records = [
-        {"target": "s1", "status": "done", "estimate": {"model": "proxy:flash"}, "provenance": {"model": "proxy:gone"}},
+        {"target": "s1", "status": "done", "estimate": _UNPRICED, "provenance": {"model": "proxy:gone"}},
         {"target": "s2", "status": "failed", "estimate": None, "provenance": None},
+        # Would run on its stored estimate, and pass the budget gate as free.
+        {"target": "s3", "status": "pending", "estimate": _UNPRICED, "provenance": None},
+        {"target": "s4", "status": "queued", "estimate": _PRICED, "provenance": None},
     ]
     conn.execute(table["memory_tasks"].insert(), [task | billed | record for record in records])
 
@@ -55,7 +60,7 @@ def test_stored_usage_gets_the_origin_of_its_catalog_entry_or_else_of_its_id(tmp
         conn.execute(table["models"].insert(), {"id": "proxy:flash", "data": {}} | _IN_CATALOG)
         _insert_user(conn, table)
         _insert_sessions(conn, table)
-        _insert_memory_task(conn, table)
+        _insert_memory_tasks(conn, table)
         before = conn.scalar(select(table["session_usage"].c.tracker))
 
         command.upgrade(cfg, "0036")
@@ -80,9 +85,11 @@ def test_stored_usage_gets_the_origin_of_its_catalog_entry_or_else_of_its_id(tmp
     assert cost["proxy:gone"].equivalent == 0
     assert costs == [
         (
-            {"model": "proxy:flash", "origin": _IN_CATALOG},
+            _UNPRICED | {"origin": _IN_CATALOG},
             {"model": "proxy:gone", "origin": {"provider": "proxy", "name": "gone"}},
         ),
         (None, None),
+        (None, None),
+        (_PRICED | {"origin": {"provider": "openai", "name": "gpt-5.4"}}, None),
     ]
     assert after == before
