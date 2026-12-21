@@ -11,11 +11,11 @@
       },
       "locked": {
         "dir": "nix/skills",
-        "lastModified": 1797074544,
-        "narHash": "sha256-48xtbB/iyVPNh5TreQ3/2JPe5stOED5AO102ZgY/irg=",
+        "lastModified": 1797887185,
+        "narHash": "sha256-ea3SLoFtL2ZZ09Ahhyq1X9l21Y67fmUZJPLNsQ3sIvg=",
         "owner": "thiesgerken",
         "repo": "carapace",
-        "rev": "b66695452f0cd7664bcce51116a65d7f33f8eba2",
+        "rev": "c9a0a9e4392b11d3625ec709eef563b6d4f46c8c",
         "type": "github"
       },
       "original": {
@@ -27,11 +27,11 @@
     },
     "nixpkgs": {
       "locked": {
-        "lastModified": 1796799557,
-        "narHash": "sha256-rrW2cA6jM5VYd2NOOsqf+MhcY+SbEPWKqzGN5HQ7pIY=",
+        "lastModified": 1797783218,
+        "narHash": "sha256-H5FnbjfEJTvkQucHt5CnEaFY4FJnNf8LvGdkVTjKRNI=",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "1a679097240bd2402722c2ee3340320ee9b770c5",
+        "rev": "9412c2842aee838d1bcee360844529da829c1c21",
         "type": "github"
       },
       "original": {
