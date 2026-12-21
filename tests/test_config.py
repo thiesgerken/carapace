@@ -111,7 +111,7 @@ def test_disabled_model_is_rejected_by_the_llm_path(tmp_path: Path) -> None:
 
 
 def test_platform_default_cannot_point_at_a_disabled_model() -> None:
-    with pytest.raises(ValidationError, match="refers to a disabled model"):
+    with pytest.raises(ValidationError, match=r"The agent role uses .*, which is disabled"):
         AgentConfig.model_validate(
             {
                 "model": "anthropic:claude-sonnet-4-6",

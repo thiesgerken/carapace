@@ -196,7 +196,7 @@ This map describes the Python modules under `src/carapace/`. It is meant as a na
 | `server/memory.py`        | Long-term memory routes (`/api/memory`): status, tasks, sessions, periods, facts; delegates to `MemoryService`.                       |
 | `server/meta.py`          | Server version, enabled models, and the VAPID public key.                                                                             |
 | `server/notifications.py` | Notification subscription, test, and presence routes.                                                                                 |
-| `server/platform_settings.py` | Admin platform settings routes (model catalog, defaults, provider keys).                                                          |
+| `server/platform_settings.py` | Admin routes for the model catalog with its keys and for the platform defaults.                                                      |
 | `server/prompts.py`       | Prompt preview route (`/api/prompts/preview`).                                                                                        |
 | `server/runtime.py`       | Per-user knowledge Git runtime.                                                                                                       |
 | `server/sandbox_api.py`   | `sandbox_app`, the API sandboxes call: knowledge repo git, credentials, `cgate` requests, OAuth access tokens.                         |

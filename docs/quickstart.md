@@ -73,7 +73,7 @@ With `ANTHROPIC_API_KEY` set, leave the [built-in models](architecture.md#config
 
 Compose can start without an Anthropic key. If you use another provider, remove the example `ANTHROPIC_API_KEY` line from `.env`. For Gemini set `GOOGLE_API_KEY`, for OpenRouter `OPENROUTER_API_KEY`. If you change `.env` after startup, run `docker compose up -d carapace`.
 
-A key alone does not switch models. As `admin`, add the models to the [catalog under **Admin** -> **Models**](architecture.md#configuration) and select defaults for **agent**, **sentinel** and **title** before chatting. For an OpenAI-compatible server, set its base URL on the model. For [ChatGPT subscription models](chatgpt-subscription.md#admin-setup), each user must also [connect their subscription](chatgpt-subscription.md#connecting-a-subscription).
+A key alone does not switch models. As `admin`, add the models to the [catalog under **Admin** -> **Models**](architecture.md#configuration) and select defaults for **agent**, **sentinel** and **title** under **Admin** -> **Defaults** before chatting. For an OpenAI-compatible server, set its base URL on the model. For [ChatGPT subscription models](chatgpt-subscription.md#admin-setup), each user must also [connect their subscription](chatgpt-subscription.md#connecting-a-subscription).
 
 ## 4. Your first chat
 
@@ -107,7 +107,8 @@ The frontend listens on 8080 internally. The web UI uses the same origin for fro
 
 Most configuration lives in the web UI:
 
-- **Admin** -> **Models** manages the model catalog, platform default agent/sentinel/title models, OpenAI-compatible base URLs, OpenRouter API keys, reasoning options, and default session budget.
+- **Admin** -> **Models** manages the model catalog, OpenAI-compatible base URLs, OpenRouter API keys, and reasoning options.
+- **Admin** -> **Defaults** manages the platform default model per role, the default session budget, and the compaction settings.
 - **Admin** -> **Users** manages local users, roles, passwords, profile fields and enabled/disabled state.
 - **Settings** -> **Account** manages each user's default models and budget, ChatGPT subscription for `openai-codex` models ([details](chatgpt-subscription.md)), Git remote, and credential backends.
 - **Automations** manages saved automations and schedules.
@@ -124,7 +125,7 @@ The Redis URL is the environment variable `CARAPACE_CACHE_REDIS_URL` (Compose se
 
 ### Platform defaults
 
-On first start, carapace seeds runtime files under `data/` and bootstraps one Git-backed knowledge repo per enabled user under `data/knowledges/<normalized-user>/`. The platform defaults edited under **Models** have this shape (shown as YAML):
+On first start, carapace seeds runtime files under `data/` and bootstraps one Git-backed knowledge repo per enabled user under `data/knowledges/<normalized-user>/`. The settings edited under **Models** and **Defaults** have this shape (shown as YAML):
 
 ```yaml
 agent:

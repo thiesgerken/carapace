@@ -1,28 +1,23 @@
 "use client";
 
-import { Ban, Brain, BrainCircuit, Check, ChevronDown, Cloud, Copy, Eye, KeyRound, Loader2, Plus, Save, StretchHorizontal, Trash2 } from "lucide-react";
+import { Ban, Brain, BrainCircuit, ChevronDown, Cloud, Copy, Eye, KeyRound, Plus, StretchHorizontal, Trash2 } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { type ComponentType, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { type ComponentType, useCallback, useId, useRef, useState } from "react";
 
 import {
-  getPlatformSettings,
-  updatePlatformSettings,
-  type AvailableModelInfo,
-  type PlatformDefaultModelsSettings,
+  getPlatformModels,
+  updatePlatformModels,
   type PlatformModelEntryInfo,
-  type PlatformModelEntryPatchInput,
-  type PlatformSettingsPatchInput,
-  type PlatformSettingsResponseInfo,
+  type PlatformModelEntryInput,
 } from "@/lib/api";
-import type { SessionBudgetSettings } from "@/lib/types";
-import { ModelPicker, withSelectedModelOption } from "@/components/model-picker";
+import { Field, inputClassName, numericLimit, PlatformForm, Section, TextInput, usePlatformForm, type Translate } from "@/components/platform-form";
 import { SwitchTrack } from "@/components/switch-row";
 import { cn } from "@/lib/utils";
 
 type SecretSource = "none" | "raw" | "env" | "file";
 type ThinkingDraft = "" | "true" | "false" | "minimal" | "low" | "medium" | "high" | "xhigh";
 
-interface ModelDraft {
+export interface ModelDraft {
   rowId: string;
   provider: string;
   name: string;
@@ -40,19 +35,10 @@ interface ModelDraft {
   apiKeyConfiguredSource: SecretSource;
 }
 
-interface PlatformDraft {
-  // Keeps every stored default model so the ones this view does not edit pass through on save.
-  defaultModels: Omit<PlatformDefaultModelsSettings, "compaction"> & { compaction: string };
-  budget: Record<keyof Required<SessionBudgetSettings>, string>;
-  compaction: {
-    keepTurns: string;
-    verbatimTurns: string;
-    toolFloor: string;
-  };
+interface CatalogDraft {
   models: ModelDraft[];
 }
 
-type Translate = (key: string, values?: Record<string, string | number>) => string;
 type BadgeIcon = ComponentType<{ className?: string }>;
 
 interface SummaryBadge {
@@ -64,11 +50,6 @@ interface SummaryBadge {
 const providerPresets = ["anthropic", "google-gla", "google-vertex", "openai", "openai-chat", "openai-codex", "openrouter"];
 const thinkingOptions: ThinkingDraft[] = ["", "true", "false", "minimal", "low", "medium", "high", "xhigh"];
 
-const inputClassName = cn(
-  "w-full rounded-xl border border-border bg-background px-3 py-2.5 text-sm",
-  "outline-none transition-colors placeholder:text-muted-foreground/50",
-  "focus:border-ring focus:ring-2 focus:ring-ring/30",
-);
 const disabledBadgeClassName = "rounded-md bg-warning/10 px-2 py-0.5 text-xs text-warning";
 const neutralBadgeClassName = "rounded-md bg-muted px-2 py-0.5 text-xs text-muted-foreground";
 
@@ -176,17 +157,6 @@ function apiKeySourceChangePatch(model: ModelDraft, apiKeySource: SecretSource):
   };
 }
 
-function budgetDraftFromSettings(budget: SessionBudgetSettings): PlatformDraft["budget"] {
-  return {
-    input_tokens: budget.input_tokens?.toString() ?? "",
-    output_tokens: budget.output_tokens?.toString() ?? "",
-    cost_usd: budgetCostValue(budget.cost_usd),
-    equivalent_cost_usd: budgetCostValue(budget.equivalent_cost_usd),
-    tool_calls: budget.tool_calls?.toString() ?? "",
-    autonomous_tool_calls: budget.autonomous_tool_calls?.toString() ?? "",
-  };
-}
-
 function modelDraftFromSettings(model: PlatformModelEntryInfo): ModelDraft {
   const apiKeySource = model.api_key.source ?? "none";
   return {
@@ -208,34 +178,14 @@ function modelDraftFromSettings(model: PlatformModelEntryInfo): ModelDraft {
   };
 }
 
-function draftFromSettings(response: PlatformSettingsResponseInfo): PlatformDraft {
-  const { default_models, compaction } = response.settings;
-  return {
-    defaultModels: { ...default_models, compaction: default_models.compaction ?? "" },
-    budget: budgetDraftFromSettings(response.settings.default_budget),
-    compaction: {
-      keepTurns: String(compaction.keep_turns),
-      verbatimTurns: String(compaction.verbatim_tool_turns),
-      toolFloor: String(compaction.tool_output_floor_tokens),
-    },
-    models: sortModelDrafts(response.settings.available_models.map(modelDraftFromSettings)),
-  };
+function draftFromCatalog(models: PlatformModelEntryInfo[]): CatalogDraft {
+  return { models: sortModelDrafts(models.map(modelDraftFromSettings)) };
 }
 
 // Mirrors default_compaction_threshold in src/carapace/models/config.py.
 function defaultCompactionThreshold(maxInputTokens: string): number {
   const window = Number(maxInputTokens.trim()) || 200_000;
   return Math.min(Math.floor(window * 0.6), 250_000);
-}
-
-function numericLimit(value: string, field: string, t: Translate): number | null {
-  const normalized = value.trim();
-  if (!normalized) return null;
-  if (!/^\d+$/.test(normalized)) {
-    throw new Error(t("errors.wholeNumber", { field }));
-  }
-  const parsed = Number(normalized);
-  return parsed > 0 ? parsed : null;
 }
 
 function nonNegativeLimit(value: string, field: string, t: Translate): number | null {
@@ -247,43 +197,14 @@ function nonNegativeLimit(value: string, field: string, t: Translate): number | 
   return Number(normalized);
 }
 
-function budgetCostValue(value: number | string | null | undefined): string {
-  const trimmed = value === null || value === undefined ? "" : String(value).trim();
-  if (!trimmed) return "";
-  const normalized = trimmed.replace(",", ".");
-  const parsed = Number(normalized);
-  if (parsed === 0) return "";
-  if (!Number.isFinite(parsed)) return trimmed;
-  return parsed.toFixed(2);
-}
-
-function usdLimit(value: string, field: string, t: Translate): string | null {
-  const cost = value.trim().replace(",", ".");
-  if (cost && (!/^\d+(\.\d+)?$/.test(cost) || Number(cost) < 0)) {
-    throw new Error(t("errors.number", { field }));
-  }
-  return cost ? budgetCostValue(cost) || null : null;
-}
-
-function budgetFromDraft(draft: PlatformDraft, t: Translate): SessionBudgetSettings {
-  return {
-    input_tokens: numericLimit(draft.budget.input_tokens, t("fields.inputTokens"), t),
-    output_tokens: numericLimit(draft.budget.output_tokens, t("fields.outputTokens"), t),
-    cost_usd: usdLimit(draft.budget.cost_usd, t("fields.costUsd"), t),
-    equivalent_cost_usd: usdLimit(draft.budget.equivalent_cost_usd, t("fields.equivalentCostUsd"), t),
-    tool_calls: numericLimit(draft.budget.tool_calls, t("fields.toolCalls"), t),
-    autonomous_tool_calls: numericLimit(draft.budget.autonomous_tool_calls, t("fields.autonomousToolCalls"), t),
-  };
-}
-
-function thinkingFromDraft(value: ThinkingDraft): PlatformModelEntryPatchInput["thinking"] {
+function thinkingFromDraft(value: ThinkingDraft): PlatformModelEntryInput["thinking"] {
   if (!value) return null;
   if (value === "true") return true;
   if (value === "false") return false;
   return value;
 }
 
-function modelsFromDraft(models: ModelDraft[], t: Translate): PlatformModelEntryPatchInput[] {
+export function modelsFromDraft(models: ModelDraft[], t: Translate): PlatformModelEntryInput[] {
   const ids = new Set<string>();
   return models.map((model, index) => {
     const provider = model.provider.trim();
@@ -303,7 +224,7 @@ function modelsFromDraft(models: ModelDraft[], t: Translate): PlatformModelEntry
       throw new Error(t("errors.secretValueRequired", { id: effectiveId }));
     }
 
-    const entry: PlatformModelEntryPatchInput = {
+    const entry: PlatformModelEntryInput = {
       provider,
       name,
       id,
@@ -327,90 +248,6 @@ function modelsFromDraft(models: ModelDraft[], t: Translate): PlatformModelEntry
     }
     return entry;
   });
-}
-
-export function buildPlatformSettingsPatch(draft: PlatformDraft, t: Translate): PlatformSettingsPatchInput {
-  const availableModels = modelsFromDraft(draft.models, t);
-  const byId = new Map(availableModels.map((model) => [model.id ?? `${model.provider}:${model.name}`, model]));
-  const checkDefault = (field: string, id: string) => {
-    const entry = byId.get(id);
-    if (entry === undefined) throw new Error(t("errors.defaultUnknown", { field, id }));
-    if (entry.enabled === false) throw new Error(t("errors.defaultDisabled", { field, id }));
-  };
-  for (const key of ["agent", "sentinel", "title"] as const) {
-    const normalized = draft.defaultModels[key].trim();
-    if (!normalized) throw new Error(t("errors.defaultRequired", { field: t(`fields.${key}`) }));
-    checkDefault(t(`fields.${key}`), normalized);
-  }
-  const compactionModel = draft.defaultModels.compaction.trim();
-  if (compactionModel) checkDefault(t("fields.compaction"), compactionModel);
-  const memoryLowModel = draft.defaultModels.memory_low?.trim() || null;
-  if (memoryLowModel) checkDefault(t("fields.memoryLow"), memoryLowModel);
-  const memoryHighModel = draft.defaultModels.memory_high?.trim() || null;
-  if (memoryHighModel) checkDefault(t("fields.memoryHigh"), memoryHighModel);
-  return {
-    default_models: {
-      ...draft.defaultModels,
-      agent: draft.defaultModels.agent.trim(),
-      sentinel: draft.defaultModels.sentinel.trim(),
-      title: draft.defaultModels.title.trim(),
-      compaction: compactionModel || null,
-      memory_low: memoryLowModel,
-      memory_high: memoryHighModel,
-    },
-    default_budget: budgetFromDraft(draft, t),
-    compaction: {
-      keep_turns: boundedInt(draft.compaction.keepTurns, t("compaction.keepTurns"), 1, t),
-      verbatim_tool_turns: boundedInt(draft.compaction.verbatimTurns, t("compaction.verbatimTurns"), 0, t),
-      tool_output_floor_tokens: boundedInt(draft.compaction.toolFloor, t("compaction.toolFloor"), 1, t),
-    },
-    available_models: availableModels,
-  };
-}
-
-function boundedInt(value: string, field: string, min: number, t: Translate): number {
-  const normalized = value.trim();
-  const number = Number(normalized);
-  if (!/^\d+$/.test(normalized) || number < min) {
-    throw new Error(t("errors.minInt", { field, min }));
-  }
-  return number;
-}
-
-function comparableDraft(draft: PlatformDraft | null): unknown {
-  if (!draft) return null;
-  return {
-    defaultModels: draft.defaultModels,
-    budget: draft.budget,
-    compaction: draft.compaction,
-    models: draft.models.map((model) => ({
-      provider: model.provider,
-      name: model.name,
-      id: model.id,
-      maxInputTokens: model.maxInputTokens,
-      compactionThresholdTokens: model.compactionThresholdTokens,
-      thinking: model.thinking,
-      thinkingBudgetTokens: model.thinkingBudgetTokens,
-      baseUrl: model.baseUrl,
-      vision: model.vision,
-      enabled: model.enabled,
-      apiKeySource: model.apiKeySource,
-      apiKeyValue: model.apiKeyValue,
-      apiKeyConfigured: model.apiKeyConfigured,
-      apiKeyConfiguredSource: model.apiKeyConfiguredSource,
-    })),
-  };
-}
-
-function draftModelOptions(models: ModelDraft[]): AvailableModelInfo[] {
-  return sortModelDrafts(models)
-    .filter((model) => model.enabled && model.provider.trim() && model.name.trim())
-    .map((model) => ({
-      id: modelId(model),
-      provider: model.provider.trim(),
-      name: model.name.trim(),
-      max_input_tokens: Number(model.maxInputTokens) || null,
-    }));
 }
 
 function newModelDraft(): ModelDraft {
@@ -447,219 +284,49 @@ function copyModelDraft(model: ModelDraft, t: Translate): ModelDraft {
   };
 }
 
-export function PlatformSettingsView({ server, token }: { server: string; token: string }) {
+export function AdminModelsView({ server, token }: { server: string; token: string }) {
   const t = useTranslations("platformSettings");
-  const [settings, setSettings] = useState<PlatformSettingsResponseInfo | null>(null);
-  const [draft, setDraft] = useState<PlatformDraft | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const [copiedRowIds, setCopiedRowIds] = useState<Set<string>>(new Set());
 
-  const loadSettings = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const response = await getPlatformSettings(server, token);
-      setSettings(response);
-      setDraft(draftFromSettings(response));
-    } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : t("errors.load"));
-    } finally {
-      setLoading(false);
-    }
-  }, [server, t, token]);
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => void loadSettings(), 0);
-    return () => window.clearTimeout(timer);
-  }, [loadSettings]);
-
-  useEffect(() => {
-    if (!notice) return;
-    const timer = window.setTimeout(() => setNotice(null), 30_000);
-    return () => window.clearTimeout(timer);
-  }, [notice]);
-
-  const modelOptions = useMemo(() => draftModelOptions(draft?.models ?? []), [draft?.models]);
-  const changed = useMemo(() => comparableDraft(draft) !== null && JSON.stringify(comparableDraft(draft)) !== JSON.stringify(comparableDraft(settings ? draftFromSettings(settings) : null)), [draft, settings]);
-  const configWritable = settings?.config_writable ?? false;
-  const fieldsDisabled = saving || !configWritable;
-  const agentOptions = useMemo(() => withSelectedModelOption(modelOptions, draft?.defaultModels.agent), [draft?.defaultModels.agent, modelOptions]);
-  const sentinelOptions = useMemo(() => withSelectedModelOption(modelOptions, draft?.defaultModels.sentinel), [draft?.defaultModels.sentinel, modelOptions]);
-  const titleOptions = useMemo(() => withSelectedModelOption(modelOptions, draft?.defaultModels.title), [draft?.defaultModels.title, modelOptions]);
-  const compactionOptions = useMemo(() => withSelectedModelOption(modelOptions, draft?.defaultModels.compaction), [draft?.defaultModels.compaction, modelOptions]);
-  const memoryLowOptions = useMemo(() => withSelectedModelOption(modelOptions, draft?.defaultModels.memory_low), [draft?.defaultModels.memory_low, modelOptions]);
-  const memoryHighOptions = useMemo(() => withSelectedModelOption(modelOptions, draft?.defaultModels.memory_high), [draft?.defaultModels.memory_high, modelOptions]);
-
-  function updateDraft(patch: Partial<PlatformDraft>): void {
-    setNotice(null);
-    setDraft((current) => current ? { ...current, ...patch } : current);
-  }
-
-  function updateModel(rowId: string, patch: Partial<ModelDraft>): void {
-    setNotice(null);
-    setDraft((current) => current ? {
-      ...current,
-      models: current.models.map((model) => model.rowId === rowId ? { ...model, ...patch } : model),
-    } : current);
-  }
-
-  async function handleSave(event: React.FormEvent<HTMLFormElement>): Promise<void> {
-    event.preventDefault();
-    if (!draft || !changed || !configWritable) return;
-    let body: PlatformSettingsPatchInput;
-    try {
-      body = buildPlatformSettingsPatch(draft, t);
-    } catch (buildError) {
-      setError(buildError instanceof Error ? buildError.message : t("errors.save"));
-      setNotice(null);
-      return;
-    }
-    setSaving(true);
-    setError(null);
-    try {
-      const response = await updatePlatformSettings(server, token, body);
-      setSettings(response);
-      setDraft(draftFromSettings(response));
-      setNotice(t("notices.saved"));
-    } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : t("errors.save"));
-      setNotice(null);
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  if (loading) {
-    return <div className="flex min-h-0 flex-1 items-center justify-center text-sm text-muted-foreground"><Loader2 className="mr-2 h-4 w-4 animate-spin" />{t("status.loading")}</div>;
-  }
-
-  if (!draft || !settings) {
-    return <div className="flex min-h-0 flex-1 items-center justify-center px-6 text-sm text-destructive">{error ?? t("status.unavailable")}</div>;
-  }
+  const load = useCallback(async () => draftFromCatalog(await getPlatformModels(server, token)), [server, token]);
+  const form = usePlatformForm<CatalogDraft>(load, async (draft) => (
+    draftFromCatalog(await updatePlatformModels(server, token, modelsFromDraft(draft.models, t)))
+  ));
+  const { saving, updateDraft } = form;
 
   return (
-    <form onSubmit={(event) => void handleSave(event)} className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-6">
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-4">
-        <div className="sticky -top-5 z-20 -my-2 flex flex-col gap-3 bg-background/90 py-2 backdrop-blur sm:flex-row sm:items-start sm:justify-between">
-          <div className="min-w-0 space-y-1 max-sm:has-[>div:empty]:hidden">
-            <div className={cn("min-h-5 text-sm", error ? "text-destructive" : "text-muted-foreground")}>
-              {error ? error : notice ? <span className="inline-flex items-center gap-2"><Check className="h-4 w-4" />{notice}</span> : configWritable ? null : t("status.readOnly")}
-            </div>
-          </div>
-          <button
-            type="submit"
-            disabled={saving || !changed || !configWritable}
-            className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-            {saving ? t("actions.saving") : t("actions.save")}
-          </button>
-        </div>
-
-        <Section title={t("sections.defaultModels")}>
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            <Field label={t("fields.agent")}>
-              <ModelPicker value={draft.defaultModels.agent} entries={agentOptions} onChange={(agent) => updateDraft({ defaultModels: { ...draft.defaultModels, agent: agent ?? "" } })} disabled={fieldsDisabled} defaultLabel={t("placeholders.selectModel")} />
-            </Field>
-            <Field label={t("fields.sentinel")}>
-              <ModelPicker value={draft.defaultModels.sentinel} entries={sentinelOptions} onChange={(sentinel) => updateDraft({ defaultModels: { ...draft.defaultModels, sentinel: sentinel ?? "" } })} disabled={fieldsDisabled} defaultLabel={t("placeholders.selectModel")} />
-            </Field>
-            <Field label={t("fields.title")}>
-              <ModelPicker value={draft.defaultModels.title} entries={titleOptions} onChange={(title) => updateDraft({ defaultModels: { ...draft.defaultModels, title: title ?? "" } })} disabled={fieldsDisabled} defaultLabel={t("placeholders.selectModel")} />
-            </Field>
-            <Field label={t("fields.compaction")}>
-              <ModelPicker value={draft.defaultModels.compaction} entries={compactionOptions} onChange={(model) => updateDraft({ defaultModels: { ...draft.defaultModels, compaction: model ?? "" } })} disabled={fieldsDisabled} defaultLabel={t("compaction.modelDefault")} />
-            </Field>
-            <Field label={t("fields.memoryLow")}>
-              <ModelPicker value={draft.defaultModels.memory_low} entries={memoryLowOptions} onChange={(memory_low) => updateDraft({ defaultModels: { ...draft.defaultModels, memory_low } })} disabled={fieldsDisabled} defaultLabel={t("placeholders.memoryLowDefault")} />
-            </Field>
-            <Field label={t("fields.memoryHigh")}>
-              <ModelPicker value={draft.defaultModels.memory_high} entries={memoryHighOptions} onChange={(memory_high) => updateDraft({ defaultModels: { ...draft.defaultModels, memory_high } })} disabled={fieldsDisabled} defaultLabel={t("placeholders.memoryHighDefault")} />
-            </Field>
-          </div>
-        </Section>
-
-        <Section title={t("sections.defaultBudgets")}>
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <TextInput label={t("fields.inputTokens")} value={draft.budget.input_tokens} disabled={fieldsDisabled} placeholder={t("placeholders.unlimited")} onChange={(value) => updateDraft({ budget: { ...draft.budget, input_tokens: value } })} />
-            <TextInput label={t("fields.outputTokens")} value={draft.budget.output_tokens} disabled={fieldsDisabled} placeholder={t("placeholders.unlimited")} onChange={(value) => updateDraft({ budget: { ...draft.budget, output_tokens: value } })} />
-            <TextInput label={t("fields.costUsd")} value={draft.budget.cost_usd} disabled={fieldsDisabled} placeholder={t("placeholders.unlimited")} onBlur={() => updateDraft({ budget: { ...draft.budget, cost_usd: budgetCostValue(draft.budget.cost_usd) } })} onChange={(value) => updateDraft({ budget: { ...draft.budget, cost_usd: value } })} />
-            <TextInput label={t("fields.equivalentCostUsd")} title={t("fields.equivalentCostUsdHint")} value={draft.budget.equivalent_cost_usd} disabled={fieldsDisabled} placeholder={t("placeholders.unlimited")} onBlur={() => updateDraft({ budget: { ...draft.budget, equivalent_cost_usd: budgetCostValue(draft.budget.equivalent_cost_usd) } })} onChange={(value) => updateDraft({ budget: { ...draft.budget, equivalent_cost_usd: value } })} />
-            <TextInput label={t("fields.toolCalls")} value={draft.budget.tool_calls} disabled={fieldsDisabled} placeholder={t("placeholders.unlimited")} onChange={(value) => updateDraft({ budget: { ...draft.budget, tool_calls: value } })} />
-            <TextInput label={t("fields.autonomousToolCalls")} value={draft.budget.autonomous_tool_calls} disabled={fieldsDisabled} placeholder={t("placeholders.unlimited")} onChange={(value) => updateDraft({ budget: { ...draft.budget, autonomous_tool_calls: value } })} />
-          </div>
-        </Section>
-
-        <Section title={t("sections.compaction")}>
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            <TextInput label={t("compaction.keepTurns")} value={draft.compaction.keepTurns} disabled={fieldsDisabled} onChange={(value) => updateDraft({ compaction: { ...draft.compaction, keepTurns: value } })} />
-            <TextInput label={t("compaction.verbatimTurns")} value={draft.compaction.verbatimTurns} disabled={fieldsDisabled} onChange={(value) => updateDraft({ compaction: { ...draft.compaction, verbatimTurns: value } })} />
-            <TextInput label={t("compaction.toolFloor")} value={draft.compaction.toolFloor} disabled={fieldsDisabled} onChange={(value) => updateDraft({ compaction: { ...draft.compaction, toolFloor: value } })} />
-          </div>
-        </Section>
-
+    <PlatformForm form={form}>
+      {({ models }) => (
         <Section
           title={t("sections.catalog")}
           action={(
-            <SecondaryButton disabled={fieldsDisabled} onClick={() => updateDraft({ models: [newModelDraft(), ...draft.models] })}>
+            <SecondaryButton disabled={saving} onClick={() => updateDraft({ models: [newModelDraft(), ...models] })}>
               <Plus className="h-4 w-4" />
               {t("actions.addModel")}
             </SecondaryButton>
           )}
         >
           <div className="space-y-3">
-            {draft.models.map((model) => (
+            {models.map((model) => (
               <ModelRow
                 key={model.rowId}
                 model={model}
-                disabled={fieldsDisabled}
+                disabled={saving}
                 defaultOpen={copiedRowIds.has(model.rowId)}
-                onChange={(patch) => updateModel(model.rowId, patch)}
-                onRemove={() => updateDraft({ models: draft.models.filter((item) => item.rowId !== model.rowId) })}
+                onChange={(patch) => updateDraft({ models: models.map((item) => item.rowId === model.rowId ? { ...item, ...patch } : item) })}
+                onRemove={() => updateDraft({ models: models.filter((item) => item.rowId !== model.rowId) })}
                 onCopy={() => {
                   const copy = copyModelDraft(model, t);
                   setCopiedRowIds((previous) => new Set(previous).add(copy.rowId));
-                  updateDraft({ models: [copy, ...draft.models] });
+                  updateDraft({ models: [copy, ...models] });
                 }}
                 t={t}
               />
             ))}
           </div>
         </Section>
-      </div>
-    </form>
-  );
-}
-
-function Section({ title, action, children }: { title: string; action?: React.ReactNode; children: React.ReactNode }) {
-  return (
-    <section className="rounded-2xl bg-surface p-4 sm:p-5">
-      <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <h2 className="text-sm font-semibold text-foreground">{title}</h2>
-        {action ? <div className="shrink-0">{action}</div> : null}
-      </div>
-      {children}
-    </section>
-  );
-}
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <label className="block space-y-1.5">
-      <span className="text-xs font-medium text-muted-foreground">{label}</span>
-      {children}
-    </label>
-  );
-}
-
-function TextInput({ label, value, onChange, placeholder, onBlur, disabled = false, title }: { label: string; value: string; onChange: (value: string) => void; placeholder?: string; onBlur?: () => void; disabled?: boolean; title?: string }) {
-  return (
-    <Field label={label}>
-      <input type="text" value={value} disabled={disabled} placeholder={placeholder} title={title} onBlur={onBlur} onChange={(event) => onChange(event.target.value)} className={inputClassName} />
-    </Field>
+      )}
+    </PlatformForm>
   );
 }
 
