@@ -1,5 +1,6 @@
 # ponytail: nixpkgs 26.05 has restish 0.21.2, which never finishes loading Carapace's OpenAPI schema. Bumped by hand,
-# without Renovate; drop this for the stock package once nixpkgs (26.11) ships restish 2.x.
+# without Renovate. The skill builds with the nixpkgs of the user's skills flake, so drop this for the stock package
+# (2.x since 26.11) only once no skills flake is on 26.05 anymore.
 { restish, fetchFromGitHub }:
 restish.overrideAttrs (
   finalAttrs: _: {
