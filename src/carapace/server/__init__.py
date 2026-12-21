@@ -932,7 +932,7 @@ def _should_disable_cache(path: str, method: str) -> bool:
 async def add_cache_control_headers(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
     response = await call_next(request)
     if _should_disable_cache(request.url.path, request.method):
-        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+        response.headers["Cache-Control"] = "no-store"
     return response
 
 
