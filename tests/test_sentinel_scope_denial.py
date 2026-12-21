@@ -19,6 +19,7 @@ from carapace.security.context import (
     SessionSecurity,
 )
 from carapace.security.sentinel import Sentinel
+from tests.model_entries import model_entry
 
 from .pushed_change import pushed_change
 from .streaming_model import ReplayStreamModel
@@ -60,6 +61,7 @@ async def test_a_revise_verdict_is_no_longer_accepted(tmp_path: Path) -> None:
 
     (tmp_path / "skills").mkdir()
     sentinel = Sentinel(
+        model_entry_resolver=model_entry,
         model="test:model",
         user="thies",
         knowledge_dir=tmp_path,

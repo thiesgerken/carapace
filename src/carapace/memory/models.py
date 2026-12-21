@@ -7,6 +7,7 @@ from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
 
+from ..models.config import ModelOrigin
 from ..models.session import SessionOrigin
 from ..usage import cost_split
 
@@ -215,13 +216,14 @@ class PeriodDigest(PeriodDigestOutput):
 # --- Provenance, estimates, outcomes ---
 
 
-def _actual_cost(model: str, equivalent_cost_usd: Decimal | None) -> Decimal | None:
-    return None if equivalent_cost_usd is None else cost_split(model, equivalent_cost_usd).actual
+def _actual_cost(origin: ModelOrigin, equivalent_cost_usd: Decimal | None) -> Decimal | None:
+    return None if equivalent_cost_usd is None else cost_split(origin, equivalent_cost_usd).actual
 
 
 class Provenance(BaseModel):
     carapace_version: str
     model: str
+    origin: ModelOrigin
     prompt_version: str
     input_format_version: int
     input_hash: str
@@ -237,11 +239,12 @@ class Provenance(BaseModel):
     @property
     def cost_usd(self) -> Decimal | None:
         """Actual cost, derived rather than stored so it follows the subscription classification."""
-        return _actual_cost(self.model, self.equivalent_cost_usd)
+        return _actual_cost(self.origin, self.equivalent_cost_usd)
 
 
 class TaskEstimate(BaseModel):
     model: str
+    origin: ModelOrigin
     input_tokens: int
     output_tokens_cap: int
     # List price; None when the model has no known pricing (local models).
@@ -251,7 +254,7 @@ class TaskEstimate(BaseModel):
     @property
     def cost_usd(self) -> Decimal | None:
         """Actual cost, derived rather than stored so it follows the subscription classification."""
-        return _actual_cost(self.model, self.equivalent_cost_usd)
+        return _actual_cost(self.origin, self.equivalent_cost_usd)
 
 
 class CoverageEntry(BaseModel):

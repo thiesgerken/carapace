@@ -28,6 +28,7 @@ from carapace.security.context import (
 )
 from carapace.security.sentinel import Sentinel
 from carapace.session.manager import SessionManager
+from tests.model_entries import model_entry
 
 from .pushed_change import pushed_change
 from .streaming_model import ReplayStreamModel
@@ -66,6 +67,7 @@ class _RecordingModel:
 
 def _sentinel(knowledge_dir: Path, model: _RecordingModel) -> Sentinel:
     return Sentinel(
+        model_entry_resolver=model_entry,
         model="test:model",
         user="thies",
         knowledge_dir=knowledge_dir,

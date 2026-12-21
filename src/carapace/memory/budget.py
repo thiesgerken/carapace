@@ -14,6 +14,7 @@ from datetime import datetime
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
+from ..models.config import ModelOrigin
 from ..models.user import MemoryBudget
 from ..usage import CostSplit, ModelUsage, price_for_usage
 from .models import EstimateTotal, TaskEstimate
@@ -52,7 +53,9 @@ def budget_windows(now: datetime, tz: ZoneInfo) -> BudgetWindows:
     )
 
 
-def estimate_cost(model: str, input_tokens: int, output_tokens: int, *, cached_tokens: int = 0) -> Decimal | None:
+def estimate_cost(
+    origin: ModelOrigin, input_tokens: int, output_tokens: int, *, cached_tokens: int = 0
+) -> Decimal | None:
     """Price of a call at the model's list price (its equivalent cost). None when the model has no pricing data.
 
     *cached_tokens* of the input go through the prompt cache and are priced as cache writes: a
@@ -60,7 +63,7 @@ def estimate_cost(model: str, input_tokens: int, output_tokens: int, *, cached_t
     without a cache write price charge them as plain input.
     """
     usage = ModelUsage(input_tokens=input_tokens, output_tokens=output_tokens, cache_write_tokens=cached_tokens)
-    return price_for_usage(model, usage)
+    return price_for_usage(origin, usage)
 
 
 def fits(budget: MemoryBudget, day: Spend, month: Spend, estimate: TaskEstimate) -> bool:

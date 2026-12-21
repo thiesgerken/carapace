@@ -37,8 +37,10 @@ from carapace.memory.models import (
     TaskStatus,
 )
 from carapace.memory.store import MemoryStore
+from carapace.models.config import ModelOrigin
 from carapace.models.user import UserConfig
 from carapace.usage import CostSplit
+from tests.model_entries import model_entry
 
 NOW = datetime(2026, 9, 10, 12, tzinfo=UTC)
 
@@ -83,7 +85,13 @@ def _get(store: MemoryStore, user: str, task_id: int) -> MemoryTask | None:
 
 
 def _estimate(cost: str = "0.01", model: str = "test:low") -> TaskEstimate:
-    return TaskEstimate(model=model, input_tokens=1000, output_tokens_cap=100, equivalent_cost_usd=Decimal(cost))
+    return TaskEstimate(
+        model=model,
+        origin=model_entry(model).origin,
+        input_tokens=1000,
+        output_tokens_cap=100,
+        equivalent_cost_usd=Decimal(cost),
+    )
 
 
 def _spawn_extract(store: MemoryStore, session_id: str, week: str = "2026-W37", user: str = "alice"):
@@ -104,6 +112,7 @@ def _provenance(task_id: int, cost: str | None = "0.02", model: str = "test:low"
     return Provenance(
         carapace_version="0.0.0",
         model=model,
+        origin=model_entry(model).origin,
         prompt_version="p1",
         input_format_version=1,
         input_hash=f"hash-{task_id}",
@@ -519,6 +528,18 @@ def test_spend_splits_subscription_usage_by_model(store: MemoryStore):
     result = ExtractionResult(session_id="s2", week_key="2026-W37", month_key="2026-09", extraction=_extraction())
     assert store.record_outcome(task.id, TaskOutcome(provenance=provenance, result=result), NOW)
     assert store.spend("alice", NOW).cost == CostSplit(actual=Decimal("0.02"), equivalent=Decimal("0.07"))
+
+
+def test_spend_splits_by_the_origin_a_task_ran_with_not_by_its_model_id(store: MemoryStore):
+    task = _spawn_extract(store, "s1")
+    _run_to_running(store, task.id)
+    subscription = ModelOrigin(provider="openai-codex", name="gpt-5.5")
+    provenance = _provenance(task.id, cost="0.05", model="proxy:gpt-5.5").model_copy(update={"origin": subscription})
+    assert provenance.cost_usd == 0
+    assert store.record_failure(task.id, "output validation failed", NOW, provenance)
+    # Queued again with another model: what is billed so far was still the subscription's.
+    assert store.run("alice", TaskSelection(ids=[task.id]), "anthropic:claude-haiku-4-5", NOW) == 1
+    assert store.spend("alice", NOW).cost == CostSplit(actual=Decimal(0), equivalent=Decimal("0.05"))
 
 
 def test_status_counts(store: MemoryStore):

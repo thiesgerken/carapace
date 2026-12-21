@@ -29,6 +29,7 @@ from pydantic_ai.messages import (
 )
 from pydantic_ai.usage import UsageLimits
 
+from ..llm import resolve_available_model_entry
 from ..security.context import (
     AgentResponseEntry,
     UserMessageEntry,
@@ -129,7 +130,8 @@ async def run_agent_turn(
     current_thinking_parts.clear()
     current_text_parts.clear()
     usage_limits = get_usage_limits() if get_usage_limits is not None else None
-    usage_recorder = RunUsageRecorder(deps.usage_tracker, deps.agent_model_id, "agent")
+    agent_model = resolve_available_model_entry(deps.config, deps.agent_model_id)
+    usage_recorder = RunUsageRecorder(deps.usage_tracker, agent_model, "agent")
     with _snapshot_on_failure(on_messages_snapshot):
         result = await agent.run(
             first_prompt,
@@ -179,7 +181,7 @@ async def run_agent_turn(
         # it before the next run instead of dropping it.
         await _flush_text_segment()
         usage_limits = get_usage_limits() if get_usage_limits is not None else None
-        usage_recorder = RunUsageRecorder(deps.usage_tracker, deps.agent_model_id, "agent")
+        usage_recorder = RunUsageRecorder(deps.usage_tracker, agent_model, "agent")
         with _snapshot_on_failure(on_messages_snapshot):
             result = await agent.run(
                 deps=deps,

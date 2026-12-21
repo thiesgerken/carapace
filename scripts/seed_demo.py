@@ -65,6 +65,7 @@ from carapace.memory.periods import month_key_for_week, week_key
 from carapace.memory.prompts import SESSION_EXTRACT
 from carapace.memory.store import MemoryStore
 from carapace.models.automations import AutomationCronTrigger, AutomationDefinition
+from carapace.models.config import AvailableModelEntry
 from carapace.models.session import (
     SessionAttributes,
     SessionBudget,
@@ -96,7 +97,9 @@ from carapace.ws_models import TurnMessage
 DEMO_USER = "demo"
 DEMO_PASSWORD = "carapace-demo"
 DEMO_MODEL = "anthropic:claude-sonnet-4-6"
+DEMO_MODEL_ENTRY = AvailableModelEntry.model_validate(DEMO_MODEL)
 DEMO_SUBSCRIPTION_MODEL = "openai-codex:gpt-5.5"
+DEMO_SUBSCRIPTION_MODEL_ENTRY = AvailableModelEntry.model_validate(DEMO_SUBSCRIPTION_MODEL)
 PANCAKE_TURN_ID = "5eedf00d"
 ARTIFACT_SESSION = "demo-sales-dashboard"
 # Memory runs on the subscription; an older extraction ran on the paid API model. Today's spend
@@ -332,7 +335,9 @@ def _failed_turn(ended: datetime) -> dict[str, list[Span]]:
 
 def _usage(input_tokens: int, output_tokens: int) -> UsageTracker:
     tracker = UsageTracker()
-    tracker.record(DEMO_MODEL, "agent", RunUsage(input_tokens=input_tokens, output_tokens=output_tokens, requests=3))
+    tracker.record(
+        DEMO_MODEL_ENTRY, "agent", RunUsage(input_tokens=input_tokens, output_tokens=output_tokens, requests=3)
+    )
     return tracker
 
 
@@ -996,8 +1001,10 @@ def _unexpected_error(start: datetime) -> Transcript:
 def _subscription_usage() -> UsageTracker:
     """The agent runs on a ChatGPT subscription (no actual cost), the sentinel on a paid API model."""
     tracker = UsageTracker()
-    tracker.record(DEMO_SUBSCRIPTION_MODEL, "agent", RunUsage(input_tokens=240_000, output_tokens=18_000, requests=12))
-    tracker.record(DEMO_MODEL, "sentinel", RunUsage(input_tokens=36_000, output_tokens=2_400, requests=6))
+    tracker.record(
+        DEMO_SUBSCRIPTION_MODEL_ENTRY, "agent", RunUsage(input_tokens=240_000, output_tokens=18_000, requests=12)
+    )
+    tracker.record(DEMO_MODEL_ENTRY, "sentinel", RunUsage(input_tokens=36_000, output_tokens=2_400, requests=6))
     return tracker
 
 
@@ -1096,7 +1103,7 @@ def _context(
         messages=messages,
         tool_definitions=tools or [],
         response=response,
-        cost=request_cost(DEMO_MODEL, response),
+        cost=request_cost(DEMO_MODEL_ENTRY.origin, response),
     )
 
 
@@ -1225,7 +1232,7 @@ def _request(
         output_tokens=usage.output_tokens,
         cache_read_tokens=usage.cache_read_tokens,
         cache_write_tokens=usage.cache_write_tokens,
-        cost=request_cost(DEMO_MODEL, ModelResponse(parts=[], usage=usage)),
+        cost=request_cost(DEMO_MODEL_ENTRY.origin, ModelResponse(parts=[], usage=usage)),
         started_at=started_at,
         completed_at=completed_at,
         reasoning_tokens=usage.details.get("reasoning_tokens"),
@@ -1634,7 +1641,7 @@ def demo_sessions(now: datetime) -> list[DemoSession]:
 @dataclass(frozen=True)
 class DemoExtraction:
     session_id: str
-    model: str
+    model: AvailableModelEntry
     cost_usd: Decimal
     abstract: str
     fact: Fact
@@ -1643,7 +1650,7 @@ class DemoExtraction:
 DEMO_EXTRACTIONS = (
     DemoExtraction(
         "demo-pancake-recipe",
-        DEMO_MODEL,
+        DEMO_MODEL_ENTRY,
         Decimal("0.0214"),
         "The user wanted a fluffy pancake recipe; the agent found one and summarized it.",
         Fact(
@@ -1657,7 +1664,7 @@ DEMO_EXTRACTIONS = (
     ),
     DemoExtraction(
         "demo-subscription",
-        DEMO_SUBSCRIPTION_MODEL,
+        DEMO_SUBSCRIPTION_MODEL_ENTRY,
         Decimal("0.0386"),
         "The user had the date parsing in the api project refactored into one helper; all tests pass.",
         Fact(
@@ -1692,7 +1699,11 @@ def _seed_memory(session_factory: SessionFactory, sessions: list[DemoSession], n
             now=now,
             session_week_key=weeks[demo.session_id],
             estimate=TaskEstimate(
-                model=demo.model, input_tokens=6_000, output_tokens_cap=2_000, equivalent_cost_usd=demo.cost_usd
+                model=demo.model.model_id,
+                origin=demo.model.origin,
+                input_tokens=6_000,
+                output_tokens_cap=2_000,
+                equivalent_cost_usd=demo.cost_usd,
             ),
         )
         assert task is not None
@@ -1700,7 +1711,8 @@ def _seed_memory(session_factory: SessionFactory, sessions: list[DemoSession], n
         store.claim(task.id, now)
         provenance = Provenance(
             carapace_version="demo",
-            model=demo.model,
+            model=demo.model.model_id,
+            origin=demo.model.origin,
             prompt_version=prompt_version,
             input_format_version=INPUT_FORMAT_VERSION,
             input_hash=f"demo-{demo.session_id}",
@@ -1728,6 +1740,7 @@ def _seed_memory(session_factory: SessionFactory, sessions: list[DemoSession], n
         session_week_key=weeks[DEMO_PENDING_EXTRACTION],
         estimate=TaskEstimate(
             model=DEMO_SUBSCRIPTION_MODEL,
+            origin=DEMO_SUBSCRIPTION_MODEL_ENTRY.origin,
             input_tokens=9_000,
             output_tokens_cap=2_000,
             equivalent_cost_usd=Decimal("0.05"),

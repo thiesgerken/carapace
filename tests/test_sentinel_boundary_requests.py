@@ -29,6 +29,7 @@ from carapace.security.context import (
 from carapace.security.sentinel import Sentinel
 from carapace.session.types import SessionSubscriber
 from carapace.ws_models import EscalationResponse
+from tests.model_entries import model_entry
 from tests.session_helpers import _make_engine, _patch_sentinel
 
 from .streaming_model import ReplayStreamModel
@@ -47,6 +48,7 @@ class _AllowingModel:
 
 def _sentinel(tmp_path: Path, model: _AllowingModel) -> Sentinel:
     return Sentinel(
+        model_entry_resolver=model_entry,
         model="test:model",
         user="thies",
         knowledge_dir=tmp_path,

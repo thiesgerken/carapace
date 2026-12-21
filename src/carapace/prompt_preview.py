@@ -14,6 +14,7 @@ from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
+from functools import partial
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -32,6 +33,7 @@ from .builder.skill_updates import no_fetch_credentials
 from .credentials import CredentialRegistry
 from .credentials.redaction import VendedCredentials
 from .knowledge import KnowledgeRepoHandle
+from .llm import resolve_available_model_entry
 from .memory.llm import structured_agent
 from .memory.models import DigestLevel, ModelRole, PeriodDigestOutput, SessionExtractionOutput
 from .memory.periods import month_key_for_week, period_dates, week_key
@@ -186,7 +188,9 @@ async def _sentinel(inputs: PreviewInputs) -> PromptPreview:
 async def _titler(inputs: PreviewInputs) -> PromptPreview:
     state = _fresh_session(inputs)
     model = state.title_model_name or inputs.config.agent.title_model
-    request = await _record(title_agent(None, model_id=model, model_settings=None))
+    request = await _record(
+        title_agent(None, entry=resolve_available_model_entry(inputs.config, model), model_settings=None)
+    )
     sections = [
         *_tool_sections(request, model),
         _section("role_instructions", "Titler instructions", TITLE_INSTRUCTIONS, model),
@@ -205,7 +209,7 @@ async def _compaction(inputs: PreviewInputs) -> PromptPreview:
             FOLD_INSTRUCTIONS,
             prompt_prefix=prefix,
             model=None,
-            model_id=model,
+            entry=resolve_available_model_entry(inputs.config, model),
             model_settings=None,
             compaction_target="agent",
         )
@@ -225,7 +229,13 @@ async def _memory_task(role: PromptRole, inputs: PreviewInputs) -> PromptPreview
     model = effective_memory_model(inputs.config, inputs.user_config, model_role)
     prefix = _prompt_prefix(inputs)
     request = await _record(
-        structured_agent(system_prompt(template, prefix), output_type, None, model_id=model, model_settings=None)
+        structured_agent(
+            system_prompt(template, prefix),
+            output_type,
+            None,
+            entry=resolve_available_model_entry(inputs.config, model),
+            model_settings=None,
+        )
     )
     sections = [
         *_tool_sections(request, model),
@@ -286,6 +296,7 @@ def _sentinel_for(inputs: PreviewInputs, state: SessionState) -> Sentinel:
         skill_builds=SkillBuilds(None, no_fetch_credentials),
         # Previews record the request locally instead of sending it, so they take no LLM slot.
         llm_slots=None,
+        model_entry_resolver=partial(resolve_available_model_entry, inputs.config),
         model_factory=lambda model_name, *, user: _recording_model(),
     )
 

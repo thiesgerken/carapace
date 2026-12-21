@@ -7,9 +7,10 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal
 
-from sqlalchemy import ColumnElement, and_, case, delete, exists, func, not_, or_, select, update
+from sqlalchemy import ColumnElement, and_, case, delete, exists, func, not_, or_, select, type_coerce, update
 from sqlalchemy.orm import Session
 
+from ..database.base import JsonType
 from ..database.engine import SessionFactory, affected_rows
 from ..database.models import (
     MemoryDigestRow,
@@ -19,6 +20,7 @@ from ..database.models import (
     SessionEventRow,
     SessionRow,
 )
+from ..models.config import ModelOrigin
 from ..models.session import SessionState
 from ..usage import cost_split
 from .budget import Spend
@@ -438,23 +440,33 @@ class MemoryStore:
         every running task at its estimate, a reservation that keeps parallel claims from
         overshooting a limit.
 
-        The billed cost is list price; grouping it by model splits it into actual and equivalent cost.
+        The billed cost is list price; grouping it by model origin splits it into actual and equivalent cost.
 
         ponytail: a task's billed totals count in the window of its latest billed finish, so a
         failure yesterday plus a retry today lands entirely in today. Likewise all attempts count
-        under the task's current model (its latest estimate or run), so re-estimating or retrying
-        a billed task on a subscription model after an API model (or the reverse) reclassifies
-        the earlier attempts. Per-attempt rows if exact windows or splits ever matter.
+        under the model of the latest billed one, so retrying a billed task on a subscription model
+        after an API model (or the reverse) reclassifies the earlier attempts. Per-attempt rows if exact
+        windows or splits ever matter.
         """
+        origin = type_coerce(MemoryTaskRow.provenance, JsonType)["origin"]
+        billed_tasks = (
+            select(
+                origin["provider"].as_string().label("provider"),
+                origin["name"].as_string().label("name"),
+                MemoryTaskRow.billed_input_tokens.label("tokens"),
+                MemoryTaskRow.billed_cost_micro_usd.label("micro_usd"),
+            )
+            .where(MemoryTaskRow.user == user, MemoryTaskRow.billed_at >= since)
+            .subquery()
+        )
         with self._session_factory() as db:
             billed = db.execute(
                 select(
-                    MemoryTaskRow.model,
-                    func.sum(MemoryTaskRow.billed_input_tokens),
-                    func.sum(MemoryTaskRow.billed_cost_micro_usd),
-                )
-                .where(MemoryTaskRow.user == user, MemoryTaskRow.billed_at >= since)
-                .group_by(MemoryTaskRow.model)
+                    billed_tasks.c.provider,
+                    billed_tasks.c.name,
+                    func.sum(billed_tasks.c.tokens),
+                    func.sum(billed_tasks.c.micro_usd),
+                ).group_by(billed_tasks.c.provider, billed_tasks.c.name)
             ).all()
             reservations = db.scalars(
                 select(MemoryTaskRow.estimate).where(
@@ -462,10 +474,11 @@ class MemoryStore:
                 )
             ).all()
         total = Spend()
-        for model, tokens, micro_usd in billed:
-            if model is None:
-                raise ValueError(f"memory task of {user} was billed without a model")
-            total = total.plus_spend(Spend(cost_split(model, Decimal(micro_usd) / _MICRO), tokens))
+        for provider, name, tokens, micro_usd in billed:
+            if name is None:
+                raise ValueError(f"memory task of {user} was billed without provenance")
+            cost = cost_split(ModelOrigin(provider=provider, name=name), Decimal(micro_usd) / _MICRO)
+            total = total.plus_spend(Spend(cost, tokens))
         for estimate in reservations:
             if estimate is not None:
                 total = total.plus(estimate)

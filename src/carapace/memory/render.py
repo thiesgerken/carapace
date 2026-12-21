@@ -84,6 +84,8 @@ def render_session(record: ExtractionRecord) -> str:
         **record.model_dump(
             mode="json",
             include={"session_id", "week_key", "month_key", "created_at", "provenance"},
+            # The model ID says enough here; the origin only matters for pricing.
+            exclude={"provenance": {"origin"}},
             exclude_computed_fields=True,
         ),
     }
@@ -121,6 +123,8 @@ def render_digest(record: DigestRecord, ref_paths: Mapping[str, str]) -> str:
         **record.model_dump(
             mode="json",
             include={"period_key", "created_at", "coverage", "coverage_hash", "provenance"},
+            # The model ID says enough here; the origin only matters for pricing.
+            exclude={"provenance": {"origin"}},
             exclude_computed_fields=True,
         ),
     }

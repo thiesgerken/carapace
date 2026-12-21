@@ -17,7 +17,7 @@ from pydantic_ai.usage import UsageLimits
 
 from ..llm import ModelFactory, resolve_available_model_entry
 from ..memory.llm import ensure_fits_context, prompt_tokens
-from ..models.config import Config
+from ..models.config import AvailableModelEntry, Config
 from ..prompt_prefix import join_prompt_sections
 from ..usage import CompactionTarget, LlmRequestLogCapability, UsageTracker, provider_cost_usd_from_messages
 
@@ -139,7 +139,7 @@ def summary_agent(
     *,
     prompt_prefix: str,
     model: Model | None,
-    model_id: str,
+    entry: AvailableModelEntry,
     model_settings: ModelSettings | None,
     compaction_target: CompactionTarget,
 ) -> Agent[None, str]:
@@ -149,9 +149,7 @@ def summary_agent(
         output_type=str,
         instructions=join_prompt_sections(prompt_prefix, system),
         model_settings=model_settings,
-        capabilities=[
-            LlmRequestLogCapability(source="compaction", model_id=model_id, compaction_target=compaction_target)
-        ],
+        capabilities=[LlmRequestLogCapability(source="compaction", model=entry, compaction_target=compaction_target)],
         retries={"tools": 1, "output": 2},
     )
 
@@ -173,12 +171,13 @@ async def _run_summary(
 ) -> str:
     """Run one summary call; raises when the input cannot fit the model or the summary comes back empty."""
     ensure_fits_context(config, model, prompt_tokens(join_prompt_sections(prompt_prefix, system), text, model))
+    entry = resolve_available_model_entry(config, model)
     resolved = model_factory(model, user=user) if model_factory is not None else infer_model(model)
     agent = summary_agent(
         system,
         prompt_prefix=prompt_prefix,
         model=resolved,
-        model_id=model,
+        entry=entry,
         model_settings=model_settings,
         compaction_target=compaction_target,
     )
@@ -187,7 +186,7 @@ async def _run_summary(
     result = await agent.run(text, usage_limits=usage_limits)
     if usage_tracker:
         usage_tracker.record(
-            model,
+            entry,
             "compaction",
             result.usage,
             cost_usd=provider_cost_usd_from_messages(result.new_messages()),

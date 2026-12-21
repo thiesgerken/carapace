@@ -25,6 +25,7 @@ from carapace.session.errors import SessionConflictError, UnknownTargetError
 from carapace.session.open_approvals import ORPHANED_APPROVAL_MESSAGE
 from carapace.usage import LlmContext, LlmRequestState
 from carapace.ws_models import ApprovalRequest, EscalationResponse, TurnMessage
+from tests.model_entries import model_entry
 from tests.session_helpers import (
     _FakeSubscriber,
     _make_engine,
@@ -161,7 +162,7 @@ def test_recorded_usage_is_saved_at_once(tmp_path: Path, db_factory):
         sid = engine.session_mgr.create_session("user", user="thies").session_id
         active = engine.get_or_activate(sid)
 
-        active.usage_tracker.record("test-model", "sentinel", RunUsage(requests=1, input_tokens=42))
+        active.usage_tracker.record(model_entry("test-model"), "sentinel", RunUsage(requests=1, input_tokens=42))
         active.usage_tracker.record_tool_call()
 
         reloaded = engine.session_mgr.load_usage(sid)

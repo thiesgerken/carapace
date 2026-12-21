@@ -31,6 +31,7 @@ from carapace.models.config import AgentConfig, AvailableModelEntry, Config
 from carapace.models.session import SessionState
 from carapace.models.user import UserConfig
 from carapace.usage import count_text_tokens
+from tests.model_entries import model_entry
 
 from .streaming_model import ReplayStreamModel
 
@@ -244,9 +245,26 @@ async def test_estimate_counts_prompt_and_caps_output() -> None:
     assert estimate.cost_usd is not None
     # The system prompt goes through the prompt cache and is priced as a cache write (the upper bound).
     cached = count_text_tokens(system, model_name=MODEL)
-    assert estimate.cost_usd == estimate_cost(MODEL, expected_input, SESSION_EXTRACT_OUTPUT_CAP, cached_tokens=cached)
-    uncached = estimate_cost(MODEL, expected_input, SESSION_EXTRACT_OUTPUT_CAP)
+    assert estimate.cost_usd == estimate_cost(
+        model_entry(MODEL).origin, expected_input, SESSION_EXTRACT_OUTPUT_CAP, cached_tokens=cached
+    )
+    uncached = estimate_cost(model_entry(MODEL).origin, expected_input, SESSION_EXTRACT_OUTPUT_CAP)
     assert uncached is not None and estimate.cost_usd > uncached
+
+
+async def test_a_custom_model_id_is_estimated_and_billed_like_the_default_one() -> None:
+    entry = AvailableModelEntry(provider="openai-chat", name="anthropic/claude-haiku-5-5", id="proxy:haiku")
+    roles = {"model": entry.model_id, "sentinel_model": entry.model_id, "title_model": entry.model_id}
+    custom = _handler(_Recorder(), config=Config(agent=AgentConfig(**roles, available_models=[entry])))
+
+    outcome = await custom.run(_task(), entry.model_id)
+    default_outcome = await _handler(_Recorder()).run(_task(), MODEL)
+
+    assert outcome.provenance is not None and default_outcome.provenance is not None
+    assert outcome.provenance.cost_usd
+    assert outcome.provenance.cost_usd == default_outcome.provenance.cost_usd
+    assert outcome.provenance.origin == entry.origin
+    assert (await custom.estimate("alice", "s1", entry.model_id)).cost_usd
 
 
 async def test_session_without_user_message_fails_loudly() -> None:
