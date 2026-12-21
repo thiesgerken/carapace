@@ -202,6 +202,11 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const activeSessionId = searchParams.get("session");
+  // Read after an archive or delete request: the user may have opened another session while it ran.
+  const activeSessionIdRef = useRef(activeSessionId);
+  useEffect(() => {
+    activeSessionIdRef.current = activeSessionId;
+  }, [activeSessionId]);
 
   const [connection, setConnection] = useState<ConnectionState>({ connected: false, server: "", token: "" });
   const [currentUser, setCurrentUser] = useState<AuthUserInfo | null>(null);
@@ -581,13 +586,13 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
       pendingSandboxUpdatesRef.current.delete(id);
       setSessions((prev) => prev.filter((s) => s.session_id !== id));
       refreshSandboxUsage();
-      if (activeSessionId === id) {
+      if (activeSessionIdRef.current === id) {
         router.push("/");
       }
     } catch {
       // deletion failed silently
     }
-  }, [activeSessionId, refreshSandboxUsage, router, server, t, token]);
+  }, [refreshSandboxUsage, router, server, t, token]);
 
   const onUpdateSessionAttributes = useCallback(async (
     id: string,
@@ -599,11 +604,11 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
     if (attributes.archived !== undefined) {
       refreshSandboxUsage();
     }
-    if (updated.attributes.archived && activeSessionId === id) {
+    if (updated.attributes.archived && activeSessionIdRef.current === id) {
       router.push("/");
     }
     return updated;
-  }, [activeSessionId, refreshSandboxUsage, router, server, token]);
+  }, [refreshSandboxUsage, router, server, token]);
 
   const [archiveFailed, setArchiveFailed] = useState(false);
   const onDismissArchiveFailure = useCallback(() => setArchiveFailed(false), []);
