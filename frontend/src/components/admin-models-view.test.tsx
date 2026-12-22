@@ -187,7 +187,7 @@ test("a row names only what deviates: another provider name, roles, thinking and
     assert.deepEqual(Array.from(container.querySelectorAll("li button")).map((item) => item.textContent), [
       "proxy:agentAgentSentinelTitle200k tokens",
       "proxy:offvendor/offThinking offDisabled1M tokens",
-      "legacyThinking: High, 2k tokens200k tokens",
+      "legacyThinking: High, 2.05k tokens200k tokens",
     ]);
   });
 });
