@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Mapping
+from contextlib import suppress
 from typing import Any, Literal, Protocol
 
 from loguru import logger
@@ -158,7 +159,9 @@ class SessionModelMixin(SessionModelHost):
                 continue
             active.agent_model = None
             if active.sentinel is not None:
-                active.sentinel.set_model(active.sentinel_model_name or self._config.agent.sentinel_model)
+                # A session keeps the selection of a disabled model, and its next turn reports it.
+                with suppress(DisabledModelError):
+                    active.sentinel.set_model(active.sentinel_model_name or self._config.agent.sentinel_model)
 
     def _restore_persisted_model_overrides(self, active: ActiveSession) -> None:
         """Validate restored overrides, falling back to defaults when they are no longer usable.
