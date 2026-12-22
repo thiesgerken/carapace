@@ -83,6 +83,8 @@ class Listing:
 async def fetch_connection_catalog(connection: ModelConnection, accounts: CodexAccounts) -> Listing:
     if not has_catalog(connection):
         raise CatalogError(f"Connections of type {connection.type.value!r} have no model list.")
+    if not connection.enabled:
+        raise CatalogError(f"{connection.name} is disabled.")
     if connection.type is ConnectionType.chatgpt:
         catalog = await fetch_chatgpt_catalog(accounts.connected_providers())
         return Listing(catalog.models, complete=not catalog.failed_users)

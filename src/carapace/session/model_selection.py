@@ -59,7 +59,7 @@ class SessionModelMixin(SessionModelHost):
     def enabled_model_entries(self) -> list[AvailableModelEntry]:
         """Catalog rows that can be used. Disabled rows stay in ``available_model_entries``
         so lookups (context window, vision) keep working for sessions that still reference them."""
-        return [e for e in self.available_model_entries if e.enabled]
+        return [e for e in self.available_model_entries if e.usable]
 
     @property
     def offered_model_entries(self) -> list[AvailableModelEntry]:
@@ -97,7 +97,7 @@ class SessionModelMixin(SessionModelHost):
         }
         for model_type, name in overrides.items():
             entry = entries.get(name) if name is not None else None
-            if entry is not None and not entry.enabled:
+            if entry is not None and not entry.usable:
                 raise DisabledModelError(f"{model_type} model {name!r} is disabled — select another model")
 
     def _resolve_model(self, name: str, user: str) -> Model:

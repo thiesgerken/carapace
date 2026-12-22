@@ -4,6 +4,7 @@ import { Check, Loader2, Save } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 
+import { SwitchTrack } from "@/components/switch-row";
 import { cn } from "@/lib/utils";
 
 /** Messages of the `platformSettings` namespace, which the admin's Models and Defaults tabs share. */
@@ -175,4 +176,30 @@ export function numericLimit(value: string, field: string, t: Translate): number
   }
   const parsed = Number(normalized);
   return parsed > 0 ? parsed : null;
+}
+
+/** A switch with its label on the left, like the other fields of a dialog. */
+export function SwitchField({ label, hint, checked, disabled, onChange }: {
+  label: string;
+  hint: string;
+  checked: boolean;
+  disabled: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+      className="flex w-full items-center justify-between gap-4 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed"
+    >
+      <span className="min-w-0">
+        <span className="block text-sm font-medium">{label}</span>
+        <span className="block text-xs text-muted-foreground">{hint}</span>
+      </span>
+      <SwitchTrack checked={checked} className={disabled ? "opacity-50" : undefined} />
+    </button>
+  );
 }

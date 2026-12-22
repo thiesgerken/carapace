@@ -8,7 +8,7 @@ import { ConnectionLogo } from "@/components/brand-logos";
 import { AddModelsDialog } from "@/components/add-models-dialog";
 import { ConnectionDialog } from "@/components/connection-dialog";
 import { ModelPanel } from "@/components/model-panel";
-import { ModelRow } from "@/components/model-row";
+import { Badge, ModelRow } from "@/components/model-row";
 import { inputClassName } from "@/components/platform-form";
 import { PriceLegend } from "@/components/price-legend";
 import {
@@ -24,7 +24,7 @@ import {
 } from "@/lib/api";
 import { formatAbsoluteTime, formatRelativeTime } from "@/lib/format-time";
 import type { OfferedModel } from "@/lib/model-catalog";
-import { rolesOfModel } from "@/lib/model-roles";
+import { rolesOfModel, rolesOfModels } from "@/lib/model-roles";
 import { cn } from "@/lib/utils";
 
 function baseUrlHost(baseUrl: string): string {
@@ -158,6 +158,7 @@ export function AdminModelsView({ server, token }: { server: string; token: stri
               <li key={model.id} className="@container last:*:rounded-b-2xl">
                 <ModelRow
                   prefix={connection.prefix}
+                  connectionEnabled={connection.enabled}
                   subscription={connection.type === "chatgpt"}
                   model={model}
                   roles={rolesOfModel(roleModels, model.id)}
@@ -173,6 +174,7 @@ export function AdminModelsView({ server, token }: { server: string; token: stri
           server={server}
           token={token}
           connection={editing.connection}
+          roles={rolesOfModels(roleModels, editing.connection?.models.map(({ id }) => id) ?? [])}
           takenPrefixes={connections.map(({ prefix }) => prefix)}
           // Adding a connection goes on with its models, so there is another dialog open by the time this one closes.
           onClose={() => setEditing((current) => current?.kind === "connection" ? null : current)}
@@ -245,7 +247,8 @@ function ConnectionSection({ connection, disabled, syncing, error, onSync, onEdi
   children: React.ReactNode[];
 }) {
   const t = useTranslations("platformSettings.connection");
-  const { type, name, base_url: baseUrl, provider } = connection;
+  const tFields = useTranslations("platformSettings.fields");
+  const { type, name, base_url: baseUrl, provider, enabled } = connection;
   const typeLabel = type === "other" ? provider : t(`types.${type}`);
   const details = [typeLabel === name ? null : typeLabel, baseUrl ? baseUrlHost(baseUrl) : null, connection.users ? t("ownSubscription") : null, type === "chatgpt" && connection.models.some(hasPrice) ? t("listPrices") : null].filter((detail) => detail && detail !== name);
   const addLabel = t(connection.has_catalog ? "addModels" : "addModel");
@@ -254,22 +257,27 @@ function ConnectionSection({ connection, disabled, syncing, error, onSync, onEdi
     <section aria-label={name} className="rounded-2xl bg-surface">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 p-4 sm:px-5">
         <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-muted">
-          <ConnectionLogo type={type} className="h-5 w-5" />
+          <ConnectionLogo type={type} className={cn("h-5 w-5", !enabled && "opacity-50")} />
         </span>
         <div className="min-w-0 flex-1">
-          <h2 className="break-words text-sm font-semibold text-foreground">{name}</h2>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <h2 className={cn("break-words text-sm font-semibold", enabled ? "text-foreground" : "text-muted-foreground")}>{name}</h2>
+            {enabled ? null : <Badge>{tFields("disabled")}</Badge>}
+          </div>
           {details.length ? <p className="break-words text-xs text-muted-foreground">{details.join(" · ")}</p> : null}
         </div>
         {/* On a phone below the name and the buttons, in a row of its own. */}
         <div className="order-last flex min-w-0 basis-full flex-wrap items-center gap-x-4 gap-y-1 empty:hidden sm:order-none sm:basis-auto">
-          {connection.users ? <SubscriptionUsers {...connection.users} /> : <ConnectionKey connection={connection} />}
-          {connection.has_catalog ? <SyncState connection={connection} syncing={syncing} onSync={onSync} /> : null}
+          {!connection.users ? <ConnectionKey connection={connection} /> : enabled ? <SubscriptionUsers {...connection.users} /> : null}
+          {connection.has_catalog && enabled ? <SyncState connection={connection} syncing={syncing} onSync={onSync} /> : null}
         </div>
         <div className="flex items-center gap-1">
-          <SecondaryButton label={addLabel} disabled={disabled} onClick={onAddModel}>
-            <Plus className="h-4 w-4" />
-            <span className="hidden sm:inline">{addLabel}</span>
-          </SecondaryButton>
+          {enabled ? (
+            <SecondaryButton label={addLabel} disabled={disabled} onClick={onAddModel}>
+              <Plus className="h-4 w-4" />
+              <span className="hidden sm:inline">{addLabel}</span>
+            </SecondaryButton>
+          ) : null}
           <button type="button" disabled={disabled} onClick={onEdit} title={t("editTitle")} aria-label={t("edit", { name })} className={cn(iconButton, "hover:text-foreground")}>
             <Pencil className="h-4 w-4" />
           </button>

@@ -16,6 +16,7 @@ from sqlalchemy import (
     UniqueConstraint,
     false,
     text,
+    true,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -383,6 +384,7 @@ class ModelConnectionRow(Base):
     api: Mapped[str | None] = mapped_column(String(16), nullable=True)
     other_provider: Mapped[str | None] = mapped_column(String(128), nullable=True)
     api_key: Mapped[Secret | None] = mapped_column(PydanticJson(Secret), nullable=True)
+    enabled: Mapped[bool] = mapped_column(server_default=true())
 
 
 class ModelRow(Base):

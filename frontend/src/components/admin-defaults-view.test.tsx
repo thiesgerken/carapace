@@ -83,7 +83,7 @@ test("a rejected save shows the server's reason and keeps the edit", async () =>
   }
 });
 
-test("a model that is gone is offered only to the role that has it", async () => {
+test("a model that is gone is offered only to the role that has it, and one of a disabled connection to none", async () => {
   const cleanup = installDom();
   const originalFetch = globalThis.fetch;
   const entry = { vision: null, max_input_tokens: null, compaction_threshold_tokens: null, thinking: null, thinking_budget_tokens: null, enabled: true };
@@ -93,7 +93,8 @@ test("a model that is gone is offered only to the role that has it", async () =>
     { ...entry, id: "proxy:off", name: "off", gone: false, enabled: false },
   ];
   const connection = { prefix: "proxy", type: "litellm", name: "Proxy", base_url: null, api: "chat", provider: "openai-chat", api_key: {}, users: null, has_catalog: true, sync: null, models };
-  globalThis.fetch = async (input) => Response.json(String(input).endsWith("/models") ? { connections: [connection] } : defaults);
+  const disabled = { ...connection, enabled: false, prefix: "off", models: [{ ...entry, id: "proxy:disconnected", name: "disconnected", gone: false }] };
+  globalThis.fetch = async (input) => Response.json(String(input).endsWith("/models") ? { connections: [connection, disabled] } : defaults);
   try {
     const view = await renderReact(
       <NextIntlClientProvider locale="en" messages={english} timeZone="UTC">
@@ -109,7 +110,7 @@ test("a model that is gone is offered only to the role that has it", async () =>
         offered.push(Array.from(view.container.querySelectorAll("[role=option]")).map((option) => option.textContent ?? "").filter((text) => text.startsWith("proxy:")));
         await click(trigger);
       }
-      assert.deepEqual(offered.map((texts) => texts.map((text) => text.match(/^proxy:(small|large|off)/)?.[1]).sort()), [["large", "small"], ["small"]]);
+      assert.deepEqual(offered.map((texts) => texts.map((text) => text.match(/^proxy:(small|large|off|disconnected)/)?.[1]).sort()), [["large", "small"], ["small"]]);
     } finally {
       await view.unmount();
     }

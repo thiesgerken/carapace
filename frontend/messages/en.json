@@ -874,6 +874,8 @@
                 "chat": "Chat Completions",
                 "responses": "Responses"
             },
+            "enabledHint": "While it is off, carapace doesn't contact the provider, and none of its models can be used.",
+            "lockedByRole": "Used for: {roles}. Choose other models under Defaults to disable this connection.",
             "cancel": "Cancel",
             "save": "Save",
             "add": "Add",

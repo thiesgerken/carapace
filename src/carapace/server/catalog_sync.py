@@ -26,8 +26,10 @@ def _log_unexpected(what: str, error: Exception) -> None:
 
 async def sync_connection(connection: ModelConnection) -> None:
     """Update the models of *connection* from its provider. Adds and removes none, and a failure changes none."""
-    if connection.type is ConnectionType.chatgpt and not server._codex_accounts.connected_users():
-        # Nothing is wrong with the connection. Its list needs a user's login, and nobody has one now.
+    needs_login = connection.type is ConnectionType.chatgpt and not server._codex_accounts.connected_users()
+    if needs_login or not connection.enabled:
+        # Nothing is wrong with the connection, whatever an earlier sync said. ChatGPT's list needs a user's login, and
+        # nobody has one now.
         server._platform_store.clear_sync_failure(connection.prefix)
         return
     what = f"Catalog sync of the connection {connection.prefix!r}"

@@ -890,7 +890,10 @@ def test_save_user_messages_on_failure_appends_cancelled_parallel_tool_results(t
     assert events[-1]["content"] == "The previous turn was interrupted before completion."
 
 
-def test_disabled_model_override_errors_instead_of_falling_back(tmp_path: Path, db_factory) -> None:
+@pytest.mark.parametrize("disabled", ["model", "connection"])
+def test_disabled_model_override_errors_instead_of_falling_back(tmp_path: Path, db_factory, disabled: str) -> None:
+    entry = model_entry("openai:gpt-4o", enabled=disabled != "model")
+    entry.connection.enabled = disabled != "connection"
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
         state = engine.session_mgr.create_session("user", user="thies")
@@ -900,7 +903,7 @@ def test_disabled_model_override_errors_instead_of_falling_back(tmp_path: Path, 
 
     with _patch_sentinel():
         restarted = _make_engine(tmp_path, session_factory=db_factory)
-        restarted.config.agent.available_models.append(model_entry("openai:gpt-4o", enabled=False))
+        restarted.config.agent.available_models.append(entry)
         restarted._resolve_model = MagicMock(
             side_effect=lambda name, _user: (_ for _ in ()).throw(DisabledModelError(f"Model {name!r} is disabled"))
         )

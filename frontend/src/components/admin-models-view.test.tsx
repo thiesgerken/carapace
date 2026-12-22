@@ -17,6 +17,7 @@ const connection = {
   api: null,
   provider: "anthropic",
   api_key: { source: "env", value: "ANTHROPIC_API_KEY", configured: true },
+  enabled: true,
   users: null,
   has_catalog: false,
   sync: null,
@@ -159,7 +160,7 @@ test("adding a connection sends the suggested prefix and shows the new catalog",
     assert.deepEqual(requests, [{
       method: "POST",
       path: "connections",
-      body: { type: "litellm", name: "LiteLLM", base_url: "https://other.example.com", api: "chat", api_key: { source: "raw", value: "secret" }, prefix: "proxy-2" },
+      body: { type: "litellm", name: "LiteLLM", base_url: "https://other.example.com", api: "chat", api_key: { source: "raw", value: "secret" }, enabled: true, prefix: "proxy-2" },
     }]);
     assert.equal(container.querySelectorAll("dialog").length, 0);
     assert.equal(container.querySelectorAll("section").length, 2);
@@ -180,7 +181,7 @@ test("editing a connection without a new key leaves the stored one alone, and a 
     await click(button(container.querySelector("dialog")!, "Save"));
     await settle();
 
-    assert.deepEqual(requests, [{ path: "connections/proxy", body: { type: "litellm", name: "LiteLLM proxy", base_url: "llm.example.com", api: "chat" } }]);
+    assert.deepEqual(requests, [{ path: "connections/proxy", body: { type: "litellm", name: "LiteLLM proxy", base_url: "llm.example.com", api: "chat", enabled: true } }]);
     assert.match(container.querySelector("dialog [role=alert]")?.textContent ?? "", /must start with http/);
   });
 });
@@ -191,7 +192,7 @@ test("another server needs its own key, another path keeps the stored one", asyn
     if (method !== "GET") requests.push(body);
     return Response.json({ connections: [proxy] });
   }, async (container) => {
-    const input = { type: "litellm", name: "LiteLLM proxy", api: "chat" };
+    const input = { type: "litellm", name: "LiteLLM proxy", api: "chat", enabled: true };
     const key = () => container.querySelector<HTMLInputElement>("dialog input[type=password]")!;
     const save = async () => { await click(button(container.querySelector("dialog")!, "Save")); await settle(); };
 
@@ -494,5 +495,53 @@ test("a model that is gone keeps its roles, and the panel says what that means",
     assert.match(item.textContent ?? "", /AgentSentinelTitleNo longer available/);
     await click(item);
     assert.match(container.querySelector("dialog")?.textContent ?? "", /Roles, sessions and automations that use it keep it/);
+  });
+});
+
+test("a disabled connection is muted, shows no sync and takes no models", async () => {
+  const sync = { synced_at: "2026-01-05T04:00:00Z", unreachable_since: null, error: null };
+  const off = { ...listed, enabled: false, sync, models: [{ ...model, id: "proxy:own", name: "own", enabled: false }, model] };
+  await withPage(() => Response.json({ connections: [off, { ...chatgpt, enabled: false }] }), async (container) => {
+    const [section, subscription] = Array.from(container.querySelectorAll("section"));
+    assert.match(section?.textContent ?? "", /^LiteLLM proxyDisabledLiteLLM/);
+    assert.doesNotMatch(section?.textContent ?? "", /sync/i);
+    assert.doesNotMatch(subscription?.textContent ?? "", /Set up for/);
+    assert.equal(container.querySelectorAll("section button[aria-label=Models], section button[aria-label^=Sync]").length, 0);
+    // The badge of a model is only about its own setting.
+    assert.match(row(container, "proxy:own").textContent ?? "", /Disabled/);
+    assert.doesNotMatch(row(container, "proxy:large").textContent ?? "", /Disabled/);
+
+    await click(row(container, "proxy:large"));
+    assert.ok(button(container, "Remove"));
+    assert.doesNotMatch(container.querySelector("dialog")?.textContent ?? "", /Add variant/);
+  });
+});
+
+test("the switch of a connection is locked while its models have roles", async () => {
+  const requests: unknown[] = [];
+  const used = { ...proxy, models: [{ ...model, id: "proxy:agent", name: "agent" }] };
+  await withPage((method, path, body) => {
+    if (method !== "GET") requests.push({ path, body });
+    return Response.json({ connections: [used, connection] });
+  }, async (container) => {
+    const enabled = () => container.querySelector<HTMLButtonElement>("dialog [role=switch]")!;
+    await click(button(container, "Edit connection LiteLLM proxy"));
+    assert.equal(enabled().disabled, true);
+    assert.match(enabled().textContent ?? "", /Used for: Agent, Sentinel, Title\./);
+    await click(button(container, "Cancel"));
+
+    await click(button(container, "Edit connection Anthropic"));
+    assert.equal(enabled().getAttribute("aria-checked"), "true");
+    await click(enabled());
+    await click(button(container, "Save"));
+    await settle();
+    assert.deepEqual(requests, [{
+      path: "connections/anthropic",
+      body: { type: "anthropic", name: "Anthropic", base_url: null, api: null, api_key: { source: "env", value: "ANTHROPIC_API_KEY" }, enabled: false },
+    }]);
+
+    // A new connection is there to be used.
+    await click(button(container, "Add connection"));
+    assert.equal(container.querySelectorAll("dialog [role=switch]").length, 0);
   });
 });

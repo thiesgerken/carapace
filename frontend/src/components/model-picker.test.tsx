@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 
 import messages from "../../messages/en.json";
 import { click, installDom, renderReact, runInAct } from "../../test/react-test-utils";
+import type { AvailableModelInfo } from "@/lib/api";
 import type { SessionInfo } from "@/lib/types";
 
 import { ChatInput } from "./chat-input";
@@ -99,6 +100,41 @@ test("nothing is locked in platform-wide pickers or while the status is unknown"
       assert.equal(page.option(CODEX.id)?.hasAttribute("aria-disabled"), false);
     } finally {
       await page.cleanup();
+    }
+  }
+});
+
+test("prices are told apart as reported, estimated and unknown, and the list explains them once", async () => {
+  const cheap = { input: "0.0750000", output: "0.3000000" };
+  const reported = { ...SONNET, price: { input: "2.0000000", output: "10.0000000" } };
+  const estimated = { id: "proxy:estimated", provider: "openai-chat", name: "estimated", estimated_price: cheap };
+  const unknown = { id: "proxy:unknown", provider: "openai-chat", name: "unknown" };
+  const subscription = { ...CODEX, estimated_price: cheap };
+  const render = (entries: AvailableModelInfo[]) => renderFor({ connected: true }, (
+    <ModelPicker value={reported.id} entries={entries} onChange={() => undefined} disabled={false} defaultLabel="Default" />
+  ));
+  const page = await render([reported, estimated, unknown, subscription]);
+  try {
+    const trigger = page.container.querySelector("button")!;
+    assert.equal(trigger.textContent, `${reported.id}$2 / $10`);
+    await click(trigger);
+    assert.ok(page.option(reported.id)?.textContent?.endsWith("$2 / $10"));
+    assert.ok(page.option(estimated.id)?.textContent?.endsWith("estimated~$0.075 / $0.30"));
+    assert.doesNotMatch(page.option(unknown.id)?.textContent ?? "", /\$/);
+    assert.ok(page.option(subscription.id)?.textContent?.endsWith("List price ~$0.075 / $0.30"));
+    assert.equal(page.container.textContent?.split(messages.modelPrice.estimated).length, 2);
+  } finally {
+    await page.cleanup();
+  }
+  for (const [entries, legend] of [[[reported, unknown], true], [[{ ...unknown, id: reported.id }], false]] as const) {
+    const other = await render([...entries]);
+    try {
+      await click(other.container.querySelector("button")!);
+      const text = other.container.textContent ?? "";
+      assert.equal(text.includes(messages.modelPrice.legend), legend);
+      assert.equal(text.includes(messages.modelPrice.estimated), false);
+    } finally {
+      await other.cleanup();
     }
   }
 });
