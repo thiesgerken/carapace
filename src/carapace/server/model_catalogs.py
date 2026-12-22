@@ -6,10 +6,12 @@ import os
 from collections.abc import Iterable
 from dataclasses import dataclass
 
+from ..codex_auth import CodexAccounts
 from ..model_catalog import (
     CatalogError,
     CatalogModel,
     fetch_anthropic_catalog,
+    fetch_chatgpt_catalog,
     fetch_google_catalog,
     fetch_litellm_catalog,
     fetch_openai_catalog,
@@ -40,7 +42,11 @@ _PROVIDER_ENDPOINTS = {
     ),
     ConnectionType.openrouter: _ProviderEndpoint("https://openrouter.ai/api/v1", ("OPENROUTER_API_KEY",)),
 }
-_CATALOG_TYPES = _PROVIDER_ENDPOINTS.keys() | {ConnectionType.litellm, ConnectionType.openai_compatible}
+_CATALOG_TYPES = _PROVIDER_ENDPOINTS.keys() | {
+    ConnectionType.litellm,
+    ConnectionType.openai_compatible,
+    ConnectionType.chatgpt,
+}
 
 
 def has_catalog(connection: ModelConnection) -> bool:
@@ -65,9 +71,23 @@ def _endpoint(connection: ModelConnection) -> tuple[str, str | None]:
     return redirect or provider.base_url, api_key
 
 
-async def fetch_connection_catalog(connection: ModelConnection) -> list[CatalogModel]:
+@dataclass(frozen=True, slots=True)
+class Listing:
+    models: list[CatalogModel]
+    # False if a model can be missing although the provider still offers it.
+    complete: bool = True
+
+
+async def fetch_connection_catalog(connection: ModelConnection, accounts: CodexAccounts) -> Listing:
     if not has_catalog(connection):
         raise CatalogError(f"Connections of type {connection.type.value!r} have no model list.")
+    if connection.type is ConnectionType.chatgpt:
+        catalog = await fetch_chatgpt_catalog(accounts.connected_providers())
+        return Listing(catalog.models, complete=not catalog.failed_users)
+    return Listing(await _fetch_from_endpoint(connection))
+
+
+async def _fetch_from_endpoint(connection: ModelConnection) -> list[CatalogModel]:
     base_url, api_key = _endpoint(connection)
     match connection.type:
         case ConnectionType.litellm:
@@ -84,14 +104,17 @@ async def fetch_connection_catalog(connection: ModelConnection) -> list[CatalogM
             return await fetch_openai_compatible_catalog(base_url, api_key)
 
 
-def with_catalog(
-    entries: Iterable[AvailableModelEntry], prefix: str, models: Iterable[CatalogModel]
-) -> list[AvailableModelEntry]:
-    """*entries* with what the listing of the connection *prefix* says. A model that isn't listed keeps its record."""
-    listed = {model.name: model for model in models}
-    return [
-        entry.model_copy(update={"catalog": listed[entry.name]})
-        if entry.connection.prefix == prefix and entry.name in listed
-        else entry
-        for entry in entries
-    ]
+def with_catalog(entries: Iterable[AvailableModelEntry], prefix: str, listing: Listing) -> list[AvailableModelEntry]:
+    """*entries* with what the *listing* of the connection *prefix* says. A model that isn't listed keeps its record."""
+    listed = {model.name: model for model in listing.models}
+
+    def updated(entry: AvailableModelEntry) -> AvailableModelEntry:
+        if entry.connection.prefix != prefix:
+            return entry
+        if entry.name in listed:
+            return entry.model_copy(update={"catalog": listed[entry.name], "gone": False})
+        # Providers also accept names that they never list, such as aliases or what a proxy's wildcard route matches.
+        was_listed = entry.catalog is not None
+        return entry.model_copy(update={"gone": True}) if listing.complete and was_listed else entry
+
+    return [updated(entry) for entry in entries]

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
 from typing import Any, Literal
@@ -208,6 +209,16 @@ class ModelConnection(ConfigModel):
         return _PROVIDER_BY_TYPE[self.type]
 
 
+class ConnectionSync(ConfigModel):
+    """How the last catalog syncs of a connection went."""
+
+    # The last successful one.
+    synced_at: datetime | None = None
+    # The first failure since then, and what the admin should know about the latest one.
+    unreachable_since: datetime | None = None
+    error: str | None = None
+
+
 class AvailableModelEntry(ConfigModel):
     """One model of the catalog. The shorthand ``provider:name`` connects through the environment's credentials.
 
@@ -218,6 +229,8 @@ class AvailableModelEntry(ConfigModel):
     connection: ModelConnection = Field(exclude=True)
     # What the provider said about the model when it was last listed. None if it never was.
     catalog: CatalogModel | None = Field(default=None, exclude=True)
+    # The provider no longer lists the model. It still works for whoever uses it, but is no longer offered.
+    gone: bool = Field(default=False, exclude=True)
     name: str = Field(
         description="Provider-specific model name sent to that API.",
     )

@@ -19,6 +19,7 @@ from ..models.config import (
     AvailableModelEntry,
     CompactionConfig,
     Config,
+    ConnectionSync,
     ConnectionType,
     ModelConnection,
     OpenAIApi,
@@ -27,7 +28,9 @@ from ..models.config import (
 )
 from ..models.session import SessionBudget
 from .auth import require
-from .model_catalogs import fetch_connection_catalog, has_catalog, with_catalog
+from .catalog_sync import sync_connection
+from .model_catalogs import Listing, fetch_connection_catalog, has_catalog, with_catalog
+from .platform_config import store_agent_config
 from .state import server_module
 
 server = server_module()
@@ -75,6 +78,8 @@ class PublicPlatformModelEntry(PlatformSettingsModel):
     enabled: bool = True
     # What the provider says, which applies to the settings above that are None.
     catalog: CatalogModel | None
+    # The provider no longer lists it, so users can't select it any more.
+    gone: bool
 
 
 class SubscriptionUsers(PlatformSettingsModel):
@@ -97,6 +102,8 @@ class PublicPlatformConnection(PlatformSettingsModel):
     users: SubscriptionUsers | None
     # Whether the provider lists its models. New ones can only be picked from that list then.
     has_catalog: bool
+    # None until the first sync, and for providers that don't list their models.
+    sync: ConnectionSync | None
     models: list[PublicPlatformModelEntry]
 
 
@@ -206,6 +213,7 @@ def _public_model_entry(entry: AvailableModelEntry) -> PublicPlatformModelEntry:
         vision=entry.vision,
         enabled=entry.enabled,
         catalog=entry.catalog,
+        gone=entry.gone,
     )
 
 
@@ -232,6 +240,7 @@ def _defaults_response() -> PlatformDefaults:
 def _catalog_response() -> PlatformCatalog:
     agent = server._config.agent
     entries = agent_available_model_entries(agent)
+    syncs = server._platform_store.load_syncs()
     return PlatformCatalog(
         connections=[
             PublicPlatformConnection(
@@ -244,6 +253,7 @@ def _catalog_response() -> PlatformCatalog:
                 api_key=_public_secret(connection.api_key),
                 users=_subscription_users() if connection.type is ConnectionType.chatgpt else None,
                 has_catalog=has_catalog(connection),
+                sync=syncs.get(connection.prefix),
                 models=[_public_model_entry(e) for e in entries if e.connection.prefix == connection.prefix],
             )
             for connection in sorted(agent.connections, key=lambda c: (c.name.casefold(), c.prefix))
@@ -332,9 +342,9 @@ def _models_of(connection: ModelConnection) -> dict[str, AvailableModelEntry]:
     return {entry.name: entry for entry in entries if entry.connection.prefix == connection.prefix}
 
 
-async def _fetch_catalog(connection: ModelConnection) -> list[CatalogModel]:
+async def _fetch_catalog(connection: ModelConnection) -> Listing:
     try:
-        return await fetch_connection_catalog(connection)
+        return await fetch_connection_catalog(connection, server._codex_accounts)
     except CatalogError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -366,12 +376,6 @@ def _runtime_model_factory(config: Config, *, user: str) -> ModelFactory:
     return model_factory
 
 
-def _apply_runtime_config(config: Config, *, model_factory: ModelFactory) -> None:
-    server.__dict__["_config"] = config
-    server.__dict__["_model_factory"] = model_factory
-    server._engine.apply_platform_model_config(config, model_factory=model_factory)
-
-
 def _change_agent_config(changes: dict[str, object], *, user: str) -> None:
     """Validate *changes* on top of the running agent config, then persist and apply the result."""
     with _rejecting_invalid_settings():
@@ -379,10 +383,7 @@ def _change_agent_config(changes: dict[str, object], *, user: str) -> None:
         agent = AgentConfig.model_validate(dict(server._config.agent) | changes)
         config = server._config.model_copy(update={"agent": agent})
         model_factory = _runtime_model_factory(config, user=user)
-    # Defaults and catalog are stored together even though only one of them changed: with one of them missing in
-    # the database, a release with other built-in values could no longer start on the stored half.
-    server._platform_store.save_agent_config(agent)
-    _apply_runtime_config(config, model_factory=model_factory)
+    store_agent_config(agent, model_factory=model_factory)
 
 
 @router.get("/admin/platform/defaults")
@@ -429,14 +430,17 @@ async def add_platform_models(
 ) -> PlatformCatalog:
     """Add models to a connection, all of them or none. If the provider lists its models, only those it offers."""
     connection = _stored_connection(body.connection)
-    listing: list[CatalogModel] = []
+    # Knows nothing, so it changes nothing.
+    listing = Listing([], complete=False)
     if has_catalog(connection) and not {model.name for model in body.models} <= _models_of(connection).keys():
         listing = await _fetch_catalog(connection)
         # The connection can have changed or gone while the provider answered.
         connection = _stored_connection(body.connection)
     # From here on nothing may await, or a change by another admin in between would be lost.
     entries = with_catalog(server._config.agent.available_models, connection.prefix, listing)
-    records = {name: entry.catalog for name, entry in _models_of(connection).items()} | {m.name: m for m in listing}
+    records = {name: entry.catalog for name, entry in _models_of(connection).items()} | {
+        m.name: m for m in listing.models
+    }
     catalog = {entry.model_id: entry for entry in entries}
     with _rejecting_invalid_settings():
         for model in body.models:
@@ -464,6 +468,7 @@ async def update_platform_model(
     stored = _stored_model(model_id)
     with _rejecting_invalid_settings():
         changed = _entry_from_input(model_id, stored.name, body, stored.connection, stored.catalog)
+        changed.gone = stored.gone
     entries = server._config.agent.available_models
     _change_agent_config(
         {"available_models": [changed if entry.model_id == model_id else entry for entry in entries]},
@@ -497,12 +502,15 @@ async def add_platform_connection(
             raise ValueError("Connections of this type cannot be added.")
         _check_prefix_is_free(body.prefix)
         added = _connection_from_input(body, prefix=body.prefix, stored=None)
-    if has_catalog(added):
+    # A ChatGPT connection has nothing to get wrong, and the first user may connect a subscription only later.
+    if has_catalog(added) and added.type is not ConnectionType.chatgpt:
         await _fetch_catalog(added)
     with _rejecting_invalid_settings():
         # Again, because another admin can have taken it while the provider answered.
         _check_prefix_is_free(added.prefix)
     _change_agent_config({"connections": [*server._config.agent.connections, added]}, user=admin.username)
+    if has_catalog(added) and added.type is not ConnectionType.chatgpt:
+        server._platform_store.record_sync(added.prefix, error=None)
     return _catalog_response()
 
 
@@ -512,7 +520,20 @@ async def get_connection_catalog(
     _admin: Annotated[object, Depends(require(Scope.admin, Access.read))],
 ) -> ConnectionCatalog:
     """The models that the provider offers right now."""
-    return ConnectionCatalog(models=await _fetch_catalog(_stored_connection(prefix)))
+    return ConnectionCatalog(models=(await _fetch_catalog(_stored_connection(prefix))).models)
+
+
+@router.post("/admin/platform/connections/{prefix:path}/sync")
+async def sync_platform_connection(
+    prefix: str,
+    _admin: Annotated[object, Depends(require(Scope.admin, Access.write))],
+) -> PlatformCatalog:
+    """Sync the models of a connection with its provider now. ``sync`` in the answer says how it went."""
+    connection = _stored_connection(prefix)
+    if not has_catalog(connection):
+        raise HTTPException(status_code=422, detail=f"{connection.name} does not list its models.")
+    await sync_connection(connection)
+    return _catalog_response()
 
 
 @router.put("/admin/platform/connections/{prefix:path}")
@@ -538,6 +559,8 @@ async def update_platform_connection(
         },
         user=admin.username,
     )
+    if has_catalog(changed):
+        await sync_connection(changed)
     return _catalog_response()
 
 

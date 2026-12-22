@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 
+from carapace.codex_auth import CodexAccounts
 from carapace.llm import infer_model_with_retry_transport
 from carapace.model_catalog import CatalogError, CatalogModel
 from carapace.models.config import ModelConnection
@@ -18,6 +20,9 @@ _FETCHERS = {
     "google": "fetch_google_catalog",
     "openrouter": "fetch_openrouter_catalog",
 }
+
+# Only ChatGPT asks for them.
+_ACCOUNTS = MagicMock(spec=CodexAccounts)
 
 
 def _connection(type_: str, **fields: Any) -> ModelConnection:
@@ -62,18 +67,18 @@ async def test_the_listing_goes_where_the_requests_go(
         return infer_model_with_retry_transport(f"{connection.provider}:vendor/model").base_url.rstrip("/")
 
     with pytest.raises(CatalogError, match=f"Provider has no API key.*{key_variable}"):
-        await fetch_connection_catalog(connection)
+        await fetch_connection_catalog(connection, _ACCOUNTS)
     monkeypatch.setenv(key_variable, "from-env")
-    await fetch_connection_catalog(connection)
+    await fetch_connection_catalog(connection, _ACCOUNTS)
     assert calls == [(request_url(), "from-env")]
 
-    await fetch_connection_catalog(_connection(type_, api_key="stored"))
+    await fetch_connection_catalog(_connection(type_, api_key="stored"), _ACCOUNTS)
     assert calls[-1] == (request_url(), "stored")
 
     if base_url_variable is not None:
         # The key in the environment is the proxy's now, so the provider must not get it.
         monkeypatch.setenv(base_url_variable, "https://llm.example.com/v1")
-        await fetch_connection_catalog(connection)
+        await fetch_connection_catalog(connection, _ACCOUNTS)
         assert calls[-1] == ("https://llm.example.com/v1", "from-env")
         assert request_url() == "https://llm.example.com/v1"
 
@@ -83,4 +88,4 @@ async def test_vertex_has_no_catalog() -> None:
     connection = _connection("google-vertex")
     assert not has_catalog(connection)
     with pytest.raises(CatalogError, match="'google-vertex' have no model list"):
-        await fetch_connection_catalog(connection)
+        await fetch_connection_catalog(connection, _ACCOUNTS)

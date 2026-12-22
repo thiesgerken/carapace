@@ -7,12 +7,14 @@ import pytest
 from pydantic_ai import RunContext
 from pydantic_ai.messages import BinaryContent, ToolReturn
 from pydantic_ai.models import Model
+from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.usage import RunUsage
 
 from carapace.agent.autonomy import AutonomyStreak
 from carapace.agent.deps import Deps
 from carapace.agent.tools import (
     _image_media_type,
+    build_system_prompt,
     create_agent,
 )
 from carapace.builder.skill_builds import SkillBuilds
@@ -21,11 +23,13 @@ from carapace.credentials import CredentialRegistry
 from carapace.credentials.redaction import VendedCredentials
 from carapace.git.store import GitStore
 from carapace.llm import model_supports_vision
+from carapace.model_catalog import CatalogModel
 from carapace.models.config import Config
 from carapace.models.session import SessionState
 from carapace.models.tooling import ToolResult
 from carapace.sandbox.manager import SandboxManager
 from carapace.security.context import SessionSecurity
+from carapace.server.model_catalogs import Listing, with_catalog
 from carapace.usage import UsageTracker
 from tests.model_entries import agent_config, model_entry
 
@@ -113,6 +117,29 @@ def test_vision_does_not_change_the_tool_definition(tmp_path: Path) -> None:
         _read_tool(_deps(tmp_path, model_id=VISION_MODEL, vision=vision, results=[])) for vision in (True, False)
     )
     assert with_vision.tool_def == without.tool_def
+
+
+def test_a_catalog_sync_changes_nothing_that_the_provider_caches(tmp_path: Path) -> None:
+    """The system prompt and all tools, not just the one for images."""
+    before = _deps(tmp_path, model_id="anthropic:claude-haiku-5-5", vision=False, results=[])
+    listed = CatalogModel(
+        name="claude-haiku-5-5",
+        context_window=1_000_000,
+        vision=True,
+        tools=True,
+        thinking=True,
+        thinking_efforts=("low",),
+    )
+    entries = with_catalog(before.config.agent.available_models, "anthropic", Listing([listed]))
+    agent = before.config.agent.model_copy(update={"available_models": entries})
+    after = before.model_copy(update={"config": before.config.model_copy(update={"agent": agent})})
+    assert model_supports_vision(after.config, after.agent_model_id)
+
+    def cached(deps: Deps) -> tuple[str, dict[str, ToolDefinition]]:
+        tools = create_agent(deps)._function_toolset.tools
+        return build_system_prompt(deps), {name: tool.tool_def for name, tool in tools.items()}
+
+    assert cached(after) == cached(before)
 
 
 # --- branch behavior ---
