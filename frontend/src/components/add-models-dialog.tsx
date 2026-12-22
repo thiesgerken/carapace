@@ -6,18 +6,14 @@ import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useSta
 
 import { ModelLogo } from "@/components/brand-logos";
 import { compactTokens } from "@/components/model-row";
-import { numericLimit } from "@/components/platform-form";
-import { matchesQuery, mayChat, pickModel, type CatalogModel, type PickedModel } from "@/lib/model-catalog";
+import { matchesQuery, mayChat, type CatalogModel } from "@/lib/model-catalog";
 import { cn } from "@/lib/utils";
 
-/** Many providers report 1M tokens, which gets slow and expensive long before it is full. */
-const DEFAULT_CONTEXT_LIMIT = "200000";
-
-const COLUMNS = "sm:grid sm:grid-cols-[minmax(0,1fr)_6rem_4.5rem_4.5rem_4.5rem_4.5rem] sm:items-center sm:gap-3";
+const COLUMNS = "sm:grid sm:grid-cols-[minmax(0,1fr)_6rem_4.5rem_4.5rem_4.5rem] sm:items-center sm:gap-3";
 
 const NO_MODELS: CatalogModel[] = [];
 
-const FACTS = ["vision", "tools", "thinking"] as const;
+const FACTS = ["vision", "thinking"] as const;
 
 // Memoized: a proxy can offer hundreds of models, and a click changes only one row.
 const CatalogRow = memo(function CatalogRow({ model, picked, added, onToggle }: {
@@ -51,7 +47,7 @@ const CatalogRow = memo(function CatalogRow({ model, picked, added, onToggle }: 
           <span className="flex min-w-0 items-center gap-2">
             <ModelLogo name={model.name} className={cn("h-4 w-4 shrink-0", added && "opacity-50")} />
             <span className="min-w-0 font-mono text-[13px] max-sm:break-all sm:truncate" title={model.name}>{model.name}</span>
-            {added ? <span className="shrink-0 text-xs text-muted-foreground">{t("alreadyAdded")}</span> : null}
+            {model.tools === false ? <span className="shrink-0 text-xs text-warning">{t("noTools")}</span> : null}
           </span>
           <span className="mt-1 flex flex-wrap gap-x-3 text-xs sm:contents sm:text-sm">
             {facts.map(({ key, value }) => (
@@ -74,17 +70,15 @@ export function AddModelsDialog({ connectionName, catalog, loadError, addedNames
   loadError: string | null;
   /** Provider's names of the models that the connection already has. */
   addedNames: ReadonlySet<string>;
-  /** Stores the picked models. What it throws is shown, and the dialog stays open. */
-  onAdd: (models: PickedModel[]) => Promise<void>;
+  /** Stores the picked models, given by the provider's names. What it throws is shown, and the dialog stays open. */
+  onAdd: (names: string[]) => Promise<void>;
   onClose: () => void;
 }) {
   const t = useTranslations("addModels");
-  const tFields = useTranslations("platformSettings");
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const [query, setQuery] = useState("");
   const [showAll, setShowAll] = useState(false);
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
-  const [contextLimit, setContextLimit] = useState(DEFAULT_CONTEXT_LIMIT);
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -113,8 +107,7 @@ export function AddModelsDialog({ connectionName, catalog, loadError, addedNames
     setAdding(true);
     setError(null);
     try {
-      const limit = numericLimit(contextLimit, t("contextLimit"), tFields);
-      await onAdd(models.filter((model) => picked.has(model.name)).map((model) => pickModel(model, limit)));
+      await onAdd(models.filter((model) => picked.has(model.name)).map((model) => model.name));
       dialogRef.current?.close();
     } catch (addError) {
       setError(addError instanceof Error ? addError.message : String(addError));
@@ -170,22 +163,24 @@ export function AddModelsDialog({ connectionName, catalog, loadError, addedNames
               className="w-full rounded-lg bg-inset py-2 pl-9 pr-3 text-sm outline-none placeholder:text-muted-foreground/50 focus-visible:ring-2 focus-visible:ring-ring"
             />
           </div>
-          <div role="group" aria-label={t("filter")} className="flex shrink-0 gap-1">
-            {[false, true].map((all) => (
-              <button
-                key={String(all)}
-                type="button"
-                aria-pressed={showAll === all}
-                onClick={() => setShowAll(all)}
-                className={cn(
-                  "rounded-lg px-3 py-2 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                  showAll === all ? "bg-muted font-medium" : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {all ? t("all", { count: models.length }) : t("chatAndUnknown", { count: chatModels.length })}
-              </button>
-            ))}
-          </div>
+          {models.length > chatModels.length ? (
+            <div role="group" aria-label={t("filter")} className="flex shrink-0 gap-1">
+              {[false, true].map((all) => (
+                <button
+                  key={String(all)}
+                  type="button"
+                  aria-pressed={showAll === all}
+                  onClick={() => setShowAll(all)}
+                  className={cn(
+                    "rounded-lg px-3 py-2 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    showAll === all ? "bg-muted font-medium" : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {all ? t("all", { count: models.length }) : t("chatAndUnknown", { count: chatModels.length })}
+                </button>
+              ))}
+            </div>
+          ) : null}
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto">
@@ -216,38 +211,22 @@ export function AddModelsDialog({ connectionName, catalog, loadError, addedNames
 
         <div className="border-t border-border px-5 py-3">
           {error ? <p role="alert" className="mb-2 text-sm text-destructive">{error}</p> : null}
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="text-sm">
-              <label className="flex items-center gap-2">
-                {t("contextLimit")}
-                <input
-                  inputMode="numeric"
-                  value={contextLimit}
-                  onChange={(event) => setContextLimit(event.target.value)}
-                  aria-describedby="add-models-limit-hint"
-                  className="w-24 rounded-lg bg-inset px-2.5 py-1.5 font-mono text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                />
-                {t("tokens")}
-              </label>
-              <p id="add-models-limit-hint" className="mt-1 text-xs text-muted-foreground">{t("contextLimitHint")}</p>
-            </div>
-            <div className="ml-auto flex gap-2">
-              <button
-                type="button"
-                onClick={() => dialogRef.current?.close()}
-                className="rounded-lg bg-muted px-4 py-2 text-sm font-medium transition-colors hover:bg-muted/70"
-              >
-                {t("cancel")}
-              </button>
-              <button
-                type="submit"
-                disabled={adding || picked.size === 0}
-                className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {adding ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-                {t("add", { count: picked.size })}
-              </button>
-            </div>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => dialogRef.current?.close()}
+              className="rounded-lg bg-muted px-4 py-2 text-sm font-medium transition-colors hover:bg-muted/70"
+            >
+              {t("cancel")}
+            </button>
+            <button
+              type="submit"
+              disabled={adding || picked.size === 0}
+              className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {adding ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+              {t("add", { count: picked.size })}
+            </button>
           </div>
         </div>
       </form>
