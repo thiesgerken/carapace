@@ -127,7 +127,7 @@ async def test_a_failing_login_is_skipped_and_its_details_stay_out_of_the_log(
         (httpx2.Response(429), None, "HTTPStatusError"),
         (httpx2.Response(503), None, "HTTPStatusError"),
         (httpx2.Response(200, content=b"{", headers={"Content-Type": "application/json"}), None, "JSONDecodeError"),
-        (httpx2.Response(401), httpx2.Response(503), "HTTPStatusError"),
+        (httpx2.Response(401), httpx2.Response(503), "CodexUnavailableError"),
     ],
 )
 async def test_no_failure_of_one_user_reaches_the_others_or_the_log(

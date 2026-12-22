@@ -1,6 +1,13 @@
 # CHANGELOG
 
 
+## v0.240.6 (2026-12-22)
+
+### 🐛 Fix a bug
+
+- fix(memory): estimate waiting tasks without a price again
+- fix(usage): price models by provider and model name, not by the model ID prefix
+
 ## v0.240.5 (2026-12-21)
 
 ### ⬆️ Upgrade dependencies

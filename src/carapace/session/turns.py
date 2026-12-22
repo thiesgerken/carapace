@@ -37,7 +37,7 @@ from pydantic_ai.usage import UsageLimits
 
 from ..agent.deps import Deps
 from ..agent.history_compaction import HistoryCompactor
-from ..codex_auth import CODEX_RECONNECT_MESSAGE, CodexNotConnectedError
+from ..codex_auth import CODEX_RECONNECT_MESSAGE, CodexNotConnectedError, CodexUnavailableError
 from ..llm import DisabledModelError, ProviderCompaction
 from ..models.config import Config
 from ..models.tooling import ToolCallCallback, ToolResult
@@ -514,6 +514,7 @@ class SessionTurnMixin(SessionTurnHost):
             return TURN_FAILED
         except CredentialsRefreshError as exc:
             logger.warning(f"ChatGPT subscription refresh failed for {session_id} (owner {active.owner}): {exc}")
+            message = str(exc) if isinstance(exc, CodexUnavailableError) else CODEX_RECONNECT_MESSAGE
             await self._finalize_failed_turn(
                 active,
                 session_id,
@@ -521,9 +522,9 @@ class SessionTurnMixin(SessionTurnHost):
                 turn_id=turn_id,
                 turn_event_start=turn_event_start,
                 latest_messages=latest_messages,
-                terminal_message=CODEX_RECONNECT_MESSAGE,
+                terminal_message=message,
             )
-            await self._broadcast(active, "on_error", CODEX_RECONNECT_MESSAGE, turn_id=turn_id)
+            await self._broadcast(active, "on_error", message, turn_id=turn_id)
             return TURN_FAILED
         except UsageLimitExceeded as exc:
             sentinel_evals = active.security.sentinel_eval_count if active.security else 0

@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy import delete, select
 
-from .database.engine import SessionFactory
+from .database.engine import SessionFactory, saving_secrets
 from .database.models import ModelConnectionRow, ModelConnectionSyncRow, ModelRow, PlatformSettingRow
 from .models.config import AgentConfig, AvailableModelEntry, Config, ConnectionSync, ModelConnection, SessionsConfig
 
@@ -94,7 +94,7 @@ class PlatformSettingsStore:
 
     def save_agent_config(self, agent: AgentConfig) -> None:
         """Persist the full agent config: replace connections, model catalog + scalar 'agent' row in one txn."""
-        with self._session_factory.begin() as db:
+        with saving_secrets(), self._session_factory.begin() as db:
             db.execute(delete(ModelRow))
             db.execute(delete(ModelConnectionRow))
             db.add_all(_connection_to_row(connection) for connection in agent.connections)

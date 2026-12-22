@@ -7,6 +7,7 @@ from typing import Any
 
 from sqlalchemy import Connection, CursorResult, Engine, Result, create_engine, event
 from sqlalchemy.engine import make_url
+from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
 from ..models.config import DatabaseConfig
@@ -23,6 +24,24 @@ def affected_rows(result: Result[Any]) -> int:
     """
     assert isinstance(result, CursorResult)
     return result.rowcount
+
+
+class SecretNotSavedError(RuntimeError):
+    """The database rejected a write that has a secret in its values."""
+
+
+@contextmanager
+def saving_secrets() -> Generator[None]:
+    """Put around a transaction that writes secrets: reports a database error without the values.
+
+    ``hide_parameters`` keeps them out of SQLAlchemy's message only. loguru also prints the variables of SQLAlchemy's
+    frames, and PostgreSQL quotes the failing row, so the new error has neither the original's frames nor its text.
+    """
+    try:
+        yield
+    except SQLAlchemyError as exc:
+        reason = exc.orig if isinstance(exc, DBAPIError) else exc
+        raise SecretNotSavedError(f"The database rejected the change ({type(reason).__name__})") from None
 
 
 def _is_sqlite(url: str) -> bool:
@@ -51,7 +70,8 @@ def create_engine_and_factory(db_config: DatabaseConfig, data_dir: Path | None =
     A relative SQLite path is resolved under *data_dir* when given.
     """
     url = resolve_database_url(db_config.url, data_dir)
-    kwargs: dict[str, Any] = {"echo": db_config.echo, "future": True}
+    # Bound values include tokens and API keys, and errors end up in logs, session events and the chat.
+    kwargs: dict[str, Any] = {"echo": db_config.echo, "future": True, "hide_parameters": True}
 
     if _is_sqlite(url):
         kwargs["connect_args"] = {"check_same_thread": False}
