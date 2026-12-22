@@ -142,7 +142,7 @@ export interface SessionBudgetSettings {
   output_tokens?: number | null;
   /** Billed per token; subscription usage costs nothing here. */
   cost_usd?: string | null;
-  /** List price of everything, subscription usage included. */
+  /** The price of everything, subscription usage included. */
   equivalent_cost_usd?: string | null;
   tool_calls?: number | null;
   /** Tool call attempts since the last human interaction. */
@@ -1079,7 +1079,7 @@ export interface MemoryProvenance {
   output_tokens: number;
   /** Actual cost, derived from the model: 0 on a subscription. null when the model has no known pricing. */
   cost_usd: string | null;
-  /** List price. null when the model has no known pricing. */
+  /** Subscription usage included. null when the model has no known price. */
   equivalent_cost_usd: string | null;
   duration_ms: number;
   task_id: number;
@@ -1092,7 +1092,7 @@ export interface MemoryTaskEstimate {
   output_tokens_cap: number;
   /** Actual cost, derived from the model: 0 on a subscription. null when the model has no known pricing. */
   cost_usd: string | null;
-  /** List price. null when the model has no known pricing. */
+  /** Subscription usage included. null when the model has no known price. */
   equivalent_cost_usd: string | null;
 }
 

@@ -32,7 +32,7 @@ export const SHORTHANDS: SlashCommand[] = [
     command: "/budget",
     description:
       "Show current budgets. Set with /budget input N, /budget output N, /budget cost N (billed per token), " +
-      "/budget equivalent_cost N (list price, subscription usage included), /budget tools N, or /budget autonomy N (tool calls without you)",
+      "/budget equivalent_cost N (subscription usage included), /budget tools N, or /budget autonomy N (tool calls without you)",
   },
   { command: "/usage", description: "Show token usage for this session" },
   { command: "/compact", description: "Compact history to save context. /compact [focus] keeps what the focus names in the summaries" },
@@ -58,7 +58,7 @@ const BUDGET_FIELDS: Record<string, keyof SessionBudgetPatch> = {
 
 const BUDGET_HINT =
   "Set budgets with /budget input N, /budget output N, /budget cost N (billed per token), " +
-  "/budget equivalent_cost N (list price, subscription usage included), /budget tools N, " +
+  "/budget equivalent_cost N (subscription usage included), /budget tools N, " +
   "or /budget autonomy N. Use 0 to clear a limit.";
 
 export interface ShorthandContext {

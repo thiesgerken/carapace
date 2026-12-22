@@ -17,8 +17,8 @@ export function cacheHitRate(record: LlmRequestRecord): number | null {
 
 /**
  * How a request's cost reads in one cell: the actual cost, or only the equivalent when a
- * subscription made the actual cost zero. The server prices nothing else: the actual cost is the
- * list price or zero.
+ * subscription made the actual cost zero. There is nothing in between: the actual cost is the
+ * equivalent one or zero.
  */
 export function costShape(cost: LlmRequestCost | null): "none" | "actual" | "subscription" {
   if (cost?.cost_usd == null || cost.equivalent_cost_usd == null) return "none";

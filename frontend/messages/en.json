@@ -255,7 +255,7 @@
             "autoModeHint": "Change auto mode and budgets in your settings",
             "today": "Today",
             "equivalent": "{label} (equivalent)",
-            "equivalentHint": "List price, includes subscription usage that is not billed per token.",
+            "equivalentHint": "What all usage would cost at the price per token, subscription usage included.",
             "tokens": "tokens",
             "noLimit": "no limit",
             "queue": "Queue",
@@ -601,7 +601,7 @@
             "outputTokens": "Output tokens",
             "costUsd": "Cost USD",
             "equivalentCostUsd": "Equivalent cost USD",
-            "equivalentCostUsdHint": "List price, includes subscription usage that is not billed per token.",
+            "equivalentCostUsdHint": "What all usage would cost at the price per token, subscription usage included.",
             "toolCalls": "Tool calls",
             "autonomousToolCalls": "Autonomy limit (tool calls without you)",
             "remote": "Remote",
@@ -784,7 +784,7 @@
             "outputTokens": "Output tokens",
             "costUsd": "Cost USD",
             "equivalentCostUsd": "Equivalent cost USD",
-            "equivalentCostUsdHint": "List price, includes subscription usage that is not billed per token.",
+            "equivalentCostUsdHint": "What all usage would cost at the price per token, subscription usage included.",
             "toolCalls": "Tool calls",
             "autonomousToolCalls": "Autonomy limit (tool calls without you)",
             "maxInputTokens": "Max input tokens",
@@ -1216,7 +1216,7 @@
             "max": "Max: {value}",
             "remaining": "Remaining: {value}",
             "exhausted": "Budget exhausted.",
-            "equivalentCostHint": "List price, includes subscription usage that is not billed per token."
+            "equivalentCostHint": "What all usage would cost at the price per token, subscription usage included."
         },
         "queue": {
             "label": "Queued messages",
@@ -1502,7 +1502,7 @@
                 "used": "Used",
                 "blocked": "blocked"
             },
-            "equivalentCostHint": "List price, includes subscription usage that is not billed per token."
+            "equivalentCostHint": "What all usage would cost at the price per token, subscription usage included."
         },
         "compact": {
             "title": "Compaction",
@@ -1667,7 +1667,7 @@
             "editLimit": "Edit {label} limit",
             "hint": "Click a limit to change it. Leave it empty for no limit. Accepts values like 100k or 2M.",
             "saveFailed": "Could not save the limit.",
-            "equivalentCostHint": "List price, includes subscription usage that is not billed per token."
+            "equivalentCostHint": "What all usage would cost at the price per token, subscription usage included."
         },
         "source": {
             "unknown": "Unknown",
@@ -2044,7 +2044,7 @@
             "runs": "Runs",
             "failed": "Failed"
         },
-        "costTitle": "Estimated at list price: {estimate}. Billed: {billed}.",
+        "costTitle": "With subscription usage: {estimate}. Billed: {billed}.",
         "runDialog": {
             "title": "Run with input",
             "input": "Input",

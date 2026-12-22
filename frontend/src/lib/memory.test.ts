@@ -171,7 +171,7 @@ test("exceedsBudget checks token-only budgets too", () => {
 
 test("exceedsBudget checks actual and equivalent cost separately", () => {
   const limits = status(window({ limit_cost_usd: "1.00", limit_equivalent_cost_usd: "2.00" }), window());
-  // A subscription run: nothing actual, but its list price counts against the equivalent limit.
+  // A subscription run: nothing actual, but its price counts against the equivalent limit.
   const subscription = { task_count: 1, input_tokens: 0, output_tokens_cap: 0, cost_usd: "0", equivalent_cost_usd: "1.50", unpriced_count: 0 };
   assert.equal(exceedsBudget(subscription, limits), false);
   assert.equal(exceedsBudget({ ...subscription, equivalent_cost_usd: "1.60" }, limits), true);

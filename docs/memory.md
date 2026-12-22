@@ -238,7 +238,7 @@ memory:
   budget:
     cost_usd_per_day: null          # actual cost: billed per token, subscription usage is free
     cost_usd_per_month: null
-    equivalent_cost_usd_per_day: 1.00   # list price of everything, subscription usage included
+    equivalent_cost_usd_per_day: 1.00   # price of everything, subscription usage included
     equivalent_cost_usd_per_month: 10.00
     input_tokens_per_day: null      # for local models without pricing
     input_tokens_per_month: null

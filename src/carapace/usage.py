@@ -835,7 +835,7 @@ class UsageContextRow(UsageLastRequestRow):
 
 
 class ModelCost(BaseModel):
-    """A model's cost as one number: subscription models show their list price, marked as such."""
+    """A model's cost as one number: subscription models show their equivalent cost, marked as such."""
 
     cost: Decimal
     subscription: bool

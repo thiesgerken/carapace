@@ -229,7 +229,7 @@ class Provenance(BaseModel):
     input_hash: str
     input_tokens: int
     output_tokens: int
-    # List price; None when the model has no known pricing (local models).
+    # Subscription usage included; None when the model has no known price (local models).
     equivalent_cost_usd: Decimal | None
     duration_ms: int
     task_id: int
@@ -247,7 +247,7 @@ class TaskEstimate(BaseModel):
     origin: ModelOrigin
     input_tokens: int
     output_tokens_cap: int
-    # List price; None when the model has no known pricing (local models).
+    # Subscription usage included; None when the model has no known price (local models).
     equivalent_cost_usd: Decimal | None
 
     @computed_field
