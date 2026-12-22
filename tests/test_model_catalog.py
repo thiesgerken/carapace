@@ -78,9 +78,15 @@ async def test_litellm_model_without_metadata_is_unknown_not_unsupported() -> No
     models = await _litellm_models(
         {"model_group": "self-hosted", **bare},
         {"model_group": "self-hosted-vision", **bare, "supports_vision": True},
+        # What LiteLLM reports if the proxy's config has neither model info nor a mode.
+        {"model_group": "without-info", **bare, "mode": "chat", "supports_reasoning": False},
     )
 
-    assert models == [CatalogModel(name="self-hosted"), CatalogModel(name="self-hosted-vision", vision=True)]
+    assert models == [
+        CatalogModel(name="self-hosted"),
+        CatalogModel(name="self-hosted-vision", vision=True),
+        CatalogModel(name="without-info", kind=ModelKind.chat),
+    ]
 
 
 @pytest.mark.asyncio
@@ -88,7 +94,13 @@ async def test_litellm_efforts_decide_over_the_reasoning_flag() -> None:
     models = await _litellm_models(
         {"model_group": "a", "mode": "chat", "supports_reasoning": False, "supported_reasoning_efforts": ["low"]},
         {"model_group": "b", "mode": "chat", "supports_reasoning": True, "supported_reasoning_efforts": []},
-        {"model_group": "c", "mode": "chat", "supports_reasoning": False, "supported_reasoning_efforts": []},
+        {
+            "model_group": "c",
+            "mode": "chat",
+            "max_input_tokens": 8192,
+            "supports_reasoning": False,
+            "supported_reasoning_efforts": [],
+        },
     )
 
     assert [(model.thinking, model.thinking_optional, model.thinking_efforts) for model in models] == [
@@ -132,3 +144,13 @@ async def test_catalog_errors_say_what_is_wrong(response: httpx.Response, messag
 async def test_catalog_reports_an_unusable_base_url(base_url: str) -> None:
     with pytest.raises(CatalogError, match="is not reachable"):
         await fetch_litellm_catalog(base_url, None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("api_key", ["sk-secret\n", "sk-secret ", "sk-se\ncret", "sk-secret…"])
+async def test_an_unusable_key_is_not_quoted(api_key: str) -> None:
+    with pytest.raises(CatalogError, match="The API key has characters") as error:
+        await fetch_litellm_catalog(BASE_URL, api_key)
+
+    assert "sk-" not in str(error.value)
+    assert error.value.__cause__ is None

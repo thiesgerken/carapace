@@ -18,6 +18,9 @@ async def fetch_listing[T: BaseModel](
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> T:
     """GET a provider's listing, with every way it can fail turned into a CatalogError."""
+    # Before httpx sees them: its error message quotes the whole value, i.e. the key.
+    if any(not (value.isascii() and value.isprintable()) or value != value.strip() for value in headers.values()):
+        raise CatalogError("The API key has characters that can't be sent, e.g. a line break or a space at the end")
     try:
         async with httpx.AsyncClient(timeout=_TIMEOUT_SECONDS, transport=transport) as client:
             response = await client.get(url, headers=headers)
