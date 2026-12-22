@@ -311,6 +311,35 @@ async def test_codex_request_without_connection_raises_not_connected(
     assert codex_requests == []
 
 
+async def test_refresh_survives_dropped_connections(
+    store: CodexCredentialStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    attempts: list[httpx2.Request] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.url.host == "auth.openai.com":
+            attempts.append(request)
+            if len(attempts) < 3:
+                raise httpx2.ConnectError("connection dropped", request=request)
+            return httpx2.Response(200, json={"access_token": "new", "refresh_token": "refresh-2"})
+        return (
+            httpx2.Response(200, json={"data": []})
+            if request.headers["authorization"] == "Bearer new"
+            else (httpx2.Response(401))
+        )
+
+    monkeypatch.setattr(
+        codex_auth, "retry_http_client", lambda: httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
+    )
+    store.connect("thies", _credentials("acct-thies"), email=None)
+    model = make_model_factory(_codex_config(), CodexAccounts(store).provider_for)(_CODEX_MODEL, user="thies")
+
+    await model.client.models.list()
+
+    assert len(attempts) == 3
+    assert store.load("thies").refresh_token == "refresh-2"
+
+
 async def test_codex_request_with_revoked_grant_raises_refresh_error(
     store: CodexCredentialStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:

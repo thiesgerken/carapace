@@ -5,7 +5,7 @@ from __future__ import annotations
 import base64
 import json
 import secrets
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -22,8 +22,9 @@ from pydantic_ai.providers.openai_codex import (
     OpenAICodexProvider,
 )
 from sqlalchemy import delete, update
+from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
 
-from .database.engine import SessionFactory, affected_rows
+from .database.engine import SessionFactory, affected_rows, saving_secrets
 from .database.models import UserCodexCredentialsRow
 from .llm import retry_http_client
 from .models.config import CODEX_PROVIDER
@@ -99,7 +100,7 @@ class CodexCredentialStore:
 
     def connect(self, user: str, credentials: OpenAICodexCredentials, *, email: str | None) -> CodexConnection:
         now = datetime.now(tz=UTC)
-        with self._session_factory.begin() as db:
+        with saving_secrets(), self._session_factory.begin() as db:
             db.merge(
                 UserCodexCredentialsRow(
                     user=user,
@@ -114,7 +115,7 @@ class CodexCredentialStore:
 
     def rotate(self, user: str, credentials: OpenAICodexCredentials) -> None:
         """Store refreshed tokens. Never recreates a row: a disconnect must not be undone by a refresh."""
-        with self._session_factory.begin() as db:
+        with saving_secrets(), self._session_factory.begin() as db:
             result = db.execute(
                 update(UserCodexCredentialsRow)
                 .where(UserCodexCredentialsRow.user == user)
@@ -149,14 +150,16 @@ class UserCodexCredentialSource(OpenAICodexCredentialSource):
 
 
 @contextmanager
-def _token_request() -> Iterator[None]:
-    """Report an outage of the token endpoint without the failed request.
+def _token_request() -> Generator[None]:
+    """Report a failed token request without the request.
 
     Its form holds the refresh token or the login code, and loguru prints the variables of every frame, chained
     exceptions included.
     """
     try:
         yield
+    except CredentialsRefreshError as exc:
+        raise CredentialsRefreshError(exc.message) from None
     except httpx2.HTTPError as exc:
         logger.warning(f"OpenAI's token endpoint is unavailable: {type(exc).__name__}: {exc}")
         raise CodexUnavailableError() from None
@@ -168,12 +171,22 @@ async def _raise_for_token_endpoint_outage(response: httpx2.Response) -> None:
         response.raise_for_status()
 
 
+# Nothing was sent if connecting failed, so the single-use refresh token is still good. The OpenAI SDK's own retries
+# don't see these errors, because they leave the refresh as CodexUnavailableError.
+_retry_connecting = retry(
+    retry=retry_if_exception_type((httpx2.ConnectError, httpx2.ConnectTimeout)),
+    wait=wait_exponential(multiplier=0.5),
+    stop=stop_after_attempt(3),
+    reraise=True,
+)
+
+
 class _UserCodexProvider(OpenAICodexProvider):
     async def _refresh_grant(
         self, credentials: OpenAICodexCredentials, http_client: httpx2.AsyncClient
     ) -> OpenAICodexCredentials:
         with _token_request():
-            return await super()._refresh_grant(credentials, http_client)
+            return await _retry_connecting(super()._refresh_grant)(credentials, http_client)
 
 
 @dataclass(frozen=True)
