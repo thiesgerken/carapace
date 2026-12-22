@@ -2,7 +2,7 @@
   description = "Example skill built from nixpkgs alone, without a language package manager";
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
     carapace = {
       url = "github:thiesgerken/carapace?dir=nix/skills";
       inputs.nixpkgs.follows = "nixpkgs";

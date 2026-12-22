@@ -2,10 +2,12 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { CircleAlert, Clock, RefreshCw, ShieldAlert, Wallet, type LucideIcon } from "lucide-react";
+import { CircleAlert, Clock, Lock, RefreshCw, ShieldAlert, Wallet, type LucideIcon } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
 import { ChatInput } from "@/components/chat-input";
+import { useLockedRoles } from "@/components/chatgpt-connection";
 import { HomeTortoise } from "@/components/home-tortoise";
+import { LockedModelNotice } from "@/components/locked-model-notice";
 import { SessionOptionsDropdown, type NewSessionOptions } from "@/components/new-session-button";
 import { getHome } from "@/lib/api";
 import { formatUsd } from "@/lib/memory";
@@ -50,6 +52,7 @@ export function HomeView({ server, agentName, onStart }: {
 }) {
   const { data, error } = useHomeData(server);
   const [options, setOptions] = useState<NewSessionOptions>({});
+  const lockedRoles = useLockedRoles(undefined);
 
   // Phones keep the composer at the foot, where a session's composer sits and thumbs reach it, with the
   // tortoise in the space above. From md up the composer sits in the middle of the page: the outer rows
@@ -71,6 +74,7 @@ export function HomeView({ server, agentName, onStart }: {
           onSend={(content) => onStart(content, options)}
           connected
           agentName={agentName}
+          notice={lockedRoles.length > 0 ? { icon: Lock, message: <LockedModelNotice locked={lockedRoles} />, warning: true } : null}
           accessory={(
             <SessionOptionsDropdown
               options={options}

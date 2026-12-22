@@ -742,6 +742,12 @@
         "cancel": "Abbrechen",
         "add": "{count, plural, =0 {Modelle hinzufügen} one {# Modell hinzufügen} other {# Modelle hinzufügen}}"
     },
+    "modelPicker": {
+        "subscriptionTitle": "ChatGPT-Abo · braucht dein eigenes Konto",
+        "subscriptionHint": "Diese Modelle laufen über dein eigenes ChatGPT-Abo, nicht über die Plattform.",
+        "connect": "ChatGPT-Abo verbinden",
+        "lockedNotice": "{count, plural, one {Das {role, select, agent {Agent} other {Sentinel}}-Modell {model} läuft} other {Agent- und Sentinel-Modell laufen}} über dein eigenes ChatGPT-Abo, das nicht verbunden ist. Wähle ein anderes Modell oder <connect>verbinde dein ChatGPT-Abo</connect>."
+    },
     "platformSettings": {
         "status": {
             "loading": "Plattformeinstellungen werden geladen",

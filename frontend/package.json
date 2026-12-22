@@ -1,6 +1,6 @@
 {
   "name": "frontend",
-  "version": "0.240.4",
+  "version": "0.240.5",
   "private": true,
   "engines": {
     "npm": "^11.19.0"
