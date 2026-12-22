@@ -27,7 +27,7 @@ from carapace.database.engine import SessionFactory
 from carapace.llm import make_model_factory
 from carapace.models.config import AuthConfig, Config
 from carapace.usage import UsageTracker
-from tests.model_entries import model_entry
+from tests.model_entries import agent_config, model_entry
 
 _CODEX_MODEL = "openai-codex:gpt-5.5"
 
@@ -254,16 +254,7 @@ def codex_requests(monkeypatch: pytest.MonkeyPatch) -> list[httpx2.Request]:
 
 
 def _codex_config() -> Config:
-    return Config.model_validate(
-        {
-            "agent": {
-                "model": _CODEX_MODEL,
-                "sentinel_model": _CODEX_MODEL,
-                "title_model": _CODEX_MODEL,
-                "available_models": [_CODEX_MODEL],
-            }
-        }
-    )
+    return Config(agent=agent_config(model_entry(_CODEX_MODEL)))
 
 
 async def test_factory_builds_codex_models_with_each_users_credentials(

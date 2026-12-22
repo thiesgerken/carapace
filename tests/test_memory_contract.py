@@ -14,9 +14,10 @@ from carapace.database.base import Base
 from carapace.database.engine import _alembic_config, create_engine_and_factory, run_migrations
 from carapace.database.models import MemoryTaskRow, PlatformSettingRow, User
 from carapace.memory.models import DigestFact, Fact, ModelRole, TaskSelection, TaskSpawnRequest
-from carapace.models.config import AgentConfig, AvailableModelEntry, Config, DatabaseConfig
+from carapace.models.config import Config, DatabaseConfig
 from carapace.models.user import UserConfig, UserDefaultModelsConfig
 from carapace.user_defaults import effective_memory_model
+from tests.model_entries import agent_config, model_entry
 
 
 def test_migrations_match_rows(tmp_path):
@@ -153,10 +154,8 @@ def test_user_timezone_validated():
 
 
 def test_memory_model_fallbacks():
-    models = [AvailableModelEntry(provider="test", name=n) for n in ("agent", "sentinel", "title", "low", "high")]
-    agent = AgentConfig(
-        model="test:agent", sentinel_model="test:sentinel", title_model="test:title", available_models=models
-    )
+    models = [model_entry(f"test:{n}") for n in ("agent", "sentinel", "title", "low", "high")]
+    agent = agent_config(*models, sentinel_model="test:sentinel", title_model="test:title")
     config = Config(agent=agent)
     user = UserConfig()
 

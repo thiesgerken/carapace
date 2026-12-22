@@ -28,10 +28,11 @@ from carapace.auth import AuthStore
 from carapace.codex_auth import CODEX_RECONNECT_MESSAGE, CODEX_UNAVAILABLE_MESSAGE, CodexAccounts, CodexCredentialStore
 from carapace.database.engine import SecretNotSavedError
 from carapace.llm import make_model_factory, retry_http_client
-from carapace.models.config import AuthConfig, AvailableModelEntry, Config, Secret
+from carapace.models.config import AuthConfig, Config, ConnectionType, ModelConnection, Secret
 from carapace.platform_store import PlatformSettingsStore
 from carapace.server import _setup_logging
 from carapace.ws_models import TurnMessage
+from tests.model_entries import agent_config, model_entry
 from tests.session_helpers import _drain_background_tasks, _FakeSubscriber, _make_engine, _patch_sentinel
 
 
@@ -163,7 +164,7 @@ async def _turn_with_a_refresh(
 
     monkeypatch.setattr(codex_auth, "retry_http_client", http_client)
     roles = dict.fromkeys(("model", "sentinel_model", "title_model"), _CODEX_MODEL)
-    config = Config.model_validate({"agent": {**roles, "available_models": [_CODEX_MODEL]}})
+    config = Config(agent=agent_config(model_entry(_CODEX_MODEL), **roles))
     subscriber = _FakeSubscriber()
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory, config=config)
@@ -260,12 +261,13 @@ async def test_refreshed_login_that_cannot_be_saved_stays_out_of_log_events_and_
 
 def test_model_keys_that_cannot_be_saved_stay_out_of_the_log(log: io.StringIO, db_factory) -> None:
     with db_factory.begin() as db:
-        db.execute(text("CREATE UNIQUE INDEX one_model_per_provider ON models (provider)"))
+        db.execute(text("CREATE UNIQUE INDEX one_connection_per_name ON model_connections (name)"))
     key = Secret(raw="sk-demo-model-key")
-    entries = [AvailableModelEntry(provider="openai", name=name, api_key=key) for name in ("large", "small")]
+    agent = agent_config(model_entry("anthropic:large"))
+    twins = [ModelConnection(prefix=p, type=ConnectionType.openrouter, name="Twin", api_key=key) for p in ("a", "b")]
 
     try:
-        PlatformSettingsStore(db_factory).replace_models(entries)
+        PlatformSettingsStore(db_factory).save_agent_config(agent.model_copy(update={"connections": twins}))
     except SecretNotSavedError:
         logger.exception("Saving the models failed")
 

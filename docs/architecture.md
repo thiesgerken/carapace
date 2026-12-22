@@ -167,7 +167,7 @@ The `$CARAPACE_DATA_DIR` environment variable (defaults to `./data`) points to t
 
 ## Configuration
 
-Platform configuration (model catalog, agent/sentinel/title defaults, session budget) is stored in the **database** (`models` + `platform_settings` tables) and edited from **Admin** -> **Models**. The built-in default model shape:
+Platform configuration (model catalog, agent/sentinel/title defaults, session budget) is stored in the **database** (`model_connections`, `models` and `platform_settings` tables) and edited from **Admin** -> **Models** (the catalog, `/api/admin/platform/models`) and **Admin** -> **Defaults** (everything else, `/api/admin/platform/defaults`). Each tab saves only its own part. A model that a role uses can be neither removed nor disabled until the role points to another one. The built-in default model shape:
 
 ```yaml
 agent:
@@ -184,20 +184,78 @@ agent:
 
 `max_parallel_llm` sizes the pool of LLM slots that sessions share: agent model requests, sentinel reviews, title generation, and compaction summaries each take a slot for the duration of one request. Tool runs and waits for approvals and escalations hold no slot, so the number of concurrently running turns is not limited by it. The memory worker runs its tasks in a separate pool of the same size, so the server can have up to twice that many LLM requests in flight.
 
-Admins can update the model catalog, platform defaults, provider keys, and default session budget from the web UI. Users can override the default agent, sentinel, and title models plus their own default session budget from **Settings** -> **Account**. Those defaults apply to newly created web and non-persistent automation sessions; existing sessions keep their current model overrides and budget.
+Admins can update connections and their keys, the model catalog, platform defaults, and default session budget from the web UI. Users can override the default agent, sentinel, and title models plus their own default session budget from **Settings** -> **Account**. Those defaults apply to newly created web and non-persistent automation sessions; existing sessions keep their current model overrides and budget. In a session's details, the agent and sentinel model can be linked, so that changing one changes both. When a session is opened, the link is on only if the user's defaults for both are the same model.
 
-OpenRouter is exposed as its own model provider. It uses Pydantic AI's `OpenRouterProvider`, including `OPENROUTER_API_KEY`, `OPENROUTER_APP_URL`, and `OPENROUTER_APP_TITLE` environment variable fallback. Example row:
+### Model connections
 
-```yaml
-agent:
-  available_models:
-    - provider: openrouter
-      name: anthropic/claude-sonnet-4.5
-      api_key:
-        env: OPENROUTER_API_KEY
-```
+A **connection** is one endpoint plus one credential. Every model belongs to exactly one and has no endpoint or key of its own, so a new key or URL applies to all its models at once, without a restart. **Admin** -> **Models** groups the models by connection.
 
-`openai-codex` rows run on each user's own ChatGPT subscription instead of a platform key; users connect it from **Settings** -> **Account**. See [chatgpt-subscription.md](chatgpt-subscription.md).
+| Type | Base URL | Without a key of its own |
+| --- | --- | --- |
+| LiteLLM, OpenAI-compatible | required | no key is sent, not even one from the environment |
+| OpenAI | | `OPENAI_API_KEY` |
+| Anthropic | | `ANTHROPIC_API_KEY` |
+| Google AI Studio | | `GOOGLE_API_KEY` or `GEMINI_API_KEY` |
+| Google Vertex | | Google Cloud credentials (`GOOGLE_APPLICATION_CREDENTIALS`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION`) |
+| OpenRouter | | `OPENROUTER_API_KEY` (`OPENROUTER_APP_URL` and `OPENROUTER_APP_TITLE` are read as well) |
+| ChatGPT subscription | | takes no key: every user connects their own account, see [chatgpt-subscription.md](chatgpt-subscription.md) |
+
+- **Key**: a value stored in the database, the name of an environment variable, or the path of a file on the server (see [Secrets](#secrets)). The API never returns a stored value, only that there is one. When the scheme, host or port of the base URL changes, the key has to be entered again, so that it never goes to another server unnoticed.
+- **Base URL**: without a user name or password. Migrated ones that have them keep working until the connection is edited.
+- **API**: OpenAI, LiteLLM and OpenAI-compatible connections use Chat Completions or the Responses API. The default is Responses for OpenAI and Chat Completions for the other two.
+- **Prefix**: identifies the connection and starts the ID of every new model, `<prefix>:<provider's name>`. It is unique and fixed.
+- **Fixed after creation**: a connection's prefix and type, and a model's ID, connection and provider's name. Roles, sessions, automations and stored usage refer to the ID. The one exception is switching between LiteLLM and OpenAI-compatible, which are priced the same way.
+- **Disabling** a connection keeps it with its key and models, for a server that isn't always on or a key that is missing for now. carapace doesn't contact the provider then: no sync, no model list, and no request to its models. An agent turn that is already running still finishes with its model, so stop it if the provider must not be contacted any more. The models count as disabled, whatever their own setting is, and that setting applies again once the connection is enabled, which also syncs it. No models can be added meanwhile. Disabling is refused while a role uses one of the models.
+- **Removing** a connection removes its models. That is refused while a role uses one of them.
+
+The page lists the connection first whose models are used most by the [default roles](#configuration), then the unused ones by name, and the disabled ones last. A model counts once, however many roles use it.
+
+**What the provider reports.** For a connection with a model list, new models are picked from that list, and nothing is ever added automatically. A model stores only the settings that an admin changed. Everything else follows the provider: context window, vision and the thinking levels on offer. The provider's record is stored with the model and is updated by every sync and whenever models are added to the connection. Anything it doesn't report counts as unknown, not as unsupported: the context window is then taken as 200k tokens, and image input is off until an admin turns it on.
+
+| Type | Model list | Reported |
+| --- | --- | --- |
+| LiteLLM | `GET /model_group/info` next to `/v1`, only the models that the key may use | kind, context window, vision, tools, thinking levels, price. Usually nothing for self-hosted models |
+| OpenAI | `GET /v1/models` | names only. Embedding, image and speech models are listed with the chat models, as unknown |
+| Anthropic | `GET /v1/models` | context window, vision, thinking levels, whether thinking can be turned off |
+| Google AI Studio | `GET /v1beta/models` | kind, context window, thinking. Some image and speech models look like chat models |
+| OpenRouter | `GET /api/v1/models/user`, the models that the key may use | whether it can chat, context window, vision, tools, thinking levels, whether thinking can be turned off, price |
+| OpenAI-compatible | `GET /v1/models` | names only, except for the three below |
+| vLLM (as OpenAI-compatible) | the same | context window |
+| llama.cpp (as OpenAI-compatible) | the same | the context window that the server allows, vision of a loaded model |
+| LM Studio (as OpenAI-compatible) | also `GET /api/v1/models` | kind, context window (of the loaded instance if there is one), vision, tools, thinking levels |
+| ChatGPT subscription | `GET /models` of the Codex backend, with the logins of the connected users, see [chatgpt-subscription.md](chatgpt-subscription.md#model-catalog) | context window, vision, thinking levels |
+| Google Vertex, other providers | none, the provider's name of a model is typed in | |
+
+**Price.** The models list, the dialog that adds models and every model picker show what 1M input and output tokens cost. The price that the provider reports comes first. If it reports none, carapace shows its own [list price](budgets-and-cost.md#actual-and-equivalent-cost), marked with "~". This estimate isn't stored. For a ChatGPT connection this is always such a list price, since users pay with their subscription. Higher rates for long requests are left out. LiteLLM reports 0 for input and output when it knows no price, so that counts as none, and a model that is really free shows the estimate or nothing. On OpenRouter, routers and models that are billed only per request have no price. These prices are only shown: cost and budgets [are calculated](budgets-and-cost.md#actual-and-equivalent-cost) without the price in the provider's list.
+
+The list is read from where the requests go. `OPENAI_BASE_URL`, `ANTHROPIC_BASE_URL` and `GOOGLE_GEMINI_BASE_URL` in the server's environment redirect both.
+
+Adding a connection with a model list fails if the list can't be read, e.g. because of a wrong URL or key. ChatGPT is the exception: it can be added before any user has connected.
+
+**Thinking.** pydantic-ai adapts a chosen setting to the model, by its name. On OpenAI's own API, it leaves the setting out for models that can't reason, and moves it to a level that the model has: "Off" for `gpt-5` goes out as `minimal`. A LiteLLM or OpenAI-compatible connection has other names, so carapace sends the setting there exactly as chosen, unless the name is that of one of OpenAI's reasoning models. "Off" goes out as `reasoning_effort: none`, which LiteLLM, vLLM and llama.cpp understand. A model that can't turn thinking off then thinks as little as possible or rejects the request, depending on the server.
+
+Without a setting, a model on a LiteLLM or OpenAI-compatible connection thinks as its provider decides, again except for the names of OpenAI's reasoning models. On all other connections, carapace asks for thinking.
+
+**Older Claude models behind a proxy**, those with a thinking budget such as Haiku 4.5, work only partly with a level set:
+
+- As sentinel and for memory they don't work at all, whatever the proxy's settings are. Both force a tool call in every request, which Anthropic rejects while the model thinks.
+- As agent, they reject tool results that come without their thinking blocks, and the OpenAI API has no field for those. With `modify_params: true`, LiteLLM turns thinking off for such a request instead.
+
+Leave them on "Default", or connect Anthropic directly.
+
+Several models can use the same provider model with different settings, e.g. one with thinking off. The ID of such a **variant** gets a suffix: `<prefix>:<provider's name>-<suffix>`. A model can't be disabled or removed while a role uses it.
+
+**Catalog sync**: carapace reads the model lists of all enabled connections that have one at startup, then once a day, when a connection is saved, and on demand. A sync updates what the provider says about each model, which applies to every setting that an admin left empty. It never adds or removes a model. An instance that still runs on the built-in models is not synced by itself: that starts once an admin saves something under **Models** or **Defaults**, or once a sync that they start themselves finds something new about a model.
+
+- A model that the provider listed before but no longer does is **gone**: users can't select it any more, but roles, sessions and automations that use it keep it, and requests still go out. It comes back as soon as a sync lists it again.
+- A model that was never listed is left alone. Providers accept names that they don't list, such as aliases or what a proxy's wildcard route matches. So is one that was added while the provider was answering.
+- A failed sync changes no model. The connection keeps the time of its last successful sync and records since when it is unreachable and why.
+- An empty list marks nothing as gone: a proxy can answer before it has loaded its models. For ChatGPT, a model is only gone if the list could be read for every connected user, because [each plan has its own](chatgpt-subscription.md#model-catalog).
+- Running sessions keep their prompt cache: nothing in the system prompt or the tool definitions depends on what a provider reports.
+
+Routes under `/api/admin/platform`: `GET /models` (the connections with their models), `POST /models` (adds models to a connection, all or none), `PUT` and `DELETE /models/{id}`, `POST /connections`, `PUT` and `DELETE /connections/{prefix}`. Each answers with the new catalog, and a `PUT` replaces all settings it covers. `GET /connections/{prefix}/catalog` reads the provider's model list, and `POST /connections/{prefix}/sync` syncs the connection. For a provider with a model list, the answer to `POST /connections` also has that list as `offered`. In both lists and for each stored model, `estimated_price` is the list price, and null if the provider reports a `price`. Slashes in an ID or prefix need no encoding in the path, other special characters do. Users only see a model's ID, provider, settings and price (`GET /api/models`), never its endpoint.
+
+Migration 0037 built the connections from the endpoints and keys that models had before: models with the same provider API, URL and key share one, and all model IDs stayed as they were. The prefix is the one that the IDs share, otherwise the host of the base URL, otherwise the provider. A LiteLLM proxy became an "OpenAI-compatible" connection, since the two look the same, and can be switched by hand. Models of any other provider, such as `groq`, are in connections of type "Other". Those take their credentials from the environment and can't be added in the UI.
 
 Operator/bootstrap configuration comes entirely from **environment variables** (no config file). Each section maps to a prefix; nested fields use `__`:
 
@@ -221,7 +279,7 @@ Session commit settings control how conversation histories are copied into the k
 - `sessions.commit.autosave_inactivity_hours`: inactivity threshold before a public session is auto-committed
 - `sessions.commit.delete_from_knowledge_on_session_delete`: whether deleting a public session attempts to remove its current snapshot from the knowledge repo (see [privacy model](sessions.md#privacy-model))
 
-LLM API keys are provided as standard environment variables (`ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`, `OPENROUTER_API_KEY`, etc.) or configured on model rows that support per-row keys.
+LLM API keys are provided as standard environment variables (`ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`, `OPENROUTER_API_KEY`, etc.) or configured on a [connection](#model-connections).
 
 Credential backends are configured per user under `config.credentials` (part of the user's database row). Sandbox credential requests resolve the session
 owner before listing or fetching credentials:
@@ -248,7 +306,7 @@ Here Alice has her own authenticated vault proxy. The [Compose sidecar](credenti
 
 ### Secrets
 
-Global config `Secret` fields, such as OpenAI-compatible and OpenRouter model API keys, support three sources:
+Global config `Secret` fields, such as the API key of a model connection, support three sources:
 
 ```yaml
 # Inline value (also accepts a plain string as shorthand)

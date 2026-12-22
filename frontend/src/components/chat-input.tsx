@@ -6,6 +6,7 @@ import { ArrowUp, Loader2, Mic, MicOff, Paperclip, Square, X, type LucideIcon } 
 import { cn, formatBytes } from "@/lib/utils";
 import { getChatDraft, saveChatDraft } from "@/lib/storage";
 import type { AvailableModelInfo, SlashCommand, UploadedFile } from "@/lib/api";
+import { useModelLock } from "@/components/chatgpt-connection";
 import { QueueList, RecallDialog, type RecallMode } from "./message-queue";
 import type {
   Attachment,
@@ -145,7 +146,7 @@ interface ChatInputProps {
   /** Hands a queued message to the running turn at its next model call. */
   onSendNow?: (id: string) => void;
   /** A hint above the input. */
-  notice?: { icon: LucideIcon; message: string } | null;
+  notice?: { icon: LucideIcon; message: ReactNode; warning?: boolean } | null;
   commands?: SlashCommand[];
   availableModelEntries?: AvailableModelInfo[];
   usage?: TurnUsage | null;
@@ -188,6 +189,7 @@ export function ChatInput({
   accessory,
 }: ChatInputProps) {
   const t = useTranslations("chatInput");
+  const isModelLocked = useModelLock();
   const [value, setValue] = useState(() => getChatDraft(sessionId));
   const [selectedIndex, setSelectedIndex] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -280,9 +282,10 @@ export function ChatInput({
       webkitSpeechRecognition?: new () => SpeechRecognitionInstance;
     };
     const supported = !!(win.SpeechRecognition || win.webkitSpeechRecognition);
-    setTimeout(() => {
+    const timer = setTimeout(() => {
       setIsSpeechSupported(supported);
     }, 0);
+    return () => clearTimeout(timer);
   }, []);
 
   const toggleListening = useCallback(() => {
@@ -354,6 +357,11 @@ export function ChatInput({
     () => availableModelEntries.map((e) => e.id),
     [availableModelEntries],
   );
+  // A locked model is not suggested, but its complete ID still counts as one: Enter has to send it as typed.
+  const suggestedModelIds = useMemo(
+    () => availableModelEntries.filter((e) => !isModelLocked(e.id)).map((e) => e.id),
+    [availableModelEntries, isModelLocked],
+  );
 
   // Focus textarea on mount (e.g. when a new session is created).
   // Skip on touch devices — programmatic focus opens the keyboard but the
@@ -406,7 +414,7 @@ export function ChatInput({
           }
 
           return {
-            items: availableModelIds.filter((m) =>
+            items: suggestedModelIds.filter((m) =>
               m.toLowerCase().startsWith(partial),
             ),
             replaceFrom:
@@ -429,13 +437,13 @@ export function ChatInput({
       }
 
       return {
-        items: availableModelIds.filter((m) =>
+        items: suggestedModelIds.filter((m) =>
           m.toLowerCase().startsWith(partial),
         ),
         replaceFrom: replaceFromBase,
       };
     },
-    [value, availableModelIds],
+    [value, availableModelIds, suggestedModelIds],
   );
 
   const showModelMenu = modelSuggestions.items.length > 0;
@@ -626,7 +634,7 @@ export function ChatInput({
       {/* The messages fade out under the composer instead of ending at a rule. */}
       <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-full h-6 bg-gradient-to-t from-background to-transparent" />
       {notice && (
-        <div className="mx-auto max-w-3xl mb-2 flex items-start gap-1.5 text-xs text-muted-foreground">
+        <div className={cn("mx-auto max-w-3xl mb-2 flex items-start gap-1.5 text-xs", notice.warning ? "text-warning" : "text-muted-foreground")}>
           <notice.icon className="mt-0.5 h-3 w-3 shrink-0" />
           <span>{notice.message}</span>
         </div>

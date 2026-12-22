@@ -10,29 +10,30 @@ from dataclasses import dataclass
 from typing import Any, Literal, Protocol, cast
 
 from httpx2 import AsyncClient, HTTPStatusError, Timeout
+from pydantic import SecretStr
 from pydantic_ai import RunContext
 from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.exceptions import ModelHTTPError, UserError
 from pydantic_ai.messages import ModelMessage, ModelResponse
 from pydantic_ai.models import Model, ModelRequestContext, ModelRequestParameters, StreamedResponse, infer_model
 from pydantic_ai.models.anthropic import AnthropicCompaction
-from pydantic_ai.models.openai import OpenAIChatModel, OpenAICompaction, OpenAIResponsesModel
+from pydantic_ai.models.openai import OpenAICompaction
 from pydantic_ai.models.openai_codex import OpenAICodexModel
-from pydantic_ai.models.openrouter import OpenRouterModel
 from pydantic_ai.models.wrapper import WrapperModel
 from pydantic_ai.profiles.anthropic import ANTHROPIC_THINKING_BUDGET_MAP
 from pydantic_ai.providers import Provider, infer_provider, infer_provider_class
 from pydantic_ai.providers.openai import OpenAIProvider
 from pydantic_ai.providers.openai_codex import OpenAICodexProvider
-from pydantic_ai.providers.openrouter import OpenRouterProvider
 from pydantic_ai.retries import AsyncHTTPX2TenacityTransport, RetryConfig, wait_retry_after
 from pydantic_ai.settings import ModelSettings
 from tenacity import retry_if_exception_type, stop_after_attempt, wait_exponential
 
 from .models.config import (
     CODEX_PROVIDER,
+    SELF_HOSTED_CONNECTION_TYPES,
     AvailableModelEntry,
     Config,
+    ConnectionType,
     agent_available_model_entries,
 )
 
@@ -73,8 +74,14 @@ def normalize_provider_prefix(model_name: str) -> str:
     return model_name
 
 
-def infer_model_with_retry_transport(model_name: str) -> Model:
-    """Create a Pydantic AI model with retry-capable HTTP transport."""
+def infer_model_with_retry_transport(
+    model_name: str, *, base_url: str | None = None, api_key: SecretStr | None = None
+) -> Model:
+    """Create a Pydantic AI model with retry-capable HTTP transport.
+
+    Without *base_url*, the provider uses its own endpoint, and without *api_key* also the credentials from the
+    environment. Those never go to a *base_url*: they belong to the provider, not to whatever host it names.
+    """
     model_name = normalize_provider_prefix(model_name)
     http_client = retry_http_client()
 
@@ -84,6 +91,12 @@ def infer_model_with_retry_transport(model_name: str) -> Model:
         cls = infer_provider_class(name)
         params = inspect.signature(cls).parameters
         kwargs: dict[str, object] = {"http_client": http_client} if "http_client" in params else {}
+        if base_url is not None:
+            kwargs["base_url"] = base_url
+            kwargs["api_key"] = _PLACEHOLDER_API_KEY
+        if api_key is not None:
+            # A plain string: not every provider takes a SecretStr.
+            kwargs["api_key"] = api_key.get_secret_value()
         try:
             return cls(**kwargs)  # type: ignore[arg-type]
         except UserError:
@@ -91,7 +104,7 @@ def infer_model_with_retry_transport(model_name: str) -> Model:
             # endpoint (self-hosted proxy behind ANTHROPIC_BASE_URL) is legitimate, and an
             # admin must be able to boot the server before configuring credentials, so hand
             # over a placeholder and let the provider answer with 401 if it does want a key.
-            if "api_key" not in params:
+            if "api_key" not in params or api_key is not None:
                 raise
             return cls(api_key=_PLACEHOLDER_API_KEY, **kwargs)  # type: ignore[arg-type]
 
@@ -142,7 +155,7 @@ def resolve_available_model_entry(config: Config, model_name: str) -> AvailableM
     entry = entries.get(model_name)
     if entry is None:
         raise ValueError(f"Model {model_name!r} is not registered in agent.available_models")
-    if not entry.enabled:
+    if not entry.usable:
         raise DisabledModelError(f"Model {model_name!r} is disabled")
     return entry
 
@@ -150,9 +163,21 @@ def resolve_available_model_entry(config: Config, model_name: str) -> AvailableM
 def model_supports_vision(config: Config, model_name: str) -> bool:
     """Whether the registered model accepts image input. Unknown ids are treated as text-only."""
     try:
-        return resolve_available_model_entry(config, model_name).vision
+        return resolve_available_model_entry(config, model_name).accepts_images
     except ValueError:
         return False
+
+
+# LiteLLM, vLLM and llama.cpp all turn thinking off for "none".
+_REASONING_EFFORTS = {True: "medium", False: "none"}
+
+
+def _loses_its_thinking_setting(entry: AvailableModelEntry) -> bool:
+    """Whether pydantic-ai would wrongly drop the setting: on OpenAI's APIs, it only passes it on for the names of
+    OpenAI's own reasoning models. That is right for OpenAI itself, but a proxy's names look different, even
+    ``openai/gpt-5.5``."""
+    is_self_hosted = entry.connection.type in SELF_HOSTED_CONNECTION_TYPES
+    return is_self_hosted and not (OpenAIProvider.model_profile(entry.name) or {}).get("supports_thinking", False)
 
 
 def model_settings_for_entry(
@@ -164,7 +189,14 @@ def model_settings_for_entry(
     if entry.provider == "openrouter":
         settings["openrouter_usage"] = {"include": True}
     thinking = entry.thinking if entry.thinking is not None else default_thinking
-    if thinking is not None:
+    if _loses_its_thinking_setting(entry):
+        # Not the default: an older Claude model behind a proxy would think, and then reject forced tool calls and tool
+        # results without its thinking blocks, which this API has no field for. A server can also reject the parameter.
+        if entry.thinking is not None:
+            settings["openai_reasoning_effort"] = (
+                _REASONING_EFFORTS[entry.thinking] if isinstance(entry.thinking, bool) else entry.thinking
+            )
+    elif thinking is not None:
         settings["thinking"] = thinking
         # Anthropic-specific: their API counts thinking tokens toward max_tokens and rejects
         # requests where max_tokens <= thinking.budget_tokens. pydantic_ai translates a unified
@@ -243,7 +275,7 @@ def provider_compaction(entry: AvailableModelEntry, *, instructions: str) -> Pro
     """Server-side compaction for *entry*, at its compaction threshold, or None where carapace compacts locally.
 
     *instructions* replace the provider's own summarization prompt where it takes one (Anthropic).
-    OpenAI's Responses API takes none. A custom ``base_url`` may be any server that speaks the Responses
+    OpenAI's Responses API takes none. A self-hosted connection may be any server that speaks the Responses
     API, so only OpenAI itself counts. The Codex backend honours ``context_management`` too, though the
     Codex CLI never uses it (verified live in #485).
     """
@@ -254,7 +286,7 @@ def provider_compaction(entry: AvailableModelEntry, *, instructions: str) -> Pro
                 token_threshold=threshold, instructions=instructions
             )
             name = "anthropic"
-        case "openai-responses" if entry.base_url is None:
+        case "openai-responses" if entry.connection.type is ConnectionType.openai:
             threshold = entry.compaction_threshold
             capability, name = OpenAICompaction(token_threshold=threshold), "openai"
         case "openai-codex":
@@ -303,33 +335,17 @@ def make_model_factory(
     config: Config,
     codex_provider_for: Callable[[str], OpenAICodexProvider],
 ) -> ModelFactory:
-    """Resolve registered model ids; OpenAI-compatible overrides use ``OpenAIProvider``."""
+    """Build registered models with the endpoint and credential of their connection."""
 
     def factory(model_name: str, *, user: str) -> Model:
         entry = resolve_available_model_entry(config, model_name)
-        resolved_model_name = f"{entry.provider}:{entry.name}"
-        if entry.provider == CODEX_PROVIDER:
+        connection = entry.connection
+        if connection.type is ConnectionType.chatgpt:
             return OpenAICodexModel(entry.name, provider=codex_provider_for(user))
-        if entry.provider == "openrouter":
-            api_key: str | None = None
-            if entry.api_key is not None:
-                api_key = entry.api_key.resolve().get_secret_value()
-            provider = OpenRouterProvider(api_key=api_key, http_client=retry_http_client())
-            return OpenRouterModel(entry.name, provider=provider)
-        if entry.provider in ("openai", "openai-chat", "openai-responses"):
-            api_key: str | None = None
-            if entry.api_key is not None:
-                api_key = entry.api_key.resolve().get_secret_value()
-            if entry.base_url is not None or entry.api_key is not None:
-                provider = OpenAIProvider(
-                    base_url=entry.base_url,
-                    api_key=api_key,
-                    http_client=retry_http_client(),
-                )
-                # openai-responses forces the Responses API even on a custom endpoint; openai and
-                # openai-chat both use Chat Completions for OpenAI-compatible servers (llama.cpp etc.).
-                model_cls = OpenAIResponsesModel if entry.provider == "openai-responses" else OpenAIChatModel
-                return model_cls(entry.name, provider=provider)
-        return infer_model_with_retry_transport(resolved_model_name)
+        return infer_model_with_retry_transport(
+            f"{connection.provider}:{entry.name}",
+            base_url=connection.base_url,
+            api_key=connection.api_key.resolve() if connection.api_key is not None else None,
+        )
 
     return factory

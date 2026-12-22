@@ -1,3 +1,4 @@
+import { MODEL_KINDS, type CatalogModel, type OfferedModel, type TokenPrice } from "@/lib/model-catalog";
 import type {
   Attachment,
   BackgroundGroupSummary,
@@ -1247,22 +1248,78 @@ export interface AvailableModelInfo {
   provider: string;
   name: string;
   max_input_tokens?: number | null;
+  /** What the provider reports. */
+  price?: TokenPrice | null;
+  /** carapace's own list price, only if the provider reports none. */
+  estimated_price?: TokenPrice | null;
 }
 
-export interface PlatformModelSecretInfo {
+export interface PlatformSecretInfo {
   source: "raw" | "env" | "file" | null;
   value: string | null;
   configured: boolean;
 }
 
-export interface PlatformModelEntryInfo extends AvailableModelInfo {
-  compaction_threshold_tokens?: number | null;
-  thinking?: boolean | "minimal" | "low" | "medium" | "high" | "xhigh" | null;
-  thinking_budget_tokens?: number | null;
-  base_url?: string | null;
-  vision?: boolean | null;
+/** What an admin can change about a model. Null follows the provider. */
+export interface PlatformModelSettings {
+  max_input_tokens: number | null;
+  compaction_threshold_tokens: number | null;
+  thinking: boolean | "minimal" | "low" | "medium" | "high" | "xhigh" | null;
+  thinking_budget_tokens: number | null;
+  vision: boolean | null;
   enabled: boolean;
-  api_key: PlatformModelSecretInfo;
+}
+
+export interface PlatformModelEntryInfo extends PlatformModelSettings {
+  id: string;
+  name: string;
+  /** What the provider said when the model was last listed. Null if it never was. */
+  catalog: CatalogModel | null;
+  /** carapace's own list price, only if the provider reports none. */
+  estimated_price: TokenPrice | null;
+  /** The provider listed it once, but doesn't any more. It can't be chosen, but stays where it is in use. */
+  gone: boolean;
+}
+
+/** The last attempts to read the list of a provider. */
+export interface ConnectionSync {
+  synced_at: string | null;
+  /** When the attempts started to fail, for whatever reason. Null if the last one succeeded. */
+  unreachable_since: string | null;
+  error: string | null;
+}
+
+export interface NewPlatformModel extends Partial<PlatformModelSettings> {
+  name: string;
+  /** Ends the ID of a variant: a further model on the same provider model. */
+  id_suffix?: string | null;
+}
+
+export const CONNECTION_TYPES = [
+  "litellm", "openai", "anthropic", "google", "google-vertex", "openrouter", "openai-compatible", "chatgpt",
+] as const;
+/** "other" only comes from migrated catalogs and can't be added. */
+export type ConnectionType = (typeof CONNECTION_TYPES)[number] | "other";
+export type OpenAIApi = "chat" | "responses";
+
+export interface PlatformConnectionInfo {
+  prefix: string;
+  type: ConnectionType;
+  name: string;
+  base_url: string | null;
+  api: OpenAIApi | null;
+  /** The API behind it, as `provider` of the models that users see. */
+  provider: string;
+  api_key: PlatformSecretInfo;
+  /** While it is off, its provider isn't contacted and none of its models can be used, whatever their own setting is. */
+  enabled: boolean;
+  /** Null unless users sign in on their own. `connected` has the IDs of those who did. */
+  users: { connected: string[]; total: number } | null;
+  /** Whether the provider lists its models. New ones can only be picked from that list then. */
+  has_catalog: boolean;
+  /** Null before the first sync, and for providers without a list. */
+  sync: ConnectionSync | null;
+  models: PlatformModelEntryInfo[];
 }
 
 export interface UserDefaultModelsSettings {
@@ -1385,43 +1442,25 @@ export interface PlatformDefaultModelsSettings {
   memory_high: string | null;
 }
 
-export interface PlatformSettingsInfo {
+export interface PlatformDefaultsInfo {
   default_models: PlatformDefaultModelsSettings;
   default_budget: SessionBudgetSettings;
   compaction: PlatformCompactionSettings;
-  available_models: PlatformModelEntryInfo[];
 }
 
-export interface PlatformSettingsResponseInfo {
-  config_path: string;
-  config_writable: boolean;
-  settings: PlatformSettingsInfo;
-}
-
-export interface PlatformSecretPatchInput {
+export interface PlatformSecretInput {
   source: "raw" | "env" | "file" | null;
   value?: string | null;
 }
 
-export interface PlatformModelEntryPatchInput {
-  provider: string;
+/** What can change about a connection. A missing `api_key` keeps the stored one. */
+export interface PlatformConnectionInput {
+  type: ConnectionType;
   name: string;
-  id?: string | null;
-  max_input_tokens?: number | null;
-  compaction_threshold_tokens?: number | null;
-  thinking?: boolean | "minimal" | "low" | "medium" | "high" | "xhigh" | null;
-  thinking_budget_tokens?: number | null;
-  base_url?: string | null;
-  vision?: boolean | null;
-  enabled?: boolean;
-  api_key?: PlatformSecretPatchInput | null;
-}
-
-export interface PlatformSettingsPatchInput {
-  default_models: PlatformDefaultModelsSettings;
-  default_budget: SessionBudgetSettings;
-  compaction: PlatformCompactionSettings;
-  available_models: PlatformModelEntryPatchInput[];
+  base_url: string | null;
+  api: OpenAIApi | null;
+  api_key?: PlatformSecretInput;
+  enabled: boolean;
 }
 
 function readBoolean(
@@ -1573,7 +1612,7 @@ function decodeUserSettingsResponse(raw: unknown): UserSettingsResponseInfo {
   };
 }
 
-function decodePlatformModelSecret(raw: unknown): PlatformModelSecretInfo {
+function decodePlatformSecret(raw: unknown): PlatformSecretInfo {
   const record = isRecord(raw) ? raw : {};
   const rawSource = readString(record, "source");
   const source =
@@ -1587,9 +1626,38 @@ function decodePlatformModelSecret(raw: unknown): PlatformModelSecretInfo {
   };
 }
 
-function decodePlatformModelEntry(raw: unknown): PlatformModelEntryInfo | null {
-  const model = decodeAvailableModel(raw);
-  if (model === null || !isRecord(raw)) return null;
+function optionalBoolean(value: unknown): boolean | null {
+  return typeof value === "boolean" ? value : null;
+}
+
+function decodeTokenPrice(raw: unknown): TokenPrice | null {
+  if (raw == null) return null;
+  if (!isRecord(raw)) throw new Error("Invalid price in a provider's catalog");
+  return { input: requireString(raw, "input"), output: readString(raw, "output") ?? null };
+}
+
+function decodeCatalogModel(raw: unknown): CatalogModel {
+  if (!isRecord(raw)) throw new Error("Invalid model in a provider's catalog");
+  return {
+    name: requireString(raw, "name"),
+    kind: MODEL_KINDS.find((kind) => kind === raw.kind) ?? null,
+    context_window: readNumber(raw, "context_window") ?? null,
+    vision: optionalBoolean(raw.vision),
+    tools: optionalBoolean(raw.tools),
+    thinking: optionalBoolean(raw.thinking),
+    thinking_optional: optionalBoolean(raw.thinking_optional),
+    thinking_efforts: readStringArray(raw, "thinking_efforts") ?? null,
+    price: decodeTokenPrice(raw.price),
+  };
+}
+
+function decodeOfferedModel(raw: unknown): OfferedModel {
+  const model = decodeCatalogModel(raw);
+  return { ...model, estimated_price: decodeTokenPrice((raw as Record<string, unknown>).estimated_price) };
+}
+
+function decodePlatformModelEntry(raw: unknown): PlatformModelEntryInfo {
+  if (!isRecord(raw)) throw new Error("Invalid model in the platform catalog");
   const rawThinking = raw.thinking;
   const thinking =
     typeof rawThinking === "boolean" ||
@@ -1601,56 +1669,76 @@ function decodePlatformModelEntry(raw: unknown): PlatformModelEntryInfo | null {
       ? rawThinking
       : null;
   return {
-    ...model,
+    id: requireString(raw, "id"),
+    name: requireString(raw, "name"),
+    max_input_tokens: readNumber(raw, "max_input_tokens") ?? null,
     compaction_threshold_tokens: readNumber(raw, "compaction_threshold_tokens") ?? null,
     thinking,
     thinking_budget_tokens: readNumber(raw, "thinking_budget_tokens") ?? null,
-    base_url: readString(raw, "base_url") ?? null,
-    vision: typeof raw.vision === "boolean" ? raw.vision : null,
+    vision: optionalBoolean(raw.vision),
     enabled: readBoolean(raw, "enabled", true),
-    api_key: decodePlatformModelSecret(raw.api_key),
+    catalog: raw.catalog == null ? null : decodeCatalogModel(raw.catalog),
+    estimated_price: decodeTokenPrice(raw.estimated_price),
+    gone: readBoolean(raw, "gone"),
   };
 }
 
-function decodePlatformSettingsResponse(
-  raw: unknown,
-): PlatformSettingsResponseInfo {
-  if (!isRecord(raw)) throw new Error("Invalid platform settings response");
-  const settings = isRecord(raw.settings) ? raw.settings : {};
-  const defaults = isRecord(settings.default_models)
-    ? settings.default_models
-    : {};
-  const models = Array.isArray(settings.available_models)
-    ? settings.available_models
-        .map((item) => decodePlatformModelEntry(item))
-        .filter((item): item is PlatformModelEntryInfo => item !== null)
-    : [];
+function decodeSubscriptionUsers(raw: unknown): PlatformConnectionInfo["users"] {
+  const connected = isRecord(raw) ? readStringArray(raw, "connected") : undefined;
+  if (!isRecord(raw) || !connected) throw new Error("Invalid users of a connection in the platform catalog");
+  return { connected, total: requireNumber(raw, "total") };
+}
+
+function decodePlatformConnection(raw: unknown): PlatformConnectionInfo {
+  if (!isRecord(raw) || !Array.isArray(raw.models)) throw new Error("Invalid connection in the platform catalog");
+  const type = raw.type === "other" ? raw.type : CONNECTION_TYPES.find((known) => known === raw.type);
+  if (!type) throw new Error(`Unknown connection type ${String(raw.type)}`);
   return {
-    config_path: readString(raw, "config_path") ?? "",
-    config_writable: readBoolean(raw, "config_writable"),
-    settings: {
-      default_models: {
-        agent: readString(defaults, "agent") ?? "",
-        sentinel: readString(defaults, "sentinel") ?? "",
-        title: readString(defaults, "title") ?? "",
-        compaction: readString(defaults, "compaction") ?? null,
-        memory_low: readString(defaults, "memory_low") ?? null,
-        memory_high: readString(defaults, "memory_high") ?? null,
-      },
-      default_budget: decodeBudget(settings.default_budget),
-      compaction: decodeCompaction(settings.compaction),
-      available_models: models,
+    prefix: requireString(raw, "prefix"),
+    type,
+    name: requireString(raw, "name"),
+    base_url: readString(raw, "base_url") ?? null,
+    api: raw.api === "chat" || raw.api === "responses" ? raw.api : null,
+    provider: requireString(raw, "provider"),
+    api_key: decodePlatformSecret(raw.api_key),
+    enabled: readBoolean(raw, "enabled", true),
+    users: raw.users === null ? null : decodeSubscriptionUsers(raw.users),
+    has_catalog: readBoolean(raw, "has_catalog"),
+    sync: isRecord(raw.sync) ? {
+      synced_at: readString(raw.sync, "synced_at") ?? null,
+      unreachable_since: readString(raw.sync, "unreachable_since") ?? null,
+      error: readString(raw.sync, "error") ?? null,
+    } : null,
+    models: raw.models.map(decodePlatformModelEntry),
+  };
+}
+
+function decodePlatformDefaults(raw: unknown): PlatformDefaultsInfo {
+  if (!isRecord(raw) || !isRecord(raw.default_models) || !isRecord(raw.compaction)) {
+    throw new Error("Invalid platform defaults response");
+  }
+  const { default_models: models, compaction } = raw;
+  return {
+    default_models: {
+      agent: requireString(models, "agent"),
+      sentinel: requireString(models, "sentinel"),
+      title: requireString(models, "title"),
+      compaction: readString(models, "compaction") ?? null,
+      memory_low: readString(models, "memory_low") ?? null,
+      memory_high: readString(models, "memory_high") ?? null,
+    },
+    default_budget: decodeBudget(raw.default_budget),
+    compaction: {
+      keep_turns: requireNumber(compaction, "keep_turns"),
+      verbatim_tool_turns: requireNumber(compaction, "verbatim_tool_turns"),
+      tool_output_floor_tokens: requireNumber(compaction, "tool_output_floor_tokens"),
     },
   };
 }
 
-function decodeCompaction(raw: unknown): PlatformCompactionSettings {
-  const r = isRecord(raw) ? raw : {};
-  return {
-    keep_turns: readNumber(r, "keep_turns") ?? 8,
-    verbatim_tool_turns: readNumber(r, "verbatim_tool_turns") ?? 4,
-    tool_output_floor_tokens: readNumber(r, "tool_output_floor_tokens") ?? 4000,
-  };
+function decodePlatformCatalog(raw: unknown): PlatformConnectionInfo[] {
+  if (!isRecord(raw) || !Array.isArray(raw.connections)) throw new Error("Invalid platform catalog response");
+  return raw.connections.map(decodePlatformConnection);
 }
 
 export function decodeAvailableModel(raw: unknown): AvailableModelInfo | null {
@@ -1681,6 +1769,8 @@ export function decodeAvailableModel(raw: unknown): AvailableModelInfo | null {
     provider: readString(raw, "provider") ?? "",
     name: readString(raw, "name") ?? "",
     max_input_tokens: readNumber(raw, "max_input_tokens") ?? null,
+    price: decodeTokenPrice(raw.price),
+    estimated_price: decodeTokenPrice(raw.estimated_price),
   };
 }
 
@@ -1736,6 +1826,8 @@ export interface CodexStatusInfo {
   connected: boolean;
   email: string | null;
   updated_at: string | null;
+  /** IDs of the models that need a connected subscription, also of those that are no longer offered. */
+  models: string[];
 }
 
 export async function getCodexStatus(
@@ -1799,35 +1891,122 @@ export async function disconnectCodex(
     );
 }
 
-export async function getPlatformSettings(
-  server: string,
-  token: string,
-): Promise<PlatformSettingsResponseInfo> {
-  const res = await fetch(`${server}/api/admin/platform/settings`, {
-    headers: headers(token),
-  });
-  if (!res.ok)
-    throw new Error(
-      await readErrorMessage(res, "Failed to load platform settings"),
-    );
-  return decodePlatformSettingsResponse(await res.json());
+export async function getPlatformDefaults(server: string, token: string): Promise<PlatformDefaultsInfo> {
+  const res = await fetch(`${server}/api/admin/platform/defaults`, { headers: headers(token) });
+  if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to load platform defaults"));
+  return decodePlatformDefaults(await res.json());
 }
 
-export async function updatePlatformSettings(
+export async function updatePlatformDefaults(
   server: string,
   token: string,
-  body: PlatformSettingsPatchInput,
-): Promise<PlatformSettingsResponseInfo> {
-  const res = await fetch(`${server}/api/admin/platform/settings`, {
-    method: "PATCH",
+  defaults: PlatformDefaultsInfo,
+): Promise<PlatformDefaultsInfo> {
+  const res = await fetch(`${server}/api/admin/platform/defaults`, {
+    method: "PUT",
     headers: headers(token),
-    body: JSON.stringify(body),
+    body: JSON.stringify(defaults),
   });
-  if (!res.ok)
-    throw new Error(
-      await readErrorMessage(res, "Failed to update platform settings"),
-    );
-  return decodePlatformSettingsResponse(await res.json());
+  if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to update platform defaults"));
+  return decodePlatformDefaults(await res.json());
+}
+
+async function platformRequest(
+  server: string,
+  token: string,
+  path: string,
+  fallbackError: string,
+  init: { method?: string; body?: unknown } = {},
+): Promise<unknown> {
+  const res = await fetch(`${server}/api/admin/platform/${path}`, {
+    method: init.method ?? "GET",
+    headers: headers(token),
+    ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
+  });
+  if (!res.ok) throw new Error(await readErrorMessage(res, fallbackError));
+  return res.json();
+}
+
+async function platformCatalogRequest(...request: Parameters<typeof platformRequest>): Promise<PlatformConnectionInfo[]> {
+  return decodePlatformCatalog(await platformRequest(...request));
+}
+
+/** The connections, each with its models. Every change below returns the new catalog. */
+export function getPlatformCatalog(server: string, token: string): Promise<PlatformConnectionInfo[]> {
+  return platformCatalogRequest(server, token, "models", "Failed to load the model catalog");
+}
+
+/** *id* as part of a path. Slashes stay as they are: some ingresses reject or decode an encoded one. */
+function idPath(id: string): string {
+  return id.split("/").map(encodeURIComponent).join("/");
+}
+
+/** The models that the provider of a connection offers right now. */
+export async function getConnectionCatalog(server: string, token: string, prefix: string): Promise<OfferedModel[]> {
+  const res = await fetch(`${server}/api/admin/platform/connections/${idPath(prefix)}/catalog`, { headers: headers(token) });
+  if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to load the provider's models"));
+  const raw: unknown = await res.json();
+  if (!isRecord(raw) || !Array.isArray(raw.models)) throw new Error("Invalid catalog response");
+  return raw.models.map(decodeOfferedModel);
+}
+
+/** Adds all *models* or none of them. */
+export function addPlatformModels(
+  server: string,
+  token: string,
+  connection: string,
+  models: NewPlatformModel[],
+): Promise<PlatformConnectionInfo[]> {
+  const init = { method: "POST", body: { connection, models } };
+  return platformCatalogRequest(server, token, "models", "Failed to add the model", init);
+}
+
+export function updatePlatformModel(
+  server: string,
+  token: string,
+  id: string,
+  settings: PlatformModelSettings,
+): Promise<PlatformConnectionInfo[]> {
+  const path = `models/${idPath(id)}`;
+  return platformCatalogRequest(server, token, path, "Failed to update the model", { method: "PUT", body: settings });
+}
+
+export function removePlatformModel(server: string, token: string, id: string): Promise<PlatformConnectionInfo[]> {
+  const path = `models/${idPath(id)}`;
+  return platformCatalogRequest(server, token, path, "Failed to remove the model", { method: "DELETE" });
+}
+
+/** *offered* is what the provider listed when the server checked the connection. Null if there was nothing to check. */
+export async function addPlatformConnection(
+  server: string,
+  token: string,
+  connection: PlatformConnectionInput & { prefix: string },
+): Promise<{ connections: PlatformConnectionInfo[]; offered: OfferedModel[] | null }> {
+  const init = { method: "POST", body: connection };
+  const raw = await platformRequest(server, token, "connections", "Failed to add the connection", init);
+  const connections = decodePlatformCatalog(raw);
+  if (!isRecord(raw) || (raw.offered !== null && !Array.isArray(raw.offered))) throw new Error("Invalid response to a new connection");
+  return { connections, offered: raw.offered && raw.offered.map(decodeOfferedModel) };
+}
+
+export function updatePlatformConnection(
+  server: string,
+  token: string,
+  prefix: string,
+  connection: PlatformConnectionInput,
+): Promise<PlatformConnectionInfo[]> {
+  const path = `connections/${idPath(prefix)}`;
+  return platformCatalogRequest(server, token, path, "Failed to update the connection", { method: "PUT", body: connection });
+}
+
+/** Reads the provider's list anew. If that fails, the reason is in the connection's `sync`. */
+export function syncPlatformConnection(server: string, token: string, prefix: string): Promise<PlatformConnectionInfo[]> {
+  return platformCatalogRequest(server, token, `connections/${idPath(prefix)}/sync`, "Failed to sync the connection", { method: "POST" });
+}
+
+export function removePlatformConnection(server: string, token: string, prefix: string): Promise<PlatformConnectionInfo[]> {
+  const path = `connections/${idPath(prefix)}`;
+  return platformCatalogRequest(server, token, path, "Failed to remove the connection", { method: "DELETE" });
 }
 
 export async function listAutomations(

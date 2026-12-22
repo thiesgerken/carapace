@@ -20,7 +20,8 @@ This map describes the Python modules under `src/carapace/`. It is meant as a na
 | `automation_runs.py`  | The run history: one row per automation run from its trigger to its turn's end, and each run's share of the turn's cost. |
 | `knowledge.py` | Per-user knowledge repo registry and `contained_target`, the guard for reads inside a repo.   |
 | `llm.py`       | Pydantic AI model factory and model settings helpers.                                         |
-| `platform_store.py` | Database store for platform settings and the model catalog.                              |
+| `model_catalog/` | Clients that read a provider's model list, one module per API, and `record.py` with the `CatalogModel` they all return. |
+| `platform_store.py` | Database store for platform settings, model connections and the model catalog.           |
 | `prompt_prefix.py` | System prompt prefix shared by the agent, compaction and memory tasks (see [persistent context](persistent-context.md#system-prompt-loading)). |
 | `prompt_preview.py` | What every LLM role sends, split into sections with token counts.                        |
 | `skills.py`    | The skill list from `skills/flake.lock`.                                                       |
@@ -196,7 +197,10 @@ This map describes the Python modules under `src/carapace/`. It is meant as a na
 | `server/memory.py`        | Long-term memory routes (`/api/memory`): status, tasks, sessions, periods, facts; delegates to `MemoryService`.                       |
 | `server/meta.py`          | Server version, enabled models, and the VAPID public key.                                                                             |
 | `server/notifications.py` | Notification subscription, test, and presence routes.                                                                                 |
-| `server/platform_settings.py` | Admin platform settings routes (model catalog, defaults, provider keys).                                                          |
+| `server/platform_settings.py` | Admin routes for model connections with their keys, the model catalog and the platform defaults.                                      |
+| `server/platform_config.py` | Puts a changed agent config into effect: saves it and hands it to the running server and its sessions. |
+| `server/model_catalogs.py` | Picks the client, address and key to read the model list of a connection. |
+| `server/catalog_sync.py` | Daily and on-demand sync of the models with what their providers list. |
 | `server/prompts.py`       | Prompt preview route (`/api/prompts/preview`).                                                                                        |
 | `server/runtime.py`       | Per-user knowledge Git runtime.                                                                                                       |
 | `server/sandbox_api.py`   | `sandbox_app`, the API sandboxes call: knowledge repo git, credentials, `cgate` requests, OAuth access tokens.                         |

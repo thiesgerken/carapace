@@ -80,6 +80,7 @@ src/carapace/          # main package
     app.py             # skill builder service (carapace-builder): build API, start-up sandbox probe
     nix.py             # the nix build/eval subprocesses behind it
     client.py          # the server's client for the builder
+  model_catalog/       # clients that read a provider's model list, one module per API
   memory/
     service.py         # MemoryService facade: long-term memory tasks, worker, queries (see docs/memory.md)
   security/

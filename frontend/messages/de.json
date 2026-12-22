@@ -17,6 +17,7 @@
         "preferences": "Allgemein",
         "admin": "Admin",
         "models": "Modelle",
+        "defaults": "Standardwerte",
         "users": "Benutzer",
         "sandboxes": "Sandboxes",
         "disconnect": "Trennen",
@@ -706,11 +707,57 @@
             "memoryAgentPrompt": "Agenten-Prompt"
         }
     },
+    "addModels": {
+        "title": "Modelle hinzufügen",
+        "close": "Schließen",
+        "search": "Modelle suchen",
+        "filter": "Modellarten",
+        "chatAndUnknown": "Chat und unbekannt · {count}",
+        "all": "Alle · {count}",
+        "columns": {
+            "name": "Name beim Provider",
+            "kind": "Art",
+            "context": "Kontext",
+            "vision": "Vision",
+            "thinking": "Thinking",
+            "price": "Preis pro 1 Mio.",
+            "listPrice": "Listenpreis pro 1 Mio."
+        },
+        "kinds": {
+            "chat": "Chat",
+            "embedding": "Embedding",
+            "image": "Bild",
+            "audio": "Audio",
+            "video": "Video",
+            "rerank": "Rerank",
+            "other": "Andere"
+        },
+        "yes": "ja",
+        "no": "nein",
+        "unknown": "unbekannt",
+        "noTools": "ohne Tools",
+        "noMatches": "Keine passenden Modelle.",
+        "cancel": "Abbrechen",
+        "add": "{count, plural, =0 {Modelle hinzufügen} one {# Modell hinzufügen} other {# Modelle hinzufügen}}",
+        "offered": "{connection} · {count, plural, =0 {keine Modelle} one {# Modell} other {# Modelle}} im Angebot",
+        "loading": "Modelle des Anbieters werden geladen"
+    },
+    "modelPrice": {
+        "legend": "Preis pro 1 Mio. Tokens: Eingabe / Ausgabe",
+        "estimated": "~ geschätzt, der Anbieter meldet keinen Preis",
+        "listPrice": "Listenpreis",
+        "spoken": "{listPrice, select, true {Listenpreis: } other {}}Eingabe {input}{hasOutput, select, true {, Ausgabe {output}} other {}} pro Million Tokens{estimated, select, true {, geschätzt} other {}}"
+    },
+    "modelPicker": {
+        "subscriptionTitle": "ChatGPT-Abo · braucht dein eigenes Konto",
+        "subscriptionHint": "Diese Modelle laufen über dein eigenes ChatGPT-Abo, nicht über die Plattform.",
+        "connect": "ChatGPT-Abo verbinden",
+        "lockedNotice": "{count, plural, one {Das {role, select, agent {Agent} other {Sentinel}}-Modell {model} läuft} other {Agent- und Sentinel-Modell laufen}} über dein eigenes ChatGPT-Abo, das nicht verbunden ist. Wähle ein anderes Modell oder <connect>verbinde dein ChatGPT-Abo</connect>."
+    },
     "platformSettings": {
         "status": {
             "loading": "Plattformeinstellungen werden geladen",
-            "unavailable": "Plattformeinstellungen sind nicht verfügbar",
-            "readOnly": "Die Konfigurationsdatei ist schreibgeschützt."
+            "unavailable": "Plattformeinstellungen sind nicht verfügbar"
         },
         "notices": {
             "saved": "Gespeichert."
@@ -721,20 +768,12 @@
             "wholeNumber": "{field} muss eine positive ganze Zahl sein.",
             "nonNegativeWholeNumber": "{field} muss eine nicht negative ganze Zahl sein.",
             "number": "{field} muss eine nicht negative Zahl sein.",
-            "providerRequired": "Provider ist für Modell {index} erforderlich.",
-            "nameRequired": "Name ist für Modell {index} erforderlich.",
-            "duplicateModel": "Modell-ID {id} wird mehrfach verwendet.",
-            "rawSecretRequired": "Füge einen API-Key für {id} ein oder wähle eine andere Secret-Quelle.",
-            "secretValueRequired": "Secret-Referenz ist für {id} erforderlich.",
             "defaultRequired": "{field}-Standardmodell ist erforderlich.",
-            "defaultUnknown": "{field}-Standardmodell {id} ist nicht im Katalog.",
-            "minInt": "{field} muss eine ganze Zahl ≥ {min} sein.",
-            "defaultDisabled": "{field}-Standardmodell {id} ist deaktiviert."
+            "minInt": "{field} muss eine ganze Zahl ≥ {min} sein."
         },
         "sections": {
             "defaultModels": "Standardmodelle",
             "defaultBudgets": "Standardbudgets",
-            "catalog": "Modellkatalog",
             "compaction": "Compaction"
         },
         "fields": {
@@ -748,23 +787,16 @@
             "equivalentCostUsdHint": "Listenpreis, inklusive Abo-Nutzung, die nicht pro Token abgerechnet wird.",
             "toolCalls": "Tool-Aufrufe",
             "autonomousToolCalls": "Autonomie-Limit (Tool-Aufrufe ohne dich)",
-            "provider": "Provider",
-            "name": "Name",
-            "id": "ID",
             "maxInputTokens": "Max. Input-Tokens",
             "compactionThresholdTokens": "Compaction-Schwelle (Tokens)",
             "compactionThresholdTokensHint": "Kontextgröße, ab der die Konversation dieses Modells automatisch kompaktiert wird. Leer lassen für 60 % der max. Input-Tokens, höchstens 250k.",
             "thinking": "Thinking",
             "thinkingBudgetTokens": "Thinking-Budget-Tokens",
-            "baseUrl": "Base URL",
             "vision": "Vision",
             "visionHint": "Akzeptiert Bildeingaben",
             "enabled": "Aktiviert",
             "enabledHint": "Auswählbar und für Anfragen nutzbar",
             "disabled": "Deaktiviert",
-            "apiKeySource": "API-Key-Quelle",
-            "apiKey": "API-Key",
-            "secretReference": "Secret-Referenz",
             "compaction": "Compaction",
             "memoryLow": "Gedächtnis: Session-Extraktion",
             "memoryHigh": "Gedächtnis: Zusammenfassungen"
@@ -772,46 +804,124 @@
         "placeholders": {
             "selectModel": "Modell auswählen",
             "unlimited": "Unbegrenzt",
-            "generatedId": "provider:name",
             "compactionThresholdDefault": "Standard: {tokens}",
-            "keepSecret": "Konfiguriertes Secret behalten",
             "memoryLowDefault": "Sentinel-Modell",
             "memoryHighDefault": "Agentenmodell"
         },
         "actions": {
             "save": "Speichern",
             "saving": "Speichert",
-            "copySuffix": "(Kopie)",
-            "copyModel": "Modell duplizieren",
-            "addModel": "Modell hinzufügen",
-            "removeModel": "Modell entfernen",
             "confirmRemoveModel": "Modell \"{name}\" entfernen? Dies kann nicht rückgängig gemacht werden."
-        },
-        "secretSources": {
-            "none": "Keine",
-            "raw": "Direkter Wert",
-            "env": "Umgebungsvariable",
-            "file": "Datei"
         },
         "thinking": {
             "default": "Standard",
-            "true": "Aktiviert",
-            "false": "Deaktiviert",
+            "true": "An",
+            "false": "Aus",
             "minimal": "Minimal",
             "low": "Niedrig",
             "medium": "Mittel",
             "high": "Hoch",
             "xhigh": "Extra hoch"
         },
-        "units": {
-            "tokens": "Tokens"
-        },
-        "modelRow": "Modell {index}",
         "compaction": {
             "modelDefault": "Standard (Titelmodell)",
             "keepTurns": "Letzte Turns behalten",
             "verbatimTurns": "Tool-Turns wörtlich behalten",
             "toolFloor": "Tool-Ausgabe-Schwelle (Tokens)"
+        },
+        "connection": {
+            "addTitle": "Verbindung hinzufügen",
+            "editTitle": "Verbindung bearbeiten",
+            "edit": "Verbindung {name} bearbeiten",
+            "remove": "Verbindung entfernen",
+            "confirmRemove": "Verbindung \"{name}\"{count, plural, =0 {} one { und ihr Modell} other { und ihre # Modelle}} entfernen? Dies kann nicht rückgängig gemacht werden.",
+            "type": "Typ",
+            "types": {
+                "litellm": "LiteLLM",
+                "openai": "OpenAI",
+                "anthropic": "Anthropic",
+                "google": "Google AI Studio",
+                "google-vertex": "Google Vertex",
+                "openrouter": "OpenRouter",
+                "openai-compatible": "OpenAI-kompatibel",
+                "chatgpt": "ChatGPT-Abo",
+                "other": "Sonstige"
+            },
+            "baseUrl": "Base URL",
+            "name": "Name",
+            "prefix": "Präfix",
+            "prefixHint": "Mit dem Präfix beginnt die ID jedes neuen Modells, z. B. <code>{id}</code>. Er lässt sich später nicht ändern.",
+            "apiKey": "API-Key",
+            "sources": {
+                "none": "Keiner",
+                "raw": "Speichern",
+                "env": "Umgebungsvariable",
+                "file": "Datei"
+            },
+            "values": {
+                "raw": "API-Key",
+                "env": "Name der Variable",
+                "file": "Pfad der Datei auf dem Server"
+            },
+            "keepKey": "Gespeicherten Key behalten",
+            "newKeyHint": "Die Base URL zeigt auf einen anderen Server. Gib den API-Key dafür ein, der gespeicherte wird nicht dorthin gesendet.",
+            "noKeyVariable": "Nutzt {variable} aus der Umgebung des Servers.",
+            "noKeyVertex": "Nutzt die Google-Cloud-Zugangsdaten aus der Umgebung des Servers.",
+            "noKey": "Anfragen werden ohne Key gesendet.",
+            "chatgptHint": "Braucht keinen Key: Alle melden sich in den Einstellungen mit ihrem eigenen ChatGPT-Abo an.",
+            "api": "API",
+            "apis": {
+                "chat": "Chat Completions",
+                "responses": "Responses"
+            },
+            "enabledHint": "Solange sie aus ist, kontaktiert carapace den Anbieter nicht, und keines ihrer Modelle lässt sich verwenden. Eine Antwort, die schon läuft, wird noch mit ihrem Modell beendet.",
+            "lockedByRole": "Verwendet für: {roles}. Wähle unter „Standardwerte“ andere Modelle, um diese Verbindung zu deaktivieren oder zu entfernen.",
+            "cancel": "Abbrechen",
+            "save": "Speichern",
+            "add": "Hinzufügen",
+            "addModel": "Modell",
+            "addModels": "Modelle",
+            "noModels": "Noch keine Modelle.",
+            "keyFrom": "API-Key aus der {source, select, env {Umgebungsvariable} other {Datei}} ",
+            "users": "Eingerichtet für {connected} von {total, plural, one {# Benutzer} other {# Benutzern}}",
+            "ownSubscription": "Alle melden sich mit ihrem eigenen Abo an",
+            "listPrices": "Listenpreise",
+            "noUsers": "Noch hat sich niemand angemeldet.",
+            "synced": "Abgeglichen {time}",
+            "justNow": "gerade eben",
+            "notSynced": "Noch nicht abgeglichen",
+            "syncTitle": "Jetzt abgleichen",
+            "sync": "{name} jetzt abgleichen",
+            "syncFailingSince": "Abgleich schlägt fehl seit {time}"
+        },
+        "model": {
+            "connection": "Verbindung",
+            "providerName": "Name beim Anbieter",
+            "search": "Modelle suchen",
+            "noMatches": "Kein Modell passt.",
+            "addTitle": "Modell hinzufügen",
+            "variantTitle": "Variante hinzufügen",
+            "addVariant": "Variante hinzufügen",
+            "remove": "Entfernen",
+            "close": "Schließen",
+            "suffix": "ID-Zusatz",
+            "idHint": "Die ID des Modells wird <code>{id}</code>. Sie lässt sich später nicht ändern.",
+            "lockedByRole": "Verwendet für: {roles}. Wähle unter „Standardwerte“ ein anderes Modell, um dieses zu deaktivieren oder zu entfernen.",
+            "tokens": "{tokens} Tokens",
+            "thinkingOff": "Thinking aus",
+            "thinkingBadge": "Thinking: {level}",
+            "tokensOf": "{tokens} von {reported} Tokens",
+            "fromProvider": "vom Anbieter",
+            "notReported": "vom Anbieter nicht gemeldet",
+            "claudeBehindProxy": "Ältere Claude-Modelle hinter einem Proxy scheitern mit einer Stufe: als Sentinel und für Memory immer, als Agent, wenn LiteLLM nicht modify_params: true hat.",
+            "automatic": "automatisch",
+            "overridden": "Überschrieben",
+            "reset": "Zurücksetzen",
+            "resetField": "{field} zurücksetzen",
+            "reportedWindow": "Der Anbieter meldet {tokens} Tokens.",
+            "supportedLevels": "Nur Stufen, die dieses Modell unterstützt.",
+            "gone": "Nicht mehr verfügbar",
+            "goneHint": "Der Anbieter listet dieses Modell nicht mehr, daher lässt es sich nicht mehr auswählen. Rollen, Sessions und Automationen, die es verwenden, behalten es. Es kann weiterhin funktionieren: Ein Proxy kann ein Modell noch bedienen, das er nicht mehr listet."
         }
     },
     "home": {

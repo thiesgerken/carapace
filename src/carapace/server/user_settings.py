@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Annotated, Any
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
 from loguru import logger
@@ -19,6 +19,7 @@ from ..models.session import SessionBudget
 from ..models.user import UserConfig, UserDefaultModelsConfig, UserGitConfig, UserMemoryConfig, validate_timezone
 from ..user_defaults import effective_memory_model
 from .auth import require
+from .meta import SelectableModel, selectable_models
 from .state import server_module
 
 server = server_module()
@@ -127,7 +128,7 @@ class PublicUserSettings(SettingsModel):
 class UserSettingsResponse(SettingsModel):
     capabilities: UserSettingsCapabilities
     server_defaults: ServerDefaults
-    available_models: list[dict[str, Any]]
+    available_models: list[SelectableModel]
     settings: PublicUserSettings
 
 
@@ -345,9 +346,7 @@ def _settings_response(username: str) -> UserSettingsResponse:
             budget=server._config.agent.default_session_budget,
             memory_prompt_budget_tokens=server._config.agent.memory_prompt_budget_tokens,
         ),
-        available_models=[
-            entry.model_dump(mode="json", by_alias=True) for entry in server._engine.enabled_model_entries
-        ],
+        available_models=selectable_models(),
         settings=PublicUserSettings(
             agent_name=config.agent_name,
             agent_icon=config.agent_icon,

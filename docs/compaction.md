@@ -77,12 +77,12 @@ dropping it saves. The report still says how many thinking parts were dropped.
 Where the model's provider compacts server-side, that is the default, for the agent and the sentinel
 independently (each by its own model): no extra model, no extra round trip.
 
-| Model provider | Compaction |
+| [Connection](architecture.md#model-connections) | Compaction |
 | --- | --- |
-| `anthropic` | Server-side (`context_management`) at the model's compaction threshold, raised to Anthropic's minimum of 50,000 tokens. The provider summarizes with carapace's own instructions: the fold instructions for the agent, the sentinel fold instructions for the sentinel. |
-| `openai-responses` (OpenAI itself, no custom `base_url`) | Server-side (`context_management`) at the model's compaction threshold. OpenAI takes no instructions. |
-| `openai-codex` | Server-side (`context_management`) at the model's compaction threshold, like `openai-responses`. The Codex CLI never uses this (it sends a `compaction_trigger` input item instead), but the Codex backend honours it (verified live on 2026-11-12, #485). `/responses/compact` answers 404 there. |
-| everything else (`openai`, `openai-chat`, `openrouter`, custom `base_url`s, …) | Local, see [Automatic compaction](#automatic-compaction). |
+| Anthropic | Server-side (`context_management`) at the model's compaction threshold, raised to Anthropic's minimum of 50,000 tokens. The provider summarizes with carapace's own instructions: the fold instructions for the agent, the sentinel fold instructions for the sentinel. |
+| OpenAI connections with the Responses API | Server-side (`context_management`) at the model's compaction threshold. OpenAI takes no instructions. |
+| ChatGPT subscription | Server-side (`context_management`) at the model's compaction threshold, like OpenAI. The Codex CLI never uses this (it sends a `compaction_trigger` input item instead), but the Codex backend honours it (verified live on 2026-11-12, #485). `/responses/compact` answers 404 there. |
+| everything else (OpenAI with Chat Completions, LiteLLM, OpenAI-compatible, OpenRouter, Google, …) | Local, see [Automatic compaction](#automatic-compaction). |
 
 For a model that compacts server-side, carapace's own automatic compaction inside the run only watches
 the provider (see *Provider failures* below). The provider returns a `CompactionPart` (Anthropic: a readable summary; OpenAI: encrypted) as part of a
@@ -193,7 +193,8 @@ written. It takes a focus and runs `/compact [focus]`; its collapsed *Debug* sec
 
 ## Configuration
 
-Compaction is configured per platform in **Admin → Models** (admin only). Values are stored in
+Compaction is configured per platform in **Admin → Defaults**, the threshold per model in
+**Admin → Models** (admin only). Values are stored in
 the DB-backed platform settings (the `agent` scalar row), not a config file:
 
 | Setting | Where | Default | Meaning |
@@ -202,7 +203,7 @@ the DB-backed platform settings (the `agent` scalar row), not a config file:
 | Keep recent turns | Compaction | 8 | Completed turns kept verbatim; the `K` that `/compact` keeps |
 | Verbatim tool turns | Compaction | 4 | Newest turns whose tool outputs are never summarized (`0` disables) |
 | Tool-output floor (tokens) | Compaction | 4000 | Tool outputs smaller than this are left alone |
-| Compaction threshold (tokens) | Each model row | `min(60 % × max input tokens, 250k)` | Context size at which a conversation on this model is compacted automatically. Max input tokens counts as 200k when unset. Must stay below that window |
+| Compaction threshold (tokens) | Each model row | `min(60 % × context window, 250k)` | Context size at which a conversation on this model is compacted automatically. Must stay below the context window, which is the model's max input tokens if set, otherwise what the provider reports, otherwise 200k |
 
 The threshold belongs to the model, not the role: the sentinel compacts at the threshold of the
 sentinel model. 60 % leaves room for the system prompt, the next request and the answer; the 250k

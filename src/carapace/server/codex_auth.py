@@ -10,6 +10,7 @@ from pydantic_ai.providers.openai_codex import CredentialsRefreshError
 from ..api_keys import Access, Scope
 from ..auth import UserIdentity
 from ..codex_auth import CodexConnection, CodexLoginError
+from ..models.config import CODEX_PROVIDER
 from .auth import require
 from .state import server_module
 
@@ -25,6 +26,9 @@ class CodexStatusResponse(CodexModel):
     connected: bool
     email: str | None = None
     updated_at: datetime | None = None
+    # IDs of the enabled models that need a connected subscription. Includes the ones that are gone: they are no longer
+    # offered, but roles and sessions can still use them.
+    models: list[str]
 
 
 class CodexLoginStartResponse(CodexModel):
@@ -38,9 +42,11 @@ class CodexLoginCompleteRequest(CodexModel):
 
 
 def _status(connection: CodexConnection | None) -> CodexStatusResponse:
+    entries = server._config.agent.available_models
+    models = [entry.model_id for entry in entries if entry.usable and entry.provider == CODEX_PROVIDER]
     if connection is None:
-        return CodexStatusResponse(connected=False)
-    return CodexStatusResponse(connected=True, email=connection.email, updated_at=connection.updated_at)
+        return CodexStatusResponse(connected=False, models=models)
+    return CodexStatusResponse(connected=True, email=connection.email, updated_at=connection.updated_at, models=models)
 
 
 @router.get("/user/codex", response_model=CodexStatusResponse)

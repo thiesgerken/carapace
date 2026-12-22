@@ -25,7 +25,7 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.usage import RequestUsage
 
 from carapace.config import build_config
-from carapace.models.config import AvailableModelEntry, Config
+from carapace.models.config import Config
 from carapace.models.session import SessionState
 from carapace.session.compaction import (
     fold_summary_text,
@@ -39,6 +39,7 @@ from carapace.session.compaction_summarizer import summarize_tool_output
 from carapace.session.transcript import completed_model_turn_end_indexes
 from carapace.usage import count_message_tokens
 from carapace.ws_models import TurnMessage
+from tests.model_entries import model_entry
 from tests.session_helpers import _make_engine, _patch_sentinel
 from tests.streaming_model import ReplayStreamModel
 from tests.test_autonomy_limit import _read_calls, _streaming_model
@@ -1065,7 +1066,7 @@ def _local_compaction_config(tmp_path: Path) -> Config:
     config = build_config(tmp_path)
     config.agent.available_models = [
         *config.agent.available_models,
-        AvailableModelEntry(provider="openai-chat", name="local"),
+        model_entry("openai-chat:local"),
     ]
     config.agent.model = "openai-chat:local"
     return config

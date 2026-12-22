@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Mapping
+from contextlib import suppress
 from typing import Any, Literal, Protocol
 
 from loguru import logger
@@ -57,16 +58,21 @@ class SessionModelMixin(SessionModelHost):
 
     @property
     def enabled_model_entries(self) -> list[AvailableModelEntry]:
-        """Catalog rows offered for selection. Disabled rows stay in ``available_model_entries``
-        so lookups (max_input_tokens, vision) keep working for sessions that still reference them."""
-        return [e for e in self.available_model_entries if e.enabled]
+        """Catalog rows that can be used. Disabled rows stay in ``available_model_entries``
+        so lookups (context window, vision) keep working for sessions that still reference them."""
+        return [e for e in self.available_model_entries if e.usable]
+
+    @property
+    def offered_model_entries(self) -> list[AvailableModelEntry]:
+        """The models to choose from. One that is gone still works, so whoever has it selected can keep it."""
+        return [e for e in self.enabled_model_entries if not e.gone]
 
     def _model_entry(self, model_id: str) -> AvailableModelEntry | None:
         return next((e for e in self.available_model_entries if e.model_id == model_id), None)
 
     def _max_input_tokens_for_model_id(self, model_id: str) -> int | None:
         entry = self._model_entry(model_id)
-        return entry.max_input_tokens if entry is not None else None
+        return entry.input_limit if entry is not None else None
 
     def compaction_threshold_for_model_id(self, model_id: str) -> int:
         entry = self._model_entry(model_id)
@@ -92,7 +98,7 @@ class SessionModelMixin(SessionModelHost):
         }
         for model_type, name in overrides.items():
             entry = entries.get(name) if name is not None else None
-            if entry is not None and not entry.enabled:
+            if entry is not None and not entry.usable:
                 raise DisabledModelError(f"{model_type} model {name!r} is disabled — select another model")
 
     def _resolve_model(self, name: str, user: str) -> Model:
@@ -153,7 +159,9 @@ class SessionModelMixin(SessionModelHost):
                 continue
             active.agent_model = None
             if active.sentinel is not None:
-                active.sentinel.set_model(active.sentinel_model_name or self._config.agent.sentinel_model)
+                # A session keeps the selection of a disabled model, and its next turn reports it.
+                with suppress(DisabledModelError):
+                    active.sentinel.set_model(active.sentinel_model_name or self._config.agent.sentinel_model)
 
     def _restore_persisted_model_overrides(self, active: ActiveSession) -> None:
         """Validate restored overrides, falling back to defaults when they are no longer usable.

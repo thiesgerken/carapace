@@ -9,9 +9,11 @@ from pydantic import BaseModel
 
 from ..api_keys import Access, Scope
 from ..auth import UserIdentity
+from ..model_catalog import TokenPrice
 from ..models.config import AvailableModelEntry
 from ..notifications.vapid import derive_vapid_public_key
 from .auth import require
+from .model_catalogs import estimated_price
 from .state import server_module
 
 server = server_module()
@@ -21,6 +23,15 @@ router = APIRouter()
 
 class ServerMeta(BaseModel):
     version: str
+
+
+class SelectableModel(AvailableModelEntry):
+    """A model as users see it, with the values that apply. Its connection and the provider's record stay out."""
+
+    # What the provider reports.
+    price: TokenPrice | None
+    # See estimated_price().
+    estimated_price: TokenPrice | None
 
 
 class VapidPublicKeyResponse(BaseModel):
@@ -40,9 +51,20 @@ async def get_vapid_public_key() -> VapidPublicKeyResponse:
     return VapidPublicKeyResponse(vapid_public_key=vapid_public_key)
 
 
+def selectable_models() -> list[SelectableModel]:
+    return [
+        SelectableModel(
+            **dict(entry.with_applied_values()),
+            price=entry.catalog.price if entry.catalog is not None else None,
+            estimated_price=estimated_price(entry.origin, entry.catalog),
+        )
+        for entry in server._engine.offered_model_entries
+    ]
+
+
 @router.get("/models")
 async def list_models(
     _user: Annotated[UserIdentity, Depends(require(Scope.sessions, Access.read))],
-) -> list[AvailableModelEntry]:
-    """The models offered for selection; ``api_key`` never leaves the server."""
-    return server._engine.enabled_model_entries
+) -> list[SelectableModel]:
+    """The models offered for selection. Nothing about their connections leaves the server."""
+    return selectable_models()

@@ -24,8 +24,7 @@ from pydantic_ai.usage import RunUsage
 
 import carapace.usage as usage_mod
 from carapace.agent.deps import Deps
-from carapace.llm import DisabledModelError, SlotLimitedModel
-from carapace.models.config import AgentConfig, AvailableModelEntry
+from carapace.llm import DisabledModelError, SlotLimitedModel, resolve_available_model_entry
 from carapace.models.session import SessionBudget
 from carapace.session.model_selection import ModelType
 from carapace.usage import (
@@ -37,7 +36,7 @@ from carapace.usage import (
     usage_budget_gauges,
 )
 from carapace.ws_models import TurnMessage
-from tests.model_entries import model_entry
+from tests.model_entries import agent_config, model_entry
 from tests.session_helpers import (
     _FakeSubscriber,
     _make_engine,
@@ -490,6 +489,33 @@ def test_reset_user_models_only_drops_that_users_models(tmp_path: Path, db_facto
     assert ada.agent_model is ada_model
 
 
+def test_reset_user_models_goes_on_after_a_session_with_a_disabled_sentinel_model(tmp_path: Path, db_factory) -> None:
+    disabled = "openai:gpt-4o"
+    engine = _make_engine(tmp_path, session_factory=db_factory)
+    engine.config.agent.available_models.append(model_entry(disabled, enabled=False))
+
+    def factory(name: str, *, user: str) -> TestModel:
+        resolve_available_model_entry(engine.config, name)
+        return TestModel()
+
+    engine._model_factory = factory
+    state = engine.session_mgr.create_session("user", user="thies")
+    state.sentinel_model_name = disabled
+    engine.session_mgr.save_state(state)
+    restored = engine.get_or_activate(state.session_id)
+    other = engine.get_or_activate(engine.session_mgr.create_session("user", user="thies").session_id)
+    engine._build_deps(other)
+    assert other.sentinel is not None and other.agent_model is not None
+    assert list(engine._active.values()) == [restored, other]
+    sentinel_agent = other.sentinel._agent
+
+    engine.reset_user_models("thies")
+
+    assert restored.sentinel_model_name == disabled
+    assert other.agent_model is None
+    assert other.sentinel._agent is not sentinel_agent
+
+
 def test_apply_platform_model_config_invalidates_cached_override_agent_model(tmp_path: Path, db_factory) -> None:
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
@@ -525,14 +551,12 @@ def test_apply_platform_model_config_refreshes_active_sentinel_factory(tmp_path:
         return TestModel()
 
     config = engine.config.model_copy(deep=True)
-    config.agent = AgentConfig(
+    config.agent = agent_config(
+        *engine.config.agent.available_models,
+        model_entry("openai:new-model", id="local:new-model"),
         model=engine.config.agent.model,
         sentinel_model=engine.config.agent.sentinel_model,
         title_model=engine.config.agent.title_model,
-        available_models=[
-            *engine.config.agent.available_models,
-            {"provider": "openai", "name": "new-model", "id": "local:new-model"},
-        ],
     )
     engine.apply_platform_model_config(config, model_factory=new_factory)
     updated = engine.update_session_model_overrides(
@@ -893,7 +917,10 @@ def test_save_user_messages_on_failure_appends_cancelled_parallel_tool_results(t
     assert events[-1]["content"] == "The previous turn was interrupted before completion."
 
 
-def test_disabled_model_override_errors_instead_of_falling_back(tmp_path: Path, db_factory) -> None:
+@pytest.mark.parametrize("disabled", ["model", "connection"])
+def test_disabled_model_override_errors_instead_of_falling_back(tmp_path: Path, db_factory, disabled: str) -> None:
+    entry = model_entry("openai:gpt-4o", enabled=disabled != "model")
+    entry.connection.enabled = disabled != "connection"
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
         state = engine.session_mgr.create_session("user", user="thies")
@@ -903,9 +930,7 @@ def test_disabled_model_override_errors_instead_of_falling_back(tmp_path: Path, 
 
     with _patch_sentinel():
         restarted = _make_engine(tmp_path, session_factory=db_factory)
-        restarted.config.agent.available_models.append(
-            AvailableModelEntry.model_validate({"provider": "openai", "name": "gpt-4o", "enabled": False})
-        )
+        restarted.config.agent.available_models.append(entry)
         restarted._resolve_model = MagicMock(
             side_effect=lambda name, _user: (_ for _ in ()).throw(DisabledModelError(f"Model {name!r} is disabled"))
         )

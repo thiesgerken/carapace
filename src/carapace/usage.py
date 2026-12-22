@@ -16,6 +16,7 @@ from typing import Any, Literal, Protocol, TypedDict, assert_never
 import tiktoken
 from genai_prices import Usage as PriceUsage
 from genai_prices import calc_price
+from genai_prices.types import PriceCalculation, TieredPrices
 from loguru import logger
 from pydantic import BaseModel, Field, PrivateAttr
 from pydantic_ai import AgentRunResult
@@ -52,6 +53,7 @@ from pydantic_ai.models import ModelRequestContext
 from pydantic_ai.tools import AgentDepsT, RunContext, ToolDefinition
 from pydantic_ai.usage import RequestUsage, RunUsage, UsageLimits
 
+from .model_catalog import TokenPrice
 from .models.config import OPENAI_COMPATIBLE_PROVIDERS, AvailableModelEntry, ModelOrigin
 from .models.session import SessionBudget
 from .spans import current_span_ref
@@ -74,12 +76,37 @@ class ModelUsage(BaseModel):
 _LITELLM_PRICING = "litellm"
 
 
-def _list_price(origin: ModelOrigin, u: ModelUsage) -> Decimal | None:
+def _calculate_price(origin: ModelOrigin, usage: PriceUsage) -> PriceCalculation | None:
     """None when the model has no known pricing."""
     providers = [origin.provider]
     if origin.provider in OPENAI_COMPATIBLE_PROVIDERS:
         # Such an endpoint may be a proxy that offers other vendors' models.
         providers.append(_LITELLM_PRICING)
+    for provider_id in providers:
+        try:
+            return calc_price(usage, model_ref=origin.name, provider_id=provider_id)
+        except LookupError:
+            continue
+    return None
+
+
+def list_token_price(origin: ModelOrigin) -> TokenPrice | None:
+    """None when the model has no known pricing, or none per token."""
+    calculation = _calculate_price(origin, PriceUsage())
+    if calculation is None:
+        return None
+
+    def base(price: Decimal | TieredPrices | None) -> Decimal | None:
+        return price.base if isinstance(price, TieredPrices) else price
+
+    input_price = base(calculation.model_price.input_mtok)
+    if input_price is None:
+        return None
+    return TokenPrice(input=input_price, output=base(calculation.model_price.output_mtok))
+
+
+def _list_price(origin: ModelOrigin, u: ModelUsage) -> Decimal | None:
+    """None when the model has no known pricing."""
     usage = PriceUsage(
         input_tokens=u.input_tokens,
         output_tokens=u.output_tokens,
@@ -89,13 +116,11 @@ def _list_price(origin: ModelOrigin, u: ModelUsage) -> Decimal | None:
         output_audio_tokens=u.output_audio_tokens,
         cache_audio_read_tokens=u.cache_audio_read_tokens,
     )
-    for provider_id in providers:
-        try:
-            return calc_price(usage, model_ref=origin.name, provider_id=provider_id).total_price
-        except LookupError:
-            continue
-    logger.debug(f"No pricing data for {origin}")
-    return None
+    calculation = _calculate_price(origin, usage)
+    if calculation is None:
+        logger.debug(f"No pricing data for {origin}")
+        return None
+    return calculation.total_price
 
 
 def price_for_usage(origin: ModelOrigin, u: ModelUsage) -> Decimal | None:

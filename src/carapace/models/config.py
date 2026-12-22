@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import os
+from datetime import datetime
+from enum import StrEnum
 from pathlib import Path
 from typing import Any, Literal
 
@@ -10,16 +12,17 @@ from pydantic import (
     Field,
     IPvAnyNetwork,
     SecretStr,
+    computed_field,
     field_serializer,
     model_validator,
 )
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from ..model_catalog.record import CatalogModel
 from ..notifications.models import NotificationsConfig
 from .session import SessionBudget
 
 OPENAI_COMPATIBLE_PROVIDERS = {"openai", "openai-chat", "openai-responses"}
-PROVIDERS_WITH_MODEL_API_KEYS = OPENAI_COMPATIBLE_PROVIDERS | {"openrouter"}
 # Authenticates with each user's own ChatGPT subscription instead of a platform API key.
 CODEX_PROVIDER = "openai-codex"
 # Billed as a flat-rate subscription, not per token: their usage has an equivalent list price but no actual cost.
@@ -72,7 +75,7 @@ class Secret(ConfigModel):
         """Return the resolved secret value.
 
         Raises ``ValueError`` when no source is configured or the
-        configured source (env var / file) does not exist.
+        configured source (env var / file) does not exist or can't be read.
         """
         if self.raw is not None:
             return SecretStr(self.raw)
@@ -85,7 +88,10 @@ class Secret(ConfigModel):
             path = Path(self.file)
             if not path.exists():
                 raise ValueError(f"Secret file {self.file!r} does not exist")
-            return SecretStr(path.read_text().strip())
+            try:
+                return SecretStr(path.read_text().strip())
+            except OSError as exc:
+                raise ValueError(f"Secret file {self.file!r} can't be read: {exc.strerror}") from exc
         raise ValueError("Secret has no source configured (set raw, env, or file)")
 
 
@@ -117,21 +123,125 @@ def default_compaction_threshold(window: int) -> int:
     return min(window * 6 // 10, 250_000)
 
 
-class AvailableModelEntry(ConfigModel):
-    """One row in ``agent.available_models``: shorthand ``provider:name`` string or a mapping."""
+class ConnectionType(StrEnum):
+    litellm = "litellm"
+    openai = "openai"
+    anthropic = "anthropic"
+    google = "google"
+    google_vertex = "google-vertex"
+    openrouter = "openrouter"
+    openai_compatible = "openai-compatible"
+    chatgpt = "chatgpt"
+    # Any other pydantic-ai provider, with its credentials from the environment. Only migrated catalogs have it.
+    other = "other"
 
-    provider: str = Field(
-        description=(
-            "API kind used to access the model, such as anthropic, openai, "
-            "openai-chat, openai-responses, openrouter, or openai-codex."
-        ),
-    )
+
+# The types an admin may switch between: a catalog migrated from per-model endpoints can't tell a LiteLLM proxy
+# from other OpenAI-compatible servers. Both have the same model origins, so usage keeps its price.
+SELF_HOSTED_CONNECTION_TYPES = frozenset({ConnectionType.litellm, ConnectionType.openai_compatible})
+OPENAI_API_CONNECTION_TYPES = SELF_HOSTED_CONNECTION_TYPES | {ConnectionType.openai}
+
+OpenAIApi = Literal["chat", "responses"]
+
+_PROVIDER_BY_TYPE = {
+    ConnectionType.anthropic: "anthropic",
+    ConnectionType.google: "google-gla",
+    ConnectionType.google_vertex: "google-vertex",
+    ConnectionType.openrouter: "openrouter",
+    ConnectionType.chatgpt: CODEX_PROVIDER,
+}
+_CONNECTION_NAMES = {
+    ConnectionType.anthropic: "Anthropic",
+    ConnectionType.google: "Google AI Studio",
+    ConnectionType.google_vertex: "Google Vertex",
+    ConnectionType.openrouter: "OpenRouter",
+    ConnectionType.chatgpt: "ChatGPT subscription",
+}
+
+
+class ModelConnection(ConfigModel):
+    """One endpoint plus one credential, shared by all models that belong to it."""
+
+    # Starts the ID of every model added to the connection and identifies the connection itself, so it never changes.
+    prefix: str = Field(min_length=1)
+    type: ConnectionType
+    name: str = Field(min_length=1)
+    # Required for self-hosted servers. The other types always use the provider's own endpoint.
+    base_url: str | None = None
+    # Which OpenAI API to call. Required for the types that offer both.
+    api: OpenAIApi | None = None
+    # The pydantic-ai provider of an ``other`` connection.
+    other_provider: str | None = None
+    # None leaves the credentials to the environment (ANTHROPIC_API_KEY and the like).
+    api_key: Secret | None = Field(default=None, exclude=True, repr=False)
+    # Nothing contacts the provider of a disabled connection, and none of its models can be used.
+    enabled: bool = True
+
+    @model_validator(mode="after")
+    def _validate_fields_of_type(self) -> ModelConnection:
+        if ":" in self.prefix:
+            raise ValueError("the prefix of a connection must not contain a colon")
+        for field_name, value, types in (
+            ("base_url", self.base_url, SELF_HOSTED_CONNECTION_TYPES),
+            ("api", self.api, OPENAI_API_CONNECTION_TYPES),
+            ("other_provider", self.other_provider, {ConnectionType.other}),
+        ):
+            if (value is not None) != (self.type in types):
+                problem = "requires" if self.type in types else "does not take"
+                raise ValueError(f"a connection of type {self.type.value!r} {problem} {field_name}")
+        if self.api_key is not None and self.type in (ConnectionType.chatgpt, ConnectionType.other):
+            raise ValueError(f"a connection of type {self.type.value!r} does not take api_key")
+        return self
+
+    @classmethod
+    def from_environment(cls, provider: str) -> ModelConnection:
+        """The connection to *provider*'s own endpoint, with the credentials from the environment."""
+        if provider in OPENAI_COMPATIBLE_PROVIDERS:
+            api: OpenAIApi = "chat" if provider == "openai-chat" else "responses"
+            return cls(prefix=provider, type=ConnectionType.openai, name="OpenAI", api=api)
+        for connection_type, type_provider in _PROVIDER_BY_TYPE.items():
+            if provider == type_provider:
+                return cls(prefix=provider, type=connection_type, name=_CONNECTION_NAMES[connection_type])
+        return cls(prefix=provider, type=ConnectionType.other, name=provider, other_provider=provider)
+
+    @property
+    def provider(self) -> str:
+        """The pydantic-ai provider that serves the models."""
+        if self.other_provider is not None:
+            return self.other_provider
+        if self.api is not None:
+            return f"openai-{self.api}"
+        return _PROVIDER_BY_TYPE[self.type]
+
+
+class ConnectionSync(ConfigModel):
+    """How the last catalog syncs of a connection went."""
+
+    # The last successful one.
+    synced_at: datetime | None = None
+    # The first failure since then, and what the admin should know about the latest one.
+    unreachable_since: datetime | None = None
+    error: str | None = None
+
+
+class AvailableModelEntry(ConfigModel):
+    """One model of the catalog. The shorthand ``provider:name`` connects through the environment's credentials.
+
+    An unset field follows the provider. ``input_limit``, ``context_window``, ``compaction_threshold`` and
+    ``accepts_images`` are the values that apply.
+    """
+
+    connection: ModelConnection = Field(exclude=True)
+    # What the provider said about the model when it was last listed. None if it never was.
+    catalog: CatalogModel | None = Field(default=None, exclude=True)
+    # The provider no longer lists the model. It still works for whoever uses it, but is no longer offered.
+    gone: bool = Field(default=False, exclude=True)
     name: str = Field(
         description="Provider-specific model name sent to that API.",
     )
     id: str | None = Field(
         default=None,
-        description="Stable id for this row (model switches, API). Defaults to provider:name.",
+        description="Stable id for this row (model switches, API). Defaults to the connection's prefix and the name.",
     )
     max_input_tokens: int | None = None
     compaction_threshold_tokens: int | None = Field(
@@ -148,19 +258,14 @@ class AvailableModelEntry(ConfigModel):
         ge=0,
         description="Optional llama.cpp reasoning budget for OpenAI-compatible rows.",
     )
-    base_url: str | None = Field(
+    vision: bool | None = Field(
         default=None,
-        description="OpenAI-compatible API base URL (openai / openai-chat / openai-responses rows only).",
-    )
-    vision: bool = Field(
-        default=False,
-        description="Model accepts image input; enables raw-image read-tool results.",
+        description="Model accepts image input; enables raw-image read-tool results. Off if the provider doesn't say.",
     )
     enabled: bool = Field(
         default=True,
-        description="Disabled models are hidden from pickers and rejected by the LLM call.",
+        description="The model's own setting. Whether it can be used also depends on its connection, see ``usable``.",
     )
-    api_key: Secret | None = Field(default=None, exclude=True)
 
     @model_validator(mode="before")
     @classmethod
@@ -170,47 +275,59 @@ class AvailableModelEntry(ConfigModel):
                 msg = f"model string must be 'provider:name', got {data!r}"
                 raise ValueError(msg)
             provider, name = data.split(":", 1)
-            return {"provider": provider, "name": name}
+            return {"connection": ModelConnection.from_environment(provider), "name": name}
         return data
 
     @model_validator(mode="after")
-    def _validate_openai_compatible_fields(self) -> AvailableModelEntry:
-        if self.base_url is not None and self.provider not in OPENAI_COMPATIBLE_PROVIDERS:
-            raise ValueError("base_url is only supported for provider 'openai', 'openai-chat', or 'openai-responses'")
-        if self.thinking_budget_tokens is not None and self.provider not in OPENAI_COMPATIBLE_PROVIDERS:
-            raise ValueError(
-                "thinking_budget_tokens is only supported for provider 'openai', 'openai-chat', or 'openai-responses'"
-            )
-        window = self.context_window
-        if self.compaction_threshold_tokens is not None and self.compaction_threshold_tokens >= window:
-            raise ValueError(
-                f"compaction_threshold_tokens must be below the context window ({window:,} tokens; "
-                + "set max_input_tokens for a larger one)"
-            )
-        if self.api_key is not None and self.provider not in PROVIDERS_WITH_MODEL_API_KEYS:
-            raise ValueError(
-                "api_key is only supported for provider 'openai', 'openai-chat', 'openai-responses', or 'openrouter'"
-            )
+    def _validate_thinking_budget(self) -> AvailableModelEntry:
+        if self.thinking_budget_tokens is not None and self.connection.type not in OPENAI_API_CONNECTION_TYPES:
+            raise ValueError("thinking_budget_tokens is only supported for OpenAI and OpenAI-compatible connections")
         return self
 
     @property
     def model_id(self) -> str:
-        return self.id if self.id is not None else f"{self.provider}:{self.name}"
+        return self.id if self.id is not None else f"{self.connection.prefix}:{self.name}"
+
+    @computed_field
+    @property
+    def provider(self) -> str:
+        return self.connection.provider
+
+    @property
+    def usable(self) -> bool:
+        """Unusable models are hidden from pickers and rejected by the LLM call."""
+        return self.enabled and self.connection.enabled
 
     @property
     def origin(self) -> ModelOrigin:
         return ModelOrigin(provider=self.provider, name=self.name)
 
     @property
+    def input_limit(self) -> int | None:
+        """The context window as far as it is known."""
+        return self.max_input_tokens or (self.catalog.context_window if self.catalog is not None else None)
+
+    @property
     def context_window(self) -> int:
-        """``max_input_tokens``, or the default window where the row sets none."""
-        return self.max_input_tokens or DEFAULT_CONTEXT_WINDOW_TOKENS
+        return self.input_limit or DEFAULT_CONTEXT_WINDOW_TOKENS
 
     @property
     def compaction_threshold(self) -> int:
-        if self.compaction_threshold_tokens is not None:
-            return self.compaction_threshold_tokens
+        own = self.compaction_threshold_tokens
+        # The provider can shrink the window below a stored threshold at any time.
+        if own is not None and own < self.context_window:
+            return own
         return default_compaction_threshold(self.context_window)
+
+    @property
+    def accepts_images(self) -> bool:
+        if self.vision is not None:
+            return self.vision
+        return self.catalog is not None and self.catalog.vision is True
+
+    def with_applied_values(self) -> AvailableModelEntry:
+        """A copy for readers that don't know the provider's values. Not to be stored, it would override them."""
+        return self.model_copy(update={"max_input_tokens": self.input_limit, "vision": self.accepts_images})
 
     @field_serializer("id")
     def _serialize_id(self, _id: str | None) -> str:
@@ -251,6 +368,8 @@ class AgentConfig(ConfigModel):
     compaction: CompactionConfig = Field(default_factory=CompactionConfig)
     default_session_budget: SessionBudget = Field(default_factory=lambda: SessionBudget(autonomous_tool_calls=100))
 
+    connections: list[ModelConnection] = Field(default_factory=lambda: [ModelConnection.from_environment("anthropic")])
+    # Each belongs to one of the connections.
     available_models: list[AvailableModelEntry] = Field(default_factory=_default_agent_available_models)
 
     max_parallel_llm: int = 2
@@ -269,31 +388,42 @@ class AgentConfig(ConfigModel):
     # read_skill's SKILL.md is exempt: a cut one loses the commands and files its end names.
     tool_output_max_chars: int = 16_000
 
+    @property
+    def role_models(self) -> dict[str, str]:
+        """Model ID by role, without the roles that fall back to another role's model."""
+        roles = {
+            "agent": self.model,
+            "sentinel": self.sentinel_model,
+            "title": self.title_model,
+            "compaction": self.compaction_model,
+            "memory extraction": self.memory_low_model,
+            "memory digests": self.memory_high_model,
+        }
+        return {role: model_id for role, model_id in roles.items() if model_id is not None}
+
     @model_validator(mode="after")
     def _defaults_listed_in_available_models(self) -> AgentConfig:
         if self.max_sentinel_calls_per_exec < 0:
             raise ValueError("agent.max_sentinel_calls_per_exec must be >= 0")
         if self.sentinel_domain_batch_window_ms < 0:
             raise ValueError("agent.sentinel_domain_batch_window_ms must be >= 0")
+        connections = {c.prefix: c for c in self.connections}
+        if len(connections) != len(self.connections):
+            raise ValueError("Two connections have the same prefix.")
+        for entry in self.available_models:
+            if connections.get(entry.connection.prefix) != entry.connection:
+                raise ValueError(f"The connection of {entry.model_id!r} is not in the model catalog.")
         catalog = {e.model_id: e for e in self.available_models}
-        for field_name in (
-            "model",
-            "sentinel_model",
-            "title_model",
-            "compaction_model",
-            "memory_low_model",
-            "memory_high_model",
-        ):
-            mid = getattr(self, field_name)
-            if mid is None:
-                continue
-            entry = catalog.get(mid)
+        broken = []
+        for role, model_id in self.role_models.items():
+            entry = catalog.get(model_id)
             if entry is None:
-                raise ValueError(
-                    f"agent.{field_name}={mid!r} must match an entry in agent.available_models (as id or provider:name)"
-                )
-            if not entry.enabled:
-                raise ValueError(f"agent.{field_name}={mid!r} refers to a disabled model")
+                broken.append(f"The {role} role uses {model_id!r}, which is not in the model catalog.")
+            elif not entry.usable:
+                disabled = "whose connection is disabled" if entry.enabled else "which is disabled"
+                broken.append(f"The {role} role uses {model_id!r}, {disabled}.")
+        if broken:
+            raise ValueError(" ".join(broken))
         return self
 
 
@@ -303,51 +433,6 @@ def agent_available_model_entries(agent: AgentConfig) -> list[AvailableModelEntr
     for e in agent.available_models:
         by_id[e.model_id] = e
     return sorted(by_id.values(), key=lambda e: e.model_id)
-
-
-def secret_to_dict(secret: Secret | None) -> dict[str, str] | None:
-    """Serialize a Secret to its single-source mapping (raw/env/file).
-
-    ``AvailableModelEntry.api_key`` is ``Field(exclude=True)``, so ``model_dump`` drops
-    it; persistence and the admin handler use this to round-trip the key explicitly.
-    """
-    if secret is None:
-        return None
-    if secret.raw is not None:
-        return {"raw": secret.raw}
-    if secret.env is not None:
-        return {"env": secret.env}
-    if secret.file is not None:
-        return {"file": secret.file}
-    return None
-
-
-def model_entry_to_dict(entry: AvailableModelEntry) -> dict[str, Any]:
-    """Serialize an AvailableModelEntry to a plain dict, including the api_key source."""
-    data: dict[str, Any] = {
-        "provider": entry.provider,
-        "name": entry.name,
-    }
-    if entry.id is not None:
-        data["id"] = entry.id
-    if entry.max_input_tokens is not None:
-        data["max_input_tokens"] = entry.max_input_tokens
-    if entry.compaction_threshold_tokens is not None:
-        data["compaction_threshold_tokens"] = entry.compaction_threshold_tokens
-    if entry.thinking is not None:
-        data["thinking"] = entry.thinking
-    if entry.thinking_budget_tokens is not None:
-        data["thinking_budget_tokens"] = entry.thinking_budget_tokens
-    if entry.base_url is not None:
-        data["base_url"] = entry.base_url
-    if entry.vision:
-        data["vision"] = entry.vision
-    if not entry.enabled:
-        data["enabled"] = False
-    secret = secret_to_dict(entry.api_key)
-    if secret is not None:
-        data["api_key"] = secret
-    return data
 
 
 class SandboxConfig(BaseSettings):
