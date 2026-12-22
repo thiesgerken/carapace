@@ -8,7 +8,7 @@ from loguru import logger
 from openai import OpenAIError
 from pydantic import BaseModel, ValidationError
 from pydantic_ai.exceptions import ModelAPIError
-from pydantic_ai.providers.openai_codex import CredentialsRefreshError, OpenAICodexProvider
+from pydantic_ai.providers.openai_codex import OpenAICodexProvider
 
 from .record import CatalogError, CatalogModel, ModelKind
 
@@ -79,7 +79,7 @@ async def _fetch_for_user(user: str, provider: OpenAICodexProvider) -> list[Cata
         return None
     try:
         return query.result()
-    except (ModelAPIError, CredentialsRefreshError, OpenAIError, ValidationError) as exc:
+    except (ModelAPIError, OpenAIError, ValidationError) as exc:
         # Only the type: the message can carry details of the account or the login.
         logger.warning(f"The ChatGPT model list for user {user!r} could not be read: {type(exc).__name__}")
         return None
