@@ -478,7 +478,7 @@ test("platform catalog helpers parse connections and escape prefixes and model I
   const server = "https://carapace.example.test";
 
   const [connection] = await getPlatformCatalog(server, "");
-  const { id: _id, name: _name, ...settings } = connection!.models[0]!;
+  const { id: _id, name: _name, catalog: _catalog, ...settings } = connection!.models[0]!;
   await updatePlatformModel(server, "", "proxy:gemini/gemini-3.5-flash", settings);
   await removePlatformConnection(server, "", "team/a b");
 
@@ -487,8 +487,8 @@ test("platform catalog helpers parse connections and escape prefixes and model I
   assert.equal(connection?.models[0]?.enabled, true);
   assert.deepEqual(calls.map(({ method, url }) => `${method} ${url.replace(`${server}/api/admin/platform/`, "")}`), [
     "GET models",
-    "PUT models/proxy%3Agemini%2Fgemini-3.5-flash",
-    "DELETE connections/team%2Fa%20b",
+    "PUT models/proxy%3Agemini/gemini-3.5-flash",
+    "DELETE connections/team/a%20b",
   ]);
   assert.deepEqual(JSON.parse(await calls[1]!.text()), settings);
 });

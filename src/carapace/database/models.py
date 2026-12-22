@@ -19,6 +19,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ..memory.models import PeriodDigest, Provenance, SessionExtraction, TaskEstimate
+from ..model_catalog import CatalogModel
 from ..models.automations import AutomationDefinition
 from ..models.compaction import SessionCompaction
 from ..models.config import Secret
@@ -392,6 +393,8 @@ class ModelRow(Base):
     name: Mapped[str] = mapped_column(Text)
     # The explicitly set fields of the AvailableModelEntry, without the ones above.
     data: Mapped[dict[str, Any]] = mapped_column(JsonType)
+    # What the provider said about the model when it was last listed.
+    catalog: Mapped[CatalogModel | None] = mapped_column(PydanticJson(CatalogModel), nullable=True)
 
 
 class PlatformSettingRow(Base):

@@ -346,7 +346,8 @@ def _settings_response(username: str) -> UserSettingsResponse:
             memory_prompt_budget_tokens=server._config.agent.memory_prompt_budget_tokens,
         ),
         available_models=[
-            entry.model_dump(mode="json", by_alias=True) for entry in server._engine.enabled_model_entries
+            entry.with_applied_values().model_dump(mode="json", by_alias=True)
+            for entry in server._engine.enabled_model_entries
         ],
         settings=PublicUserSettings(
             agent_name=config.agent_name,

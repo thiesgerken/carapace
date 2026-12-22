@@ -707,6 +707,43 @@
             "memoryAgentPrompt": "Agenten-Prompt"
         }
     },
+    "addModels": {
+        "title": "Modelle hinzufügen",
+        "close": "Schließen",
+        "search": "Modelle suchen",
+        "filter": "Modellarten",
+        "chatAndUnknown": "Chat und unbekannt · {count}",
+        "all": "Alle · {count}",
+        "columns": {
+            "name": "Name beim Provider",
+            "kind": "Art",
+            "context": "Kontext",
+            "vision": "Vision",
+            "tools": "Tools",
+            "thinking": "Thinking"
+        },
+        "kinds": {
+            "chat": "Chat",
+            "embedding": "Embedding",
+            "image": "Bild",
+            "audio": "Audio",
+            "video": "Video",
+            "rerank": "Rerank",
+            "other": "Andere"
+        },
+        "yes": "ja",
+        "no": "nein",
+        "unknown": "unbekannt",
+        "alreadyAdded": "schon hinzugefügt",
+        "noMatches": "Keine passenden Modelle.",
+        "contextLimit": "Kontext begrenzen auf",
+        "tokens": "Tokens",
+        "contextLimitHint": "Modelle mit kleinerem Kontext behalten ihren. Leer lassen für den Wert des Providers.",
+        "cancel": "Abbrechen",
+        "add": "{count, plural, =0 {Modelle hinzufügen} one {# Modell hinzufügen} other {# Modelle hinzufügen}}",
+        "offered": "{connection} · {count, plural, =0 {keine Modelle} one {# Modell} other {# Modelle}} im Angebot",
+        "loading": "Modelle des Anbieters werden geladen"
+    },
     "modelPicker": {
         "subscriptionTitle": "ChatGPT-Abo · braucht dein eigenes Konto",
         "subscriptionHint": "Diese Modelle laufen über dein eigenes ChatGPT-Abo, nicht über die Plattform.",
@@ -837,6 +874,7 @@
             "save": "Speichern",
             "add": "Hinzufügen",
             "addModel": "Modell",
+            "addModels": "Modelle",
             "noModels": "Noch keine Modelle.",
             "keyStored": "Key gespeichert",
             "users": "Eingerichtet für {connected}/{total} Benutzer",
@@ -858,7 +896,16 @@
             "lockedByRole": "Verwendet für: {roles}. Wähle unter „Standardwerte“ ein anderes Modell, um dieses zu deaktivieren oder zu entfernen.",
             "tokens": "{tokens} Tokens",
             "thinkingOff": "Thinking aus",
-            "thinkingBadge": "Thinking: {level}"
+            "thinkingBadge": "Thinking: {level}",
+            "tokensOf": "{tokens} von {reported} Tokens",
+            "fromProvider": "vom Anbieter",
+            "notReported": "vom Anbieter nicht gemeldet",
+            "automatic": "automatisch",
+            "overridden": "Überschrieben",
+            "reset": "Zurücksetzen",
+            "resetField": "{field} zurücksetzen",
+            "reportedWindow": "Der Anbieter meldet {tokens} Tokens.",
+            "supportedLevels": "Nur Stufen, die dieses Modell unterstützt."
         }
     },
     "home": {

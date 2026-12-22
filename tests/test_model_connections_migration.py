@@ -34,7 +34,8 @@ def _migrate(tmp_path: Path, models: list[dict[str, Any]]) -> tuple[dict, dict, 
         if models:
             conn.execute(before.insert(), models)
 
-        command.upgrade(cfg, "0037")
+        # All the way, because the store reads the tables as they are today.
+        command.upgrade(cfg, "head")
         connections, entries = PlatformSettingsStore(sessionmaker(conn)).load_catalog()
 
         command.downgrade(cfg, "0036")

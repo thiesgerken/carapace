@@ -6,11 +6,9 @@ import type { ReactNode } from "react";
 
 import { ModelLogo } from "@/components/brand-logos";
 import type { PlatformModelEntryInfo } from "@/lib/api";
+import { DEFAULT_CONTEXT_WINDOW } from "@/lib/model-catalog";
 import { MODEL_ROLE_LABELS, type ModelRole } from "@/lib/model-roles";
 import { cn } from "@/lib/utils";
-
-/** Mirrors DEFAULT_CONTEXT_WINDOW_TOKENS in src/carapace/models/config.py. */
-export const DEFAULT_CONTEXT_WINDOW = 200_000;
 
 const ROLE_ICONS: Record<ModelRole, LucideIcon> = {
   agent: Bot,
@@ -21,7 +19,7 @@ const ROLE_ICONS: Record<ModelRole, LucideIcon> = {
   memory_high: Database,
 };
 
-const compactNumber = new Intl.NumberFormat("en", { notation: "compact", maximumSignificantDigits: 3 });
+const compactNumber = new Intl.NumberFormat("en", { notation: "compact" });
 
 /** "200k", "1M": the same in every language, like the model names around it. */
 export function compactTokens(tokens: number): string {
@@ -60,6 +58,9 @@ export function ModelRow({ prefix, model, roles, onOpen }: {
   // A migrated model can have an ID without its connection's prefix.
   const idPrefix = model.id.startsWith(`${prefix}:`) ? `${prefix}:` : "";
   const ownId = model.id.slice(idPrefix.length);
+  const reportedWindow = model.catalog?.context_window ?? DEFAULT_CONTEXT_WINDOW;
+  const tokens = compactTokens(model.max_input_tokens ?? reportedWindow);
+  const reported = compactTokens(reportedWindow);
   return (
     <button
       type="button"
@@ -77,9 +78,11 @@ export function ModelRow({ prefix, model, roles, onOpen }: {
           <ThinkingBadge {...model} />
           {model.enabled ? null : <Badge>{t("fields.disabled")}</Badge>}
         </span>
-        <span className="flex shrink-0 items-center gap-3 text-xs text-muted-foreground sm:w-36 sm:text-sm">
-          <span className="sm:flex-1">{t("model.tokens", { tokens: compactTokens(model.max_input_tokens ?? DEFAULT_CONTEXT_WINDOW) })}</span>
-          {model.vision ? <Eye role="img" aria-label={t("fields.visionHint")} className="h-4 w-4" /> : null}
+        <span className="flex shrink-0 items-center gap-3 text-xs text-muted-foreground sm:w-44 sm:text-sm">
+          <span className="sm:flex-1">
+            {model.catalog?.context_window && tokens !== reported ? t("model.tokensOf", { tokens, reported }) : t("model.tokens", { tokens })}
+          </span>
+          {model.vision ?? model.catalog?.vision ? <Eye role="img" aria-label={t("fields.visionHint")} className="h-4 w-4" /> : null}
         </span>
       </span>
     </button>

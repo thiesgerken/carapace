@@ -17,6 +17,7 @@ from pydantic import (
 )
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from ..model_catalog.record import CatalogModel
 from ..notifications.models import NotificationsConfig
 from .session import SessionBudget
 
@@ -208,9 +209,15 @@ class ModelConnection(ConfigModel):
 
 
 class AvailableModelEntry(ConfigModel):
-    """One model of the catalog. The shorthand ``provider:name`` connects through the environment's credentials."""
+    """One model of the catalog. The shorthand ``provider:name`` connects through the environment's credentials.
+
+    An unset field follows the provider. ``input_limit``, ``context_window``, ``compaction_threshold`` and
+    ``accepts_images`` are the values that apply.
+    """
 
     connection: ModelConnection = Field(exclude=True)
+    # What the provider said about the model when it was last listed. None if it never was.
+    catalog: CatalogModel | None = Field(default=None, exclude=True)
     name: str = Field(
         description="Provider-specific model name sent to that API.",
     )
@@ -233,9 +240,9 @@ class AvailableModelEntry(ConfigModel):
         ge=0,
         description="Optional llama.cpp reasoning budget for OpenAI-compatible rows.",
     )
-    vision: bool = Field(
-        default=False,
-        description="Model accepts image input; enables raw-image read-tool results.",
+    vision: bool | None = Field(
+        default=None,
+        description="Model accepts image input; enables raw-image read-tool results. Off if the provider doesn't say.",
     )
     enabled: bool = Field(
         default=True,
@@ -254,15 +261,9 @@ class AvailableModelEntry(ConfigModel):
         return data
 
     @model_validator(mode="after")
-    def _validate_limits(self) -> AvailableModelEntry:
+    def _validate_thinking_budget(self) -> AvailableModelEntry:
         if self.thinking_budget_tokens is not None and self.connection.type not in OPENAI_API_CONNECTION_TYPES:
             raise ValueError("thinking_budget_tokens is only supported for OpenAI and OpenAI-compatible connections")
-        window = self.context_window
-        if self.compaction_threshold_tokens is not None and self.compaction_threshold_tokens >= window:
-            raise ValueError(
-                f"compaction_threshold_tokens must be below the context window ({window:,} tokens; "
-                + "set max_input_tokens for a larger one)"
-            )
         return self
 
     @property
@@ -279,15 +280,31 @@ class AvailableModelEntry(ConfigModel):
         return ModelOrigin(provider=self.provider, name=self.name)
 
     @property
+    def input_limit(self) -> int | None:
+        """The context window as far as it is known."""
+        return self.max_input_tokens or (self.catalog.context_window if self.catalog is not None else None)
+
+    @property
     def context_window(self) -> int:
-        """``max_input_tokens``, or the default window where the row sets none."""
-        return self.max_input_tokens or DEFAULT_CONTEXT_WINDOW_TOKENS
+        return self.input_limit or DEFAULT_CONTEXT_WINDOW_TOKENS
 
     @property
     def compaction_threshold(self) -> int:
-        if self.compaction_threshold_tokens is not None:
-            return self.compaction_threshold_tokens
+        own = self.compaction_threshold_tokens
+        # The provider can shrink the window below a stored threshold at any time.
+        if own is not None and own < self.context_window:
+            return own
         return default_compaction_threshold(self.context_window)
+
+    @property
+    def accepts_images(self) -> bool:
+        if self.vision is not None:
+            return self.vision
+        return self.catalog is not None and self.catalog.vision is True
+
+    def with_applied_values(self) -> AvailableModelEntry:
+        """A copy for readers that don't know the provider's values. Not to be stored, it would override them."""
+        return self.model_copy(update={"max_input_tokens": self.input_limit, "vision": self.accepts_images})
 
     @field_serializer("id")
     def _serialize_id(self, _id: str | None) -> str:

@@ -6,6 +6,7 @@ import english from "../../messages/en.json";
 import { click, installDom, renderReact, runInAct, setInputValue } from "../../test/react-test-utils";
 
 import type { PlatformConnectionInfo, PlatformModelEntryInfo } from "@/lib/api";
+import type { CatalogModel } from "@/lib/model-catalog";
 import { AdminModelsView } from "./admin-models-view";
 
 const connection = {
@@ -17,6 +18,7 @@ const connection = {
   provider: "anthropic",
   api_key: { source: "env", value: "ANTHROPIC_API_KEY", configured: true },
   users: null,
+  has_catalog: false,
   models: [],
 } satisfies PlatformConnectionInfo;
 const proxy = {
@@ -49,7 +51,20 @@ const model = {
   thinking_budget_tokens: null,
   vision: false,
   enabled: true,
+  catalog: null,
 } satisfies PlatformModelEntryInfo;
+
+const listed = { ...proxy, has_catalog: true };
+const offered = {
+  name: "gemini/gemini-3.5-flash",
+  kind: "chat",
+  context_window: 1_000_000,
+  vision: true,
+  tools: true,
+  thinking: true,
+  thinking_optional: false,
+  thinking_efforts: ["low", "high", "max"],
+} satisfies CatalogModel;
 
 const defaults = {
   default_models: { agent: "proxy:agent", sentinel: "proxy:agent", title: "proxy:agent", compaction: null, memory_low: null, memory_high: null },
@@ -187,7 +202,7 @@ test("a row names only what deviates: another provider name, roles, thinking and
     assert.deepEqual(Array.from(container.querySelectorAll("li button")).map((item) => item.textContent), [
       "proxy:agentAgentSentinelTitle200k tokens",
       "proxy:offvendor/offThinking offDisabled1M tokens",
-      "legacyThinking: High, 2.05k tokens200k tokens",
+      "legacyThinking: High, 2k tokens200k tokens",
     ]);
   });
 });
@@ -256,7 +271,7 @@ test("a variant takes the settings of its model and needs a suffix", async () =>
     await click(button(container, "Add"));
     await settle();
 
-    const { id: _id, ...settings } = model;
+    const { id: _id, catalog: _catalog, ...settings } = model;
     assert.deepEqual(requests, [{ method: "POST", path: "models", body: { connection: "proxy", models: [{ ...settings, thinking: false, vision: true, id_suffix: "none" }] } }]);
   });
 });
@@ -279,5 +294,85 @@ test("removing a model asks first and takes over the new catalog", async () => {
     await click(button(container, "Remove"));
     await settle();
     assert.equal(container.querySelectorAll("li, dialog").length, 0);
+  });
+});
+
+test("a new connection with a catalog goes on with picking its models", async () => {
+  const requests: unknown[] = [];
+  await withPage((method, path, body) => {
+    if (method !== "GET") requests.push({ path, body });
+    if (path === "connections/proxy/catalog") return Response.json({ models: [offered, { ...offered, name: "small", context_window: 32_000 }] });
+    return Response.json({ connections: method === "GET" ? [] : [listed] });
+  }, async (container) => {
+    await click(button(container, "Add connection"));
+    await setInputValue(field(container, "Base URL"), "https://llm.example.com");
+    await setInputValue(container.querySelector<HTMLInputElement>("dialog input[type=password]")!, "secret");
+    await click(button(container, "Add"));
+    await settle();
+
+    assert.equal(container.querySelectorAll("dialog").length, 1);
+    assert.match(container.querySelector("dialog")?.textContent ?? "", /LiteLLM proxy · 2 models offered/);
+    for (const box of container.querySelectorAll("dialog li input")) await click(box);
+    await click(button(container, "Add 2 models"));
+    await settle();
+    assert.deepEqual(requests.slice(1), [{
+      path: "models",
+      body: { connection: "proxy", models: [{ name: offered.name, max_input_tokens: 200_000 }, { name: "small", max_input_tokens: null }] },
+    }]);
+    assert.equal(container.querySelector("dialog"), null);
+  });
+});
+
+test("a row names the reported window only where it reads differently from the one that applies", async () => {
+  const limited = (max_input_tokens: number | null, context_window: number) => (
+    { ...model, id: `proxy:${max_input_tokens}`, max_input_tokens, catalog: { ...offered, context_window } }
+  );
+  const models = [limited(1_000_000, 1_048_576), limited(200_000, 1_048_576), limited(null, 1_048_576)];
+  await withPage(() => Response.json({ connections: [{ ...listed, models }] }), async (container) => {
+    assert.deepEqual(Array.from(container.querySelectorAll("li button")).map((item) => item.textContent), [
+      "proxy:1000000large1M tokens", "proxy:200000large200k of 1M tokens", "proxy:nulllarge1M tokens",
+    ]);
+  });
+});
+
+test("the picker says why there is no catalog", async () => {
+  await withPage((_method, path) => path === "models"
+    ? Response.json({ connections: [listed] })
+    : Response.json({ detail: "https://llm.example.com rejected the API key (HTTP 401)" }, { status: 422 }),
+  async (container) => {
+    await click(button(container, "Models"));
+    await settle();
+    assert.match(container.querySelector("dialog [role=alert]")?.textContent ?? "", /rejected the API key/);
+  });
+});
+
+test("the panel tells the provider's values from overridden ones and resets to them", async () => {
+  const requests: unknown[] = [];
+  const stored = { ...model, id: `proxy:${offered.name}`, name: offered.name, max_input_tokens: 200_000, vision: null, catalog: offered };
+  await withPage((method, path, body) => {
+    if (method !== "GET") requests.push({ path, body });
+    return Response.json({ connections: [{ ...listed, models: [stored] }] });
+  }, async (container) => {
+    const item = row(container, "proxy:gemini");
+    assert.match(item.textContent ?? "", /200k of 1M tokens/);
+    assert.ok(item.querySelector("[aria-label='Accepts image input']"));
+    await click(item);
+    assert.match(container.querySelector("dialog")?.textContent ?? "", /The provider reports 1,000,000 tokens\./);
+    // It always thinks, and carapace has no "max".
+    await setInputValue(field(container, "Thinking budget tokens"), "128");
+    await click(button(container, "Reset Thinking budget tokens"));
+    assert.deepEqual(Array.from(container.querySelectorAll<HTMLInputElement>("dialog input[type=radio]")).map((input) => input.value), ["default", "low", "high"]);
+
+    await click(button(container, "Reset Max input tokens"));
+    const vision = container.querySelector("dialog [role=switch]")!;
+    assert.equal(vision.getAttribute("aria-checked"), "true");
+    await click(vision);
+    assert.ok(button(container, "Reset Vision"));
+    await click(button(container, "Save"));
+    await settle();
+    assert.deepEqual(requests, [{
+      path: "models/proxy%3Agemini/gemini-3.5-flash",
+      body: { max_input_tokens: null, compaction_threshold_tokens: null, thinking: null, thinking_budget_tokens: null, vision: false, enabled: true },
+    }]);
   });
 });

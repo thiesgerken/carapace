@@ -68,24 +68,9 @@ def _image_media_type(path: str) -> str | None:
     return _RASTER_IMAGE_MEDIA_TYPES.get(PurePosixPath(path).suffix.lower())
 
 
-_READ_TOOL_DESCRIPTION_TEXT = """\
-Read a path under `/workspace` (or list a directory).
-
-Relative ``path`` values are resolved from ``/workspace``. Absolute paths are used as-is.
-
-**Files:** You get a short header, a line of dashes, then the text. The header
-says total lines, which lines you received (1-based, like an editor), and whether
-output was cut short. If you need more, call again with a higher ``offset``:
-that is how many lines to skip from the start. Each call returns at most
-``limit`` lines (default 100, max 1000) and about 64k characters of body text—if
-you hit either cap, read the header and continue with a larger ``offset``.
-
-**Binaries:** You do not get file bytes, only size and a brief ``file``-style type.
-Use ``exec`` if you need something else (e.g. ``hexdump``, ``xxd``).
-
-**Directories:** Lists entry names; ``offset``/``limit`` do not apply to listings."""
-
-_READ_TOOL_DESCRIPTION_VISION = """\
+# The same for every model: whether one takes images can change while its sessions run, and another description would
+# invalidate their prompt cache.
+_READ_TOOL_DESCRIPTION = """\
 Read a path under `/workspace` (or list a directory).
 
 Relative ``path`` values are resolved from ``/workspace``. Absolute paths are used as-is.
@@ -99,6 +84,7 @@ you hit either cap, read the header and continue with a larger ``offset``.
 
 **Images:** A plain ``read(path)`` on a raster image (png, jpg, jpeg, gif, webp)
 returns the image itself into your context so you can see it—no ``offset``/``limit``.
+If your model takes no image input, you get the binary stub and a note instead.
 To read such a file as text/source instead (e.g. inspect raw bytes, or for SVGs and
 other text-based formats), pass ``offset`` or ``limit`` and you get the normal text
 view. Images larger than ~5 MB fall back to the binary stub.
@@ -660,7 +646,7 @@ def create_agent(
 
     # --- Filesystem (sandboxed — runs inside the sandbox container) ---
 
-    @agent.tool(description=_READ_TOOL_DESCRIPTION_VISION if supports_vision else _READ_TOOL_DESCRIPTION_TEXT)
+    @agent.tool(description=_READ_TOOL_DESCRIPTION)
     async def read(
         ctx: RunContext[Deps],
         path: str,
@@ -675,7 +661,8 @@ def create_agent(
         session_id = ctx.deps.session_state.session_id
 
         media_type = _image_media_type(path)
-        if media_type is not None and not line_numbers_given and supports_vision:
+        wants_image = media_type is not None and not line_numbers_given
+        if media_type is not None and wants_image and supports_vision:
             try:
                 with span("file", "read", path=path):
                     data = await ctx.deps.sandbox.file_read_bytes(session_id, path)
@@ -690,6 +677,8 @@ def create_agent(
         try:
             with span("file", "read", path=path):
                 result = await ctx.deps.sandbox.file_read(session_id, path, offset=text_offset, limit=text_limit)
+            if wants_image and not supports_vision:
+                result += "\n\nNote: your model takes no image input, so you can't see this image."
         except Exception as exc:
             _log_sandbox_tool_exception("read", session_id)
             result = f"Error: {exc}"
