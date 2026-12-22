@@ -840,6 +840,7 @@
             "noModels": "No models yet.",
             "keyStored": "Key stored",
             "users": "Set up for {connected}/{total} users",
+            "ownSubscription": "Every user signs in with their own subscription",
             "noUsers": "Nobody has signed in yet."
         },
         "model": {

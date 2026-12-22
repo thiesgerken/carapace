@@ -163,7 +163,7 @@ function ConnectionSection({ connection, disabled, error, onEdit, onRemove, onAd
   const t = useTranslations("platformSettings.connection");
   const { type, name, base_url: baseUrl, provider } = connection;
   const typeLabel = type === "other" ? provider : t(`types.${type}`);
-  const details = [typeLabel === name ? null : typeLabel, baseUrl ? baseUrlHost(baseUrl) : null].filter((detail) => detail && detail !== name);
+  const details = [typeLabel === name ? null : typeLabel, baseUrl ? baseUrlHost(baseUrl) : null, connection.users ? t("ownSubscription") : null].filter((detail) => detail && detail !== name);
   const iconButton = "inline-flex h-10 w-10 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50";
   return (
     <section aria-label={name} className="rounded-2xl bg-surface">
@@ -173,7 +173,7 @@ function ConnectionSection({ connection, disabled, error, onEdit, onRemove, onAd
         </span>
         <div className="min-w-0 flex-1">
           <h2 className="break-words text-sm font-semibold text-foreground">{name}</h2>
-          {details.length ? <p className="break-all text-xs text-muted-foreground">{details.join(" · ")}</p> : null}
+          {details.length ? <p className="break-words text-xs text-muted-foreground">{details.join(" · ")}</p> : null}
         </div>
         {/* On a phone below the name and the buttons, in a row of its own. */}
         <div className="order-last flex min-w-0 basis-full empty:hidden sm:order-none sm:basis-auto">

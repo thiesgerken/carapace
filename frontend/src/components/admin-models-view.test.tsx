@@ -207,8 +207,9 @@ test("the search filters models across connections and hides connections without
   });
 });
 
-test("the ChatGPT connection says who signed in", async () => {
+test("the ChatGPT connection says that users sign in on their own, and who did", async () => {
   await withPage(() => Response.json({ connections: [chatgpt] }), async (container) => {
+    assert.match(container.querySelector("section")?.textContent ?? "", /Every user signs in with their own subscription/);
     const badge = button(container, "Set up for 2/3 users");
     assert.equal(container.querySelector(`[id="${badge.getAttribute("aria-describedby")}"]`)?.textContent, "ada, grace");
   });

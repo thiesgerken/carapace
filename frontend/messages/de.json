@@ -840,6 +840,7 @@
             "noModels": "Noch keine Modelle.",
             "keyStored": "Key gespeichert",
             "users": "Eingerichtet für {connected}/{total} Benutzer",
+            "ownSubscription": "Alle melden sich mit ihrem eigenen Abo an",
             "noUsers": "Noch hat sich niemand angemeldet."
         },
         "model": {
