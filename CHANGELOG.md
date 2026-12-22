@@ -1,6 +1,12 @@
 # CHANGELOG
 
 
+## v0.243.0 (2026-12-22)
+
+### ✨ Introduce new features
+
+- feat: Sort the models of a connection by price
+
 ## v0.242.0 (2026-12-22)
 
 ### ✨ Introduce new features
