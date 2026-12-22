@@ -195,7 +195,7 @@ A **connection** is one endpoint plus one credential. Every model belongs to exa
 | LiteLLM, OpenAI-compatible | required | no key is sent, not even one from the environment |
 | OpenAI | | `OPENAI_API_KEY` |
 | Anthropic | | `ANTHROPIC_API_KEY` |
-| Google AI Studio | | `GOOGLE_API_KEY` |
+| Google AI Studio | | `GOOGLE_API_KEY` or `GEMINI_API_KEY` |
 | Google Vertex | | Google Cloud credentials (`GOOGLE_APPLICATION_CREDENTIALS`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION`) |
 | OpenRouter | | `OPENROUTER_API_KEY` (`OPENROUTER_APP_URL` and `OPENROUTER_APP_TITLE` are read as well) |
 | ChatGPT subscription | | takes no key: every user connects their own account, see [chatgpt-subscription.md](chatgpt-subscription.md) |
@@ -247,7 +247,7 @@ Several models can use the same provider model with different settings, e.g. one
 - An empty list marks nothing as gone: a proxy can answer before it has loaded its models. For ChatGPT, a model is only gone if the list could be read for every connected user, because [each plan has its own](chatgpt-subscription.md#model-catalog).
 - Running sessions keep their prompt cache: nothing in the system prompt or the tool definitions depends on what a provider reports.
 
-Routes under `/api/admin/platform`: `GET /models` (the connections with their models), `POST /models` (adds models to a connection, all or none), `PUT` and `DELETE /models/{id}`, `POST /connections`, `PUT` and `DELETE /connections/{prefix}`. Each answers with the new catalog, and a `PUT` replaces all settings it covers. `GET /connections/{prefix}/catalog` reads the provider's model list, and `POST /connections/{prefix}/sync` syncs the connection. Slashes in an ID or prefix need no encoding in the path, other special characters do. Users only see a model's ID, provider and settings, never its endpoint.
+Routes under `/api/admin/platform`: `GET /models` (the connections with their models), `POST /models` (adds models to a connection, all or none), `PUT` and `DELETE /models/{id}`, `POST /connections`, `PUT` and `DELETE /connections/{prefix}`. Each answers with the new catalog, and a `PUT` replaces all settings it covers. `GET /connections/{prefix}/catalog` reads the provider's model list, and `POST /connections/{prefix}/sync` syncs the connection. For a provider with a model list, the answer to `POST /connections` also has that list as `offered`. Slashes in an ID or prefix need no encoding in the path, other special characters do. Users only see a model's ID, provider and settings, never its endpoint.
 
 Migration 0037 built the connections from the endpoints and keys that models had before: models with the same provider API, URL and key share one, and all model IDs stayed as they were. The prefix is the one that the IDs share, otherwise the host of the base URL, otherwise the provider. A LiteLLM proxy became an "OpenAI-compatible" connection, since the two look the same, and can be switched by hand. Models of any other provider, such as `groq`, are in connections of type "Other". Those take their credentials from the environment and can't be added in the UI.
 

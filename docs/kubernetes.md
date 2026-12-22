@@ -346,7 +346,9 @@ with an external-URL (`database.url`) or SQLite-on-the-data-PVC option. See the
 > `builder.auth.existingSecret` at it (see [builder](builder.md#kubernetes)).
 
 Admins edit the model catalog under **Admin** -> **Models**, and the default models, default session
-budget and compaction settings under **Admin** -> **Defaults**. These live in the database (`models` + `platform_settings` tables).
+budget and compaction settings under **Admin** -> **Defaults**. These live in the database: the connections in
+`model_connections` (their last sync in `model_connection_syncs`), the models in `models` and the defaults in
+`platform_settings`.
 [Session commit defaults](quickstart.md#session-commits) are fixed. A fresh DB
 starts **empty**; until an admin configures the catalog, the server runs on the built-in
 default models. The admin UI is the source of truth. Per-user ChatGPT subscription tokens for

@@ -41,7 +41,8 @@ function matchingModels(models: PlatformModelEntryInfo[], query: string): Platfo
 
 type Editing =
   | { kind: "connection"; connection: PlatformConnectionInfo | null }
-  | { kind: "model"; connection: PlatformConnectionInfo; model: PlatformModelEntryInfo | null };
+  // *offered* is the provider's list if it was read a moment ago.
+  | { kind: "model"; connection: PlatformConnectionInfo; model: PlatformModelEntryInfo | null; offered?: CatalogModel[] | null };
 
 export function AdminModelsView({ server, token }: { server: string; token: string }) {
   const t = useTranslations("platformSettings");
@@ -103,11 +104,11 @@ export function AdminModelsView({ server, token }: { server: string; token: stri
     }
   }
 
-  function saveConnection(next: PlatformConnectionInfo[]): void {
+  function saveConnection(next: PlatformConnectionInfo[], offered: CatalogModel[] | null): void {
     const known = new Set(connections?.map(({ prefix }) => prefix));
     const added = next.find(({ prefix }) => !known.has(prefix));
     setConnections(next);
-    if (added?.has_catalog) setEditing({ kind: "model", connection: added, model: null });
+    if (added?.has_catalog) setEditing({ kind: "model", connection: added, model: null, offered });
   }
 
   const searching = query.trim() !== "";
@@ -167,7 +168,7 @@ export function AdminModelsView({ server, token }: { server: string; token: stri
         />
       ) : null}
       {editing?.kind === "model" && !editing.model && editing.connection.has_catalog ? (
-        <CatalogDialog server={server} token={token} connection={editing.connection} onClose={() => setEditing(null)} onSaved={setConnections} />
+        <CatalogDialog server={server} token={token} connection={editing.connection} offered={editing.offered ?? null} onClose={() => setEditing(null)} onSaved={setConnections} />
       ) : editing?.kind === "model" ? (
         <ModelPanel
           server={server}
@@ -183,27 +184,29 @@ export function AdminModelsView({ server, token }: { server: string; token: stri
   );
 }
 
-/** Picks models from what the provider offers right now. */
-function CatalogDialog({ server, token, connection, onClose, onSaved }: {
+/** Picks models from what the provider offers right now. Asks the provider unless *offered* has the answer already. */
+function CatalogDialog({ server, token, connection, offered, onClose, onSaved }: {
   server: string;
   token: string;
   connection: PlatformConnectionInfo;
+  offered: CatalogModel[] | null;
   onClose: () => void;
   onSaved: (catalog: PlatformConnectionInfo[]) => void;
 }) {
   const { prefix, name, models } = connection;
-  const [catalog, setCatalog] = useState<CatalogModel[] | null>(null);
+  const [catalog, setCatalog] = useState(offered);
   const [loadError, setLoadError] = useState<string | null>(null);
   const addedNames = useMemo(() => new Set(models.map((model) => model.name)), [models]);
 
   useEffect(() => {
+    if (offered) return;
     let current = true;
     getConnectionCatalog(server, token, prefix).then(
-      (offered) => { if (current) setCatalog(offered); },
+      (models) => { if (current) setCatalog(models); },
       (error: unknown) => { if (current) setLoadError(error instanceof Error ? error.message : String(error)); },
     );
     return () => { current = false; };
-  }, [server, token, prefix]);
+  }, [server, token, prefix, offered]);
 
   return (
     <AddModelsDialog

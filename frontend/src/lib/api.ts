@@ -1884,20 +1884,24 @@ export async function updatePlatformDefaults(
   return decodePlatformDefaults(await res.json());
 }
 
-async function platformCatalogRequest(
+async function platformRequest(
   server: string,
   token: string,
   path: string,
   fallbackError: string,
   init: { method?: string; body?: unknown } = {},
-): Promise<PlatformConnectionInfo[]> {
+): Promise<unknown> {
   const res = await fetch(`${server}/api/admin/platform/${path}`, {
     method: init.method ?? "GET",
     headers: headers(token),
     ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
   });
   if (!res.ok) throw new Error(await readErrorMessage(res, fallbackError));
-  return decodePlatformCatalog(await res.json());
+  return res.json();
+}
+
+async function platformCatalogRequest(...request: Parameters<typeof platformRequest>): Promise<PlatformConnectionInfo[]> {
+  return decodePlatformCatalog(await platformRequest(...request));
 }
 
 /** The connections, each with its models. Every change below returns the new catalog. */
@@ -1945,13 +1949,17 @@ export function removePlatformModel(server: string, token: string, id: string): 
   return platformCatalogRequest(server, token, path, "Failed to remove the model", { method: "DELETE" });
 }
 
-export function addPlatformConnection(
+/** *offered* is what the provider listed when the server checked the connection. Null if there was nothing to check. */
+export async function addPlatformConnection(
   server: string,
   token: string,
   connection: PlatformConnectionInput & { prefix: string },
-): Promise<PlatformConnectionInfo[]> {
+): Promise<{ connections: PlatformConnectionInfo[]; offered: CatalogModel[] | null }> {
   const init = { method: "POST", body: connection };
-  return platformCatalogRequest(server, token, "connections", "Failed to add the connection", init);
+  const raw = await platformRequest(server, token, "connections", "Failed to add the connection", init);
+  const connections = decodePlatformCatalog(raw);
+  if (!isRecord(raw) || (raw.offered !== null && !Array.isArray(raw.offered))) throw new Error("Invalid response to a new connection");
+  return { connections, offered: raw.offered && raw.offered.map(decodeCatalogModel) };
 }
 
 export function updatePlatformConnection(

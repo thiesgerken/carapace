@@ -129,6 +129,12 @@ class PlatformCatalog(PlatformSettingsModel):
     connections: list[PublicPlatformConnection]
 
 
+class AddedConnectionCatalog(PlatformCatalog):
+    # Read to check the new connection. Clients go on with it, because some providers take seconds to list their models.
+    # None if there was nothing to check.
+    offered: list[CatalogModel] | None
+
+
 def _strip_to_none(value: object) -> object:
     return value.strip() or None if isinstance(value, str) else value
 
@@ -496,7 +502,7 @@ async def remove_platform_model(
 async def add_platform_connection(
     body: NewConnectionInput,
     admin: Annotated[UserIdentity, Depends(require(Scope.admin, Access.write))],
-) -> PlatformCatalog:
+) -> AddedConnectionCatalog:
     """Add a connection. If the provider lists its models, the URL and the key have to work."""
     with _rejecting_invalid_settings():
         if body.type is ConnectionType.other:
@@ -504,15 +510,15 @@ async def add_platform_connection(
         _check_prefix_is_free(body.prefix)
         added = _connection_from_input(body, prefix=body.prefix, stored=None)
     # A ChatGPT connection has nothing to get wrong, and the first user may connect a subscription only later.
-    if has_catalog(added) and added.type is not ConnectionType.chatgpt:
-        await _fetch_catalog(added)
+    checked = has_catalog(added) and added.type is not ConnectionType.chatgpt
+    offered = (await _fetch_catalog(added)).models if checked else None
     with _rejecting_invalid_settings():
         # Again, because another admin can have taken it while the provider answered.
         _check_prefix_is_free(added.prefix)
     _change_agent_config({"connections": [*server._config.agent.connections, added]}, user=admin.username)
-    if has_catalog(added) and added.type is not ConnectionType.chatgpt:
+    if checked:
         server._platform_store.record_sync(added.prefix, error=None)
-    return _catalog_response()
+    return AddedConnectionCatalog(connections=_catalog_response().connections, offered=offered)
 
 
 @router.get("/admin/platform/connections/{prefix:path}/catalog")
