@@ -884,7 +884,7 @@
             "addModels": "Models",
             "noModels": "No models yet.",
             "keyStored": "Key stored",
-            "users": "Set up for {connected}/{total} users",
+            "users": "Set up for {connected} of {total, plural, one {# user} other {# users}}",
             "ownSubscription": "Every user signs in with their own subscription",
             "listPrices": "List prices",
             "noUsers": "Nobody has signed in yet.",

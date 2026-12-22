@@ -884,7 +884,7 @@
             "addModels": "Modelle",
             "noModels": "Noch keine Modelle.",
             "keyStored": "Key gespeichert",
-            "users": "Eingerichtet für {connected}/{total} Benutzer",
+            "users": "Eingerichtet für {connected} von {total, plural, one {# Benutzer} other {# Benutzern}}",
             "ownSubscription": "Alle melden sich mit ihrem eigenen Abo an",
             "listPrices": "Listenpreise",
             "noUsers": "Noch hat sich niemand angemeldet.",
