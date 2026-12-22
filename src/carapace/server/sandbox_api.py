@@ -39,10 +39,12 @@ from ..security.sentinel import Sentinel
 from ..session.types import ActiveSession
 from ..usage import SessionBudgetExceededError
 from .state import server_module
+from .validation_errors import hide_submitted_values
 
 server = server_module()
 
 sandbox_app = FastAPI(title="carapace Sandbox API")
+hide_submitted_values(sandbox_app)
 
 
 @sandbox_app.middleware("http")

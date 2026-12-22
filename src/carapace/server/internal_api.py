@@ -18,10 +18,12 @@ from ..models.git import PushedChange
 from ..security import deny_push_by_policy, evaluate_push_with
 from ..usage import SessionBudgetExceededError
 from .state import server_module
+from .validation_errors import hide_submitted_values
 
 server = server_module()
 
 internal_app = FastAPI(title="carapace Internal")
+hide_submitted_values(internal_app)
 
 
 class PushEvalRequest(BaseModel):

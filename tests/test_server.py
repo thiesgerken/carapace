@@ -2749,6 +2749,98 @@ def test_disabled_connections_come_last(client, admin_auth_headers):
     assert [c["prefix"] for c in catalog["connections"]] == ["anthropic", "openrouter", "a"]
 
 
+_VAULT_AUTH = {"username": "vault", "password": "demo-secret"}
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body", "problems"),
+    [
+        pytest.param("POST", "/auth/login", {"password": "demo-secret"}, {"username": "missing"}, id="login"),
+        pytest.param(
+            "POST",
+            "/auth/login",
+            {"username": "ada", "password": ["demo-secret"]},
+            {"password": "string_type"},
+            id="password",
+        ),
+        pytest.param(
+            "POST",
+            "/admin/platform/connections",
+            _LOCAL | {"api_key": {"source": "raw", "value": "demo-secret"}},
+            {"prefix": "missing"},
+            id="new connection",
+        ),
+        pytest.param(
+            "POST",
+            "/admin/platform/connections",
+            _LOCAL | {"prefix": "local", "api_key": {"source": "raw", "value": {"key": "demo-secret"}}},
+            {"api_key.value": "string_type"},
+            id="model key",
+        ),
+        pytest.param(
+            "PATCH",
+            "/user/settings",
+            {"credentials": {"backends": {"vault": {"type": "bitwarden", "basic_auth": _VAULT_AUTH | {"extra": 1}}}}},
+            {"credentials.backends.vault.bitwarden.basic_auth.extra": "extra_forbidden"},
+            id="credential backend",
+        ),
+        pytest.param(
+            "PATCH",
+            "/user/settings",
+            {
+                "credentials": {
+                    "backends": {"vault": {"type": "bitwarden", "basic_auth": _VAULT_AUTH | {"username": ""}}}
+                }
+            },
+            {"credentials.backends.vault.bitwarden.basic_auth": "value_error"},
+            id="custom validator",
+        ),
+        pytest.param(
+            "PATCH", "/user/settings", {"git": {"token": ["demo-secret"]}}, {"git.token": "string_type"}, id="git token"
+        ),
+        pytest.param(
+            "POST",
+            "/notifications/subscriptions",
+            {"endpoint": "e", "p256dh": "k", "auth": ["demo-secret"]},
+            {"auth": "string_type"},
+            id="push key",
+        ),
+        pytest.param(
+            "POST",
+            "/notifications/subscriptions",
+            {"auth": "demo-secret", "p256dh": "k"},
+            {"endpoint": "missing"},
+            id="push",
+        ),
+    ],
+)
+def test_the_answer_to_an_invalid_request_names_the_field_but_no_value(
+    client, admin_auth_headers, method: str, path: str, body: dict[str, Any], problems: dict[str, str]
+):
+    resp = client.request(method, f"/api{path}", headers=admin_auth_headers, json=body)
+
+    assert resp.status_code == 422
+    assert "demo-secret" not in resp.text
+    errors = resp.json()["detail"]
+    assert all(error.keys() == {"type", "loc", "msg"} and error["msg"] for error in errors)
+    assert {".".join(error["loc"][1:]): error["type"] for error in errors} == problems
+
+
+@pytest.mark.parametrize(
+    ("server_app", "path", "body"),
+    [
+        (sandbox_app, "/gate", {"command": ["demo-secret"]}),
+        (internal_app, "/internal/sentinel/evaluate-push", {"push_id": "demo-secret"}),
+    ],
+)
+def test_the_other_apps_do_not_repeat_an_invalid_request_either(server_app, path: str, body: dict[str, Any]):
+    resp = TestClient(server_app).post(path, json=body)
+
+    assert resp.status_code == 422
+    assert "demo-secret" not in resp.text
+    assert all(error.keys() == {"type", "loc", "msg"} for error in resp.json()["detail"])
+
+
 def test_connections_need_the_admin_role(client, auth_headers):
     url = "/api/admin/platform/connections"
     assert client.post(url, headers=auth_headers, json=_LOCAL).status_code == 403
@@ -2952,10 +3044,12 @@ def test_codex_login_reports_an_unreachable_token_endpoint(client, auth_headers,
 
 
 @pytest.fixture
-def server_log() -> Iterator[list[str]]:
+def server_log(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
     """What the server logs, with the variables of tracebacks."""
     logged: list[str] = []
     handler = logger.add(logged.append, backtrace=True, diagnose=True)
+    # Or a secret behind the first 128 characters of a value would go unnoticed.
+    monkeypatch.setattr(logger._core.handlers[handler]._exception_formatter, "_max_length", None)
     yield logged
     logger.remove(handler)
 
@@ -2973,8 +3067,6 @@ def _assert_logged_without_secrets(log: list[str]) -> None:
     text = "".join(log)
     assert "SecretNotSavedError: The database rejected the change (IntegrityError)" in text
     assert "demo-secret" not in text
-    # A long row is cut off in the log, so a secret at its end would go unnoticed.
-    assert "Failing row" not in text
 
 
 _VAULT = {"type": "bitwarden", "basic_auth": {"username": "vault", "password": "demo-secret"}}

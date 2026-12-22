@@ -102,6 +102,7 @@ from .session_sandbox import router as session_sandbox_router
 from .sessions import router as sessions_router
 from .skill_catalogs import router as skill_catalogs_router
 from .user_settings import router as user_settings_router
+from .validation_errors import hide_submitted_values
 from .websocket import _send as _send
 from .websocket import router as websocket_router
 
@@ -898,6 +899,7 @@ app = FastAPI(
     redoc_url=None,
     generate_unique_id_function=_operation_id,
 )
+hide_submitted_values(app)
 
 router = APIRouter(prefix="/api")
 

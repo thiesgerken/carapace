@@ -187,6 +187,22 @@ test("editing a connection without a new key leaves the stored one alone, and a 
   });
 });
 
+test("the dialog says which field the server rejects", async () => {
+  const detail = [
+    { type: "string_too_short", loc: ["body", "name"], msg: "String should have at least 1 character" },
+    { type: "value_error", loc: ["body", "api_key", "value"], msg: "Value error, must not be empty" },
+  ];
+  await withPage((method) => method === "GET" ? Response.json({ connections: [proxy] }) : Response.json({ detail }, { status: 422 }), async (container) => {
+    await click(button(container, "Edit connection LiteLLM proxy"));
+    await click(button(container, "Save"));
+    await settle();
+    assert.equal(
+      container.querySelector("dialog [role=alert]")?.textContent,
+      "name: String should have at least 1 character; api_key.value: must not be empty",
+    );
+  });
+});
+
 test("another server needs its own key, another path keeps the stored one", async () => {
   const requests: unknown[] = [];
   await withPage((method, _path, body) => {
