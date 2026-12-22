@@ -1,6 +1,29 @@
 # CHANGELOG
 
 
+## v0.242.0 (2026-12-22)
+
+### ✨ Introduce new features
+
+- feat: Calculate costs with the price that the provider reports
+
+### 🔒️ Fix security or privacy issues
+
+- fix: Leave model keys out of the variables in the log
+- fix: Don't repeat secrets in the answer to an invalid request
+
+### 🐛 Fix a bug
+
+- fix: Keep the context window of a llama.cpp model that isn't loaded
+
+### 💬 Add or update text and literals
+
+- fix: Don't call the equivalent cost a list price
+
+### ✅ Add, update, or pass tests
+
+- test: Keep failing DOM assertions from using up all memory
+
 ## v0.241.1 (2026-12-22)
 
 ### 🔒️ Fix security or privacy issues
