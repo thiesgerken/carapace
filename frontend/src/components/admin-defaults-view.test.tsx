@@ -44,7 +44,7 @@ test("a rejected save shows the server's reason and keeps the edit", async () =>
       saved.push({ url, body: JSON.parse(String(init.body)) });
       return Response.json({ detail: "The title role uses 'proxy:small', which is disabled." }, { status: 422 });
     }
-    return Response.json(url.endsWith("/models") ? { models: [] } : defaults);
+    return Response.json(url.endsWith("/models") ? { connections: [] } : defaults);
   };
 
   try {

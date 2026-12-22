@@ -1,22 +1,29 @@
 """Tests for pydantic models (no LLM tokens needed)."""
 
 from decimal import Decimal
+from typing import Any
 from unittest.mock import MagicMock
 
+import httpx2
 import pytest
 from pydantic import ValidationError
+from pydantic_ai import Agent
+from pydantic_ai.exceptions import ModelHTTPError
 from pydantic_ai.models.openai import OpenAIChatModel, OpenAIResponsesModel
 from pydantic_ai.models.openrouter import OpenRouterModel
 from pydantic_ai.providers.openai_codex import OpenAICodexProvider
 from pydantic_ai.providers.openrouter import OpenRouterProvider
 
 from carapace.llm import make_model_factory, model_settings_for_config, normalize_provider_prefix
+from carapace.model_catalog import CatalogModel
 from carapace.models.automations import AutomationCronTrigger, AutomationDefinition, AutomationsFile
 from carapace.models.config import (
     AgentConfig,
     AvailableModelEntry,
     Config,
+    ModelConnection,
     SandboxConfig,
+    Secret,
     agent_available_model_entries,
 )
 from carapace.models.session import SessionBudget, SessionState
@@ -31,6 +38,7 @@ from carapace.security.context import (
     ToolCallEntry,
     UserMessageEntry,
 )
+from tests.model_entries import agent_config, model_entry
 
 
 def test_config_defaults():
@@ -251,9 +259,7 @@ def test_available_model_entry_shorthand_string():
 
 
 def test_available_model_entry_mapping_with_max_input():
-    e = AvailableModelEntry.model_validate(
-        {"provider": "anthropic", "name": "claude-opus-4-6", "max_input_tokens": 200_000}
-    )
+    e = model_entry("anthropic:claude-opus-4-6", max_input_tokens=200_000)
     assert e.model_id == "anthropic:claude-opus-4-6"
     assert e.max_input_tokens == 200_000
 
@@ -268,20 +274,24 @@ def test_available_model_entry_mapping_with_max_input():
     ],
 )
 def test_available_model_entry_compaction_threshold(data, threshold):
-    e = AvailableModelEntry.model_validate({"provider": "anthropic", "name": "m", **data})
+    e = model_entry("anthropic:m", **data)
     assert e.compaction_threshold == threshold
 
 
-@pytest.mark.parametrize(
-    "data",
-    [
-        {"max_input_tokens": 100_000, "compaction_threshold_tokens": 100_000},
-        {"compaction_threshold_tokens": 200_000},  # against the assumed 200k window
-    ],
-)
-def test_available_model_entry_rejects_threshold_at_context_window(data):
-    with pytest.raises(ValidationError, match="below the context window"):
-        AvailableModelEntry.model_validate({"provider": "anthropic", "name": "m", **data})
+def test_unset_fields_of_a_model_follow_the_provider():
+    listed = CatalogModel(name="m", context_window=100_000, vision=True)
+    unknown = CatalogModel(name="m")
+
+    def applied(catalog: CatalogModel | None, **own: Any) -> tuple[int | None, int, int, bool]:
+        e = model_entry("anthropic:m", catalog=catalog, **own)
+        return e.input_limit, e.context_window, e.compaction_threshold, e.accepts_images
+
+    assert applied(None) == applied(unknown) == (None, 200_000, 120_000, False)
+    assert applied(listed) == (100_000, 100_000, 60_000, True)
+    assert applied(listed, max_input_tokens=50_000, vision=False) == (50_000, 50_000, 30_000, False)
+    # The provider shrank the window below the stored threshold.
+    assert applied(listed, compaction_threshold_tokens=150_000) == (100_000, 100_000, 60_000, True)
+    assert model_entry("anthropic:m", catalog=listed).with_applied_values().max_input_tokens == 100_000
 
 
 def test_available_model_entry_rejects_string_without_colon():
@@ -290,62 +300,76 @@ def test_available_model_entry_rejects_string_without_colon():
 
 
 def test_available_model_entry_explicit_id():
-    e = AvailableModelEntry.model_validate(
-        {"provider": "openai", "name": "gpt-4o", "id": "corp:gpt-4o", "max_input_tokens": 128_000}
-    )
+    e = model_entry("openai:gpt-4o", id="corp:gpt-4o", max_input_tokens=128_000)
     assert e.model_id == "corp:gpt-4o"
     dumped = e.model_dump(mode="json")
     assert dumped["id"] == "corp:gpt-4o"
 
 
-def test_available_model_entry_dump_omits_api_key():
-    e = AvailableModelEntry.model_validate(
-        {"provider": "openai", "name": "llama", "api_key": {"raw": "secret"}, "base_url": "http://localhost:8000/v1"}
-    )
-    dumped = e.model_dump(mode="json")
-    assert "api_key" not in dumped
-    assert dumped["id"] == "openai:llama"
+def test_model_dumps_leave_out_the_endpoint_and_the_key():
+    e = model_entry("openai-chat:llama", api_key=Secret(raw="secret"), base_url="http://localhost:8000/v1")
+
+    assert e.model_dump(mode="json").keys().isdisjoint({"connection", "api_key", "base_url"})
+    assert "secret" not in e.model_dump_json() + e.connection.model_dump_json() + repr(e)
+    assert e.model_dump()["provider"] == "openai-chat"
 
 
-def test_available_model_entry_rejects_base_url_for_non_openai_provider():
-    with pytest.raises(ValidationError):
-        AvailableModelEntry.model_validate(
-            {"provider": "anthropic", "name": "claude-opus-4-6", "base_url": "http://localhost:8000/v1"}
-        )
+_URL = "http://localhost:8000/v1"
 
 
-def test_available_model_entry_rejects_api_key_for_non_openai_provider():
-    with pytest.raises(ValidationError):
-        AvailableModelEntry.model_validate(
-            {"provider": "google-gla", "name": "gemini-2.5-pro", "api_key": {"raw": "secret"}}
-        )
+@pytest.mark.parametrize(
+    ("fields", "problem"),
+    [
+        ({"type": "litellm", "api": "chat"}, "requires base_url"),
+        ({"type": "openai-compatible", "base_url": _URL}, "requires api"),
+        ({"type": "anthropic", "base_url": _URL}, "does not take base_url"),
+        ({"type": "openai", "api": "chat", "base_url": _URL}, "does not take base_url"),
+        ({"type": "google", "api": "chat"}, "does not take api"),
+        ({"type": "chatgpt", "api_key": "secret"}, "does not take api_key"),
+        ({"type": "other"}, "requires other_provider"),
+        ({"type": "other", "other_provider": "groq", "api_key": "secret"}, "does not take api_key"),
+        ({"type": "anthropic", "prefix": "a:b"}, "must not contain a colon"),
+    ],
+)
+def test_a_connection_has_exactly_the_fields_of_its_type(fields: dict[str, Any], problem: str):
+    with pytest.raises(ValidationError, match=problem):
+        ModelConnection.model_validate({"prefix": "x", "name": "X"} | fields)
 
 
-def test_available_model_entry_allows_api_key_for_openrouter_provider():
-    e = AvailableModelEntry.model_validate(
-        {"provider": "openrouter", "name": "anthropic/claude-sonnet-4.5", "api_key": {"raw": "secret"}}
-    )
-
-    assert e.model_id == "openrouter:anthropic/claude-sonnet-4.5"
-    assert e.api_key is not None
-
-
-def test_available_model_entry_rejects_base_url_for_openrouter_provider():
-    with pytest.raises(ValidationError):
-        AvailableModelEntry.model_validate(
-            {
-                "provider": "openrouter",
-                "name": "anthropic/claude-sonnet-4.5",
-                "base_url": "https://openrouter.ai/api/v1",
-            }
-        )
+@pytest.mark.parametrize(
+    "provider",
+    [
+        "anthropic",
+        "google-gla",
+        "google-vertex",
+        "openrouter",
+        "openai-codex",
+        "openai-chat",
+        "openai-responses",
+        "groq",
+    ],
+)
+def test_a_connection_from_the_environment_keeps_its_provider(provider: str):
+    connection = ModelConnection.from_environment(provider)
+    assert (connection.provider, connection.prefix, connection.api_key) == (provider, provider, None)
 
 
 def test_available_model_entry_rejects_thinking_budget_tokens_for_non_openai_provider():
     with pytest.raises(ValidationError):
-        AvailableModelEntry.model_validate(
-            {"provider": "anthropic", "name": "claude-opus-4-6", "thinking_budget_tokens": 2048}
-        )
+        model_entry("anthropic:claude-opus-4-6", thinking_budget_tokens=2048)
+
+
+def test_agent_config_rejects_models_and_prefixes_without_a_connection_of_their_own():
+    anthropic = ModelConnection.from_environment("anthropic")
+    other_key = anthropic.model_copy(update={"api_key": Secret(raw="other")})
+    entry = model_entry("anthropic:claude-haiku-4-5")
+    for connections, problem in (
+        ([], "is not in the model catalog"),
+        ([other_key], "is not in the model catalog"),
+        ([anthropic, other_key], "the same prefix"),
+    ):
+        with pytest.raises(ValidationError, match=problem):
+            AgentConfig.model_validate(dict(agent_config(entry)) | {"connections": connections})
 
 
 def test_agent_config_requires_model_sentinel_title_in_available_list():
@@ -353,44 +377,14 @@ def test_agent_config_requires_model_sentinel_title_in_available_list():
         AgentConfig.model_validate({"available_models": []})
 
 
-def test_bare_id_model_when_listed_in_available_models():
-    agent = AgentConfig.model_validate(
-        {
-            "model": "qwen3.5-35b",
-            "sentinel_model": "qwen3.5-35b",
-            "title_model": "qwen3.5-35b",
-            "available_models": [
-                {
-                    "provider": "openai",
-                    "name": "qwen/qwen3.5-35b-a3b",
-                    "id": "qwen3.5-35b",
-                    "base_url": "http://localhost:1234/v1",
-                }
-            ],
-        }
-    )
-    rows = agent_available_model_entries(agent)
-    by_id = {e.model_id: e for e in rows}
-    assert by_id["qwen3.5-35b"].name == "qwen/qwen3.5-35b-a3b"
-
-
 def test_agent_available_model_entries_last_duplicate_id_wins():
-    agent = AgentConfig.model_validate(
-        {
-            "model": "local-b:gpt-4o",
-            "sentinel_model": "local-b:gpt-4o",
-            "title_model": "local-b:gpt-4o",
-            "available_models": [
-                {"provider": "openai", "name": "gpt-4o", "id": "local-a:gpt-4o", "base_url": "http://a/v1"},
-                {"provider": "openai", "name": "gpt-4o", "id": "local-b:gpt-4o", "base_url": "http://b/v1"},
-            ],
-        }
-    )
-    rows = agent_available_model_entries(agent)
-    by_id = {e.model_id: e for e in rows}
-    assert by_id["local-b:gpt-4o"].base_url == "http://b/v1"
-    ids = [e.model_id for e in rows]
-    assert ids == sorted(ids)
+    first = model_entry("openai-chat:gpt-4o", id="local:gpt-4o", max_input_tokens=1)
+    last = first.model_copy(update={"max_input_tokens": 2})
+
+    rows = agent_available_model_entries(agent_config(first, model_entry("anthropic:a"), last))
+
+    assert [e.model_id for e in rows] == ["anthropic:a", "local:gpt-4o"]
+    assert rows[1].max_input_tokens == 2
 
 
 def _no_codex_provider(user: str) -> OpenAICodexProvider:
@@ -398,24 +392,11 @@ def _no_codex_provider(user: str) -> OpenAICodexProvider:
 
 
 def test_make_model_factory_openai_compatible_row():
-    cfg = Config.model_validate(
-        {
-            "agent": {
-                "model": "anthropic:claude-sonnet-4-6",
-                "sentinel_model": "anthropic:claude-sonnet-4-6",
-                "title_model": "anthropic:claude-sonnet-4-6",
-                "available_models": [
-                    "anthropic:claude-sonnet-4-6",
-                    {
-                        "provider": "openai",
-                        "name": "custom",
-                        "id": "on-prem:custom",
-                        "base_url": "http://llm/v1",
-                        "api_key": {"raw": "x"},
-                    },
-                ],
-            }
-        }
+    cfg = Config(
+        agent=agent_config(
+            model_entry("anthropic:claude-sonnet-4-6"),
+            model_entry("openai-chat:custom", id="on-prem:custom", base_url="http://llm/v1", api_key=Secret(raw="x")),
+        )
     )
     factory = make_model_factory(cfg, _no_codex_provider)
     m = factory("on-prem:custom", user="thies")
@@ -423,24 +404,13 @@ def test_make_model_factory_openai_compatible_row():
 
 
 def test_make_model_factory_openai_responses_row_forces_responses_api():
-    cfg = Config.model_validate(
-        {
-            "agent": {
-                "model": "anthropic:claude-sonnet-4-6",
-                "sentinel_model": "anthropic:claude-sonnet-4-6",
-                "title_model": "anthropic:claude-sonnet-4-6",
-                "available_models": [
-                    "anthropic:claude-sonnet-4-6",
-                    {
-                        "provider": "openai-responses",
-                        "name": "custom",
-                        "id": "on-prem:custom",
-                        "base_url": "http://llm/v1",
-                        "api_key": {"raw": "x"},
-                    },
-                ],
-            }
-        }
+    cfg = Config(
+        agent=agent_config(
+            model_entry("anthropic:claude-sonnet-4-6"),
+            model_entry(
+                "openai-responses:custom", id="on-prem:custom", base_url="http://llm/v1", api_key=Secret(raw="x")
+            ),
+        )
     )
     factory = make_model_factory(cfg, _no_codex_provider)
     m = factory("on-prem:custom", user="thies")
@@ -448,26 +418,61 @@ def test_make_model_factory_openai_responses_row_forces_responses_api():
 
 
 def test_make_model_factory_openrouter_row():
-    cfg = Config.model_validate(
-        {
-            "agent": {
-                "model": "openrouter:anthropic/claude-sonnet-4.5",
-                "sentinel_model": "openrouter:anthropic/claude-sonnet-4.5",
-                "title_model": "openrouter:anthropic/claude-sonnet-4.5",
-                "available_models": [
-                    {
-                        "provider": "openrouter",
-                        "name": "anthropic/claude-sonnet-4.5",
-                        "api_key": {"raw": "x"},
-                    },
-                ],
-            }
-        }
-    )
+    cfg = Config(agent=agent_config(model_entry("openrouter:anthropic/claude-sonnet-4.5", api_key=Secret(raw="x"))))
     factory = make_model_factory(cfg, _no_codex_provider)
     m = factory("openrouter:anthropic/claude-sonnet-4.5", user="thies")
     assert isinstance(m, OpenRouterModel)
     assert isinstance(m.provider, OpenRouterProvider)
+
+
+@pytest.mark.parametrize(
+    "model_id",
+    [
+        "anthropic:claude-haiku-4-5",
+        "google-gla:gemini-3.5-flash",
+        "google-vertex:gemini-3.5-flash",
+        "openrouter:openai/gpt-5.2",
+        "openai-responses:gpt-5.2",
+    ],
+)
+def test_a_connection_uses_its_own_key_instead_of_the_environments(monkeypatch: pytest.MonkeyPatch, model_id: str):
+    for name in ("ANTHROPIC_API_KEY", "GOOGLE_API_KEY", "OPENROUTER_API_KEY", "OPENAI_API_KEY"):
+        monkeypatch.setenv(name, "from-the-environment")
+    # Vertex prefers these over a key from the environment.
+    for name in ("GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CLOUD_PROJECT", "GOOGLE_CLOUD_LOCATION"):
+        monkeypatch.delenv(name, raising=False)
+
+    def used_key(api_key: Secret | None) -> str:
+        cfg = Config(agent=agent_config(model_entry(model_id, api_key=api_key)))
+        client = make_model_factory(cfg, _no_codex_provider)(model_id, user="thies").client
+        return client.api_key if hasattr(client, "api_key") else client._api_client.api_key
+
+    assert used_key(Secret(raw="its-own")) == "its-own"
+    assert used_key(None) == "from-the-environment"
+
+
+@pytest.mark.parametrize("provider", ["openai-chat", "openai-responses"])
+async def test_the_openai_key_from_the_environment_never_reaches_another_host(
+    monkeypatch: pytest.MonkeyPatch, provider: str
+):
+    monkeypatch.setenv("OPENAI_API_KEY", "from-the-environment")
+    requests: list[httpx2.Request] = []
+
+    def respond(request: httpx2.Request) -> httpx2.Response:
+        requests.append(request)
+        return httpx2.Response(401)
+
+    monkeypatch.setattr(
+        "carapace.llm.retry_http_client", lambda: httpx2.AsyncClient(transport=httpx2.MockTransport(respond))
+    )
+    cfg = Config(agent=agent_config(model_entry(f"{provider}:custom", base_url="https://llm.example.com/v1")))
+    model = make_model_factory(cfg, _no_codex_provider)(f"{provider}:custom", user="thies")
+
+    with pytest.raises(ModelHTTPError):
+        await Agent(model).run("hi")
+
+    assert [request.url.host for request in requests] == ["llm.example.com"]
+    assert not any("from-the-environment" in value for value in requests[0].headers.values())
 
 
 def test_make_model_factory_rejects_unregistered_model():
@@ -478,21 +483,7 @@ def test_make_model_factory_rejects_unregistered_model():
 
 
 def test_model_settings_for_config_enables_openrouter_usage_accounting():
-    cfg = Config.model_validate(
-        {
-            "agent": {
-                "model": "openrouter:openai/gpt-5.2",
-                "sentinel_model": "openrouter:openai/gpt-5.2",
-                "title_model": "openrouter:openai/gpt-5.2",
-                "available_models": [
-                    {
-                        "provider": "openrouter",
-                        "name": "openai/gpt-5.2",
-                    },
-                ],
-            }
-        }
-    )
+    cfg = Config(agent=agent_config(model_entry("openrouter:openai/gpt-5.2")))
 
     settings = model_settings_for_config(cfg, "openrouter:openai/gpt-5.2")
 
@@ -500,19 +491,10 @@ def test_model_settings_for_config_enables_openrouter_usage_accounting():
 
 
 def test_make_model_factory_resolves_registered_alias(monkeypatch: pytest.MonkeyPatch):
-    cfg = Config.model_validate(
-        {
-            "agent": {
-                "model": "alias:opus",
-                "sentinel_model": "alias:opus",
-                "title_model": "alias:opus",
-                "available_models": [{"provider": "anthropic", "name": "claude-opus-4-6", "id": "alias:opus"}],
-            }
-        }
-    )
+    cfg = Config(agent=agent_config(model_entry("anthropic:claude-opus-4-6", id="alias:opus")))
     seen: list[str] = []
 
-    def _fake_infer(model_name: str) -> MagicMock:
+    def _fake_infer(model_name: str, **_credentials: object) -> MagicMock:
         seen.append(model_name)
         return MagicMock()
 
@@ -523,24 +505,16 @@ def test_make_model_factory_resolves_registered_alias(monkeypatch: pytest.Monkey
 
 
 def test_model_settings_for_config_uses_thinking_and_budget():
-    cfg = Config.model_validate(
-        {
-            "agent": {
-                "model": "local:qwen",
-                "sentinel_model": "local:qwen",
-                "title_model": "local:qwen",
-                "available_models": [
-                    {
-                        "provider": "openai",
-                        "name": "qwen/qwen3-32b",
-                        "id": "local:qwen",
-                        "base_url": "http://llm/v1",
-                        "thinking": "low",
-                        "thinking_budget_tokens": 2048,
-                    }
-                ],
-            }
-        }
+    cfg = Config(
+        agent=agent_config(
+            model_entry(
+                "openai-chat:qwen/qwen3-32b",
+                id="local:qwen",
+                base_url="http://llm/v1",
+                thinking="low",
+                thinking_budget_tokens=2048,
+            )
+        )
     )
 
     settings = model_settings_for_config(cfg, "local:qwen", default_thinking=True)
@@ -552,22 +526,8 @@ def test_model_settings_for_config_uses_thinking_and_budget():
 
 
 def test_model_settings_for_config_defaults_thinking_when_unset():
-    cfg = Config.model_validate(
-        {
-            "agent": {
-                "model": "local:qwen",
-                "sentinel_model": "local:qwen",
-                "title_model": "local:qwen",
-                "available_models": [
-                    {
-                        "provider": "openai",
-                        "name": "qwen/qwen3-32b",
-                        "id": "local:qwen",
-                        "base_url": "http://llm/v1",
-                    }
-                ],
-            }
-        }
+    cfg = Config(
+        agent=agent_config(model_entry("openai-chat:qwen/qwen3-32b", id="local:qwen", base_url="http://llm/v1"))
     )
 
     settings = model_settings_for_config(cfg, "local:qwen", default_thinking=True)
@@ -576,23 +536,10 @@ def test_model_settings_for_config_defaults_thinking_when_unset():
 
 
 def test_model_settings_for_config_preserves_explicit_thinking_false():
-    cfg = Config.model_validate(
-        {
-            "agent": {
-                "model": "local:qwen",
-                "sentinel_model": "local:qwen",
-                "title_model": "local:qwen",
-                "available_models": [
-                    {
-                        "provider": "openai",
-                        "name": "qwen/qwen3-32b",
-                        "id": "local:qwen",
-                        "base_url": "http://llm/v1",
-                        "thinking": False,
-                    }
-                ],
-            }
-        }
+    cfg = Config(
+        agent=agent_config(
+            model_entry("openai-chat:qwen/qwen3-32b", id="local:qwen", base_url="http://llm/v1", thinking=False)
+        )
     )
 
     settings = model_settings_for_config(cfg, "local:qwen", default_thinking=True)
@@ -604,16 +551,7 @@ def test_model_settings_for_config_sets_max_tokens_for_anthropic_thinking():
     # Budget-based Anthropic thinking (haiku has no adaptive thinking) maps True -> 10000
     # budget; without a raised max_tokens, Anthropic rejects the request because
     # pydantic_ai defaults max_tokens to 4096 (<= budget).
-    cfg = Config.model_validate(
-        {
-            "agent": {
-                "model": "anthropic:claude-haiku-4-5",
-                "sentinel_model": "anthropic:claude-haiku-4-5",
-                "title_model": "anthropic:claude-haiku-4-5",
-                "available_models": [{"provider": "anthropic", "name": "claude-haiku-4-5"}],
-            }
-        }
-    )
+    cfg = Config(agent=agent_config(model_entry("anthropic:claude-haiku-4-5")))
 
     settings = model_settings_for_config(cfg, "anthropic:claude-haiku-4-5", default_thinking=True)
 
@@ -621,44 +559,13 @@ def test_model_settings_for_config_sets_max_tokens_for_anthropic_thinking():
 
 
 def test_model_settings_for_config_no_max_tokens_for_non_anthropic_thinking():
-    cfg = Config.model_validate(
-        {
-            "agent": {
-                "model": "local:qwen",
-                "sentinel_model": "local:qwen",
-                "title_model": "local:qwen",
-                "available_models": [
-                    {
-                        "provider": "openai",
-                        "name": "qwen/qwen3-32b",
-                        "id": "local:qwen",
-                        "base_url": "http://llm/v1",
-                    }
-                ],
-            }
-        }
+    cfg = Config(
+        agent=agent_config(model_entry("openai-chat:qwen/qwen3-32b", id="local:qwen", base_url="http://llm/v1"))
     )
 
     settings = model_settings_for_config(cfg, "local:qwen", default_thinking=True)
 
     assert "max_tokens" not in (settings or {})
-
-
-def test_agent_config_mixed_available_models():
-    ac = AgentConfig.model_validate(
-        {
-            "model": "google-gla:gemini-3-flash-preview",
-            "sentinel_model": "google-gla:gemini-3-flash-preview",
-            "title_model": "google-gla:gemini-3-flash-preview",
-            "available_models": [
-                "google-gla:gemini-3-flash-preview",
-                {"provider": "anthropic", "name": "claude-opus-4-6", "max_input_tokens": 128_000},
-            ],
-        }
-    )
-    assert len(ac.available_models) == 2
-    assert ac.available_models[0].model_id == "google-gla:gemini-3-flash-preview"
-    assert ac.available_models[1].max_input_tokens == 128_000
 
 
 def test_session_state_defaults():

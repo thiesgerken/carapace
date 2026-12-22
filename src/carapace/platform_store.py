@@ -3,17 +3,11 @@ from __future__ import annotations
 from sqlalchemy import delete, select
 
 from .database.engine import SessionFactory
-from .database.models import ModelRow, PlatformSettingRow
-from .models.config import (
-    AgentConfig,
-    AvailableModelEntry,
-    Config,
-    SessionsConfig,
-    model_entry_to_dict,
-)
+from .database.models import ModelConnectionRow, ModelRow, PlatformSettingRow
+from .models.config import AgentConfig, AvailableModelEntry, Config, ModelConnection, SessionsConfig
 
 # Scalar agent fields persisted under the platform_settings 'agent' row (everything except
-# available_models, which lives in its own table).
+# connections and available_models, which live in their own tables).
 _AGENT_SCALAR_FIELDS = (
     "model",
     "sentinel_model",
@@ -31,12 +25,17 @@ _AGENT_SCALAR_FIELDS = (
 )
 
 
+def _connection_to_row(connection: ModelConnection) -> ModelConnectionRow:
+    return ModelConnectionRow(**connection.model_dump(mode="json"), api_key=connection.api_key)
+
+
 def _model_to_row(entry: AvailableModelEntry) -> ModelRow:
     return ModelRow(
         id=entry.model_id,
-        provider=entry.provider,
+        connection=entry.connection.prefix,
         name=entry.name,
-        data=model_entry_to_dict(entry),
+        catalog=entry.catalog,
+        data=entry.model_dump(mode="json", exclude={"id", "name", "provider"}, exclude_defaults=True),
     )
 
 
@@ -56,7 +55,7 @@ def _agent_scalars(agent: AgentConfig) -> dict[str, object]:
 
 
 class PlatformSettingsStore:
-    """DB-backed runtime platform config (model catalog + scalar agent/sessions settings).
+    """DB-backed runtime platform config (model connections and catalog + scalar agent/sessions settings).
 
     The in-memory ``Config`` stays the single read surface for the app; this store is the
     *source* (startup overlay) and the *write path* for the admin "platform settings" UI.
@@ -65,23 +64,33 @@ class PlatformSettingsStore:
     def __init__(self, session_factory: SessionFactory):
         self._session_factory = session_factory
 
-    # --- models table ---
+    # --- model_connections and models tables ---
 
-    def load_models(self) -> list[AvailableModelEntry]:
+    def load_catalog(self) -> tuple[list[ModelConnection], list[AvailableModelEntry]]:
         with self._session_factory() as db:
-            rows = db.scalars(select(ModelRow).order_by(ModelRow.id)).all()
-        return [AvailableModelEntry.model_validate(row.data) for row in rows]
-
-    def replace_models(self, entries: list[AvailableModelEntry]) -> None:
-        """Wholesale replace the catalog (delete-all + insert) in one transaction."""
-        with self._session_factory.begin() as db:
-            db.execute(delete(ModelRow))
-            db.add_all(_model_to_row(entry) for entry in _dedup_models(entries))
+            connection_rows = db.scalars(select(ModelConnectionRow).order_by(ModelConnectionRow.name)).all()
+            model_rows = db.scalars(select(ModelRow).order_by(ModelRow.id)).all()
+        connections = {
+            row.prefix: ModelConnection.model_validate(
+                {field: getattr(row, field) for field in ModelConnection.model_fields}
+            )
+            for row in connection_rows
+        }
+        models = [
+            AvailableModelEntry(
+                id=row.id, connection=connections[row.connection], name=row.name, catalog=row.catalog, **row.data
+            )
+            for row in model_rows
+        ]
+        return list(connections.values()), models
 
     def save_agent_config(self, agent: AgentConfig) -> None:
-        """Persist the full agent config: replace the model catalog + scalar 'agent' row in one txn."""
+        """Persist the full agent config: replace connections, model catalog + scalar 'agent' row in one txn."""
         with self._session_factory.begin() as db:
             db.execute(delete(ModelRow))
+            db.execute(delete(ModelConnectionRow))
+            db.add_all(_connection_to_row(connection) for connection in agent.connections)
+            db.flush()
             db.add_all(_model_to_row(entry) for entry in _dedup_models(agent.available_models))
             db.merge(PlatformSettingRow(key="agent", data=_agent_scalars(agent)))
 
@@ -104,15 +113,12 @@ class PlatformSettingsStore:
         ``AgentConfig.model_validate`` re-runs ``_defaults_listed_in_available_models``, so a
         stray default/model mismatch surfaces here.
         """
-        models = self.load_models()
+        connections, models = self.load_catalog()
         scalars = self.load_section("agent") or {}
-        base = file_agent.model_dump(mode="json")
-        for field in _AGENT_SCALAR_FIELDS:
-            if field in scalars:
-                base[field] = scalars[field]
-        source = models if models else file_agent.available_models
-        base["available_models"] = [model_entry_to_dict(e) for e in source]
-        return AgentConfig.model_validate(base)
+        stored = {field: scalars[field] for field in _AGENT_SCALAR_FIELDS if field in scalars}
+        if models:
+            stored |= {"connections": connections, "available_models": models}
+        return AgentConfig.model_validate(dict(file_agent) | stored)
 
     def assemble_sessions_config(self, file_sessions: SessionsConfig) -> SessionsConfig:
         data = self.load_section("sessions")

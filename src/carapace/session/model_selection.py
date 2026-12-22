@@ -58,7 +58,7 @@ class SessionModelMixin(SessionModelHost):
     @property
     def enabled_model_entries(self) -> list[AvailableModelEntry]:
         """Catalog rows offered for selection. Disabled rows stay in ``available_model_entries``
-        so lookups (max_input_tokens, vision) keep working for sessions that still reference them."""
+        so lookups (context window, vision) keep working for sessions that still reference them."""
         return [e for e in self.available_model_entries if e.enabled]
 
     def _model_entry(self, model_id: str) -> AvailableModelEntry | None:
@@ -66,7 +66,7 @@ class SessionModelMixin(SessionModelHost):
 
     def _max_input_tokens_for_model_id(self, model_id: str) -> int | None:
         entry = self._model_entry(model_id)
-        return entry.max_input_tokens if entry is not None else None
+        return entry.input_limit if entry is not None else None
 
     def compaction_threshold_for_model_id(self, model_id: str) -> int:
         entry = self._model_entry(model_id)

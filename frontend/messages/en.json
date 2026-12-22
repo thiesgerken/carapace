@@ -740,7 +740,9 @@
         "tokens": "tokens",
         "contextLimitHint": "Models with a smaller context keep theirs. Leave empty for the provider's value.",
         "cancel": "Cancel",
-        "add": "{count, plural, =0 {Add models} one {Add # model} other {Add # models}}"
+        "add": "{count, plural, =0 {Add models} one {Add # model} other {Add # models}}",
+        "offered": "{connection} · {count, plural, =0 {no models} one {# model} other {# models}} offered",
+        "loading": "Loading the provider's models"
     },
     "modelPicker": {
         "subscriptionTitle": "ChatGPT subscription · needs your own account",
@@ -762,18 +764,12 @@
             "wholeNumber": "{field} must be a positive whole number.",
             "nonNegativeWholeNumber": "{field} must be a non-negative whole number.",
             "number": "{field} must be a non-negative number.",
-            "providerRequired": "Provider is required for model {index}.",
-            "nameRequired": "Name is required for model {index}.",
-            "duplicateModel": "Model id {id} is used more than once.",
-            "rawSecretRequired": "Paste an API key for {id}, or choose another secret source.",
-            "secretValueRequired": "Secret reference is required for {id}.",
             "defaultRequired": "{field} default model is required.",
             "minInt": "{field} must be a whole number of at least {min}."
         },
         "sections": {
             "defaultModels": "Default models",
             "defaultBudgets": "Default budgets",
-            "catalog": "Model catalog",
             "compaction": "Compaction"
         },
         "fields": {
@@ -787,23 +783,16 @@
             "equivalentCostUsdHint": "List price, includes subscription usage that is not billed per token.",
             "toolCalls": "Tool calls",
             "autonomousToolCalls": "Autonomy limit (tool calls without you)",
-            "provider": "Provider",
-            "name": "Name",
-            "id": "ID",
             "maxInputTokens": "Max input tokens",
             "compactionThresholdTokens": "Compaction threshold (tokens)",
             "compactionThresholdTokensHint": "Context size at which this model's conversation is compacted automatically. Leave empty for 60 % of max input tokens, at most 250k.",
             "thinking": "Thinking",
             "thinkingBudgetTokens": "Thinking budget tokens",
-            "baseUrl": "Base URL",
             "vision": "Vision",
             "visionHint": "Accepts image input",
             "enabled": "Enabled",
             "enabledHint": "Selectable and usable for requests",
             "disabled": "Disabled",
-            "apiKeySource": "API key source",
-            "apiKey": "API key",
-            "secretReference": "Secret reference",
             "compaction": "Compaction",
             "memoryLow": "Memory: session extraction",
             "memoryHigh": "Memory: digests"
@@ -811,45 +800,112 @@
         "placeholders": {
             "selectModel": "Select model",
             "unlimited": "Unlimited",
-            "generatedId": "provider:name",
             "compactionThresholdDefault": "Default: {tokens}",
-            "keepSecret": "Keep configured secret",
             "memoryLowDefault": "Sentinel model",
             "memoryHighDefault": "Agent model"
         },
         "actions": {
             "save": "Save",
             "saving": "Saving",
-            "copySuffix": "(copy)",
-            "copyModel": "Duplicate model",
-            "addModel": "Add model",
-            "removeModel": "Remove model",
             "confirmRemoveModel": "Remove model \"{name}\"? This cannot be undone."
-        },
-        "secretSources": {
-            "none": "None",
-            "raw": "Raw value",
-            "env": "Environment variable",
-            "file": "File"
         },
         "thinking": {
             "default": "Default",
-            "true": "Enabled",
-            "false": "Disabled",
+            "true": "On",
+            "false": "Off",
             "minimal": "Minimal",
             "low": "Low",
             "medium": "Medium",
             "high": "High",
             "xhigh": "Extra high"
         },
-        "units": {
-            "tokens": "tokens"
-        },
         "compaction": {
             "modelDefault": "Default (title model)",
             "keepTurns": "Keep recent turns",
             "verbatimTurns": "Verbatim tool turns",
             "toolFloor": "Tool-output floor (tokens)"
+        },
+        "connection": {
+            "addTitle": "Add connection",
+            "editTitle": "Edit connection",
+            "edit": "Edit connection {name}",
+            "removeTitle": "Remove connection",
+            "remove": "Remove connection {name}",
+            "confirmRemove": "Remove connection \"{name}\"{count, plural, =0 {} one { and its model} other { and its # models}}? This cannot be undone.",
+            "type": "Type",
+            "types": {
+                "litellm": "LiteLLM",
+                "openai": "OpenAI",
+                "anthropic": "Anthropic",
+                "google": "Google AI Studio",
+                "google-vertex": "Google Vertex",
+                "openrouter": "OpenRouter",
+                "openai-compatible": "OpenAI-compatible",
+                "chatgpt": "ChatGPT subscription",
+                "other": "Other"
+            },
+            "baseUrl": "Base URL",
+            "name": "Name",
+            "prefix": "Prefix",
+            "prefixHint": "The prefix starts the ID of every new model, e.g. <code>{id}</code>. It cannot be changed later.",
+            "apiKey": "API key",
+            "sources": {
+                "none": "None",
+                "raw": "Save",
+                "env": "Environment variable",
+                "file": "File"
+            },
+            "values": {
+                "raw": "API key",
+                "env": "Name of the variable",
+                "file": "Path of the file on the server"
+            },
+            "keepKey": "Keep the stored key",
+            "noKeyVariable": "Uses {variable} from the server's environment.",
+            "noKeyVertex": "Uses the Google Cloud credentials from the server's environment.",
+            "noKey": "Requests are sent without a key.",
+            "chatgptHint": "Needs no key: every user signs in with their own ChatGPT subscription in the settings.",
+            "api": "API",
+            "apis": {
+                "chat": "Chat Completions",
+                "responses": "Responses"
+            },
+            "cancel": "Cancel",
+            "save": "Save",
+            "add": "Add",
+            "addModel": "Model",
+            "addModels": "Models",
+            "noModels": "No models yet.",
+            "keyStored": "Key stored",
+            "users": "Set up for {connected}/{total} users",
+            "ownSubscription": "Every user signs in with their own subscription",
+            "noUsers": "Nobody has signed in yet."
+        },
+        "model": {
+            "connection": "Connection",
+            "providerName": "Provider's name",
+            "search": "Search models",
+            "noMatches": "No model matches.",
+            "addTitle": "Add model",
+            "variantTitle": "Add variant",
+            "addVariant": "Add variant",
+            "remove": "Remove",
+            "close": "Close",
+            "suffix": "ID suffix",
+            "idHint": "The model's ID will be <code>{id}</code>. It cannot be changed later.",
+            "lockedByRole": "Used for: {roles}. Choose another model under Defaults to disable or remove this one.",
+            "tokens": "{tokens} tokens",
+            "thinkingOff": "Thinking off",
+            "thinkingBadge": "Thinking: {level}",
+            "tokensOf": "{tokens} of {reported} tokens",
+            "fromProvider": "from provider",
+            "notReported": "not reported by the provider",
+            "automatic": "automatic",
+            "overridden": "Overridden",
+            "reset": "Reset",
+            "resetField": "Reset {field}",
+            "reportedWindow": "The provider reports {tokens} tokens.",
+            "supportedLevels": "Only levels that this model supports."
         }
     },
     "home": {

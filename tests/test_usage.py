@@ -285,7 +285,7 @@ _MILLION_IN = RunUsage(input_tokens=1_000_000, output_tokens=100_000, requests=1
 
 
 def _proxied(name: str, provider: str = "openai-chat") -> AvailableModelEntry:
-    return AvailableModelEntry(provider=provider, name=name, id=f"proxy:{name}")
+    return model_entry(f"{provider}:{name}", id=f"proxy:{name}")
 
 
 @pytest.mark.parametrize(

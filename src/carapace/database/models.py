@@ -19,8 +19,10 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ..memory.models import PeriodDigest, Provenance, SessionExtraction, TaskEstimate
+from ..model_catalog import CatalogModel
 from ..models.automations import AutomationDefinition
 from ..models.compaction import SessionCompaction
+from ..models.config import Secret
 from ..models.session import SessionState
 from ..models.user import UserConfig
 from ..notifications.models import NotificationSubscription
@@ -368,15 +370,31 @@ class UserCodexCredentialsRow(Base):
     updated_at: Mapped[datetime] = mapped_column(UtcDateTime)
 
 
+class ModelConnectionRow(Base):
+    """A ModelConnection; the columns are its fields."""
+
+    __tablename__ = "model_connections"
+
+    prefix: Mapped[str] = mapped_column(String(256), primary_key=True)
+    type: Mapped[str] = mapped_column(String(32))
+    name: Mapped[str] = mapped_column(Text)
+    base_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    api: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    other_provider: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    api_key: Mapped[Secret | None] = mapped_column(PydanticJson(Secret), nullable=True)
+
+
 class ModelRow(Base):
     __tablename__ = "models"
 
-    # PK is the model_id (id override or provider:name); provider/name are queryable projections.
     id: Mapped[str] = mapped_column(String(256), primary_key=True)
-    provider: Mapped[str] = mapped_column(String(128), index=True)
+    connection: Mapped[str] = mapped_column(String(256), ForeignKey("model_connections.prefix"), index=True)
+    # The provider's name of the model.
     name: Mapped[str] = mapped_column(Text)
-    # Full AvailableModelEntry as a plain dict (model_entry_to_dict — keeps the excluded api_key).
+    # The explicitly set fields of the AvailableModelEntry, without the ones above.
     data: Mapped[dict[str, Any]] = mapped_column(JsonType)
+    # What the provider said about the model when it was last listed.
+    catalog: Mapped[CatalogModel | None] = mapped_column(PydanticJson(CatalogModel), nullable=True)
 
 
 class PlatformSettingRow(Base):

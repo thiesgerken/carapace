@@ -21,7 +21,7 @@ from pydantic_ai.usage import RequestUsage
 
 from carapace.config import build_config
 from carapace.models.compaction import FOLD_MARKER
-from carapace.models.config import AvailableModelEntry, CompactionConfig
+from carapace.models.config import CompactionConfig
 from carapace.security.context import SessionSecurity
 from carapace.security.sentinel import Sentinel
 from carapace.session.compaction import is_fold_message, split_merged_requests, tool_return_is_compacted
@@ -84,7 +84,7 @@ def _engine(tmp_path: Path, db_factory, models: _Models, *, threshold_tokens: in
     # A sentinel model that compacts locally (Anthropic would compact server-side).
     config.agent.available_models = [
         *config.agent.available_models,
-        AvailableModelEntry(provider="openai-chat", name="local", compaction_threshold_tokens=threshold_tokens),
+        model_entry("openai-chat:local", compaction_threshold_tokens=threshold_tokens),
     ]
     config.agent.sentinel_model = "openai-chat:local"
     engine = _make_engine(tmp_path, session_factory=db_factory, config=config)

@@ -64,7 +64,7 @@ def system_tokens(system: str, model: str) -> int:
 
 def ensure_fits_context(config: Config, model: str, input_tokens: int) -> None:
     """Fail before spending anything when the input cannot fit; unknown context windows pass."""
-    max_input_tokens = resolve_available_model_entry(config, model).max_input_tokens
+    max_input_tokens = resolve_available_model_entry(config, model).input_limit
     if max_input_tokens is not None and input_tokens > max_input_tokens:
         raise InputTooLargeError(f"input too large: ~{input_tokens:,} tokens, {model} accepts {max_input_tokens:,}")
 

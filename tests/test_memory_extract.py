@@ -27,11 +27,11 @@ from carapace.memory.models import (
 )
 from carapace.memory.outdated import current_versions
 from carapace.memory.prompts import SESSION_EXTRACT, system_prompt
-from carapace.models.config import AgentConfig, AvailableModelEntry, Config
+from carapace.models.config import Config
 from carapace.models.session import SessionState
 from carapace.models.user import UserConfig
 from carapace.usage import count_text_tokens
-from tests.model_entries import model_entry
+from tests.model_entries import agent_config, model_entry
 
 from .streaming_model import ReplayStreamModel
 
@@ -253,9 +253,8 @@ async def test_estimate_counts_prompt_and_caps_output() -> None:
 
 
 async def test_a_custom_model_id_is_estimated_and_billed_like_the_default_one() -> None:
-    entry = AvailableModelEntry(provider="openai-chat", name="anthropic/claude-haiku-5-5", id="proxy:haiku")
-    roles = {"model": entry.model_id, "sentinel_model": entry.model_id, "title_model": entry.model_id}
-    custom = _handler(_Recorder(), config=Config(agent=AgentConfig(**roles, available_models=[entry])))
+    entry = model_entry("openai-chat:anthropic/claude-haiku-5-5", id="proxy:haiku")
+    custom = _handler(_Recorder(), config=Config(agent=agent_config(entry)))
 
     outcome = await custom.run(_task(), entry.model_id)
     default_outcome = await _handler(_Recorder()).run(_task(), MODEL)
@@ -277,8 +276,8 @@ async def test_session_without_user_message_fails_loudly() -> None:
 
 
 def test_capped_settings_raise_the_cap_for_thinking_and_cache_the_system_prompt() -> None:
-    entry = AvailableModelEntry(provider="anthropic", name="claude-haiku-5-5", thinking="high")
-    config = Config(agent=AgentConfig(model=MODEL, sentinel_model=MODEL, title_model=MODEL, available_models=[entry]))
+    entry = model_entry("anthropic:claude-haiku-5-5", thinking="high")
+    config = Config(agent=agent_config(entry))
 
     settings = capped_model_settings(config, MODEL, SESSION_EXTRACT_OUTPUT_CAP)
 
@@ -288,8 +287,8 @@ def test_capped_settings_raise_the_cap_for_thinking_and_cache_the_system_prompt(
 
 
 async def test_run_fails_before_calling_the_model_when_input_exceeds_context() -> None:
-    entry = AvailableModelEntry(provider="anthropic", name="claude-haiku-5-5", max_input_tokens=100)
-    config = Config(agent=AgentConfig(model=MODEL, sentinel_model=MODEL, title_model=MODEL, available_models=[entry]))
+    entry = model_entry("anthropic:claude-haiku-5-5", max_input_tokens=100)
+    config = Config(agent=agent_config(entry))
     recorder = _Recorder()
 
     with pytest.raises(InputTooLargeError, match="input too large"):
