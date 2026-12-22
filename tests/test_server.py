@@ -1876,7 +1876,9 @@ def test_a_connection_that_cannot_list_its_models_is_not_added(client, admin_aut
 def test_only_offered_models_can_be_added_and_they_follow_the_provider(
     client, auth_headers, admin_auth_headers, litellm_offers
 ):
-    assert _connection(_add_proxy(client, admin_auth_headers), "proxy")["has_catalog"] is True
+    connected = _add_proxy(client, admin_auth_headers)
+    assert _connection(connected, "proxy")["has_catalog"] is True
+    assert [m["name"] for m in connected.json()["offered"]] == [_FLASH.name]
     catalog = client.get("/api/admin/platform/connections/proxy/catalog", headers=admin_auth_headers)
     assert [m["name"] for m in catalog.json()["models"]] == [_FLASH.name]
     assert client.get("/api/admin/platform/connections/proxy/catalog", headers=auth_headers).status_code == 403
@@ -2079,7 +2081,8 @@ def test_a_chatgpt_model_is_only_gone_if_every_login_could_be_asked(client, admi
 
     monkeypatch.setattr(model_catalogs, "fetch_chatgpt_catalog", fetch)
     chatgpt = {"prefix": "openai-codex", "type": "chatgpt", "name": "ChatGPT"}
-    client.post("/api/admin/platform/connections", headers=admin_auth_headers, json=chatgpt)
+    connected = client.post("/api/admin/platform/connections", headers=admin_auth_headers, json=chatgpt)
+    assert connected.json()["offered"] is None
     # Without any login there is nothing to ask, and nothing is wrong.
     assert _sync(client, admin_auth_headers, "openai-codex")["sync"] is None
 

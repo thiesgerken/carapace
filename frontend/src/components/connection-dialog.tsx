@@ -15,6 +15,7 @@ import {
   type PlatformConnectionInfo,
   type PlatformConnectionInput,
 } from "@/lib/api";
+import type { CatalogModel } from "@/lib/model-catalog";
 import { cn } from "@/lib/utils";
 
 type SecretSource = "none" | "raw" | "env" | "file";
@@ -57,7 +58,7 @@ export function suggestedPrefix(type: ConnectionType, taken: string[]): string {
   return prefix;
 }
 
-/** Adds a connection, or edits *connection*. *onSaved* gets the new catalog. */
+/** Adds a connection, or edits *connection*. *onSaved* gets the new catalog, and what the provider of a new connection offers. */
 export function ConnectionDialog({
   server,
   token,
@@ -71,7 +72,7 @@ export function ConnectionDialog({
   connection: PlatformConnectionInfo | null;
   takenPrefixes: string[];
   onClose: () => void;
-  onSaved: (catalog: PlatformConnectionInfo[]) => void;
+  onSaved: (catalog: PlatformConnectionInfo[], offered: CatalogModel[] | null) => void;
 }) {
   const t = useTranslations("platformSettings.connection");
   const dialogRef = useRef<HTMLDialogElement | null>(null);
@@ -114,9 +115,12 @@ export function ConnectionDialog({
       ...(takesKey(type) && !keepsStoredKey ? { api_key: source === "none" ? { source: null } : { source, value: secret } } : {}),
     };
     try {
-      onSaved(connection
-        ? await updatePlatformConnection(server, token, connection.prefix, input)
-        : await addPlatformConnection(server, token, { ...input, prefix }));
+      if (connection) {
+        onSaved(await updatePlatformConnection(server, token, connection.prefix, input), null);
+      } else {
+        const added = await addPlatformConnection(server, token, { ...input, prefix });
+        onSaved(added.connections, added.offered);
+      }
       dialogRef.current?.close();
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : String(saveError));

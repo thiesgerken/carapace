@@ -219,7 +219,7 @@ export function ModelPanel({ server, token, connection, model, roles, onClose, o
               className="grid grid-cols-4 gap-1 rounded-xl bg-inset p-1"
               optionClassName="min-h-9 px-1 text-muted-foreground has-checked:bg-background has-checked:text-foreground"
             />
-            {origin(t("fields.thinking"), thinking !== "default", t("model.fromProvider"), () => setThinking("default"))}
+            {origin(t("fields.thinking"), thinking !== "default", reported(catalog?.thinking ?? null), () => setThinking("default"))}
             {catalog?.thinking_efforts ? <p className="text-xs text-muted-foreground">{t("model.supportedLevels")}</p> : null}
           </div>
           {hasOpenAIApi(connection.type) ? (

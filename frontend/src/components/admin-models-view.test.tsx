@@ -145,7 +145,7 @@ test("adding a connection sends the suggested prefix and shows the new catalog",
   await withPage((method, path, body) => {
     if (method !== "GET") requests.push({ method, path, body });
     const added = { ...proxy, prefix: "proxy-2", name: "LiteLLM" };
-    return Response.json({ connections: method === "GET" ? [{ ...proxy, models: [model] }] : [proxy, added] });
+    return Response.json(method === "GET" ? { connections: [{ ...proxy, models: [model] }] } : { connections: [proxy, added], offered: null });
   }, async (container) => {
     await click(button(container, "Add connection"));
     await setInputValue(field(container, "Base URL"), "https://other.example.com");
@@ -158,7 +158,7 @@ test("adding a connection sends the suggested prefix and shows the new catalog",
       path: "connections",
       body: { type: "litellm", name: "LiteLLM", base_url: "https://other.example.com", api: "chat", api_key: { source: "raw", value: "secret" }, prefix: "proxy-2" },
     }]);
-    assert.equal(container.querySelector("dialog"), null);
+    assert.equal(container.querySelectorAll("dialog").length, 0);
     assert.equal(container.querySelectorAll("section").length, 2);
   });
 });
@@ -303,7 +303,9 @@ test("a new connection with a catalog goes on with picking its models", async ()
   const requests: unknown[] = [];
   await withPage((method, path, body) => {
     if (method !== "GET") requests.push({ path, body });
-    if (path === "connections/proxy/catalog") return Response.json({ models: [offered, { ...offered, name: "small", context_window: 32_000 }] });
+    // The server has just read the list to check the connection. Some proxies take seconds to answer it again.
+    assert.notEqual(path, "connections/proxy/catalog");
+    if (path === "connections") return Response.json({ connections: [listed], offered: [offered, { ...offered, name: "small", context_window: 32_000 }] });
     return Response.json({ connections: method === "GET" ? [] : [listed] });
   }, async (container) => {
     await click(button(container, "Add connection"));
@@ -321,7 +323,7 @@ test("a new connection with a catalog goes on with picking its models", async ()
       path: "models",
       body: { connection: "proxy", models: [{ name: offered.name, max_input_tokens: 200_000 }, { name: "small", max_input_tokens: null }] },
     }]);
-    assert.equal(container.querySelector("dialog"), null);
+    assert.equal(container.querySelectorAll("dialog").length, 0);
   });
 });
 
@@ -376,6 +378,16 @@ test("the panel tells the provider's values from overridden ones and resets to t
       path: "models/proxy%3Agemini/gemini-3.5-flash",
       body: { max_input_tokens: null, compaction_threshold_tokens: null, thinking: null, thinking_budget_tokens: null, vision: false, enabled: true },
     }]);
+  });
+});
+
+test("the panel doesn't claim a provider's value where there is none", async () => {
+  const catalog = { ...offered, context_window: null, vision: null, thinking: null, thinking_optional: null, thinking_efforts: null };
+  await withPage(() => Response.json({ connections: [{ ...listed, models: [{ ...model, vision: null, catalog }] }] }), async (container) => {
+    await click(row(container, "proxy:large"));
+    const text = container.querySelector("dialog")?.textContent ?? "";
+    assert.equal(text.match(/not reported by the provider/g)?.length, 3);
+    assert.doesNotMatch(text, /from provider/);
   });
 });
 
