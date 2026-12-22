@@ -1,3 +1,4 @@
+import { MODEL_KINDS, type CatalogModel } from "@/lib/model-catalog";
 import type {
   Attachment,
   BackgroundGroupSummary,
@@ -1255,25 +1256,27 @@ export interface PlatformSecretInfo {
   configured: boolean;
 }
 
-/** What an admin can change about a model. */
+/** What an admin can change about a model. Null follows the provider. */
 export interface PlatformModelSettings {
   max_input_tokens: number | null;
   compaction_threshold_tokens: number | null;
   thinking: boolean | "minimal" | "low" | "medium" | "high" | "xhigh" | null;
   thinking_budget_tokens: number | null;
-  vision: boolean;
+  vision: boolean | null;
   enabled: boolean;
 }
 
 export interface PlatformModelEntryInfo extends PlatformModelSettings {
   id: string;
   name: string;
+  /** What the provider said when the model was last listed. Null if it never was. */
+  catalog: CatalogModel | null;
 }
 
-export interface NewPlatformModel extends PlatformModelSettings {
+export interface NewPlatformModel extends Partial<PlatformModelSettings> {
   name: string;
   /** Ends the ID of a variant: a further model on the same provider model. */
-  id_suffix: string | null;
+  id_suffix?: string | null;
 }
 
 export const CONNECTION_TYPES = [
@@ -1294,6 +1297,8 @@ export interface PlatformConnectionInfo {
   api_key: PlatformSecretInfo;
   /** Null unless users sign in on their own. `connected` has the IDs of those who did. */
   users: { connected: string[]; total: number } | null;
+  /** Whether the provider lists its models. New ones can only be picked from that list then. */
+  has_catalog: boolean;
   models: PlatformModelEntryInfo[];
 }
 
@@ -1600,6 +1605,24 @@ function decodePlatformSecret(raw: unknown): PlatformSecretInfo {
   };
 }
 
+function optionalBoolean(value: unknown): boolean | null {
+  return typeof value === "boolean" ? value : null;
+}
+
+function decodeCatalogModel(raw: unknown): CatalogModel {
+  if (!isRecord(raw)) throw new Error("Invalid model in a provider's catalog");
+  return {
+    name: requireString(raw, "name"),
+    kind: MODEL_KINDS.find((kind) => kind === raw.kind) ?? null,
+    context_window: readNumber(raw, "context_window") ?? null,
+    vision: optionalBoolean(raw.vision),
+    tools: optionalBoolean(raw.tools),
+    thinking: optionalBoolean(raw.thinking),
+    thinking_optional: optionalBoolean(raw.thinking_optional),
+    thinking_efforts: readStringArray(raw, "thinking_efforts") ?? null,
+  };
+}
+
 function decodePlatformModelEntry(raw: unknown): PlatformModelEntryInfo {
   if (!isRecord(raw)) throw new Error("Invalid model in the platform catalog");
   const rawThinking = raw.thinking;
@@ -1619,8 +1642,9 @@ function decodePlatformModelEntry(raw: unknown): PlatformModelEntryInfo {
     compaction_threshold_tokens: readNumber(raw, "compaction_threshold_tokens") ?? null,
     thinking,
     thinking_budget_tokens: readNumber(raw, "thinking_budget_tokens") ?? null,
-    vision: readBoolean(raw, "vision"),
+    vision: optionalBoolean(raw.vision),
     enabled: readBoolean(raw, "enabled", true),
+    catalog: raw.catalog == null ? null : decodeCatalogModel(raw.catalog),
   };
 }
 
@@ -1643,6 +1667,7 @@ function decodePlatformConnection(raw: unknown): PlatformConnectionInfo {
     provider: requireString(raw, "provider"),
     api_key: decodePlatformSecret(raw.api_key),
     users: raw.users === null ? null : decodeSubscriptionUsers(raw.users),
+    has_catalog: readBoolean(raw, "has_catalog"),
     models: raw.models.map(decodePlatformModelEntry),
   };
 }
@@ -1862,6 +1887,20 @@ export function getPlatformCatalog(server: string, token: string): Promise<Platf
   return platformCatalogRequest(server, token, "models", "Failed to load the model catalog");
 }
 
+/** *id* as part of a path. Slashes stay as they are: some ingresses reject or decode an encoded one. */
+function idPath(id: string): string {
+  return id.split("/").map(encodeURIComponent).join("/");
+}
+
+/** The models that the provider of a connection offers right now. */
+export async function getConnectionCatalog(server: string, token: string, prefix: string): Promise<CatalogModel[]> {
+  const res = await fetch(`${server}/api/admin/platform/connections/${idPath(prefix)}/catalog`, { headers: headers(token) });
+  if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to load the provider's models"));
+  const raw: unknown = await res.json();
+  if (!isRecord(raw) || !Array.isArray(raw.models)) throw new Error("Invalid catalog response");
+  return raw.models.map(decodeCatalogModel);
+}
+
 /** Adds all *models* or none of them. */
 export function addPlatformModels(
   server: string,
@@ -1879,12 +1918,12 @@ export function updatePlatformModel(
   id: string,
   settings: PlatformModelSettings,
 ): Promise<PlatformConnectionInfo[]> {
-  const path = `models/${encodeURIComponent(id)}`;
+  const path = `models/${idPath(id)}`;
   return platformCatalogRequest(server, token, path, "Failed to update the model", { method: "PUT", body: settings });
 }
 
 export function removePlatformModel(server: string, token: string, id: string): Promise<PlatformConnectionInfo[]> {
-  const path = `models/${encodeURIComponent(id)}`;
+  const path = `models/${idPath(id)}`;
   return platformCatalogRequest(server, token, path, "Failed to remove the model", { method: "DELETE" });
 }
 
@@ -1903,12 +1942,12 @@ export function updatePlatformConnection(
   prefix: string,
   connection: PlatformConnectionInput,
 ): Promise<PlatformConnectionInfo[]> {
-  const path = `connections/${encodeURIComponent(prefix)}`;
+  const path = `connections/${idPath(prefix)}`;
   return platformCatalogRequest(server, token, path, "Failed to update the connection", { method: "PUT", body: connection });
 }
 
 export function removePlatformConnection(server: string, token: string, prefix: string): Promise<PlatformConnectionInfo[]> {
-  const path = `connections/${encodeURIComponent(prefix)}`;
+  const path = `connections/${idPath(prefix)}`;
   return platformCatalogRequest(server, token, path, "Failed to remove the connection", { method: "DELETE" });
 }
 
