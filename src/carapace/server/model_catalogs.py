@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import os
+from collections import Counter
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass
+from decimal import Decimal
 
 from ..codex_auth import CodexAccounts
 from ..model_catalog import (
@@ -19,7 +21,7 @@ from ..model_catalog import (
     fetch_openai_compatible_catalog,
     fetch_openrouter_catalog,
 )
-from ..models.config import AvailableModelEntry, ConnectionType, ModelConnection, ModelOrigin
+from ..models.config import AgentConfig, AvailableModelEntry, ConnectionType, ModelConnection, ModelOrigin
 from ..usage import list_token_price
 
 
@@ -114,6 +116,33 @@ async def _fetch_from_endpoint(connection: ModelConnection) -> Listing:
 def estimated_price(origin: ModelOrigin, catalog: CatalogModel | None) -> TokenPrice | None:
     """carapace's own list price, only if the provider reports none. None if that isn't known either."""
     return None if catalog is not None and catalog.price is not None else list_token_price(origin)
+
+
+def ordered_connections(agent: AgentConfig) -> list[ModelConnection]:
+    """What the instance runs on comes first, and what is disabled last.
+
+    The total number of models doesn't count, or a connection would move while an admin adds models to it.
+    """
+    role_models = set(agent.role_models.values())
+    models_in_use = Counter(e.connection.prefix for e in agent.available_models if e.model_id in role_models)
+    return sorted(
+        agent.connections, key=lambda c: (not c.enabled, -models_in_use[c.prefix], c.name.casefold(), c.prefix)
+    )
+
+
+def _by_price(entry: AvailableModelEntry) -> tuple[bool, Decimal, Decimal, str, str]:
+    """Sorts the cheapest model first and those without a known price last. Variants of a model stay together."""
+    price = (entry.catalog.price if entry.catalog is not None else None) or list_token_price(entry.origin)
+    name = entry.name.casefold()
+    if price is None:
+        return True, Decimal(0), Decimal(0), name, entry.model_id
+    return False, price.input, price.output or Decimal(0), name, entry.model_id
+
+
+def ordered_models(agent: AgentConfig, entries: Iterable[AvailableModelEntry]) -> list[AvailableModelEntry]:
+    """*entries* in the order that every list of models shows: by connection, then by price."""
+    position = {connection.prefix: index for index, connection in enumerate(ordered_connections(agent))}
+    return sorted(entries, key=lambda entry: (position[entry.connection.prefix], *_by_price(entry)))
 
 
 def listed_names(entries: Iterable[AvailableModelEntry], prefix: str) -> set[str]:

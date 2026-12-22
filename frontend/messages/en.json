@@ -369,8 +369,7 @@
             "noLimit": "no limit",
             "overBudget": "This exceeds the remaining budget. Tasks beyond it wait in the queue until the budget window resets.",
             "model": "Model",
-            "roleDefault": "Role default",
-            "roleDefaultResolved": "Role default ({models})",
+            "default": "Default",
             "nothingToRun": "Nothing to run in this selection. Only pending and failed tasks run.",
             "unestimated": "{count, plural, one {# task has no estimate.} other {# tasks have no estimate.}} Mirrors cost nothing. A task whose input cannot be prepared fails again before any call.",
             "cancel": "Cancel",
@@ -630,10 +629,9 @@
             "previewPrompts": "Preview system prompts"
         },
         "defaults": {
-            "serverDefault": "Server default",
-            "currentModel": "{model}",
+            "platformDefault": "Platform default",
             "noLimit": "No limit",
-            "serverDefaultTokens": "Server default ({tokens})"
+            "platformDefaultTokens": "Platform default ({tokens})"
         },
         "placeholders": {
             "addIdentifier": "Add identifier, Enter or comma"
@@ -674,9 +672,7 @@
             "agentIcon": "A single emoji used as the favicon and sidebar logo. Leave empty for the default.",
             "memoryAutoMode": "Run pending memory tasks automatically while the budget allows. Off means tasks only run when you start them.",
             "timezone": "Defines memory weeks, months and budget windows.",
-            "memoryLow": "memory_low: summarizes single sessions. A cheap model is enough.",
-            "memoryHigh": "memory_high: writes weekly and monthly digests. Use a stronger model.",
-            "memoryPromptBudget": "How much recent memory a new session's system prompt includes. Empty uses the server default, 0 turns it off."
+            "memoryPromptBudget": "How much recent memory a new session's system prompt includes. Empty uses the platform default, 0 turns it off."
         },
         "chatgpt": {
             "description": "Use your own ChatGPT subscription for openai-codex models instead of the platform's API keys. Usage counts against your subscription limits; cost figures show the equivalent API price.",
@@ -748,7 +744,17 @@
         "listPrice": "List price",
         "spoken": "{listPrice, select, true {List price: } other {}}input {input}{hasOutput, select, true {, output {output}} other {}} per million tokens{estimated, select, true {, estimated} other {}}"
     },
+    "modelRoles": {
+        "agent": "Leads the conversations and uses the tools",
+        "sentinel": "Reviews what leaves the sandbox",
+        "title": "Names new sessions",
+        "compaction": "Summarizes long conversations",
+        "memory_low": "Summarizes single sessions, a cheap model is enough",
+        "memory_high": "Writes weekly and monthly digests, a strong model pays off"
+    },
     "modelPicker": {
+        "listPrices": "List prices",
+        "other": "Other",
         "subscriptionTitle": "ChatGPT subscription · needs your own account",
         "subscriptionHint": "These models run on your own ChatGPT plan, not through the platform.",
         "connect": "Connect ChatGPT subscription",

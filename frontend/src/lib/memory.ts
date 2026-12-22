@@ -33,12 +33,12 @@ const TASK_MODEL_ROLES: Record<MemoryTaskKind, MemoryModelRole | null> = {
   mirror: null,
 };
 
-/** The model(s) a run of these task kinds resolves to without an override; null when none needs a model. */
-export function roleDefaultModels(kinds: readonly MemoryTaskKind[], models: Record<MemoryModelRole, string>): string | null {
-  const roles = (["memory_low", "memory_high"] as const).filter((role) => kinds.some((kind) => TASK_MODEL_ROLES[kind] === role));
-  if (roles.length === 0) return null;
-  if (roles.length === 1 || models.memory_low === models.memory_high) return models[roles[0]];
-  return `low: ${models.memory_low} · high: ${models.memory_high}`;
+/** The models that a run of these task kinds uses without an override: one if all its roles have the same, none if no kind needs a model. */
+export function roleDefaultModels(kinds: readonly MemoryTaskKind[], models: Record<MemoryModelRole, string>): { role: MemoryModelRole; model: string }[] {
+  const defaults = (["memory_low", "memory_high"] as const)
+    .filter((role) => kinds.some((kind) => TASK_MODEL_ROLES[kind] === role))
+    .map((role) => ({ role, model: models[role] }));
+  return defaults.filter(({ model }, index) => index === 0 || model !== defaults[0].model);
 }
 
 /**

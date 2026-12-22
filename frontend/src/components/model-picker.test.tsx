@@ -4,14 +4,15 @@ import { NextIntlClientProvider } from "next-intl";
 import { useEffect, useState } from "react";
 
 import messages from "../../messages/en.json";
-import { click, installDom, renderReact, runInAct } from "../../test/react-test-utils";
+import { click, installDom, renderReact, runInAct, setInputValue } from "../../test/react-test-utils";
 import type { AvailableModelInfo } from "@/lib/api";
 import type { SessionInfo } from "@/lib/types";
 
 import { ChatInput } from "./chat-input";
 import { ChatGptConnectionProvider, useLockedRoles } from "./chatgpt-connection";
 import { LockedModelNotice } from "./locked-model-notice";
-import { ModelPicker } from "./model-picker";
+import { ModelPicker, withSelectedModelOption } from "./model-picker";
+import { RoleModelRow } from "./role-model-row";
 
 const SERVER = "https://carapace.example.test";
 const CODEX = { id: "openai-codex:gpt-5.5", provider: "openai-codex", name: "gpt-5.5" };
@@ -52,7 +53,13 @@ async function renderFor(connection: { connected: boolean | null }, node: React.
   await settle();
   return {
     container: view.container,
-    option: (id: string) => Array.from(view.container.querySelectorAll("[role=option]")).find((option) => option.textContent?.includes(id)),
+    /** By the whole ID: the group has its first part, or the provider if the ID has no prefix. */
+    option: (id: string) => {
+      const label = (option: Element) => option.closest("[role=group]")?.getAttribute("aria-label")?.split(" · ")[0];
+      return Array.from(view.container.querySelectorAll("[role=group] [role=option]")).find((option) => (
+        [`${label(option)}:${option.querySelector(".font-medium")?.textContent}`, option.querySelector(".font-medium")?.textContent].includes(id)
+      ));
+    },
     async cleanup() {
       await view.unmount();
       globalThis.fetch = originalFetch;
@@ -137,6 +144,80 @@ test("prices are told apart as reported, estimated and unknown, and the list exp
     } finally {
       await other.cleanup();
     }
+  }
+});
+
+/** Every group with its options, by what identifies them: the rest of the ID, and the provider's name where it differs. */
+function groups(container: HTMLElement): [string | null, (string | undefined)[]][] {
+  return Array.from(container.querySelectorAll("[role=group]")).map((group) => [
+    group.getAttribute("aria-label"),
+    Array.from(group.querySelectorAll("[role=option]")).map((option) => option.querySelector(".font-mono")?.textContent ?? undefined),
+  ]);
+}
+
+const MANY: AvailableModelInfo[] = [
+  { id: "proxy:gemini-3.5-flash-lite", provider: "openai-chat", name: "google/gemini-3.5-flash-lite", max_input_tokens: 1_000_000 },
+  { id: "proxy:gemini-3.5-flash", provider: "openai-chat", name: "gemini-3.5-flash" },
+  { id: "proxy:gemini-3.5-flash-off", provider: "openai-chat", name: "gemini-3.5-flash" },
+  { ...CODEX, estimated_price: { input: "5", output: "30" } },
+  // Migrated models: the first colon of an ID isn't always the end of a prefix.
+  { id: "legacy", provider: "groq", name: "legacy" },
+  { id: "llama3:8b", provider: "groq", name: "llama3:8b" },
+];
+
+test("models are grouped by connection in the server's order, and rows leave out what the group says", async () => {
+  const page = await renderFor({ connected: true }, (
+    <ModelPicker value="gone:old" entries={withSelectedModelOption(MANY, "gone:old")} onChange={() => undefined} disabled={false} defaultLabel="Default" />
+  ));
+  try {
+    const trigger = page.container.querySelector("button")!;
+    assert.equal(trigger.textContent, "oldgone");
+    await click(trigger);
+    assert.deepEqual(groups(page.container), [
+      ["proxy", ["gemini-3.5-flash-lite google/gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.5-flash-off"]],
+      ["openai-codex · List prices", ["gpt-5.5"]],
+      ["groq", ["legacy", "llama3:8b"]],
+      ["gone", ["old"]],
+    ]);
+    const search = async (query: string) => {
+      await setInputValue(page.container.querySelector("input")!, query);
+      return groups(page.container).flatMap(([, options]) => options.map((option) => option?.split(" ")[0]));
+    };
+    assert.deepEqual(await search("Google  LITE"), ["gemini-3.5-flash-lite"]);
+    assert.deepEqual(await search("groq 8b"), ["llama3:8b"]);
+    assert.deepEqual(await search("lite 8b"), []);
+  } finally {
+    await page.cleanup();
+  }
+});
+
+test("the default names the models that apply, closed and in the list", async () => {
+  const defaultModels = [{ id: "proxy:gemini-3.5-flash", label: "Digests" }, { id: "gone:old" }];
+  const page = await renderFor({ connected: true }, (
+    <ModelPicker value={null} entries={MANY} onChange={() => undefined} disabled={false} defaultLabel="Default" defaultModels={defaultModels} />
+  ));
+  try {
+    const shown = "DefaultDigests: proxy:gemini-3.5-flashgone:old";
+    const trigger = page.container.querySelector("button")!;
+    assert.equal(trigger.textContent, shown);
+    await click(trigger);
+    assert.equal(page.container.querySelector("[role=option]")?.textContent, shown);
+  } finally {
+    await page.cleanup();
+  }
+});
+
+test("a role's picker is named by the role and described by what it does", async () => {
+  const page = await renderFor({ connected: true }, (
+    <RoleModelRow role="sentinel" label="Sentinel" value={SONNET.id} entries={[SONNET]} onChange={() => undefined} disabled={false} defaultLabel="Default" />
+  ));
+  try {
+    const trigger = page.container.querySelector("button")!;
+    const texts = (attribute: string) => trigger.getAttribute(attribute)?.split(" ").map((id) => document.getElementById(id)?.textContent);
+    assert.deepEqual(texts("aria-labelledby"), ["Sentinel", trigger.textContent]);
+    assert.deepEqual(texts("aria-describedby"), [messages.modelRoles.sentinel]);
+  } finally {
+    await page.cleanup();
   }
 });
 

@@ -35,6 +35,7 @@ import { useAppLocale } from "@/components/locale-provider";
 import { ModelPicker, withSelectedModelOption } from "@/components/model-picker";
 import { SwitchTrack } from "@/components/switch-row";
 import { useDismiss } from "@/hooks/use-dismiss";
+import { useDefaultModels } from "@/hooks/use-default-models";
 import { useOwnerSessions } from "@/hooks/use-owner-sessions";
 import {
   type AvailableModelInfo,
@@ -137,6 +138,7 @@ export function AutomationDetail({
   const [runNotice, setRunNotice] = useState<string | null>(null);
   const [runDialogOpen, setRunDialogOpen] = useState(false);
   const [models, setModels] = useState<AvailableModelInfo[]>([]);
+  const defaultModels = useDefaultModels(server, token);
   const [detectedTimeZone] = useState(browserTimeZone);
 
   useEffect(() => {
@@ -259,16 +261,17 @@ export function AutomationDetail({
     if (icon !== base.icon) saveNow("icon", { icon });
   }
 
-  const modelRow = (field: ModelField, label: string) => (
-    <label className="flex items-center gap-2.5 text-sm text-muted-foreground">
-      <span className="w-16 shrink-0">{label}</span>
-      <span className="min-w-0 flex-1 text-foreground">
+  const modelRow = (field: ModelField, role: "agent" | "sentinel" | "title", label: string) => (
+    <label className="flex flex-col gap-1.5">
+      <span className="text-xs font-medium text-muted-foreground">{label}</span>
+      <span className="text-foreground">
         <ModelPicker
           value={base[field] ?? null}
           entries={withSelectedModelOption(models, base[field])}
           onChange={(value) => saveNow(field, { [field]: value })}
           disabled={busy}
           defaultLabel={tRoot("commandResult.models.default")}
+          defaultModels={defaultModels ? [{ id: defaultModels.own[role] ?? defaultModels.platform[role] }] : undefined}
         />
       </span>
     </label>
@@ -470,9 +473,9 @@ export function AutomationDetail({
                   </Group>
                   {showSessionOptions ? (
                     <Group title={t("fields.models")}>
-                      {modelRow("agent_model_name", t("fields.agentModel"))}
-                      {modelRow("sentinel_model_name", t("fields.sentinelModel"))}
-                      {modelRow("title_model_name", t("fields.titleModel"))}
+                      {modelRow("agent_model_name", "agent", t("fields.agentModel"))}
+                      {modelRow("sentinel_model_name", "sentinel", t("fields.sentinelModel"))}
+                      {modelRow("title_model_name", "title", t("fields.titleModel"))}
                     </Group>
                   ) : null}
                 </div>

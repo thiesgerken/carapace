@@ -107,10 +107,10 @@ test("a model that is gone is offered only to the role that has it, and one of a
       for (const index of [0, 1]) {
         const trigger = view.container.querySelectorAll("button[aria-haspopup=listbox]")[index]!;
         await click(trigger);
-        offered.push(Array.from(view.container.querySelectorAll("[role=option]")).map((option) => option.textContent ?? "").filter((text) => text.startsWith("proxy:")));
+        offered.push(Array.from(view.container.querySelectorAll("[role=option]")).map((option) => option.textContent ?? "").filter((text) => !text.startsWith(english.platformSettings.placeholders.selectModel)));
         await click(trigger);
       }
-      assert.deepEqual(offered.map((texts) => texts.map((text) => text.match(/^proxy:(small|large|off|disconnected)/)?.[1]).sort()), [["large", "small"], ["small"]]);
+      assert.deepEqual(offered.map((texts) => texts.map((text) => text.match(/^(small|large|off|disconnected)/)?.[1]).sort()), [["large", "small"], ["small"]]);
     } finally {
       await view.unmount();
     }

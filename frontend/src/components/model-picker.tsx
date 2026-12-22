@@ -1,45 +1,51 @@
 "use client";
 
 import { useEffect, useId, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
-import { ArrowRight, Check, ChevronDown, Lock, User } from "lucide-react";
+import { ArrowRight, Check, ChevronDown, Lock, Search, User } from "lucide-react";
 import Link from "next/link";
-import { useLocale, useTranslations } from "next-intl";
+import { useTranslations } from "next-intl";
+import { ModelLogo } from "@/components/brand-logos";
 import { useModelLock } from "@/components/chatgpt-connection";
 import { ModelPrice, PriceLegend } from "@/components/model-price";
+import { compactTokens } from "@/components/model-row";
 import type { AvailableModelInfo } from "@/lib/api";
 import { SUBSCRIPTION_PROVIDER } from "@/lib/model-catalog";
 import { cn } from "@/lib/utils";
 
-function formatContextWindow(value: number, locale: string): string {
-  return `${new Intl.NumberFormat(locale).format(value)} ctx`;
+/** The prefix of the entry's connection and the rest of its ID. A migrated model can have an ID without a prefix. */
+function splitId({ id, provider, name }: AvailableModelInfo): [string | null, string] {
+  const colon = id.indexOf(":");
+  // Without a provider, nothing but the ID is known, so its name says nothing about the prefix.
+  return colon < 0 || (provider && id === name) ? [null, id] : [id.slice(0, colon), id.slice(colon + 1)];
 }
 
-function formatModelSecondaryLabel(entry: AvailableModelInfo): string | null {
-  if (!entry.provider || !entry.name) {
-    return null;
+/** The entries by connection, in the order they came in: the server sorts them. Without a prefix, they go by provider. */
+function groupEntries(entries: AvailableModelInfo[]): [string, AvailableModelInfo[]][] {
+  const groups = new Map<string, AvailableModelInfo[]>();
+  for (const entry of entries) {
+    const key = splitId(entry)[0] ?? entry.provider;
+    const group = groups.get(key);
+    if (group) group.push(entry);
+    else groups.set(key, [entry]);
   }
-
-  const fallbackId = `${entry.provider}:${entry.name}`;
-  return entry.id !== fallbackId ? fallbackId : null;
+  return [...groups];
 }
 
-function formatModelContextLabel(entry: AvailableModelInfo, locale: string): string | null {
-  return typeof entry.max_input_tokens === "number" ? formatContextWindow(entry.max_input_tokens, locale) : null;
+function matches({ id, provider, name }: AvailableModelInfo, words: string[]): boolean {
+  const text = `${id} ${provider} ${name}`.toLowerCase();
+  return words.every((word) => text.includes(word));
 }
 
 function hasPrice(entry: AvailableModelInfo): boolean {
   return Boolean(entry.price ?? entry.estimated_price);
 }
 
+function isSubscription(entry: AvailableModelInfo): boolean {
+  return entry.provider === SUBSCRIPTION_PROVIDER;
+}
+
 function EntryPrice({ entry, compact }: { entry: AvailableModelInfo; compact?: boolean }) {
-  const t = useTranslations("modelPrice");
-  const subscription = entry.provider === SUBSCRIPTION_PROVIDER;
-  return (
-    <>
-      {subscription ? <span aria-hidden="true">{t("listPrice")} </span> : null}
-      <ModelPrice reported={entry.price ?? null} estimated={entry.estimated_price ?? null} subscription={subscription} compact={compact} />
-    </>
-  );
+  return <ModelPrice reported={entry.price ?? null} estimated={entry.estimated_price ?? null} subscription={isSubscription(entry)} compact={compact} />;
 }
 
 export function withSelectedModelOption(
@@ -56,15 +62,48 @@ export function withSelectedModelOption(
   return [...entries, { id: normalizedId, provider: "", name: normalizedId, max_input_tokens: null }];
 }
 
-interface ModelPickerProps {
+/** A model that applies while none is chosen, with a *label* if there are several. */
+export interface DefaultModel {
+  id: string;
+  label?: string;
+}
+
+export interface ModelPickerProps {
   value: string | null | undefined;
   entries: AvailableModelInfo[];
   onChange: (value: string | null) => void;
   disabled: boolean;
+  /** Names the choice of no model. */
   defaultLabel: string;
-  defaultDescription?: string;
+  /** What that choice comes down to. Empty while that is unknown, or if a model has to be chosen. */
+  defaultModels?: DefaultModel[];
   /** The choice applies to every user, so the lack of an own ChatGPT subscription locks nothing. */
   forAllUsers?: boolean;
+  /** Elements that name and describe the picker, where no <label> is around it. */
+  labelId?: string;
+  descriptionId?: string;
+}
+
+/** The choice of no model, with the models that apply then. */
+function DefaultChoice({ label, models, entries, logoClassName }: { label: string; models: DefaultModel[]; entries: AvailableModelInfo[]; logoClassName: string }) {
+  const logo = ({ id }: DefaultModel, size: string) => (
+    <ModelLogo name={entries.find((entry) => entry.id === id)?.name || id} className={cn("shrink-0 opacity-60", size)} />
+  );
+  const single = models.length === 1;
+  return (
+    <>
+      {single ? logo(models[0], logoClassName) : null}
+      <span className="min-w-0 flex-1 leading-tight">
+        <span className="block text-sm font-medium text-muted-foreground">{label}</span>
+        {models.map((model) => (
+          <span key={model.label ?? model.id} className="mt-1 flex items-center gap-1.5 text-[11px] text-muted-foreground">
+            {single ? null : logo(model, "h-3.5 w-3.5")}
+            <span className="min-w-0 break-all">{model.label ? `${model.label}: ` : null}<span className="font-mono">{model.id}</span></span>
+          </span>
+        ))}
+      </span>
+    </>
+  );
 }
 
 function ModelOption({ entry, selected, onSelect, lockedHintId }: {
@@ -74,8 +113,9 @@ function ModelOption({ entry, selected, onSelect, lockedHintId }: {
   /** Set on a locked model: the element that explains why it can't be chosen. */
   lockedHintId?: string;
 }) {
-  const secondaryLabel = formatModelSecondaryLabel(entry);
-  const contextLabel = formatModelContextLabel(entry, useLocale());
+  const ownId = splitId(entry)[1];
+  // A variant's ID is the provider's name with a suffix. A model that is no longer known has its ID as its name.
+  const namedLikeId = [entry.id, ownId].includes(entry.name) || ownId.startsWith(`${entry.name}-`);
   const locked = lockedHintId !== undefined;
   return (
     <button
@@ -87,37 +127,80 @@ function ModelOption({ entry, selected, onSelect, lockedHintId }: {
       aria-describedby={lockedHintId}
       onClick={locked ? undefined : onSelect}
       className={cn(
-        "mt-1 block w-full rounded-xl px-3 py-2.5 text-left transition-colors",
+        "flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left transition-colors",
         locked && "cursor-not-allowed text-muted-foreground",
         selected ? "bg-accent text-accent-foreground" : !locked && "hover:bg-accent/50",
       )}
     >
-      <span className="flex items-start justify-between gap-3">
-        <span className="min-w-0 flex-1">
-          <span className="block break-all font-mono text-xs font-medium leading-tight">{entry.id}</span>
-          {secondaryLabel && (
-            <span className="mt-0.5 block break-all text-xs text-muted-foreground">{secondaryLabel}</span>
-          )}
+      <ModelLogo name={entry.name || entry.id} className={cn("h-4 w-4 shrink-0", locked && "opacity-50")} />
+      <span className="flex min-w-0 flex-1 flex-col gap-x-4 gap-y-0.5 @md:flex-row @md:items-center">
+        <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 break-all font-mono text-xs leading-tight">
+          <span className="font-medium">{ownId}</span>
+          {entry.name && !namedLikeId ? <>{" "}<span className="text-[11px] text-muted-foreground">{entry.name}</span></> : null}
         </span>
-        {selected && <Check aria-hidden="true" className="h-4 w-4 shrink-0" />}
-        {locked && <Lock aria-hidden="true" className="h-4 w-4 shrink-0" />}
+        {/* Keeps its columns without a value, so that those of all rows line up. */}
+        <span className="flex flex-wrap items-baseline gap-x-3 text-[11px] text-muted-foreground">
+          <span className="@md:w-10 @md:text-right">{entry.max_input_tokens ? compactTokens(entry.max_input_tokens) : null}</span>
+          <span className="ml-auto @md:w-36 @md:text-right">{hasPrice(entry) ? <EntryPrice entry={entry} /> : null}</span>
+        </span>
       </span>
-      {/* Below the icon and not beside it, so that the prices of all options line up. */}
-      {contextLabel || hasPrice(entry) ? (
-        <span className="mt-0.5 flex flex-wrap items-baseline justify-between gap-x-3 text-[11px] text-muted-foreground">
-          <span>{contextLabel}</span>
-          {hasPrice(entry) ? <span className="ml-auto"><EntryPrice entry={entry} /></span> : null}
-        </span>
-      ) : null}
+      <span className="w-4 shrink-0">
+        {selected ? <Check aria-hidden="true" className="h-4 w-4 text-primary" /> : locked ? <Lock aria-hidden="true" className="h-3.5 w-3.5" /> : null}
+      </span>
     </button>
   );
 }
 
-export function ModelPicker({ value, entries, onChange, disabled, defaultLabel, defaultDescription, forAllUsers = false }: ModelPickerProps) {
+function ModelGroups({ entries, value, onSelect, lockedHintId }: {
+  entries: AvailableModelInfo[];
+  value: string | null;
+  onSelect: (id: string) => void;
+  lockedHintId?: string;
+}) {
+  const t = useTranslations("modelPicker");
+  return groupEntries(entries).map(([key, group]) => {
+    const name = key || t("other");
+    const label = group.some((entry) => isSubscription(entry) && hasPrice(entry)) ? `${name} · ${t("listPrices")}` : name;
+    return (
+      <div key={key} role="group" aria-label={label}>
+        <div aria-hidden="true" className="break-all px-3 pb-1 pt-3 text-[11px] font-medium text-muted-foreground">{label}</div>
+        {group.map((entry) => (
+          <ModelOption key={entry.id} entry={entry} selected={entry.id === value} onSelect={() => onSelect(entry.id)} lockedHintId={lockedHintId} />
+        ))}
+      </div>
+    );
+  });
+}
+
+/** What the closed picker shows of the chosen model. */
+function SelectedModel({ entry }: { entry: AvailableModelInfo }) {
+  const t = useTranslations("modelPrice");
+  const [prefix, ownId] = splitId(entry);
+  const details = [prefix, entry.max_input_tokens ? compactTokens(entry.max_input_tokens) : null].filter(Boolean).join(" · ");
+  return (
+    <>
+      <ModelLogo name={entry.name || entry.id} className="h-5 w-5 shrink-0" />
+      <span className="min-w-0 flex-1 leading-tight">
+        <span className="block break-all font-mono text-xs font-medium">{ownId}</span>
+        <span className="mt-1 flex flex-wrap items-baseline gap-x-2 text-[11px] text-muted-foreground empty:hidden">
+          {details ? <span className="break-all">{details}</span> : null}
+          {hasPrice(entry) ? (
+            <span>{isSubscription(entry) ? <span aria-hidden="true">{t("listPrice")} </span> : null}<EntryPrice entry={entry} compact /></span>
+          ) : null}
+        </span>
+      </span>
+    </>
+  );
+}
+
+const NO_MODELS: DefaultModel[] = [];
+
+export function ModelPicker({ value, entries, onChange, disabled, defaultLabel, defaultModels = NO_MODELS, forAllUsers = false, labelId, descriptionId }: ModelPickerProps) {
   const tModels = useTranslations("commandResult.models");
   const t = useTranslations("modelPicker");
   const lockedForUser = useModelLock();
   const lockedId = useId();
+  const triggerId = useId();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -176,19 +259,10 @@ export function ModelPicker({ value, entries, onChange, disabled, defaultLabel, 
   const normalizedValue = value?.trim() || null;
   const selected = normalizedValue ? entries.find((entry) => entry.id === normalizedValue) ?? null : null;
   const triggerLabel = selected?.id ?? defaultLabel;
-  const normalizedQuery = query.trim().toLowerCase();
   const filteredEntries = useMemo(() => {
-    if (!normalizedQuery) {
-      return entries;
-    }
-
-    return entries.filter((entry) => {
-      const searchableParts = [entry.id, entry.provider, entry.name]
-        .filter((part): part is string => typeof part === "string" && part.length > 0)
-        .map((part) => part.toLowerCase());
-      return searchableParts.some((part) => part.includes(normalizedQuery));
-    });
-  }, [entries, normalizedQuery]);
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    return entries.filter((entry) => matches(entry, words));
+  }, [entries, query]);
   const isLocked = (entry: AvailableModelInfo) => !forAllUsers && lockedForUser(entry.id);
   const usableEntries = filteredEntries.filter((entry) => !isLocked(entry));
   const lockedEntries = filteredEntries.filter(isLocked);
@@ -220,7 +294,11 @@ export function ModelPicker({ value, entries, onChange, disabled, defaultLabel, 
     <div ref={rootRef} className="relative">
       <button
         ref={triggerRef}
+        id={triggerId}
         type="button"
+        // Its own text belongs to the name, as it does within a <label>.
+        aria-labelledby={labelId ? `${labelId} ${triggerId}` : undefined}
+        aria-describedby={descriptionId}
         onClick={() => {
           if (open) {
             closePicker();
@@ -238,15 +316,9 @@ export function ModelPicker({ value, entries, onChange, disabled, defaultLabel, 
         aria-haspopup="listbox"
         aria-expanded={open}
       >
-        {selected ? (
-          // The price wraps below the name before it takes any room from it.
-          <span className="flex min-w-0 flex-1 flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 leading-tight">
-            <span className="min-w-0 break-all font-mono text-xs">{triggerLabel}</span>
-            {hasPrice(selected) ? <span className="text-[11px] text-muted-foreground"><EntryPrice entry={selected} compact /></span> : null}
-          </span>
-        ) : (
-          <span className="min-w-0 break-all text-sm font-medium leading-tight text-muted-foreground">{defaultLabel}</span>
-        )}
+        <span className="flex min-w-0 flex-1 items-center gap-3">
+          {selected ? <SelectedModel entry={selected} /> : <DefaultChoice label={defaultLabel} models={defaultModels} entries={entries} logoClassName="h-5 w-5" />}
+        </span>
         <span className="flex shrink-0 items-center gap-1.5 text-muted-foreground">
           {selected && isLocked(selected) ? (
             <>
@@ -260,7 +332,8 @@ export function ModelPicker({ value, entries, onChange, disabled, defaultLabel, 
 
       {open && (
         <div className="absolute z-30 mt-2 w-full overflow-hidden rounded-2xl border border-border bg-background shadow-xl">
-          <div className="border-b border-border/70 p-2">
+          <div className="flex items-center gap-2.5 border-b border-border/70 px-5">
+            <Search aria-hidden="true" className="h-4 w-4 shrink-0 text-muted-foreground" />
             <input
               ref={filterInputRef}
               type="text"
@@ -273,10 +346,10 @@ export function ModelPicker({ value, entries, onChange, disabled, defaultLabel, 
                 }
               }}
               placeholder={tModels("filterPlaceholder")}
-              className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm outline-none transition-colors focus:border-ring focus:ring-2 focus:ring-ring/30"
+              className="w-full bg-transparent py-3 text-sm outline-none"
             />
           </div>
-          <div className="max-h-72 overflow-y-auto p-2">
+          <div className="@container max-h-96 overflow-y-auto p-2">
             <div role="listbox">
               <button
                 type="button"
@@ -284,17 +357,12 @@ export function ModelPicker({ value, entries, onChange, disabled, defaultLabel, 
                 aria-selected={!selected}
                 onClick={() => select(null)}
                 className={cn(
-                  "flex w-full items-start justify-between gap-3 rounded-xl px-3 py-2.5 text-left transition-colors",
+                  "flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left transition-colors",
                   !selected ? "bg-accent text-accent-foreground" : "hover:bg-accent/50",
                 )}
               >
-                <span className="min-w-0 flex-1">
-                  <span className="block break-all text-xs font-medium leading-tight">{defaultLabel}</span>
-                  {defaultDescription ? (
-                    <span className="mt-0.5 block break-all font-mono text-xs text-muted-foreground">{defaultDescription}</span>
-                  ) : null}
-                </span>
-                {!selected && <Check className="h-4 w-4 shrink-0" />}
+                <DefaultChoice label={defaultLabel} models={defaultModels} entries={entries} logoClassName="h-4 w-4" />
+                {!selected && <Check aria-hidden="true" className="h-4 w-4 shrink-0 text-primary" />}
               </button>
 
               {entries.length === 0 ? (
@@ -302,9 +370,7 @@ export function ModelPicker({ value, entries, onChange, disabled, defaultLabel, 
               ) : filteredEntries.length === 0 ? (
                 <div className="px-3 py-2 text-sm text-muted-foreground">{tModels("noMatches")}</div>
               ) : (
-                usableEntries.map((entry) => (
-                  <ModelOption key={entry.id} entry={entry} selected={entry.id === normalizedValue} onSelect={() => select(entry.id)} />
-                ))
+                <ModelGroups entries={usableEntries} value={normalizedValue} onSelect={select} />
               )}
             </div>
             {lockedEntries.length > 0 ? (
@@ -325,15 +391,7 @@ export function ModelPicker({ value, entries, onChange, disabled, defaultLabel, 
                   </Link>
                 </div>
                 <div role="listbox" aria-labelledby={`${lockedId}-title`}>
-                  {lockedEntries.map((entry) => (
-                    <ModelOption
-                      key={entry.id}
-                      entry={entry}
-                      selected={entry.id === normalizedValue}
-                      onSelect={() => select(entry.id)}
-                      lockedHintId={`${lockedId}-hint`}
-                    />
-                  ))}
+                  <ModelGroups entries={lockedEntries} value={normalizedValue} onSelect={select} lockedHintId={`${lockedId}-hint`} />
                 </div>
               </>
             ) : null}

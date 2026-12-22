@@ -13,7 +13,7 @@ from ..model_catalog import TokenPrice
 from ..models.config import AvailableModelEntry
 from ..notifications.vapid import derive_vapid_public_key
 from .auth import require
-from .model_catalogs import estimated_price
+from .model_catalogs import estimated_price, ordered_models
 from .state import server_module
 
 server = server_module()
@@ -58,7 +58,7 @@ def selectable_models() -> list[SelectableModel]:
             price=entry.catalog.price if entry.catalog is not None else None,
             estimated_price=estimated_price(entry.origin, entry.catalog),
         )
-        for entry in server._engine.offered_model_entries
+        for entry in ordered_models(server._config.agent, server._engine.offered_model_entries)
     ]
 
 

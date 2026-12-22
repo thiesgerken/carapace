@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-from collections import Counter
 from collections.abc import Generator
 from contextlib import contextmanager
-from decimal import Decimal
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
@@ -38,6 +36,8 @@ from .model_catalogs import (
     fetch_connection_catalog,
     has_catalog,
     listed_names,
+    ordered_connections,
+    ordered_models,
     with_catalog,
 )
 from .platform_config import store_agent_config
@@ -240,15 +240,6 @@ def _public_model_entry(entry: AvailableModelEntry) -> PublicPlatformModelEntry:
     )
 
 
-def _by_price(model: PublicPlatformModelEntry) -> tuple[bool, Decimal, Decimal, str, str]:
-    """Sorts the cheapest model first and those without a known price last. Variants of a model stay together."""
-    price = (model.catalog.price if model.catalog is not None else None) or model.estimated_price
-    name = model.name.casefold()
-    if price is None:
-        return True, Decimal(0), Decimal(0), name, model.id
-    return False, price.input, price.output or Decimal(0), name, model.id
-
-
 def _subscription_users() -> SubscriptionUsers:
     return SubscriptionUsers(connected=server._codex_accounts.connected_users(), total=len(server._enabled_usernames()))
 
@@ -271,15 +262,8 @@ def _defaults_response() -> PlatformDefaults:
 
 def _catalog_response() -> PlatformCatalog:
     agent = server._config.agent
-    entries = agent_available_model_entries(agent)
+    entries = ordered_models(agent, agent_available_model_entries(agent))
     syncs = server._platform_store.load_syncs()
-    role_models = set(agent.role_models.values())
-    models_in_use = Counter(entry.connection.prefix for entry in entries if entry.model_id in role_models)
-    # What the instance runs on comes first, and what is disabled last. The total number of models doesn't count, or a
-    # connection would move while an admin adds models to it.
-    ordered = sorted(
-        agent.connections, key=lambda c: (not c.enabled, -models_in_use[c.prefix], c.name.casefold(), c.prefix)
-    )
     return PlatformCatalog(
         connections=[
             PublicPlatformConnection(
@@ -294,11 +278,9 @@ def _catalog_response() -> PlatformCatalog:
                 users=_subscription_users() if connection.type is ConnectionType.chatgpt else None,
                 has_catalog=has_catalog(connection),
                 sync=syncs.get(connection.prefix),
-                models=sorted(
-                    (_public_model_entry(e) for e in entries if e.connection.prefix == connection.prefix), key=_by_price
-                ),
+                models=[_public_model_entry(e) for e in entries if e.connection.prefix == connection.prefix],
             )
-            for connection in ordered
+            for connection in ordered_connections(agent)
         ]
     )
 

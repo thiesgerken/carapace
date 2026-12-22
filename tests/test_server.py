@@ -1765,7 +1765,7 @@ def test_connections_are_ordered_by_how_many_of_their_models_the_roles_use(clien
     assert order_with(agent="many:0", sentinel="many:0", title="many:0") == ["many", "unused", "one", "two"]
 
 
-def test_the_models_of_a_connection_go_from_cheap_to_expensive(client, admin_auth_headers):
+def test_the_models_of_a_connection_go_from_cheap_to_expensive(client, auth_headers, admin_auth_headers):
     connection = ModelConnection.model_validate(_LOCAL | {"prefix": "local"})
     estimated = "anthropic/claude-haiku-4-5"
     estimate = list_token_price(ModelOrigin(provider=connection.provider, name=estimated))
@@ -1788,10 +1788,14 @@ def test_the_models_of_a_connection_go_from_cheap_to_expensive(client, admin_aut
         entry("only-input", estimate.input, None),
         entry("free", 0, 0),
     )
+    srv._engine._config = srv._config
 
     catalog = client.get("/api/admin/platform/models", headers=admin_auth_headers).json()
+    shown = [model["id"] for model in catalog["connections"][0]["models"]]
 
-    assert [model["id"].removeprefix("local:") for model in catalog["connections"][0]["models"]] == [
+    # Users see the same order.
+    assert [model["id"] for model in client.get("/api/models", headers=auth_headers).json()] == shown
+    assert [model_id.removeprefix("local:") for model_id in shown] == [
         "free",
         "only-input",
         "cheaper-output",

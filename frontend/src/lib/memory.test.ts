@@ -326,11 +326,13 @@ test("summarizeSkips counts repeated reasons", () => {
 
 test("roleDefaultModels names one model per role in the selection", () => {
   const models = { memory_low: "low-model", memory_high: "high-model" };
-  assert.equal(roleDefaultModels(["session_extract"], models), "low-model");
-  assert.equal(roleDefaultModels(["week_digest", "month_digest"], models), "high-model");
-  assert.equal(roleDefaultModels(["session_extract", "week_digest", "mirror"], models), "low: low-model · high: high-model");
-  assert.equal(roleDefaultModels(["session_extract", "week_digest"], { memory_low: "same", memory_high: "same" }), "same");
-  assert.equal(roleDefaultModels(["mirror"], models), null);
+  const low = { role: "memory_low", model: "low-model" };
+  const high = { role: "memory_high", model: "high-model" };
+  assert.deepEqual(roleDefaultModels(["session_extract"], models), [low]);
+  assert.deepEqual(roleDefaultModels(["week_digest", "month_digest"], models), [high]);
+  assert.deepEqual(roleDefaultModels(["session_extract", "week_digest", "mirror"], models), [low, high]);
+  assert.deepEqual(roleDefaultModels(["session_extract", "week_digest"], { memory_low: "same", memory_high: "same" }), [{ role: "memory_low", model: "same" }]);
+  assert.deepEqual(roleDefaultModels(["mirror"], models), []);
 });
 
 test("a digest's source link filters to its period's sources", () => {

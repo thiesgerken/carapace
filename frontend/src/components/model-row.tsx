@@ -11,7 +11,7 @@ import { DEFAULT_CONTEXT_WINDOW } from "@/lib/model-catalog";
 import { MODEL_ROLE_LABELS, type ModelRole } from "@/lib/model-roles";
 import { cn } from "@/lib/utils";
 
-const ROLE_ICONS: Record<ModelRole, LucideIcon> = {
+export const ROLE_ICONS: Record<ModelRole, LucideIcon> = {
   agent: Bot,
   sentinel: Shield,
   title: Type,

@@ -9,7 +9,6 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   getUserSettings,
   updateUserSettings,
-  type AvailableModelInfo,
   type CredentialBackendSettingsInfo,
   type CredentialsSettingsInfo,
   type MemoryBudgetSettings,
@@ -21,7 +20,8 @@ import {
 import type { SessionBudgetSettings } from "@/lib/types";
 import { useAppShell } from "@/components/app-shell-context";
 import { ChatGptSubscriptionPanel } from "@/components/chatgpt-subscription-panel";
-import { ModelPicker, withSelectedModelOption } from "@/components/model-picker";
+import { withSelectedModelOption } from "@/components/model-picker";
+import { RoleModelRow, RoleModelRows } from "@/components/role-model-row";
 import { SwitchRow } from "@/components/switch-row";
 import { resolveBundledEmojiAsset, splitEmojiText } from "@/lib/emoji";
 import { cn } from "@/lib/utils";
@@ -595,30 +595,6 @@ export function UserSettingsView({ server, token }: { server: string; token: str
     };
   }, [notice]);
 
-  const availableModels: AvailableModelInfo[] = useMemo(
-    () => settings?.available_models ?? [],
-    [settings?.available_models],
-  );
-  const agentOptions = useMemo(
-    () => withSelectedModelOption(availableModels, draft?.defaultModels.agent),
-    [availableModels, draft?.defaultModels.agent],
-  );
-  const sentinelOptions = useMemo(
-    () => withSelectedModelOption(availableModels, draft?.defaultModels.sentinel),
-    [availableModels, draft?.defaultModels.sentinel],
-  );
-  const titleOptions = useMemo(
-    () => withSelectedModelOption(availableModels, draft?.defaultModels.title),
-    [availableModels, draft?.defaultModels.title],
-  );
-  const memoryLowOptions = useMemo(
-    () => withSelectedModelOption(availableModels, draft?.defaultModels.memory_low),
-    [availableModels, draft?.defaultModels.memory_low],
-  );
-  const memoryHighOptions = useMemo(
-    () => withSelectedModelOption(availableModels, draft?.defaultModels.memory_high),
-    [availableModels, draft?.defaultModels.memory_high],
-  );
   const timeZones = useMemo(() => Intl.supportedValuesOf("timeZone"), []);
 
   // Deep links such as /settings/account#memory arrive before the form renders, so the browser's
@@ -708,6 +684,19 @@ export function UserSettingsView({ server, token }: { server: string; token: str
     );
   }
 
+  const modelRow = (role: "agent" | "sentinel" | "title" | "memory_low" | "memory_high", label: string) => (
+    <RoleModelRow
+      role={role}
+      label={label}
+      value={draft.defaultModels[role]}
+      entries={withSelectedModelOption(settings.available_models, draft.defaultModels[role])}
+      onChange={(model) => updateDraft({ defaultModels: { ...draft.defaultModels, [role]: model } })}
+      disabled={saving}
+      defaultLabel={t("defaults.platformDefault")}
+      defaultModels={[{ id: settings.server_defaults.models[role] }]}
+    />
+  );
+
   return (
     <form onSubmit={(event) => void handleSave(event)} className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-6">
       <div className="mx-auto flex w-full max-w-5xl flex-col gap-4">
@@ -743,38 +732,11 @@ export function UserSettingsView({ server, token }: { server: string; token: str
         </Section>
 
         <Section title={t("sections.defaultModels")}>
-          <div className="grid gap-4 lg:grid-cols-3">
-            <Field label={t("fields.agent")}>
-              <ModelPicker
-                value={draft.defaultModels.agent}
-                entries={agentOptions}
-                onChange={(agent) => updateDraft({ defaultModels: { ...draft.defaultModels, agent } })}
-                disabled={saving}
-                defaultLabel={t("defaults.serverDefault")}
-                defaultDescription={t("defaults.currentModel", { model: settings.server_defaults.models.agent || t("defaults.serverDefault") })}
-              />
-            </Field>
-            <Field label={t("fields.sentinel")}>
-              <ModelPicker
-                value={draft.defaultModels.sentinel}
-                entries={sentinelOptions}
-                onChange={(sentinel) => updateDraft({ defaultModels: { ...draft.defaultModels, sentinel } })}
-                disabled={saving}
-                defaultLabel={t("defaults.serverDefault")}
-                defaultDescription={t("defaults.currentModel", { model: settings.server_defaults.models.sentinel || t("defaults.serverDefault") })}
-              />
-            </Field>
-            <Field label={t("fields.title")}>
-              <ModelPicker
-                value={draft.defaultModels.title}
-                entries={titleOptions}
-                onChange={(title) => updateDraft({ defaultModels: { ...draft.defaultModels, title } })}
-                disabled={saving}
-                defaultLabel={t("defaults.serverDefault")}
-                defaultDescription={t("defaults.currentModel", { model: settings.server_defaults.models.title || t("defaults.serverDefault") })}
-              />
-            </Field>
-          </div>
+          <RoleModelRows>
+            {modelRow("agent", t("fields.agent"))}
+            {modelRow("sentinel", t("fields.sentinel"))}
+            {modelRow("title", t("fields.title"))}
+          </RoleModelRows>
         </Section>
 
         <Section id="chatgpt" title={t("sections.chatgpt")}>
@@ -783,12 +745,12 @@ export function UserSettingsView({ server, token }: { server: string; token: str
 
         <Section title={t("sections.defaultBudgets")}>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <BudgetInput label={t("fields.inputTokens")} placeholder={t("defaults.serverDefault")} value={draft.budget.input_tokens} onChange={(value) => updateDraft({ budget: { ...draft.budget, input_tokens: value } })} />
-            <BudgetInput label={t("fields.outputTokens")} placeholder={t("defaults.serverDefault")} value={draft.budget.output_tokens} onChange={(value) => updateDraft({ budget: { ...draft.budget, output_tokens: value } })} />
-            <BudgetInput label={t("fields.costUsd")} placeholder={t("defaults.serverDefault")} value={draft.budget.cost_usd} onBlur={() => updateDraft({ budget: { ...draft.budget, cost_usd: budgetCostValue(draft.budget.cost_usd) } })} onChange={(value) => updateDraft({ budget: { ...draft.budget, cost_usd: value } })} />
-            <BudgetInput label={t("fields.equivalentCostUsd")} title={t("fields.equivalentCostUsdHint")} placeholder={t("defaults.serverDefault")} value={draft.budget.equivalent_cost_usd} onBlur={() => updateDraft({ budget: { ...draft.budget, equivalent_cost_usd: budgetCostValue(draft.budget.equivalent_cost_usd) } })} onChange={(value) => updateDraft({ budget: { ...draft.budget, equivalent_cost_usd: value } })} />
-            <BudgetInput label={t("fields.toolCalls")} placeholder={t("defaults.serverDefault")} value={draft.budget.tool_calls} onChange={(value) => updateDraft({ budget: { ...draft.budget, tool_calls: value } })} />
-            <BudgetInput label={t("fields.autonomousToolCalls")} placeholder={t("defaults.serverDefault")} value={draft.budget.autonomous_tool_calls} onChange={(value) => updateDraft({ budget: { ...draft.budget, autonomous_tool_calls: value } })} />
+            <BudgetInput label={t("fields.inputTokens")} placeholder={t("defaults.platformDefault")} value={draft.budget.input_tokens} onChange={(value) => updateDraft({ budget: { ...draft.budget, input_tokens: value } })} />
+            <BudgetInput label={t("fields.outputTokens")} placeholder={t("defaults.platformDefault")} value={draft.budget.output_tokens} onChange={(value) => updateDraft({ budget: { ...draft.budget, output_tokens: value } })} />
+            <BudgetInput label={t("fields.costUsd")} placeholder={t("defaults.platformDefault")} value={draft.budget.cost_usd} onBlur={() => updateDraft({ budget: { ...draft.budget, cost_usd: budgetCostValue(draft.budget.cost_usd) } })} onChange={(value) => updateDraft({ budget: { ...draft.budget, cost_usd: value } })} />
+            <BudgetInput label={t("fields.equivalentCostUsd")} title={t("fields.equivalentCostUsdHint")} placeholder={t("defaults.platformDefault")} value={draft.budget.equivalent_cost_usd} onBlur={() => updateDraft({ budget: { ...draft.budget, equivalent_cost_usd: budgetCostValue(draft.budget.equivalent_cost_usd) } })} onChange={(value) => updateDraft({ budget: { ...draft.budget, equivalent_cost_usd: value } })} />
+            <BudgetInput label={t("fields.toolCalls")} placeholder={t("defaults.platformDefault")} value={draft.budget.tool_calls} onChange={(value) => updateDraft({ budget: { ...draft.budget, tool_calls: value } })} />
+            <BudgetInput label={t("fields.autonomousToolCalls")} placeholder={t("defaults.platformDefault")} value={draft.budget.autonomous_tool_calls} onChange={(value) => updateDraft({ budget: { ...draft.budget, autonomous_tool_calls: value } })} />
           </div>
         </Section>
 
@@ -836,28 +798,10 @@ export function UserSettingsView({ server, token }: { server: string; token: str
               </div>
             </FieldGroup>
             <FieldGroup title={t("groups.memoryModels")}>
-              <div className="grid gap-4 sm:grid-cols-2">
-                <Field label={t("fields.memoryLow")} help={t("hints.memoryLow")}>
-                  <ModelPicker
-                    value={draft.defaultModels.memory_low}
-                    entries={memoryLowOptions}
-                    onChange={(memory_low) => updateDraft({ defaultModels: { ...draft.defaultModels, memory_low } })}
-                    disabled={saving}
-                    defaultLabel={t("defaults.serverDefault")}
-                    defaultDescription={t("defaults.currentModel", { model: settings.server_defaults.models.memory_low })}
-                  />
-                </Field>
-                <Field label={t("fields.memoryHigh")} help={t("hints.memoryHigh")}>
-                  <ModelPicker
-                    value={draft.defaultModels.memory_high}
-                    entries={memoryHighOptions}
-                    onChange={(memory_high) => updateDraft({ defaultModels: { ...draft.defaultModels, memory_high } })}
-                    disabled={saving}
-                    defaultLabel={t("defaults.serverDefault")}
-                    defaultDescription={t("defaults.currentModel", { model: settings.server_defaults.models.memory_high })}
-                  />
-                </Field>
-              </div>
+              <RoleModelRows>
+                {modelRow("memory_low", t("fields.memoryLow"))}
+                {modelRow("memory_high", t("fields.memoryHigh"))}
+              </RoleModelRows>
             </FieldGroup>
             <FieldGroup title={t("groups.memoryAgentPrompt")}>
               <div className="flex flex-wrap items-end gap-3">
@@ -867,7 +811,7 @@ export function UserSettingsView({ server, token }: { server: string; token: str
                       inputMode="numeric"
                       value={draft.memory.promptBudget}
                       onChange={(event) => updateDraft({ memory: { ...draft.memory, promptBudget: event.target.value } })}
-                      placeholder={t("defaults.serverDefaultTokens", { tokens: format.number(settings.server_defaults.memory_prompt_budget_tokens) })}
+                      placeholder={t("defaults.platformDefaultTokens", { tokens: format.number(settings.server_defaults.memory_prompt_budget_tokens) })}
                       className={inputClassName}
                     />
                   </Field>

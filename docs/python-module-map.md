@@ -199,7 +199,7 @@ This map describes the Python modules under `src/carapace/`. It is meant as a na
 | `server/notifications.py` | Notification subscription, test, and presence routes.                                                                                 |
 | `server/platform_settings.py` | Admin routes for model connections with their keys, the model catalog and the platform defaults.                                      |
 | `server/platform_config.py` | Puts a changed agent config into effect: saves it and hands it to the running server and its sessions. |
-| `server/model_catalogs.py` | Picks the client, address and key to read the model list of a connection. |
+| `server/model_catalogs.py` | Picks the client, address and key to read the model list of a connection, and sorts connections and models for every list. |
 | `server/catalog_sync.py` | Daily and on-demand sync of the models with what their providers list. |
 | `server/prompts.py`       | Prompt preview route (`/api/prompts/preview`).                                                                                        |
 | `server/runtime.py`       | Per-user knowledge Git runtime.                                                                                                       |
