@@ -33,10 +33,17 @@ export interface OfferedModel extends CatalogModel {
 }
 
 /** Always two decimals, so that the length of a number shows its size: "8.00", "0.10", "<0.01". Free is "0.00". */
-export function formatPrice(amount: string, locale: string, style: "decimal" | "currency" = "decimal"): string {
-  const format = new Intl.NumberFormat(locale, { style, currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 2 });
+export function formatPrice(amount: string, locale: string): string {
+  const format = new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const value = Number(amount);
   return value > 0 && value < 0.01 ? `<${format.format(0.01)}` : format.format(value);
+}
+
+/** The dollar sign, and whether the language puts it before the amount. */
+export function dollarSign(locale: string): { sign: string; leads: boolean } {
+  const parts = new Intl.NumberFormat(locale, { style: "currency", currency: "USD" }).formatToParts(0);
+  const position = parts.findIndex(({ type }) => type === "currency");
+  return { sign: parts[position].value, leads: position < parts.findIndex(({ type }) => type === "integer") };
 }
 
 export function mayChat(model: CatalogModel): boolean {

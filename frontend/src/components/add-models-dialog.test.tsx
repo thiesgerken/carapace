@@ -138,12 +138,12 @@ test("an estimated price is marked, and the mark is explained", async () => {
   const dialog = await renderDialog(async () => {}, models);
   try {
     await click(dialog.button("All"));
-    const price = (name: string) => dialog.row(name).textContent?.match(/(input .* tokens(, estimated)?|Price in \$ per 1M unknown)/)?.[0];
+    const price = (name: string) => dialog.row(name).textContent?.match(/(input .* tokens(, estimated)?|Price per 1M unknown)/)?.[0];
     assert.deepEqual([flash, small, embedding, unknown].map(({ name }) => price(name)), [
       "input 2.00, output 10.00 dollars per million tokens",
       "input 0.08, output 0.30 dollars per million tokens, estimated",
       "input 0.02 dollars per million tokens, estimated",
-      "Price in $ per 1M unknown",
+      "Price per 1M unknown",
     ]);
     assert.match(dialog.text(), /~\sestimated, the provider reports no price/);
   } finally {
@@ -154,7 +154,7 @@ test("an estimated price is marked, and the mark is explained", async () => {
 test("without estimates there is nothing to explain", async () => {
   const dialog = await renderDialog(async () => {}, [{ ...flash, price: { input: "0", output: "0" } }, unknown]);
   try {
-    assert.match(dialog.row(flash.name).textContent ?? "", /input 0\.00, output 0\.00 dollars per million tokens~0\.00\/0\.00$/);
+    assert.match(dialog.row(flash.name).textContent ?? "", /input 0\.00, output 0\.00 dollars per million tokens~\$0\.00\/0\.00$/);
     assert.doesNotMatch(dialog.text(), /estimated/);
   } finally {
     await dialog.cleanup();
@@ -164,7 +164,7 @@ test("without estimates there is nothing to explain", async () => {
 test("a subscription has list prices", async () => {
   const dialog = await renderDialog(async () => {}, [{ ...flash, estimated_price: cheap }], undefined, true);
   try {
-    assert.match(dialog.row(flash.name).textContent ?? "", /List price in \$ per 1MList price: input 0\.08/);
+    assert.match(dialog.row(flash.name).textContent ?? "", /List price per 1MList price: input 0\.08/);
   } finally {
     await dialog.cleanup();
   }

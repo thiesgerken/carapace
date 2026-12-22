@@ -720,8 +720,8 @@
             "context": "Kontext",
             "vision": "Vision",
             "thinking": "Thinking",
-            "price": "Preis in $ / 1 Mio.",
-            "listPrice": "Listenpreis in $ / 1 Mio."
+            "price": "Preis pro 1 Mio.",
+            "listPrice": "Listenpreis pro 1 Mio."
         },
         "kinds": {
             "chat": "Chat",
@@ -743,7 +743,7 @@
         "loading": "Modelle des Anbieters werden geladen"
     },
     "modelPrice": {
-        "legend": "Preis in $ pro 1 Mio. Tokens: Eingabe / Ausgabe",
+        "legend": "Preis pro 1 Mio. Tokens: Eingabe / Ausgabe",
         "estimated": "~ geschätzt, der Anbieter meldet keinen Preis",
         "listPrice": "Listenpreis",
         "spoken": "{listPrice, select, true {Listenpreis: } other {}}Eingabe {input}{hasOutput, select, true {, Ausgabe {output}} other {}} Dollar pro Million Tokens{estimated, select, true {, geschätzt} other {}}"

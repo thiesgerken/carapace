@@ -1,14 +1,13 @@
 import { useLocale, useTranslations } from "next-intl";
 
-import { formatPrice, type TokenPrice } from "@/lib/model-catalog";
+import { dollarSign, formatPrice, type TokenPrice } from "@/lib/model-catalog";
 import { cn } from "@/lib/utils";
 
 /**
  * The reported price of a model, or else the estimate with a "~". Nothing if neither is known.
  *
- * All numbers and marks have places of their own, so prices that end at the same edge line up. The currency and the
- * unit are left to a `PriceLegend` or a column header. A *compact* price stands on its own: it has the currency, and
- * takes only the room it needs.
+ * The marks and both amounts have places of their own, wide enough for amounts below 100, so prices that end at the
+ * same edge line up. A *compact* price stands on its own and takes only the room it needs.
  */
 export function ModelPrice({ reported, estimated, subscription, compact = false }: {
   reported: TokenPrice | null;
@@ -21,27 +20,42 @@ export function ModelPrice({ reported, estimated, subscription, compact = false 
   const locale = useLocale();
   const price = reported ?? estimated;
   if (!price) return null;
-  const [input, output] = [price.input, price.output].map((amount) => amount && formatPrice(amount, locale, compact ? "currency" : "decimal"));
+  const input = formatPrice(price.input, locale);
+  const output = price.output === null ? null : formatPrice(price.output, locale);
+  const { sign, leads } = dollarSign(locale);
   return (
     <>
       <span className="sr-only">
         {t("spoken", {
           listPrice: String(subscription),
           estimated: String(!reported),
-          input: formatPrice(price.input, locale),
-          hasOutput: String(price.output !== null),
-          output: price.output === null ? "" : formatPrice(price.output, locale),
+          input,
+          hasOutput: String(output !== null),
+          output: output ?? "",
         })}
       </span>
       {compact ? (
-        <span aria-hidden="true" className="whitespace-nowrap">{reported ? "" : "~"}{[input, output].filter(Boolean).join(" / ")}</span>
+        <span aria-hidden="true" className="whitespace-nowrap">
+          {reported ? "" : "~"}{leads ? sign : ""}{output === null ? input : `${input} / ${output}`}{leads ? "" : ` ${sign}`}
+        </span>
       ) : (
-        <span aria-hidden="true" className="inline-grid grid-cols-[1ch_minmax(2.75em,auto)_1.25em_minmax(3.3em,auto)] whitespace-nowrap text-right tabular-nums">
+        <span
+          aria-hidden="true"
+          className={cn(
+            "inline-grid whitespace-nowrap text-right tabular-nums",
+            leads
+              ? "grid-cols-[0.9em_auto_minmax(2.6em,auto)_1em_minmax(2.6em,auto)]"
+              : "grid-cols-[0.9em_minmax(2.6em,auto)_1em_minmax(2.6em,auto)_0.9em]",
+          )}
+        >
           {/* Always there, because an empty cell would shift the baseline. */}
-          <span className={cn(reported && "invisible")}>~</span>
+          <span className={cn("text-left", reported && "invisible")}>~</span>
+          {leads ? <span>{sign}</span> : null}
           <span>{input}</span>
-          <span className="text-center">{output ? "/" : null}</span>
+          {/* Without an output price, a sign that follows the amount follows the input price. */}
+          <span className="text-center">{output !== null ? "/" : leads ? null : sign}</span>
           <span>{output}</span>
+          {leads || output === null ? null : <span>{sign}</span>}
         </span>
       )}
     </>
