@@ -218,11 +218,12 @@ A **connection** is one endpoint plus one credential. Every model belongs to exa
 | OpenAI-compatible | `GET /v1/models` | names only, except for the two below |
 | llama.cpp (as OpenAI-compatible) | the same | the context window that the server allows, vision of a loaded model |
 | LM Studio (as OpenAI-compatible) | also `GET /api/v1/models` | kind, context window (of the loaded instance if there is one), vision, tools, thinking levels |
+| ChatGPT subscription | `GET /models` of the Codex backend, with the logins of the connected users, see [chatgpt-subscription.md](chatgpt-subscription.md#model-catalog) | context window, vision, thinking levels |
 | Google Vertex, other providers | none, the provider's name of a model is typed in | |
 
 The list is read from where the requests go. `OPENAI_BASE_URL`, `ANTHROPIC_BASE_URL` and `GOOGLE_GEMINI_BASE_URL` in the server's environment redirect both.
 
-Adding a connection with a model list fails if the list can't be read, e.g. because of a wrong URL or key.
+Adding a connection with a model list fails if the list can't be read, e.g. because of a wrong URL or key. ChatGPT is the exception: it can be added before any user has connected.
 
 Several models can use the same provider model with different settings, e.g. one with thinking off. The ID of such a **variant** gets a suffix: `<prefix>:<provider's name>-<suffix>`. A model can't be disabled or removed while a role uses it.
 
