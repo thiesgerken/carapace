@@ -215,6 +215,10 @@ A **connection** is one endpoint plus one credential. Every model belongs to exa
 
 Adding a connection with a model list fails if the list can't be read, e.g. because of a wrong URL or key.
 
+**Thinking.** A setting chosen for a model is always sent. "Off" goes out as `reasoning_effort: none` on OpenAI's APIs, which LiteLLM, vLLM and llama.cpp understand. A model that can't turn thinking off then thinks as little as possible or rejects the request, depending on the server. Without a setting, a model on a LiteLLM or OpenAI-compatible connection thinks as its provider decides, unless it has the name of one of OpenAI's reasoning models. On all other connections, carapace asks for thinking.
+
+Claude behind LiteLLM is a special case: with thinking on, it rejects tool results that come without its thinking blocks, and the OpenAI API has no field for them. Set `modify_params: true` in LiteLLM, or connect Anthropic directly.
+
 Several models can use the same provider model with different settings, e.g. one with thinking off. The ID of such a **variant** gets a suffix: `<prefix>:<provider's name>-<suffix>`. A model can't be disabled or removed while a role uses it.
 
 Routes under `/api/admin/platform`: `GET /models` (the connections with their models), `POST /models` (adds models to a connection, all or none), `PUT` and `DELETE /models/{id}`, `POST /connections`, `PUT` and `DELETE /connections/{prefix}`. Each answers with the new catalog, and a `PUT` replaces all settings it covers. `GET /connections/{prefix}/catalog` reads the provider's model list. Slashes in an ID or prefix need no encoding in the path, other special characters do. Users only see a model's ID, provider and settings, never its endpoint.

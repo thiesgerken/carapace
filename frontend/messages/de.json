@@ -905,7 +905,8 @@
             "reset": "Zurücksetzen",
             "resetField": "{field} zurücksetzen",
             "reportedWindow": "Der Anbieter meldet {tokens} Tokens.",
-            "supportedLevels": "Nur Stufen, die dieses Modell unterstützt."
+            "supportedLevels": "Nur Stufen, die dieses Modell unterstützt.",
+            "claudeBehindProxy": "Claude hinter LiteLLM kann beim Denken an Tool-Aufrufen scheitern. Dafür braucht LiteLLM modify_params: true."
         }
     },
     "home": {

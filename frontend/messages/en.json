@@ -905,7 +905,8 @@
             "reset": "Reset",
             "resetField": "Reset {field}",
             "reportedWindow": "The provider reports {tokens} tokens.",
-            "supportedLevels": "Only levels that this model supports."
+            "supportedLevels": "Only levels that this model supports.",
+            "claudeBehindProxy": "Claude behind LiteLLM can fail at tool calls while it thinks. That needs modify_params: true in LiteLLM."
         }
     },
     "home": {

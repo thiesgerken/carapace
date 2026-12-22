@@ -22,6 +22,7 @@ from pydantic_ai.models.openai_codex import OpenAICodexModel
 from pydantic_ai.models.wrapper import WrapperModel
 from pydantic_ai.profiles.anthropic import ANTHROPIC_THINKING_BUDGET_MAP
 from pydantic_ai.providers import Provider, infer_provider, infer_provider_class
+from pydantic_ai.providers.openai import OpenAIProvider
 from pydantic_ai.providers.openai_codex import OpenAICodexProvider
 from pydantic_ai.retries import AsyncHTTPX2TenacityTransport, RetryConfig, wait_retry_after
 from pydantic_ai.settings import ModelSettings
@@ -29,6 +30,7 @@ from tenacity import retry_if_exception_type, stop_after_attempt, wait_exponenti
 
 from .models.config import (
     CODEX_PROVIDER,
+    OPENAI_API_CONNECTION_TYPES,
     AvailableModelEntry,
     Config,
     ConnectionType,
@@ -166,6 +168,17 @@ def model_supports_vision(config: Config, model_name: str) -> bool:
         return False
 
 
+# LiteLLM, vLLM and llama.cpp all turn thinking off for "none".
+_REASONING_EFFORTS = {True: "medium", False: "none"}
+
+
+def _is_unknown_to_openai_profile(entry: AvailableModelEntry) -> bool:
+    """Whether pydantic-ai would drop the thinking setting: on OpenAI's APIs, it only passes it on for the names of
+    OpenAI's own reasoning models. A proxy's names look different, even ``openai/gpt-5.5``."""
+    is_openai_api = entry.connection.type in OPENAI_API_CONNECTION_TYPES
+    return is_openai_api and not (OpenAIProvider.model_profile(entry.name) or {}).get("supports_thinking", False)
+
+
 def model_settings_for_entry(
     entry: AvailableModelEntry,
     *,
@@ -175,7 +188,14 @@ def model_settings_for_entry(
     if entry.provider == "openrouter":
         settings["openrouter_usage"] = {"include": True}
     thinking = entry.thinking if entry.thinking is not None else default_thinking
-    if thinking is not None:
+    if _is_unknown_to_openai_profile(entry):
+        # Not the default: Claude behind LiteLLM would think, and then reject every tool result that comes without its
+        # thinking blocks, which this API has no field for. A server can also reject the parameter itself.
+        if entry.thinking is not None:
+            settings["openai_reasoning_effort"] = (
+                _REASONING_EFFORTS[entry.thinking] if isinstance(entry.thinking, bool) else entry.thinking
+            )
+    elif thinking is not None:
         settings["thinking"] = thinking
         # Anthropic-specific: their API counts thinking tokens toward max_tokens and rejects
         # requests where max_tokens <= thinking.budget_tokens. pydantic_ai translates a unified

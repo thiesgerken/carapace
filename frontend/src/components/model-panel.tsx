@@ -17,6 +17,7 @@ import {
   type PlatformModelSettings,
 } from "@/lib/api";
 import { DEFAULT_CONTEXT_WINDOW, type ThinkingChoice, thinkingChoices } from "@/lib/model-catalog";
+import { modelFamily } from "@/lib/model-family";
 import { MODEL_ROLE_LABELS, type ModelRole } from "@/lib/model-roles";
 import { cn } from "@/lib/utils";
 
@@ -77,6 +78,8 @@ export function ModelPanel({ server, token, connection, model, roles, onClose, o
   const defaultWindow = reportedWindow ?? DEFAULT_CONTEXT_WINDOW;
   const [initialThinking] = useState(thinking);
   const lockedRoles = stored ? roles : [];
+  // Claude wants its thinking blocks back with every tool result, and the OpenAI API has no field for them.
+  const thinksWithoutItsBlocks = connection.type === "litellm" && modelFamily(name) === "claude" && thinking !== "default" && thinking !== "false";
   const newId = `${connection.prefix}:${name.trim()}${suffix === null ? "" : `-${suffix.trim()}`}`;
 
   function settings(): PlatformModelSettings {
@@ -214,6 +217,7 @@ export function ModelPanel({ server, token, connection, model, roles, onClose, o
             />
             {origin(t("fields.thinking"), thinking !== "default", t("model.fromProvider"), () => setThinking("default"))}
             {catalog?.thinking_efforts ? <p className="text-xs text-muted-foreground">{t("model.supportedLevels")}</p> : null}
+            {thinksWithoutItsBlocks ? <p className="text-xs text-warning">{t("model.claudeBehindProxy")}</p> : null}
           </div>
           {hasOpenAIApi(connection.type) ? (
             <div className="relative">
