@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Mapping
 
 import httpx
@@ -18,6 +19,11 @@ class _ErrorDetail(BaseModel):
 
 class _ErrorBody(BaseModel):
     error: _ErrorDetail
+
+
+def _shown(url: str) -> str:
+    """*url* without a user name and password, for messages."""
+    return re.sub(r"//.*@", "//", url)
 
 
 def _provider_message(response: httpx.Response, headers: Mapping[str, str]) -> str:
@@ -48,18 +54,23 @@ async def fetch_listing[T: BaseModel](
         async with httpx.AsyncClient(timeout=_TIMEOUT_SECONDS, transport=transport) as client:
             response = await client.get(url, headers=headers, params=params)
     except httpx.TimeoutException as exc:
-        raise CatalogError(f"{url} did not answer within {_TIMEOUT_SECONDS:.0f} seconds") from exc
-    except (httpx.HTTPError, httpx.InvalidURL) as exc:
-        raise CatalogError(f"{url} is not reachable: {exc}") from exc
+        raise CatalogError(f"{_shown(url)} did not answer within {_TIMEOUT_SECONDS:.0f} seconds") from exc
+    except httpx.InvalidURL as exc:
+        # Its message can quote a part of the password.
+        raise CatalogError(f"{_shown(url)} is not a valid URL") from exc
+    except httpx.HTTPError as exc:
+        raise CatalogError(f"{_shown(url)} is not reachable: {exc}") from exc
     if response.status_code in (httpx.codes.UNAUTHORIZED, httpx.codes.FORBIDDEN):
-        raise CatalogError(f"{url} rejected the API key (HTTP {response.status_code})")
+        raise CatalogError(f"{_shown(url)} rejected the API key (HTTP {response.status_code})")
     if response.status_code != httpx.codes.OK:
-        raise CatalogError(f"{url} answered with HTTP {response.status_code}{_provider_message(response, headers)}")
+        raise CatalogError(
+            f"{_shown(url)} answered with HTTP {response.status_code}{_provider_message(response, headers)}"
+        )
     try:
         return response_type.model_validate_json(response.content)
     except ValidationError as exc:
         raise CatalogError(
-            f"{url} did not answer with a model list. Check the base URL and the provider type."
+            f"{_shown(url)} did not answer with a model list. Check the base URL and the provider type."
         ) from exc
 
 
@@ -77,7 +88,7 @@ async def fetch_paged_listing[T: BaseModel](
     cursor: Mapping[str, str] | None = {}
     while cursor is not None:
         if len(pages) == _MAX_PAGES:
-            raise CatalogError(f"{url} did not come to an end after {_MAX_PAGES} pages")
+            raise CatalogError(f"{_shown(url)} did not come to an end after {_MAX_PAGES} pages")
         page = await fetch_listing(
             response_type, url, headers=headers, params={**params, **cursor}, transport=transport
         )

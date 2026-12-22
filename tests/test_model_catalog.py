@@ -140,9 +140,12 @@ async def test_catalog_errors_say_what_is_wrong(response: httpx.Response, messag
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("base_url", ["llm.example.com", "https://llm.example.com:port"])
-async def test_catalog_reports_an_unusable_base_url(base_url: str) -> None:
-    with pytest.raises(CatalogError, match="is not reachable"):
+@pytest.mark.parametrize(
+    ("base_url", "problem"),
+    [("llm.example.com", "is not reachable"), ("https://llm.example.com:port", "is not a valid URL")],
+)
+async def test_catalog_reports_an_unusable_base_url(base_url: str, problem: str) -> None:
+    with pytest.raises(CatalogError, match=problem):
         await fetch_litellm_catalog(base_url, None)
 
 

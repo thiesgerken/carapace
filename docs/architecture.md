@@ -214,8 +214,9 @@ A **connection** is one endpoint plus one credential. Every model belongs to exa
 | OpenAI | `GET /v1/models` | names only. Embedding, image and speech models are listed with the chat models, as unknown |
 | Anthropic | `GET /v1/models` | context window, vision, thinking levels, whether thinking can be turned off |
 | Google AI Studio | `GET /v1beta/models` | kind, context window, thinking. Some image and speech models look like chat models |
-| OpenRouter | `GET /api/v1/models/user`, the models that the key may use | kind, context window, vision, tools, thinking levels, whether thinking can be turned off |
-| OpenAI-compatible | `GET /v1/models` | names only, except for the two below |
+| OpenRouter | `GET /api/v1/models/user`, the models that the key may use | whether it can chat, context window, vision, tools, thinking levels, whether thinking can be turned off |
+| OpenAI-compatible | `GET /v1/models` | names only, except for the three below |
+| vLLM (as OpenAI-compatible) | the same | context window |
 | llama.cpp (as OpenAI-compatible) | the same | the context window that the server allows, vision of a loaded model |
 | LM Studio (as OpenAI-compatible) | also `GET /api/v1/models` | kind, context window (of the loaded instance if there is one), vision, tools, thinking levels |
 | Google Vertex, other providers | none, the provider's name of a model is typed in | |
