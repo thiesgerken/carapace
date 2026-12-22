@@ -5,20 +5,26 @@ from __future__ import annotations
 import base64
 import json
 import secrets
+from collections.abc import Generator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlsplit
 
+import httpx2
+from loguru import logger
 from pydantic_ai.exceptions import ModelAPIError
 from pydantic_ai.providers.openai_codex import (
+    CredentialsRefreshError,
     OpenAICodexCredentials,
     OpenAICodexCredentialSource,
     OpenAICodexOAuthFlow,
     OpenAICodexProvider,
 )
 from sqlalchemy import delete, select, update
+from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
 
-from .database.engine import SessionFactory, affected_rows
+from .database.engine import SessionFactory, affected_rows, saving_secrets
 from .database.models import User, UserCodexCredentialsRow
 from .llm import retry_http_client
 from .models.config import CODEX_PROVIDER
@@ -28,12 +34,17 @@ from .models.config import CODEX_PROVIDER
 _LOGIN_TTL = timedelta(minutes=10)
 
 _PROFILE_CLAIM = "https://api.openai.com/profile"
+_TOKEN_ENDPOINT_HOST = "auth.openai.com"
 
 
 # Shown when the stored grant can no longer be refreshed (revoked, or its single-use refresh token
 # was spent elsewhere): only a fresh login fixes that.
 CODEX_RECONNECT_MESSAGE = (
     "Your ChatGPT subscription login is no longer valid. Reconnect it under Settings > ChatGPT subscription."
+)
+
+CODEX_UNAVAILABLE_MESSAGE = (
+    "OpenAI's login server can't be reached right now. This is usually temporary: try again in a few minutes."
 )
 
 
@@ -48,6 +59,13 @@ class CodexNotConnectedError(ModelAPIError):
                 "Connect one under Settings > ChatGPT subscription to use openai-codex models."
             ),
         )
+
+
+class CodexUnavailableError(CredentialsRefreshError):
+    """OpenAI's token endpoint gave no usable answer, which says nothing about the user's login."""
+
+    def __init__(self) -> None:
+        super().__init__(CODEX_UNAVAILABLE_MESSAGE)
 
 
 class CodexLoginError(ValueError):
@@ -88,7 +106,7 @@ class CodexCredentialStore:
 
     def connect(self, user: str, credentials: OpenAICodexCredentials, *, email: str | None) -> CodexConnection:
         now = datetime.now(tz=UTC)
-        with self._session_factory.begin() as db:
+        with saving_secrets(), self._session_factory.begin() as db:
             db.merge(
                 UserCodexCredentialsRow(
                     user=user,
@@ -103,7 +121,7 @@ class CodexCredentialStore:
 
     def rotate(self, user: str, credentials: OpenAICodexCredentials) -> None:
         """Store refreshed tokens. Never recreates a row: a disconnect must not be undone by a refresh."""
-        with self._session_factory.begin() as db:
+        with saving_secrets(), self._session_factory.begin() as db:
             result = db.execute(
                 update(UserCodexCredentialsRow)
                 .where(UserCodexCredentialsRow.user == user)
@@ -137,6 +155,46 @@ class UserCodexCredentialSource(OpenAICodexCredentialSource):
         self._store.rotate(self._user, credentials)
 
 
+@contextmanager
+def _token_request() -> Generator[None]:
+    """Report a failed token request without the request.
+
+    Its form holds the refresh token or the login code, and loguru prints the variables of every frame, chained
+    exceptions included.
+    """
+    try:
+        yield
+    except CredentialsRefreshError as exc:
+        raise CredentialsRefreshError(exc.message) from None
+    except httpx2.HTTPError as exc:
+        logger.warning(f"OpenAI's token endpoint is unavailable: {type(exc).__name__}: {exc}")
+        raise CodexUnavailableError() from None
+
+
+async def _raise_for_token_endpoint_outage(response: httpx2.Response) -> None:
+    """Response hook: pydantic-ai reports every error status alike, whether the grant is rejected or the server down."""
+    if response.request.url.host == _TOKEN_ENDPOINT_HOST and response.is_server_error:
+        response.raise_for_status()
+
+
+# Nothing was sent if connecting failed, so the single-use refresh token is still good. The OpenAI SDK's own retries
+# don't see these errors, because they leave the refresh as CodexUnavailableError.
+_retry_connecting = retry(
+    retry=retry_if_exception_type((httpx2.ConnectError, httpx2.ConnectTimeout)),
+    wait=wait_exponential(multiplier=0.5),
+    stop=stop_after_attempt(3),
+    reraise=True,
+)
+
+
+class _UserCodexProvider(OpenAICodexProvider):
+    async def _refresh_grant(
+        self, credentials: OpenAICodexCredentials, http_client: httpx2.AsyncClient
+    ) -> OpenAICodexCredentials:
+        with _token_request():
+            return await _retry_connecting(super()._refresh_grant)(credentials, http_client)
+
+
 @dataclass(frozen=True)
 class _PendingLogin:
     flow: OpenAICodexOAuthFlow
@@ -163,9 +221,10 @@ class CodexAccounts:
         """The user's provider. Construction does no I/O: credentials load on the first request."""
         provider = self._providers.get(user)
         if provider is None:
-            provider = OpenAICodexProvider(
-                credential_source=UserCodexCredentialSource(self._store, user),
-                http_client=retry_http_client(),
+            http_client = retry_http_client()
+            http_client.event_hooks["response"].append(_raise_for_token_endpoint_outage)
+            provider = _UserCodexProvider(
+                credential_source=UserCodexCredentialSource(self._store, user), http_client=http_client
             )
             self._providers[user] = provider
         return provider
@@ -196,7 +255,8 @@ class CodexAccounts:
         if not secrets.compare_digest(state.encode(), pending.flow.state.encode()):
             raise CodexLoginError("This redirect URL belongs to a different login attempt. Start the login again.")
         del self._pending[user]
-        credentials = await pending.flow.exchange_code(code)
+        with _token_request():
+            credentials = await pending.flow.exchange_code(code)
         connection = self._store.connect(user, credentials, email=_email_from_access_token(credentials.access_token))
         # The cached provider holds the previous login in memory and would keep using it.
         self._providers.pop(user, None)
