@@ -88,8 +88,9 @@ class _Connection:
     def prefix(self, taken: Container[str]) -> str:
         prefixes = {model_id.partition(":")[0] if ":" in model_id else None for model_id in self.model_ids}
         shared = prefixes.pop() if len(prefixes) == 1 else None
-        if self.host is not None and (not shared or shared == self.provider):
-            # The provider name would make a proxy look like the provider itself, and take its prefix.
+        if self.host is not None and (not shared or shared in _OPENAI_PROVIDERS):
+            # Such a prefix would make a proxy look like OpenAI itself, and take its natural prefix. It need not be the
+            # model's own provider: that could be changed while the ID stayed.
             shared = re.sub(r"[^A-Za-z0-9]+", "-", self.host).strip("-")
         base = shared or self.provider
         return base if base not in taken else next(p for n in count(2) if (p := f"{base}-{n}") not in taken)
