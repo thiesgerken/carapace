@@ -226,6 +226,17 @@ The list is read from where the requests go. `OPENAI_BASE_URL`, `ANTHROPIC_BASE_
 
 Adding a connection with a model list fails if the list can't be read, e.g. because of a wrong URL or key. ChatGPT is the exception: it can be added before any user has connected.
 
+**Thinking.** pydantic-ai adapts a chosen setting to the model, by its name. On OpenAI's own API, it leaves the setting out for models that can't reason, and moves it to a level that the model has: "Off" for `gpt-5` goes out as `minimal`. A LiteLLM or OpenAI-compatible connection has other names, so carapace sends the setting there exactly as chosen, unless the name is that of one of OpenAI's reasoning models. "Off" goes out as `reasoning_effort: none`, which LiteLLM, vLLM and llama.cpp understand. A model that can't turn thinking off then thinks as little as possible or rejects the request, depending on the server.
+
+Without a setting, a model on a LiteLLM or OpenAI-compatible connection thinks as its provider decides, again except for the names of OpenAI's reasoning models. On all other connections, carapace asks for thinking.
+
+**Older Claude models behind a proxy**, those with a thinking budget such as Haiku 4.5, work only partly with a level set:
+
+- As sentinel and for memory they don't work at all, whatever the proxy's settings are. Both force a tool call in every request, which Anthropic rejects while the model thinks.
+- As agent, they reject tool results that come without their thinking blocks, and the OpenAI API has no field for those. With `modify_params: true`, LiteLLM turns thinking off for such a request instead.
+
+Leave them on "Default", or connect Anthropic directly.
+
 Several models can use the same provider model with different settings, e.g. one with thinking off. The ID of such a **variant** gets a suffix: `<prefix>:<provider's name>-<suffix>`. A model can't be disabled or removed while a role uses it.
 
 **Catalog sync**: carapace reads the model lists of all connections that have one at startup, then once a day, when a connection is saved, and on demand. A sync updates what the provider says about each model, which applies to every setting that an admin left empty. It never adds or removes a model.
@@ -233,7 +244,7 @@ Several models can use the same provider model with different settings, e.g. one
 - A model that the provider listed before but no longer does is **gone**: users can't select it any more, but roles, sessions and automations that use it keep it, and requests still go out. It comes back as soon as a sync lists it again.
 - A model that was never listed is left alone. Providers accept names that they don't list, such as aliases or what a proxy's wildcard route matches.
 - A failed sync changes no model. The connection keeps the time of its last successful sync and records since when it is unreachable and why.
-- For ChatGPT, a model is only gone if the list could be read for every connected user, because [each plan has its own](chatgpt-subscription.md#model-catalog).
+- An empty list marks nothing as gone: a proxy can answer before it has loaded its models. For ChatGPT, a model is only gone if the list could be read for every connected user, because [each plan has its own](chatgpt-subscription.md#model-catalog).
 - Running sessions keep their prompt cache: nothing in the system prompt or the tool definitions depends on what a provider reports.
 
 Routes under `/api/admin/platform`: `GET /models` (the connections with their models), `POST /models` (adds models to a connection, all or none), `PUT` and `DELETE /models/{id}`, `POST /connections`, `PUT` and `DELETE /connections/{prefix}`. Each answers with the new catalog, and a `PUT` replaces all settings it covers. `GET /connections/{prefix}/catalog` reads the provider's model list, and `POST /connections/{prefix}/sync` syncs the connection. For a provider with a model list, the answer to `POST /connections` also has that list as `offered`. Slashes in an ID or prefix need no encoding in the path, other special characters do. Users only see a model's ID, provider and settings, never its endpoint.

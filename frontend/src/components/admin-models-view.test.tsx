@@ -350,6 +350,20 @@ test("the picker says why there is no catalog", async () => {
   });
 });
 
+for (const type of ["litellm", "openai-compatible"] as const) test(`the panel warns about Claude behind a proxy (${type}) only while it is told to think`, async () => {
+  const claude = { ...model, id: "proxy:claude", name: "anthropic/claude-sonnet-4-6", thinking: "low" } satisfies PlatformModelEntryInfo;
+  await withPage(() => Response.json({ connections: [{ ...proxy, type, models: [claude, { ...model, thinking: "low" }] }] }), async (container) => {
+    const warning = /Older Claude models behind a proxy/;
+    await click(row(container, "proxy:claude"));
+    assert.match(container.querySelector("dialog")?.textContent ?? "", warning);
+    await click(container.querySelector("dialog input[type=radio][value=false]")!);
+    assert.doesNotMatch(container.querySelector("dialog")?.textContent ?? "", warning);
+    await click(button(container, "Close"));
+    await click(row(container, "proxy:large"));
+    assert.doesNotMatch(container.querySelector("dialog")?.textContent ?? "", warning);
+  });
+});
+
 test("the panel tells the provider's values from overridden ones and resets to them", async () => {
   const requests: unknown[] = [];
   const stored = { ...model, id: `proxy:${offered.name}`, name: offered.name, max_input_tokens: 200_000, vision: null, catalog: offered };

@@ -43,7 +43,7 @@ The server needs outbound HTTPS access to `auth.openai.com` and `chatgpt.com`.
 
 ## Model catalog
 
-The models that ChatGPT offers depend on the plan, and the platform has no login of its own. So carapace reads the list **with the logins of the connected users**: it queries the Codex backend once per enabled user with a connected subscription and offers the union. Without any connected user there is no catalog, and the dialog says so. A user whose login fails is skipped, and the log names the user and the kind of error, never a token, account or email.
+The models that ChatGPT offers depend on the plan, and the platform has no login of its own. So carapace reads the list **with the logins of the connected users**: it queries the Codex backend once per enabled user with a connected subscription and offers the union. This happens when an admin opens the list or adds a model, and also **by itself at every start of the server and once a day**, to keep the models up to date. Without any connected user there is no catalog, and the dialog says so. A user whose login fails is skipped, and the log names the user and the kind of error, never a token, account or email.
 
 The queries run through the same provider as the user's chats. A second client could spend the single-use refresh token and log the user out. For the same reason, a query that takes too long is left to finish in the background instead of being cancelled.
 

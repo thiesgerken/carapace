@@ -1,5 +1,6 @@
 """Tests for pydantic models (no LLM tokens needed)."""
 
+import json
 from decimal import Decimal
 from typing import Any
 from unittest.mock import MagicMock
@@ -14,7 +15,12 @@ from pydantic_ai.models.openrouter import OpenRouterModel
 from pydantic_ai.providers.openai_codex import OpenAICodexProvider
 from pydantic_ai.providers.openrouter import OpenRouterProvider
 
-from carapace.llm import make_model_factory, model_settings_for_config, normalize_provider_prefix
+from carapace.llm import (
+    make_model_factory,
+    model_settings_for_config,
+    model_settings_for_entry,
+    normalize_provider_prefix,
+)
 from carapace.model_catalog import CatalogModel
 from carapace.models.automations import AutomationCronTrigger, AutomationDefinition, AutomationsFile
 from carapace.models.config import (
@@ -520,31 +526,64 @@ def test_model_settings_for_config_uses_thinking_and_budget():
     settings = model_settings_for_config(cfg, "local:qwen", default_thinking=True)
 
     assert settings == {
-        "thinking": "low",
+        "openai_reasoning_effort": "low",
         "extra_body": {"thinking_budget_tokens": 2048},
     }
 
 
-def test_model_settings_for_config_defaults_thinking_when_unset():
-    cfg = Config(
-        agent=agent_config(model_entry("openai-chat:qwen/qwen3-32b", id="local:qwen", base_url="http://llm/v1"))
+@pytest.mark.parametrize("provider", ["openai-chat", "openai-responses"])
+@pytest.mark.parametrize(
+    ("name", "thinking", "catalog", "effort"),
+    [
+        # What an admin chose is always sent.
+        ("gemini/gemini-3.5-flash", "low", None, "low"),
+        ("gemini/gemini-3.5-flash", False, None, "none"),
+        ("gemini/gemini-3.5-flash", True, None, "medium"),
+        ("openai/gpt-5.5", "xhigh", None, "xhigh"),
+        ("qwen3-27b", False, CatalogModel(name="listed", thinking=False), "none"),
+        # The default of the role is not, even if the provider says that the model can think.
+        ("gemini/gemini-3.5-flash", None, None, None),
+        ("claude-sonnet-4-6", None, CatalogModel(name="listed", thinking=True), None),
+        # OpenAI's own models get both.
+        ("gpt-5.5", None, None, "medium"),
+        ("gpt-5.5", False, None, "none"),
+    ],
+)
+async def test_the_thinking_setting_reaches_the_server_whatever_the_models_name(
+    monkeypatch: pytest.MonkeyPatch,
+    provider: str,
+    name: str,
+    thinking: bool | str | None,
+    catalog: CatalogModel | None,
+    effort: str | None,
+):
+    bodies: list[dict[str, Any]] = []
+
+    def respond(request: httpx2.Request) -> httpx2.Response:
+        bodies.append(json.loads(request.content))
+        return httpx2.Response(401)
+
+    monkeypatch.setattr(
+        "carapace.llm.retry_http_client", lambda: httpx2.AsyncClient(transport=httpx2.MockTransport(respond))
     )
+    entry = model_entry(f"{provider}:{name}", base_url="https://llm.example.com/v1", thinking=thinking, catalog=catalog)
+    model = make_model_factory(Config(agent=agent_config(entry)), _no_codex_provider)(entry.model_id, user="thies")
 
-    settings = model_settings_for_config(cfg, "local:qwen", default_thinking=True)
+    with pytest.raises(ModelHTTPError):
+        await Agent(model).run("hi", model_settings=model_settings_for_entry(entry, default_thinking=True))
 
-    assert settings == {"thinking": True}
-
-
-def test_model_settings_for_config_preserves_explicit_thinking_false():
-    cfg = Config(
-        agent=agent_config(
-            model_entry("openai-chat:qwen/qwen3-32b", id="local:qwen", base_url="http://llm/v1", thinking=False)
-        )
+    sent = (
+        bodies[0].get("reasoning_effort") if provider == "openai-chat" else bodies[0].get("reasoning", {}).get("effort")
     )
+    assert sent == effort
 
-    settings = model_settings_for_config(cfg, "local:qwen", default_thinking=True)
 
-    assert settings == {"thinking": False}
+@pytest.mark.parametrize("provider", ["openai-chat", "openai-responses"])
+def test_openais_own_api_leaves_the_thinking_setting_to_pydantic_ai(provider: str):
+    # OpenAI rejects an effort, even "none", for a model that can't reason.
+    entry = model_entry(f"{provider}:gpt-4o", thinking=False)
+
+    assert model_settings_for_entry(entry, default_thinking=True) == {"thinking": False}
 
 
 def test_model_settings_for_config_sets_max_tokens_for_anthropic_thinking():

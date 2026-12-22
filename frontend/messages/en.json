@@ -906,6 +906,7 @@
             "tokensOf": "{tokens} of {reported} tokens",
             "fromProvider": "from provider",
             "notReported": "not reported by the provider",
+            "claudeBehindProxy": "Older Claude models behind a proxy fail with a level: always as sentinel and for memory, and as agent unless LiteLLM has modify_params: true.",
             "automatic": "automatic",
             "overridden": "Overridden",
             "reset": "Reset",

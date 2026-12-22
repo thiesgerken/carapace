@@ -440,13 +440,12 @@ async def add_platform_models(
     listing = Listing([], complete=False)
     if has_catalog(connection) and not {model.name for model in body.models} <= _models_of(connection).keys():
         listing = await _fetch_catalog(connection)
-        # The connection can have changed or gone while the provider answered.
-        connection = _stored_connection(body.connection)
+        if _stored_connection(body.connection) != connection:
+            raise HTTPException(status_code=409, detail=f"{connection.name} was changed meanwhile. Try again.")
     # From here on nothing may await, or a change by another admin in between would be lost.
     entries = with_catalog(server._config.agent.available_models, connection.prefix, listing)
-    records = {name: entry.catalog for name, entry in _models_of(connection).items()} | {
-        m.name: m for m in listing.models
-    }
+    known = {entry.name: entry for entry in entries if entry.connection.prefix == connection.prefix}
+    records = {name: entry.catalog for name, entry in known.items()} | {m.name: m for m in listing.models}
     catalog = {entry.model_id: entry for entry in entries}
     with _rejecting_invalid_settings():
         for model in body.models:
@@ -459,7 +458,9 @@ async def add_platform_models(
             # The ID of a migrated model can differ from its name, so this can be the ID of another provider model.
             if model_id in catalog:
                 raise ValueError(f"model {model_id!r}: This ID already belongs to {catalog[model_id].name!r}.")
-            catalog[model_id] = _entry_from_input(model_id, model.name, model, connection, records.get(model.name))
+            added = _entry_from_input(model_id, model.name, model, connection, records.get(model.name))
+            added.gone = model.name in known and known[model.name].gone
+            catalog[model_id] = added
     _change_agent_config({"available_models": list(catalog.values())}, user=admin.username)
     return _catalog_response()
 
