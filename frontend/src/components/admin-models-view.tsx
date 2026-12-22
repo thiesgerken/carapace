@@ -214,7 +214,7 @@ function CatalogDialog({ server, token, connection, offered, onClose, onSaved }:
       catalog={catalog}
       loadError={loadError}
       addedNames={addedNames}
-      onAdd={async (picked) => onSaved(await addPlatformModels(server, token, prefix, picked))}
+      onAdd={async (names) => onSaved(await addPlatformModels(server, token, prefix, names.map((name) => ({ name }))))}
       onClose={onClose}
     />
   );

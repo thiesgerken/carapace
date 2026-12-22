@@ -4,7 +4,7 @@ import { NextIntlClientProvider } from "next-intl";
 
 import messages from "../../messages/en.json";
 import { click, installDom, renderReact, runInAct, setInputValue } from "../../test/react-test-utils";
-import { matchesQuery, pickModel, type CatalogModel, type PickedModel } from "@/lib/model-catalog";
+import { matchesQuery, type CatalogModel } from "@/lib/model-catalog";
 
 import { AddModelsDialog } from "./add-models-dialog";
 
@@ -13,7 +13,7 @@ const flash: CatalogModel = { ...unknown, name: "gemini/gemini-3.5-flash", kind:
 const small: CatalogModel = { ...flash, name: "small-chat", context_window: 32_768 };
 const embedding: CatalogModel = { ...unknown, name: "gemini/embedding", kind: "embedding", context_window: 2048 };
 
-async function renderDialog(onAdd: (models: PickedModel[]) => Promise<void>, catalog = [flash, small, embedding, unknown], added = new Set<string>()) {
+async function renderDialog(onAdd: (names: string[]) => Promise<void>, catalog = [flash, small, embedding, unknown], added = new Set<string>()) {
   const restore = installDom();
   // jsdom has no modal dialogs.
   window.HTMLDialogElement.prototype.showModal = function showModal() { this.open = true; };
@@ -36,6 +36,7 @@ async function renderDialog(onAdd: (models: PickedModel[]) => Promise<void>, cat
     checkbox: (name: string) => rows().find((row) => row.querySelector(`[title="${name}"]`))!.querySelector("input")!,
     button,
     input: (selector: string) => view.container.querySelector<HTMLInputElement>(selector)!,
+    count: (selector: string) => view.container.querySelectorAll(selector).length,
     alert: () => view.container.querySelector("[role=alert]")?.textContent,
     async submit() {
       await click(button("Add "));
@@ -62,9 +63,27 @@ test("models that can't chat are hidden until All, unknown ones are not", async 
   }
 });
 
-test("picks survive a search, and the limit only lowers a context window", async () => {
-  const added: PickedModel[][] = [];
-  const dialog = await renderDialog(async (models) => { added.push(models); });
+test("the filter is only there if it changes the list, whatever the search shows", async () => {
+  const without = await renderDialog(async () => {}, [flash, unknown]);
+  try {
+    assert.equal(without.count("[role=group]"), 0);
+  } finally {
+    await without.cleanup();
+  }
+  const withOther = await renderDialog(async () => {}, [flash, unknown, embedding]);
+  try {
+    assert.equal(withOther.count("[role=group]"), 1);
+    await setInputValue(withOther.input("input[type=search]"), "flash");
+    assert.deepEqual(withOther.names(), [flash.name]);
+    assert.equal(withOther.count("[role=group]"), 1);
+  } finally {
+    await withOther.cleanup();
+  }
+});
+
+test("picks survive a search", async () => {
+  const added: string[][] = [];
+  const dialog = await renderDialog(async (names) => { added.push(names); });
   try {
     assert.equal(dialog.button("Add models").disabled, true);
     for (const name of [flash.name, small.name, unknown.name]) await click(dialog.checkbox(name));
@@ -72,11 +91,7 @@ test("picks survive a search, and the limit only lowers a context window", async
     assert.deepEqual(dialog.names(), [small.name]);
     assert.ok(dialog.button("Add 3 models"));
     await dialog.submit();
-    assert.deepEqual(added, [[
-      { name: flash.name, max_input_tokens: 200_000 },
-      { name: small.name, max_input_tokens: null },
-      { name: unknown.name, max_input_tokens: null },
-    ]]);
+    assert.deepEqual(added, [[flash.name, small.name, unknown.name]]);
     assert.equal(dialog.closed(), 1);
   } finally {
     await dialog.cleanup();
@@ -89,10 +104,6 @@ test("added models can't be picked again, and a failed save keeps the dialog ope
     assert.equal(dialog.checkbox(flash.name).disabled, true);
     assert.equal(dialog.checkbox(flash.name).checked, true);
     await click(dialog.checkbox(small.name));
-    await setInputValue(dialog.input("input[inputmode=numeric]"), "many");
-    await dialog.submit();
-    assert.equal(dialog.alert(), "Limit context to must be a positive whole number.");
-    await setInputValue(dialog.input("input[inputmode=numeric]"), "");
     await dialog.submit();
     assert.equal(dialog.alert(), "The connection is gone.");
     assert.equal(dialog.closed(), 0);
@@ -101,14 +112,17 @@ test("added models can't be picked again, and a failed save keeps the dialog ope
   }
 });
 
-test("without a limit every model follows its provider", () => {
-  assert.deepEqual(pickModel(flash, null), { name: flash.name, max_input_tokens: null });
-});
-
-test("a model of unknown size stores only a limit that changes something", () => {
-  const unknown = { ...flash, context_window: null };
-  assert.equal(pickModel(unknown, 200_000).max_input_tokens, null);
-  assert.equal(pickModel(unknown, 100_000).max_input_tokens, 100_000);
+test("only a chat model that is known to lack tools says so, and it can still be picked", async () => {
+  const [without, withTools] = [{ ...flash, name: "without", tools: false }, { ...flash, name: "with" }];
+  const dialog = await renderDialog(async () => {}, [without, withTools, unknown, { ...embedding, tools: false }]);
+  try {
+    await click(dialog.button("All"));
+    assert.match(dialog.row(without.name).textContent ?? "", /no tools/);
+    assert.equal(dialog.checkbox(without.name).disabled, false);
+    for (const { name } of [withTools, unknown, embedding]) assert.doesNotMatch(dialog.row(name).textContent ?? "", /tools/i);
+  } finally {
+    await dialog.cleanup();
+  }
 });
 
 test("a query matches its words in any order", () => {

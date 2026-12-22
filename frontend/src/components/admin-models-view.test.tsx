@@ -350,7 +350,7 @@ test("a new connection with a catalog goes on with picking its models", async ()
     await settle();
     assert.deepEqual(requests.slice(1), [{
       path: "models",
-      body: { connection: "proxy", models: [{ name: offered.name, max_input_tokens: 200_000 }, { name: "small", max_input_tokens: null }] },
+      body: { connection: "proxy", models: [{ name: offered.name }, { name: "small" }] },
     }]);
     assert.equal(container.querySelectorAll("dialog").length, 0);
   });

@@ -15,28 +15,12 @@ export interface CatalogModel {
   thinking_efforts: string[] | null;
 }
 
-/** What to store for a model picked from a catalog. */
-export interface PickedModel {
-  name: string;
-  /** Null follows the provider's value. */
-  max_input_tokens: number | null;
-}
-
 export function mayChat(model: CatalogModel): boolean {
   return model.kind === null || model.kind === "chat";
 }
 
 /** What applies to a model of unknown size. Mirrors DEFAULT_CONTEXT_WINDOW_TOKENS in src/carapace/models/config.py. */
 export const DEFAULT_CONTEXT_WINDOW = 200_000;
-
-/**
- * Applies *limit* as an upper bound: a model that reports a smaller context window keeps following its provider. So does
- * one of unknown size if the limit is what applies to it anyway.
- */
-export function pickModel(model: CatalogModel, limit: number | null): PickedModel {
-  const limited = limit !== null && (model.context_window === null ? limit !== DEFAULT_CONTEXT_WINDOW : model.context_window > limit);
-  return { name: model.name, max_input_tokens: limited ? limit : null };
-}
 
 /** Every word of *query* has to occur in the name, so "gemini lite" finds "gemini/gemini-3.5-flash-lite". */
 export function matchesQuery(model: CatalogModel, query: string): boolean {

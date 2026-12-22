@@ -206,6 +206,9 @@ export function ConnectionDialog({
                 aria-describedby={needsNewKey ? "connection-new-key-hint" : undefined}
                 placeholder={hasStoredKey && !needsNewKey ? t("keepKey") : t(`values.${source}`)}
                 autoComplete="new-password"
+                data-1p-ignore="true"
+                data-bwignore="true"
+                data-lpignore="true"
                 spellCheck={false}
                 onChange={(event) => setSecret(event.target.value)}
                 className={cn(inputClassName, "font-mono")}
