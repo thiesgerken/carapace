@@ -1271,14 +1271,14 @@ export interface PlatformModelEntryInfo extends PlatformModelSettings {
   name: string;
   /** What the provider said when the model was last listed. Null if it never was. */
   catalog: CatalogModel | null;
-  /** Missing from the provider's last list. It can't be chosen any more, but still runs where it is in use. */
+  /** The provider listed it once, but doesn't any more. It can't be chosen, but stays where it is in use. */
   gone: boolean;
 }
 
 /** The last attempts to read the list of a provider. */
 export interface ConnectionSync {
   synced_at: string | null;
-  /** Null if the last attempt succeeded. */
+  /** When the attempts started to fail, for whatever reason. Null if the last one succeeded. */
   unreachable_since: string | null;
   error: string | null;
 }

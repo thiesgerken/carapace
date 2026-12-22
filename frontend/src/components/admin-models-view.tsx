@@ -263,7 +263,7 @@ function ConnectionSection({ connection, disabled, syncing, error, onSync, onEdi
         </div>
       </div>
       {connection.sync?.error ? (
-        <p className="break-words px-4 pb-4 text-xs text-warning sm:px-5">{connection.sync.error}</p>
+        <p className="-mt-2 break-words px-4 pb-4 text-xs text-warning sm:px-5">{connection.sync.error}</p>
       ) : null}
       {error ? <p role="alert" className="px-4 pb-4 text-sm text-destructive sm:px-5">{error}</p> : null}
       {children.length ? <ul className="divide-y divide-border border-t border-border">{children}</ul> : <p className="px-4 pb-4 text-sm text-muted-foreground sm:px-5">{t("noModels")}</p>}
@@ -286,6 +286,11 @@ function ConnectionKey({ connection: { api_key: key } }: { connection: PlatformC
   );
 }
 
+/** Without the year, which the tooltip has: the header of a connection is narrow. */
+function shortTime(iso: string, locale: string): string {
+  return new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(Date.parse(iso));
+}
+
 function LastSync({ at }: { at: string }) {
   const t = useTranslations("platformSettings.connection");
   const locale = useLocale();
@@ -302,7 +307,9 @@ function SyncState({ connection: { name, sync }, syncing, onSync }: { connection
     <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
       <span role="status">
         {unreachableSince ? (
-          <span className="text-warning">{t("unreachableSince", { time: formatAbsoluteTime(unreachableSince, locale) })}</span>
+          <span title={formatAbsoluteTime(unreachableSince, locale)} className="text-warning">
+            {t("syncFailingSince", { time: shortTime(unreachableSince, locale) })}
+          </span>
         ) : syncedAt ? (
           // Keyed, so that its idea of "now" is never older than the sync.
           <LastSync key={syncedAt} at={syncedAt} />

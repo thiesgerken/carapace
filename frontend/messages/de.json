@@ -883,9 +883,9 @@
             "synced": "Abgeglichen {time}",
             "justNow": "gerade eben",
             "notSynced": "Noch nicht abgeglichen",
-            "unreachableSince": "Nicht erreichbar seit {time}",
             "syncTitle": "Jetzt abgleichen",
-            "sync": "{name} jetzt abgleichen"
+            "sync": "{name} jetzt abgleichen",
+            "syncFailingSince": "Abgleich schlägt fehl seit {time}"
         },
         "model": {
             "connection": "Verbindung",
@@ -913,7 +913,7 @@
             "reportedWindow": "Der Anbieter meldet {tokens} Tokens.",
             "supportedLevels": "Nur Stufen, die dieses Modell unterstützt.",
             "gone": "Nicht mehr verfügbar",
-            "goneHint": "Der Anbieter listet dieses Modell nicht mehr, daher lässt es sich nicht mehr auswählen. Rollen, Sessions und Automationen, die es schon verwenden, behalten es, und es funktioniert, solange der Anbieter es bedient. Ein Proxy mit Wildcard-Routen kann auch Modelle bedienen, die er nicht listet."
+            "goneHint": "Der Anbieter listet dieses Modell nicht mehr, daher lässt es sich nicht mehr auswählen. Rollen, Sessions und Automationen, die es verwenden, behalten es. Es kann weiterhin funktionieren: Ein Proxy kann ein Modell noch bedienen, das er nicht mehr listet."
         }
     },
     "home": {

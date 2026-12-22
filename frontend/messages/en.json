@@ -883,9 +883,9 @@
             "synced": "Synced {time}",
             "justNow": "just now",
             "notSynced": "Not synced yet",
-            "unreachableSince": "Unreachable since {time}",
             "syncTitle": "Sync now",
-            "sync": "Sync {name} now"
+            "sync": "Sync {name} now",
+            "syncFailingSince": "Sync failing since {time}"
         },
         "model": {
             "connection": "Connection",
@@ -913,7 +913,7 @@
             "reportedWindow": "The provider reports {tokens} tokens.",
             "supportedLevels": "Only levels that this model supports.",
             "gone": "No longer available",
-            "goneHint": "The provider no longer lists this model, so it can't be chosen any more. Roles, sessions and automations that already use it keep it, and it works for as long as the provider serves it. A proxy with wildcard routes can serve models that it doesn't list."
+            "goneHint": "The provider no longer lists this model, so it can't be chosen any more. Roles, sessions and automations that use it keep it. It may still work: a proxy can stop listing a model that it still serves."
         }
     },
     "home": {

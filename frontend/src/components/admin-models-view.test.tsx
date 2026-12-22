@@ -399,7 +399,7 @@ test("a connection shows its last sync, and one that fails says since when and w
     await click(button(container, "Sync LiteLLM proxy now"));
     await settle();
     assert.equal(syncs, 1);
-    assert.match(container.querySelector("section")?.textContent ?? "", /Unreachable since Jan \d, 2026, \d+:\d\d.*did not answer within 20 seconds/);
+    assert.match(container.querySelector("section")?.textContent ?? "", /Sync failing since Jan \d, \d+:\d\d.*did not answer within 20 seconds/);
     assert.equal(button(container, "Sync LiteLLM proxy now").disabled, false);
   });
 });
@@ -410,6 +410,6 @@ test("a model that is gone keeps its roles, and the panel says what that means",
     const item = row(container, "proxy:agent");
     assert.match(item.textContent ?? "", /AgentSentinelTitleNo longer available/);
     await click(item);
-    assert.match(container.querySelector("dialog")?.textContent ?? "", /already use it keep it, and it works for as long as/);
+    assert.match(container.querySelector("dialog")?.textContent ?? "", /Roles, sessions and automations that use it keep it/);
   });
 });
