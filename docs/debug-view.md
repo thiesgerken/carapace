@@ -28,7 +28,7 @@ group takes its own line). Each role tab shows the role's **Requests** table and
     uncached input. A miss (0 %) is the one in an accent color, so it stands out where caching
     otherwise works: a cold first request, or a broken prefix.
   - The cost is one cell: the actual cost, or `≈` the equivalent for a subscription request
-    (nothing billed). The server prices a request at its list price or, on a subscription, at zero.
+    (nothing billed). On a subscription the actual cost is zero.
   - The model column shows only when the rows differ in model.
   - `–` marks a value the record does not have.
 
@@ -242,11 +242,10 @@ read and cache write tokens, audio tokens when there are any, and the provider-s
 
 Its cost is priced when the response arrives and stored with the context as `cost`
 (`request_cost()` in `src/carapace/usage.py`), the same way the usage tracker prices at record time:
-`cost_usd` is the actual cost, `equivalent_cost_usd` the list price (see
+`cost_usd` is the actual cost, `equivalent_cost_usd` the one with subscription usage included (see
 [Actual and equivalent cost](budgets-and-cost.md#actual-and-equivalent-cost)). Both are null
-when the model has no known pricing and the provider reported no cost. `provider_cost_usd` is the
-cost the provider reported itself, if it did. The price depends on the `provider` and `name` of the
-model's catalog entry, not on the model ID that `model_name` holds or the model name the API reports.
+when the model has no known price and the provider charged none. `provider_cost_usd` is what the
+provider charged, if it said so. The price depends on the model's catalog entry, not on the model ID that `model_name` holds or the model name the API reports.
 
 Running, failed and interrupted requests have no response, so they show no usage and no cost.
 

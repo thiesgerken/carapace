@@ -107,7 +107,7 @@ Every extraction, every digest and every finished task records:
 | `prompt_version` | 12-character sha256 prefix over the task's instructions, context line, tail and output JSON schema. The shared prefix is left out, so editing `SOUL.md` or `USER.md` does not mark records outdated |
 | `input_format_version` | version of the input or digest renderer |
 | `input_hash` | hash of the exact text sent to the model |
-| `input_tokens`, `output_tokens`, `equivalent_cost_usd` | usage and its list price (empty for models without known pricing) |
+| `input_tokens`, `output_tokens`, `equivalent_cost_usd` | usage and its price (empty for models without a known one) |
 | `duration_ms` | wall clock of the LLM call |
 | `task_id` | the task that produced it |
 | `created_at` | timestamp |
@@ -248,7 +248,7 @@ default_models:
 ```
 
 - `null` disables a limit. `0` is a real limit that allows no spend.
-- **Actual and equivalent cost** work as for sessions (see [Actual and equivalent cost](budgets-and-cost.md#actual-and-equivalent-cost)): a task on a subscription model (`openai-codex`) costs $0 actual and its list price as equivalent cost, any other model its list price as both. Records and estimates store the list price (`equivalent_cost_usd`); the actual cost is derived from the provider stored with it (`origin`) when read. The UI shows the actual cost, with "≈ $X equivalent" next to it where the two differ.
+- **Actual and equivalent cost** work as for sessions (see [Actual and equivalent cost](budgets-and-cost.md#actual-and-equivalent-cost)): a task on a subscription model (`openai-codex`) costs $0 actual and its price as equivalent cost, any other model its price as both. Records and estimates store the price (`equivalent_cost_usd`); the actual cost is derived from the provider stored with it (`origin`) when read. The UI shows the actual cost, with "≈ $X equivalent" next to it where the two differ.
 - **Spend** is the sum over your tasks in the current day and month window, in your timezone, including failed but billed attempts. Running tasks count with their estimate. A task's attempts all count under the model of the latest billed one, so another billed run on a different model reclassifies the earlier attempts.
 - **Gate**: before a task runs, every configured limit must hold: `spend + estimate <= limit`, for actual and equivalent cost separately. The gate applies to manual runs too. Tasks that do not fit stay `queued` with `blocked_reason = "budget"`, and the UI marks them. Raising the budget, or the next window, unblocks them.
 - **Auto mode** (off by default): the worker queues `pending` tasks itself, as far as the remaining budget covers after the tasks already queued, in this order: session extractions, then week digests, then month digests, each newest period first.

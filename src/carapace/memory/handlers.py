@@ -118,14 +118,14 @@ class _LlmCall:
 def _estimate(config: Config, call: _LlmCall, model: str) -> TaskEstimate:
     output_cap = capped_model_settings(config, model, call.output_cap)["max_tokens"]
     input_tokens = prompt_tokens(call.system, call.user_prompt, model)
-    origin = resolve_available_model_entry(config, model).origin
+    entry = resolve_available_model_entry(config, model)
     return TaskEstimate(
         model=model,
-        origin=origin,
+        origin=entry.origin,
         input_tokens=input_tokens,
         output_tokens_cap=output_cap,
         equivalent_cost_usd=estimate_cost(
-            origin, input_tokens, output_cap, cached_tokens=system_tokens(call.system, model)
+            entry, input_tokens, output_cap, cached_tokens=system_tokens(call.system, model)
         ),
     )
 

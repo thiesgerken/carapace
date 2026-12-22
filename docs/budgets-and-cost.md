@@ -19,12 +19,18 @@ The **Usage** section of the drawer shows the `/usage` breakdown. Clicking a gau
 
 Cost is tracked twice, because subscription models are not billed per token:
 
-- **Cost** (actual, `cost_usd`, `/budget cost N`): what the session costs in real money. Pay-per-token models count with the provider-reported cost or, without one, their list price. Subscription models add nothing.
-- **Equivalent cost** (`equivalent_cost_usd`, `/budget equivalent_cost N`): the list price of everything, subscription usage included, i.e. what the session would have cost on the API. It is always at least the actual cost, and the same as it for sessions without subscription usage.
+- **Cost** (actual, `cost_usd`, `/budget cost N`): what the session costs in real money. Subscription models add nothing.
+- **Equivalent cost** (`equivalent_cost_usd`, `/budget equivalent_cost N`): the price of everything, subscription usage included, i.e. what the session would have cost on the API. It is always at least the actual cost, and the same as it for sessions without subscription usage.
+
+Each model request is priced when its response arrives. The first of these that is known counts:
+
+1. **What the provider charged**, if it says so with the response. OpenRouter does. With a provider key of your own there (BYOK), that is OpenRouter's fee plus what the provider bills.
+2. **The price that the provider reports** for the model, as last synced (see [Price](architecture.md#model-connections)). It is the price that the models list shows, including one that a LiteLLM operator has set. Providers only report one price for input and one for output. The discount for cached input and higher rates for long requests are therefore taken from the list price and scaled: if the reported input price is half the listed one, cached input costs half as much, too. For a model without a list price, cached input counts in full, so a budget is reached too early rather than too late.
+3. **The list price** that carapace knows for the model, from [genai-prices](https://github.com/pydantic/genai-prices).
 
 The list price depends on the model's **origin**, the `provider` and `name` of its catalog entry, never on its ID, which admins choose freely. On an OpenAI-compatible endpoint (`openai`, `openai-chat`, `openai-responses`), a name that isn't an OpenAI model is looked up as a LiteLLM model name: `gemini/gemini-3.5-flash` is priced at that provider, a bare `gemini-3.5-flash` at the vendor of that model. The endpoint may be self-hosted, so a model you run yourself under the name of a commercial one gets its list price too. A model without a known price is reported as unpriced and adds nothing to the cost; only the token limits stop it.
 
-Session usage stores tokens per model ID and is priced again on every read. The origin is stored next to it (`UsageTracker.origins`), so usage keeps its price after its model left the catalog. Memory estimates and records store their origin as well. Migration 0036 added the origin to existing data from the catalog, and from the ID (`provider:name`) for models that were no longer in it. It also dropped estimates without a price from memory tasks that may still run, so those are estimated again.
+The cost is stored with the session usage (`ModelUsage.equivalent_cost_usd`), so it stays the same when a price changes or the model leaves the catalog. That also means that usage without a known price keeps costing nothing if the price becomes known later. Usage from before costs were stored has none: it is priced at the list price of its total tokens on every read, until the session uses the model again, which stores its cost. The origin is stored as well (`UsageTracker.origins`), since it tells subscription usage apart. Memory estimates and records store both, too. Migration 0036 added the origin to existing data from the catalog, and from the ID (`provider:name`) for models that were no longer in it. It also dropped estimates without a price from memory tasks that may still run, so those are estimated again.
 
 A model counts as a subscription model by its provider (`SUBSCRIPTION_PROVIDERS` in `models/config.py`, today only `openai-codex`, see [chatgpt-subscription.md](chatgpt-subscription.md)). In a mixed session, e.g. the agent on a ChatGPT subscription and the sentinel on a pay-per-token API, only the API part is actual cost.
 
