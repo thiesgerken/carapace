@@ -29,22 +29,19 @@ from carapace.models.tooling import ToolResult
 from carapace.sandbox.manager import SandboxManager
 from carapace.security.context import SessionSecurity
 from carapace.usage import UsageTracker
+from tests.model_entries import agent_config, model_entry
 
 VISION_MODEL = "anthropic:claude-sonnet-4-6"
 TEXT_MODEL = "anthropic:claude-haiku-5-5"
 
 
 def _config(*, vision_default: bool) -> Config:
-    return Config.model_validate(
-        {
-            "agent": {
-                "model": VISION_MODEL,
-                "available_models": [
-                    {"provider": "anthropic", "name": "claude-sonnet-4-6", "vision": vision_default},
-                    {"provider": "anthropic", "name": "claude-haiku-5-5"},
-                ],
-            }
-        }
+    return Config(
+        agent=agent_config(
+            model_entry("anthropic:claude-sonnet-4-6", vision=vision_default),
+            model_entry("anthropic:claude-haiku-5-5"),
+            model=VISION_MODEL,
+        )
     )
 
 

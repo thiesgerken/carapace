@@ -29,6 +29,7 @@ from carapace.session.turns import BACKGROUND_NOTE
 from carapace.session.types import ActiveSession, RunningToolCall
 from carapace.usage import InputShapeRatios, LlmRequestLog, LlmRequestRecord, LlmRequestState, ModelUsage
 from carapace.ws_models import ApprovalRequest, TurnMessage
+from tests.model_entries import model_entry
 from tests.session_helpers import (
     _drain_background_tasks,
     _FakeSubscriber,
@@ -630,16 +631,16 @@ def test_truncate_incomplete_events_keeps_completed_user_approved_exec(tmp_path:
 def test_available_model_entries_override_default_with_metadata(tmp_path: Path, db_factory):
     """``available_models`` lists every selectable model; duplicate id keeps last row metadata."""
     from carapace.config import build_config
-    from carapace.models.config import AgentConfig, AvailableModelEntry
+    from carapace.models.config import AgentConfig
 
     agent = AgentConfig(
         model="anthropic:alpha",
         sentinel_model="anthropic:beta",
         title_model="anthropic:gamma",
         available_models=[
-            AvailableModelEntry(provider="anthropic", name="alpha", max_input_tokens=424242),
-            AvailableModelEntry(provider="anthropic", name="beta"),
-            AvailableModelEntry(provider="anthropic", name="gamma"),
+            model_entry("anthropic:alpha", max_input_tokens=424242),
+            model_entry("anthropic:beta"),
+            model_entry("anthropic:gamma"),
         ],
     )
     config = build_config(tmp_path).model_copy(update={"agent": agent})

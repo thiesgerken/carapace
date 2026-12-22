@@ -7,11 +7,13 @@ from carapace.models.config import (
     AgentConfig,
     AvailableModelEntry,
     Config,
+    ModelConnection,
     Secret,
     SessionCommitConfig,
     SessionsConfig,
 )
 from carapace.platform_store import PlatformSettingsStore
+from tests.model_entries import agent_config, model_entry
 
 
 def _agent(**overrides) -> AgentConfig:
@@ -32,7 +34,7 @@ def test_overlay_empty_db_falls_back_to_code_defaults(db_factory):
     # No seeding on a fresh DB: overlay must fall back to the AgentConfig code defaults
     # (sonnet + haiku) and validate, so the server still boots until an admin saves a catalog.
     store = PlatformSettingsStore(db_factory)
-    assert store.load_models() == []
+    assert store.load_catalog() == ([], [])
 
     overlaid = store.overlay_config(Config(agent=_agent()))
     assert {m.model_id for m in overlaid.agent.available_models} == {
@@ -41,45 +43,41 @@ def test_overlay_empty_db_falls_back_to_code_defaults(db_factory):
     }
 
 
-def test_replace_models_round_trips_api_key_sources(db_factory):
+def test_the_catalog_round_trips_with_its_connections(db_factory):
     store = PlatformSettingsStore(db_factory)
     entries = [
-        AvailableModelEntry(provider="openai", name="gpt-x", api_key=Secret(raw="sk-raw")),
-        AvailableModelEntry(
-            provider="openai-chat", name="local", base_url="http://x", api_key=Secret(env="OPENAI_KEY")
-        ),
-        AvailableModelEntry(provider="openrouter", name="r1", api_key=Secret(file="/run/secrets/key")),
+        model_entry("openai:gpt-x", api_key=Secret(raw="sk-raw"), thinking=False, enabled=False),
+        model_entry("openai-chat:local", base_url="http://x", api_key=Secret(env="OPENAI_KEY"), vision=True),
+        model_entry("openrouter:r1", api_key=Secret(file="/run/secrets/key"), id="no-prefix"),
+        model_entry("groq:llama"),
     ]
-    store.replace_models(entries)
+    empty = ModelConnection.from_environment("anthropic")
+    agent = agent_config(*entries, model="openai-chat:local", sentinel_model="groq:llama", title_model="groq:llama")
+    store.save_agent_config(agent.model_copy(update={"connections": [*agent.connections, empty]}))
 
-    loaded = {m.model_id: m for m in store.load_models()}
-    assert loaded["openai:gpt-x"].api_key == Secret(raw="sk-raw")
-    assert loaded["openai-chat:local"].api_key == Secret(env="OPENAI_KEY")
-    assert loaded["openrouter:r1"].api_key == Secret(file="/run/secrets/key")
+    connections, models = store.load_catalog()
+    assert {m.model_id: m for m in models} == {e.model_id: e.model_copy(update={"id": e.model_id}) for e in entries}
+    assert sorted(c.prefix for c in connections) == ["anthropic", "groq", "openai", "openai-chat", "openrouter"]
 
 
-def test_replace_models_is_wholesale(db_factory):
+def test_saving_the_agent_config_replaces_the_whole_catalog(db_factory):
     store = PlatformSettingsStore(db_factory)
-    store.replace_models([AvailableModelEntry.model_validate("anthropic:a")])
-    store.replace_models([AvailableModelEntry.model_validate("anthropic:b")])
-    assert {m.model_id for m in store.load_models()} == {"anthropic:b"}
+    store.save_agent_config(agent_config(model_entry("anthropic:a")))
+    store.save_agent_config(agent_config(model_entry("openrouter:b")))
+    connections, models = store.load_catalog()
+    assert [c.prefix for c in connections] == ["openrouter"]
+    assert [m.model_id for m in models] == ["openrouter:b"]
 
 
 def test_duplicate_model_ids_are_deduplicated(db_factory):
     # Same id listed twice was valid before (last wins); must not PK-conflict on seed/save.
     store = PlatformSettingsStore(db_factory)
-    agent = _agent(
-        model="dup",
-        sentinel_model="dup",
-        title_model="dup",
-        available_models=[
-            AvailableModelEntry(provider="x", name="y", id="dup", max_input_tokens=1),
-            AvailableModelEntry(provider="x", name="y", id="dup", max_input_tokens=2),
-        ],
+    agent = agent_config(
+        model_entry("x:y", id="dup", max_input_tokens=1), model_entry("x:y", id="dup", max_input_tokens=2)
     )
 
     store.save_agent_config(agent)  # dedup on save must not PK-conflict
-    loaded = store.load_models()
+    _, loaded = store.load_catalog()
     assert len(loaded) == 1
     assert loaded[0].max_input_tokens == 2  # last entry wins
 
@@ -87,7 +85,7 @@ def test_duplicate_model_ids_are_deduplicated(db_factory):
 def test_assemble_agent_config_validates_defaults_in_catalog(db_factory):
     store = PlatformSettingsStore(db_factory)
     # Catalog lacks the configured default model -> AgentConfig validation must reject.
-    store.replace_models([AvailableModelEntry.model_validate("anthropic:claude-haiku-4-5")])
+    store.save_agent_config(agent_config(model_entry("anthropic:claude-haiku-4-5")))
     store.save_section("agent", {"model": "anthropic:missing"})
 
     with pytest.raises(ValidationError):

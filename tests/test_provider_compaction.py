@@ -31,6 +31,7 @@ from carapace.session.compaction import (
     strip_compaction_parts,
 )
 from carapace.usage import count_message_tokens, split_provider_compaction_usage
+from tests.model_entries import model_entry
 from tests.session_helpers import _make_engine, _patch_sentinel
 from tests.test_compaction_engine import _AgentAndSummarizer, _local_compaction_config, _seed, _turn
 
@@ -43,7 +44,7 @@ def _compacted(provider: str, summary: str | None = "SUMMARY") -> ModelResponse:
 
 
 def test_anthropic_compacts_server_side_at_the_threshold_clamped_to_its_minimum() -> None:
-    entry = AvailableModelEntry(provider="anthropic", name="claude", max_input_tokens=60_000)
+    entry = model_entry("anthropic:claude", max_input_tokens=60_000)
 
     provider = provider_compaction(entry, instructions="FOLD")
 
@@ -54,7 +55,7 @@ def test_anthropic_compacts_server_side_at_the_threshold_clamped_to_its_minimum(
 
 
 def test_openai_responses_compacts_server_side_without_instructions() -> None:
-    entry = AvailableModelEntry(provider="openai-responses", name="gpt", compaction_threshold_tokens=90_000)
+    entry = model_entry("openai-responses:gpt", compaction_threshold_tokens=90_000)
 
     provider = provider_compaction(entry, instructions="FOLD")
 
@@ -65,7 +66,7 @@ def test_openai_responses_compacts_server_side_without_instructions() -> None:
 
 def test_codex_compacts_server_side_like_openai() -> None:
     # The Codex backend honours `context_management` (verified live in #485), though `/responses/compact` is 404.
-    entry = AvailableModelEntry(provider="openai-codex", name="gpt-6.1-sol", compaction_threshold_tokens=90_000)
+    entry = model_entry("openai-codex:gpt-6.1-sol", compaction_threshold_tokens=90_000)
 
     provider = provider_compaction(entry, instructions="FOLD")
 
@@ -77,9 +78,9 @@ def test_codex_compacts_server_side_like_openai() -> None:
 @pytest.mark.parametrize(
     "entry",
     [
-        AvailableModelEntry(provider="openai-responses", name="gpt", base_url="http://llama.local/v1"),
-        AvailableModelEntry(provider="openai-chat", name="gpt"),
-        AvailableModelEntry(provider="openrouter", name="any/model"),
+        model_entry("openai-responses:gpt", base_url="http://llama.local/v1"),
+        model_entry("openai-chat:gpt"),
+        model_entry("openrouter:any/model"),
     ],
 )
 def test_other_models_compact_locally(entry: AvailableModelEntry) -> None:
