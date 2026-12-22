@@ -327,3 +327,15 @@ async def test_the_providers_reason_is_part_of_the_error() -> None:
 
     with pytest.raises(CatalogError, match="HTTP 400: API key not valid"):
         await fetch_google_catalog("https://generativelanguage.googleapis.com", "wrong", transport=transport)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [400, 401])
+async def test_a_key_that_the_server_quotes_is_not_part_of_the_error(status: int) -> None:
+    body = {"error": {"message": "Invalid key sk-secret"}}
+    transport = httpx.MockTransport(lambda _request: httpx.Response(status, json=body))
+
+    with pytest.raises(CatalogError) as error:
+        await fetch_openai_compatible_catalog(LOCAL_URL, "sk-secret", transport=transport)
+
+    assert "sk-secret" not in str(error.value)
