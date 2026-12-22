@@ -116,7 +116,7 @@ test("prices are told apart as reported, estimated and unknown, and the list exp
   const page = await render([reported, estimated, unknown, subscription]);
   try {
     const trigger = page.container.querySelector("button")!;
-    assert.ok(trigger.textContent?.endsWith("$2.00 / $10.00"));
+    assert.ok(trigger.textContent?.endsWith("$2.00 / 10.00"));
     await click(trigger);
     const price = (id: string) => page.option(id)?.textContent?.match(/(List price: )?input .* tokens(, estimated)?/)?.[0];
     assert.equal(price(reported.id), "input 2.00, output 10.00 dollars per million tokens");

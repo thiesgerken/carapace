@@ -97,7 +97,7 @@ export function ModelRow({ prefix, connectionEnabled, subscription, model, roles
           </span>
           {model.vision ?? model.catalog?.vision ? <Eye role="img" aria-label={t("fields.visionHint")} className="h-4 w-4" /> : null}
           {/* Keeps its width without a price, so that the values of all rows line up. */}
-          <span className="ml-auto empty:hidden @2xl:w-30 @2xl:text-right @2xl:empty:inline">
+          <span className="ml-auto empty:hidden @2xl:min-w-30 @2xl:text-right @2xl:empty:inline">
             <ModelPrice reported={model.catalog?.price ?? null} estimated={model.estimated_price} subscription={subscription} />
           </span>
         </span>
