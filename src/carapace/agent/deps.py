@@ -46,6 +46,8 @@ class Deps(BaseModel):
     security: SessionSecurity
     git_store: GitStore
     skill_catalog: list[SkillInfo] = []
+    # Whether the read tool returns images; frozen per session, see ImageSupport.
+    accepts_images: bool = False
     # The skills the session's automation allows; None for every skill (docs/automations.md, "Access").
     allowed_skills: frozenset[str] | None = None
     skill_builds: SkillBuilds

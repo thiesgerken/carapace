@@ -60,6 +60,7 @@ def _deps(tmp_path: Path, *, model_id: str, vision: bool, results: list[ToolResu
         git_store=MagicMock(spec=GitStore),
         agent_model=MagicMock(spec=Model),
         agent_model_id=model_id,
+        accepts_images=vision,
         usage_tracker=UsageTracker(),
         autonomy=AutonomyStreak(),
         credential_registry=CredentialRegistry(),

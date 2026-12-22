@@ -164,6 +164,28 @@ def test_the_skill_catalog_is_frozen_per_session_until_compaction(tmp_path: Path
         asyncio.run(_run())
 
 
+def test_image_support_is_frozen_per_session_and_model(tmp_path: Path, db_factory) -> None:
+    def offer(*, first: bool, second: bool) -> None:
+        engine._config.agent.available_models = [
+            model_entry("openai:first", vision=first),
+            model_entry("openai:second", vision=second),
+        ]
+
+    with _patch_sentinel():
+        engine = _make_engine(tmp_path, session_factory=db_factory)
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
+        active = engine.get_or_activate(sid)
+        offer(first=True, second=True)
+        assert engine._ensure_image_support(active, "openai:first") is True
+
+        offer(first=False, second=False)
+        # As after a restart: only the stored state is left.
+        active.state = engine.session_mgr.load_state(sid)
+        assert engine._ensure_image_support(active, "openai:first") is True
+        assert engine._ensure_image_support(active, "openai:second") is False
+        assert engine._ensure_image_support(active, "openai:first") is False
+
+
 def test_the_skill_catalog_stays_owner_scoped_for_two_users(tmp_path: Path, db_factory) -> None:
     with _patch_sentinel():
         registry = KnowledgeRepoRegistry(tmp_path)
