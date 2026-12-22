@@ -346,10 +346,10 @@ test("the picker says why there is no catalog", async () => {
   });
 });
 
-test("the panel warns about Claude behind LiteLLM only while it is told to think", async () => {
+for (const type of ["litellm", "openai-compatible"] as const) test(`the panel warns about Claude behind a proxy (${type}) only while it is told to think`, async () => {
   const claude = { ...model, id: "proxy:claude", name: "anthropic/claude-sonnet-4-6", thinking: "low" } satisfies PlatformModelEntryInfo;
-  await withPage(() => Response.json({ connections: [{ ...proxy, models: [claude, { ...model, thinking: "low" }] }] }), async (container) => {
-    const warning = /needs modify_params: true/;
+  await withPage(() => Response.json({ connections: [{ ...proxy, type, models: [claude, { ...model, thinking: "low" }] }] }), async (container) => {
+    const warning = /Older Claude models behind a proxy/;
     await click(row(container, "proxy:claude"));
     assert.match(container.querySelector("dialog")?.textContent ?? "", warning);
     await click(container.querySelector("dialog input[type=radio][value=false]")!);

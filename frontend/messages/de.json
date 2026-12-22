@@ -900,7 +900,7 @@
             "tokensOf": "{tokens} von {reported} Tokens",
             "fromProvider": "vom Anbieter",
             "notReported": "vom Anbieter nicht gemeldet",
-            "claudeBehindProxy": "Claude hinter LiteLLM kann beim Denken an Tool-Aufrufen scheitern. Dafür braucht LiteLLM modify_params: true.",
+            "claudeBehindProxy": "Ältere Claude-Modelle hinter einem Proxy scheitern mit einer Stufe: als Sentinel und für Memory immer, als Agent, wenn LiteLLM nicht modify_params: true hat.",
             "automatic": "automatisch",
             "overridden": "Überschrieben",
             "reset": "Zurücksetzen",

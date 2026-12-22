@@ -226,9 +226,16 @@ The list is read from where the requests go. `OPENAI_BASE_URL`, `ANTHROPIC_BASE_
 
 Adding a connection with a model list fails if the list can't be read, e.g. because of a wrong URL or key. ChatGPT is the exception: it can be added before any user has connected.
 
-**Thinking.** A setting chosen for a model is always sent. "Off" goes out as `reasoning_effort: none` on OpenAI's APIs, which LiteLLM, vLLM and llama.cpp understand. A model that can't turn thinking off then thinks as little as possible or rejects the request, depending on the server. Without a setting, a model on a LiteLLM or OpenAI-compatible connection thinks as its provider decides, unless it has the name of one of OpenAI's reasoning models. On all other connections, carapace asks for thinking.
+**Thinking.** pydantic-ai adapts a chosen setting to the model, by its name. On OpenAI's own API, it leaves the setting out for models that can't reason, and moves it to a level that the model has: "Off" for `gpt-5` goes out as `minimal`. A LiteLLM or OpenAI-compatible connection has other names, so carapace sends the setting there exactly as chosen, unless the name is that of one of OpenAI's reasoning models. "Off" goes out as `reasoning_effort: none`, which LiteLLM, vLLM and llama.cpp understand. A model that can't turn thinking off then thinks as little as possible or rejects the request, depending on the server.
 
-Claude behind LiteLLM is a special case: with thinking on, it rejects tool results that come without its thinking blocks, and the OpenAI API has no field for them. Set `modify_params: true` in LiteLLM, or connect Anthropic directly.
+Without a setting, a model on a LiteLLM or OpenAI-compatible connection thinks as its provider decides, again except for the names of OpenAI's reasoning models. On all other connections, carapace asks for thinking.
+
+**Older Claude models behind a proxy**, those with a thinking budget such as Haiku 4.5, work only partly with a level set:
+
+- As sentinel and for memory they don't work at all, whatever the proxy's settings are. Both force a tool call in every request, which Anthropic rejects while the model thinks.
+- As agent, they reject tool results that come without their thinking blocks, and the OpenAI API has no field for those. With `modify_params: true`, LiteLLM turns thinking off for such a request instead.
+
+Leave them on "Default", or connect Anthropic directly.
 
 Several models can use the same provider model with different settings, e.g. one with thinking off. The ID of such a **variant** gets a suffix: `<prefix>:<provider's name>-<suffix>`. A model can't be disabled or removed while a role uses it.
 

@@ -578,6 +578,14 @@ async def test_the_thinking_setting_reaches_the_server_whatever_the_models_name(
     assert sent == effort
 
 
+@pytest.mark.parametrize("provider", ["openai-chat", "openai-responses"])
+def test_openais_own_api_leaves_the_thinking_setting_to_pydantic_ai(provider: str):
+    # OpenAI rejects an effort, even "none", for a model that can't reason.
+    entry = model_entry(f"{provider}:gpt-4o", thinking=False)
+
+    assert model_settings_for_entry(entry, default_thinking=True) == {"thinking": False}
+
+
 def test_model_settings_for_config_sets_max_tokens_for_anthropic_thinking():
     # Budget-based Anthropic thinking (haiku has no adaptive thinking) maps True -> 10000
     # budget; without a raised max_tokens, Anthropic rejects the request because
