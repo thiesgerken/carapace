@@ -211,6 +211,7 @@ This map describes the Python modules under `src/carapace/`. It is meant as a na
 | `server/skill_catalogs.py` | Skill catalogs: reading other skills flakes for the Discover tab, adding and removing entries of `skills/catalogs.json`. |
 | `server/state.py`         | Helper for extracted route modules to access the mutable `carapace.server` facade.                                                    |
 | `server/user_settings.py` | User settings routes (credential backends, git, default models).                                                                      |
+| `server/validation_errors.py` | Answers to requests that don't match their route's model, without the submitted values. |
 | `server/websocket.py`     | Chat WebSocket route and `WebSocketSubscriber`.                                                                                       |
 
 ## Session package

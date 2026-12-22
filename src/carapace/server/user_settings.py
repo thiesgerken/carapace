@@ -139,7 +139,7 @@ class GitSettingsPatch(SettingsModel):
     token: str | None = None
     clear_token: bool = False
 
-    @field_validator("remote", "branch", "author", "token", mode="before")
+    @field_validator("remote", "branch", "author", "token")
     @classmethod
     def _normalize_string(cls, value: str | None) -> str | None:
         if value is None:

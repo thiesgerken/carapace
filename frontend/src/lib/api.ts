@@ -105,6 +105,16 @@ function headers(_session: string): HeadersInit {
   };
 }
 
+/** The fields that FastAPI rejected and why, from the list it answers with instead of a text. */
+function describeInvalidFields(errors: unknown[]): string {
+  return errors.filter(isRecord).map((error) => {
+    // Starts with where the field is: "body", "query" or "path".
+    const field = Array.isArray(error.loc) ? error.loc.slice(1).join(".") : "";
+    const message = (readString(error, "msg") ?? "").replace(/^Value error, /, "");
+    return field ? `${field}: ${message}` : message;
+  }).join("; ");
+}
+
 async function readErrorMessage(
   res: Response,
   fallback: string,
@@ -112,7 +122,7 @@ async function readErrorMessage(
   try {
     const body = await res.json();
     if (isRecord(body)) {
-      const detail = readString(body, "detail");
+      const detail = Array.isArray(body.detail) ? describeInvalidFields(body.detail) : readString(body, "detail");
       if (detail) return detail;
     }
   } catch {

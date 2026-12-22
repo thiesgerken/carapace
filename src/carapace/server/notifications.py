@@ -39,7 +39,7 @@ class NotificationSubscriptionCreateRequest(BaseModel):
     device_name: str = ""
     preferences: NotificationPreferencesPatch | None = None
 
-    @field_validator("endpoint", "p256dh", "auth", "device_name", mode="before")
+    @field_validator("endpoint", "p256dh", "auth", "device_name")
     @classmethod
     def _normalize_string_field(cls, value: str) -> str:
         return value.strip()

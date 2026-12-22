@@ -229,6 +229,12 @@ test("login 401 does not dispatch auth-required event", async () => {
   assert.equal(authRequiredEvents, 0);
 });
 
+test("a problem with the whole request is shown without a field", async () => {
+  setFetch(async () => Response.json({ detail: [{ type: "value_error", loc: ["body"], msg: "Value error, nothing to change" }] }, { status: 422 }));
+
+  await assert.rejects(() => login("https://carapace.example.test", "ada", "wrong"), { message: "nothing to change" });
+});
+
 test("admin user helpers use cookie auth and parse users", async () => {
   const calls: Request[] = [];
   setFetch(async (input, init) => {
