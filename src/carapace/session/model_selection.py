@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from contextlib import suppress
-from typing import Any, Literal, Protocol
+from typing import Any, Protocol, get_args
 
 from loguru import logger
 from pydantic_ai.models import Model, infer_model
@@ -19,11 +19,11 @@ from ..models.config import (
     agent_available_model_entries,
     default_compaction_threshold,
 )
-from ..models.session import SessionState
+from ..models.session import ModelType, SessionState
+from ..models.user import UserConfig
+from ..user_defaults import session_default_model
 from .manager import SessionManager
 from .types import ActiveSession
-
-ModelType = Literal["agent", "sentinel", "title", "compaction"]
 
 
 class SessionModelHost(Protocol):
@@ -31,6 +31,7 @@ class SessionModelHost(Protocol):
     _config: Config
     _session_mgr: SessionManager
     _model_factory: ModelFactory | None
+    _user_config_for: Callable[[str], UserConfig]
 
     async def _generate_title(self, active: ActiveSession, events: list[dict[str, Any]]) -> str: ...
 
@@ -43,9 +44,19 @@ def _logger() -> Any:
 
 
 class SessionModelMixin(SessionModelHost):
-    def _compaction_model_default(self) -> str:
-        """Resolved platform default for the compaction model (falls back to the title model)."""
-        return self._config.agent.compaction_model or self._config.agent.title_model
+    def _default_model_id(self, owner: str, role: ModelType) -> str:
+        return session_default_model(self._config, self._user_config_for(owner), role).model
+
+    def model_id(self, active: ActiveSession, role: ModelType) -> str:
+        """The catalog id of the model that *role* runs on: the session's selection, or else its owner's default."""
+        selected: str | None = getattr(active, f"{role}_model_name")
+        return selected or self._default_model_id(active.owner, role)
+
+    def _set_sentinel_model(self, active: ActiveSession) -> None:
+        """Bring the sentinel onto the session's model. A disabled one stays selected, and the next turn reports it."""
+        if active.sentinel is not None:
+            with suppress(DisabledModelError):
+                active.sentinel.set_model(self.model_id(active, "sentinel"))
 
     @property
     def available_models(self) -> list[str]:
@@ -83,23 +94,17 @@ class SessionModelMixin(SessionModelHost):
         )
 
     def assert_models_enabled(self, active: ActiveSession) -> None:
-        """Turn-level gate for the session's model overrides.
+        """Turn-level gate for the models of the session.
 
-        Only the agent model is resolved per turn, so sentinel/title/compaction overrides would
+        Only the agent model is resolved per turn, so the sentinel, title and compaction models would
         otherwise keep running on a stale model object after their catalog row was switched off.
-        Platform defaults need no check — ``AgentConfig`` refuses to point them at a disabled row.
         """
         entries = {e.model_id: e for e in self.available_model_entries}
-        overrides: dict[ModelType, str | None] = {
-            "agent": active.agent_model_name,
-            "sentinel": active.sentinel_model_name,
-            "title": active.title_model_name,
-            "compaction": active.compaction_model_name,
-        }
-        for model_type, name in overrides.items():
-            entry = entries.get(name) if name is not None else None
+        for role in get_args(ModelType):
+            name = self.model_id(active, role)
+            entry = entries.get(name)
             if entry is not None and not entry.usable:
-                raise DisabledModelError(f"{model_type} model {name!r} is disabled — select another model")
+                raise DisabledModelError(f"{role} model {name!r} is disabled — select another model")
 
     def _resolve_model(self, name: str, user: str) -> Model:
         """Create a Model from a name for *user*, using the model_factory if available."""
@@ -123,45 +128,42 @@ class SessionModelMixin(SessionModelHost):
         self._model_factory = model_factory
         for active in self._active.values():
             active.agent_model = None
-            if active.sentinel is not None:
-                model_name = active.sentinel_model_name or config.agent.sentinel_model
-                try:
-                    active.sentinel.set_model_runtime(
-                        model=model_name,
-                        model_factory=model_factory,
-                        model_entry_resolver=self._resolve_model_entry,
-                    )
-                except Exception as exc:
-                    if active.sentinel_model_name is None:
-                        raise
-                    _logger().warning(
-                        f"Active sentinel model override {active.sentinel_model_name!r} for session "
-                        + f"{active.state.session_id} is no longer valid after platform config update: {exc}. "
-                        + f"Falling back to {config.agent.sentinel_model!r}."
-                    )
-                    active.sentinel.set_model_runtime(
-                        model=config.agent.sentinel_model,
-                        model_factory=model_factory,
-                        model_entry_resolver=self._resolve_model_entry,
-                    )
-                    active.sentinel_model_name = None
-                    active.state.sentinel_model_name = None
-                    self._session_mgr.save_state(active.state)
+            try:
+                self._refresh_sentinel_runtime(active)
+            except Exception as exc:
+                if active.sentinel_model_name is None:
+                    raise
+                _logger().warning(
+                    f"Active sentinel model override {active.sentinel_model_name!r} for session "
+                    + f"{active.state.session_id} is no longer valid after platform config update: {exc}. "
+                    + "Falling back to the default."
+                )
+                active.sentinel_model_name = None
+                active.state.sentinel_model_name = None
+                self._refresh_sentinel_runtime(active)
+                self._session_mgr.save_state(active.state)
+
+    def _refresh_sentinel_runtime(self, active: ActiveSession) -> None:
+        """Hand the sentinel the current catalog and its model. A disabled one stays, as in _set_sentinel_model()."""
+        if active.sentinel is not None:
+            with suppress(DisabledModelError):
+                active.sentinel.set_model_runtime(
+                    model=self.model_id(active, "sentinel"),
+                    model_factory=self._model_factory,
+                    model_entry_resolver=self._resolve_model_entry,
+                )
 
     def reset_user_models(self, user: str) -> None:
         """Rebuild the cached models of *user*'s active sessions.
 
-        Needed when the user's ChatGPT subscription login changes: cached models hold the provider
-        of the previous login and would keep using its credentials.
+        Needed when the user's default models change, and when their ChatGPT subscription login does: cached
+        models hold the provider of the previous login and would keep using its credentials.
         """
         for active in self._active.values():
             if active.owner != user:
                 continue
             active.agent_model = None
-            if active.sentinel is not None:
-                # A session keeps the selection of a disabled model, and its next turn reports it.
-                with suppress(DisabledModelError):
-                    active.sentinel.set_model(active.sentinel_model_name or self._config.agent.sentinel_model)
+            self._set_sentinel_model(active)
 
     def _restore_persisted_model_overrides(self, active: ActiveSession) -> None:
         """Validate restored overrides, falling back to defaults when they are no longer usable.
@@ -170,62 +172,25 @@ class SessionModelMixin(SessionModelHost):
         the disabled-model error so the user sees why nothing runs.
         """
         state_changed = False
-
-        if active.agent_model_name is not None:
+        for role in get_args(ModelType):
+            name: str | None = getattr(active, f"{role}_model_name")
+            if name is None:
+                continue
             try:
-                active.agent_model = self._resolve_model(active.agent_model_name, active.owner)
+                model = self._resolve_model(name, active.owner)
             except DisabledModelError:
-                pass
+                continue
             except Exception as exc:
                 _logger().warning(
-                    f"Persisted agent model override {active.agent_model_name!r} for session "
-                    + f"{active.state.session_id} is no longer valid: {exc}. Falling back to "
-                    + f"{self._config.agent.model!r}."
+                    f"Persisted {role} model override {name!r} for session {active.state.session_id} "
+                    + f"is no longer valid: {exc}. Falling back to the default."
                 )
-                self._apply_model_override(active, "agent", None, None)
+                self._apply_model_override(active, role, None)
                 state_changed = True
-
-        if active.sentinel_model_name is not None and active.sentinel is not None:
-            try:
-                active.sentinel.set_model(active.sentinel_model_name)
-            except DisabledModelError:
-                pass
-            except Exception as exc:
-                _logger().warning(
-                    f"Persisted sentinel model override {active.sentinel_model_name!r} for session "
-                    + f"{active.state.session_id} is no longer valid: {exc}. Falling back to "
-                    + f"{self._config.agent.sentinel_model!r}."
-                )
-                self._apply_model_override(active, "sentinel", None, None)
-                state_changed = True
-
-        if active.title_model_name is not None:
-            try:
-                self._resolve_model(active.title_model_name, active.owner)
-            except DisabledModelError:
-                pass
-            except Exception as exc:
-                _logger().warning(
-                    f"Persisted title model override {active.title_model_name!r} for session "
-                    + f"{active.state.session_id} is no longer valid: {exc}. Falling back to "
-                    + f"{self._config.agent.title_model!r}."
-                )
-                self._apply_model_override(active, "title", None, None)
-                state_changed = True
-
-        if active.compaction_model_name is not None:
-            try:
-                self._resolve_model(active.compaction_model_name, active.owner)
-            except DisabledModelError:
-                pass
-            except Exception as exc:
-                _logger().warning(
-                    f"Persisted compaction model override {active.compaction_model_name!r} for session "
-                    + f"{active.state.session_id} is no longer valid: {exc}. Falling back to "
-                    + f"{self._compaction_model_default()!r}."
-                )
-                self._apply_model_override(active, "compaction", None, None)
-                state_changed = True
+            else:
+                if role == "agent":
+                    active.agent_model = model
+        self._set_sentinel_model(active)
 
         if state_changed:
             self._session_mgr.save_state(active.state)
@@ -262,8 +227,7 @@ class SessionModelMixin(SessionModelHost):
         elif model_type == "sentinel":
             active.sentinel_model_name = name
             active.state.sentinel_model_name = name
-            if active.sentinel:
-                active.sentinel.set_model(name or self._config.agent.sentinel_model)
+            self._set_sentinel_model(active)
         elif model_type == "title":
             active.title_model_name = name
             active.state.title_model_name = name

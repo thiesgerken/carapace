@@ -1,3 +1,4 @@
+import type { EffectiveDefaultModel } from "./api";
 import type {
   MemoryBudgetWindowStatus,
   MemoryDependencySummary,
@@ -33,11 +34,11 @@ const TASK_MODEL_ROLES: Record<MemoryTaskKind, MemoryModelRole | null> = {
   mirror: null,
 };
 
-/** The models that a run of these task kinds uses without an override: one if all its roles have the same, none if no kind needs a model. */
-export function roleDefaultModels(kinds: readonly MemoryTaskKind[], models: Record<MemoryModelRole, string>): { role: MemoryModelRole; model: string }[] {
+/** The defaults that a run of these task kinds uses without an override: one if all its roles have the same model, none if no kind needs one. */
+export function roleDefaultModels(kinds: readonly MemoryTaskKind[], models: Record<MemoryModelRole, EffectiveDefaultModel>): ({ role: MemoryModelRole } & EffectiveDefaultModel)[] {
   const defaults = (["memory_low", "memory_high"] as const)
     .filter((role) => kinds.some((kind) => TASK_MODEL_ROLES[kind] === role))
-    .map((role) => ({ role, model: models[role] }));
+    .map((role) => ({ role, ...models[role] }));
   return defaults.filter(({ model }, index) => index === 0 || model !== defaults[0].model);
 }
 

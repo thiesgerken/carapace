@@ -67,8 +67,8 @@ export interface ShorthandContext {
   session: SessionInfo | null;
   /** The budget gauges the chat shows now (from the WebSocket's status). */
   budgetGauges: BudgetGauge[];
-  /** How the chat names a role's default model, which the client does not know by name. */
-  defaultModelLabel: string;
+  /** What the chat calls a role's default model. */
+  defaultModelLabel: (role: ModelRole) => string;
   onSessionUpdate: (session: SessionInfo) => void;
 }
 
@@ -155,22 +155,22 @@ async function runModel(args: string[], context: ShorthandContext): Promise<Shor
     const value = args[0]?.toLowerCase() === "all" ? args.slice(1).join(" ") : args.join(" ");
     if (!value) {
       const models = Object.fromEntries(
-        MODEL_ROLES.map((r) => [r, { current: currentModel(context.session, r, label), default: label }]),
+        MODEL_ROLES.map((r) => [r, { current: currentModel(context.session, r, label(r)), default: label(r) }]),
       );
       return { command: "model", data: { models } };
     }
     const name = value === "reset" ? null : value;
     await setModels(context, MODEL_ROLES, name);
-    const models = Object.fromEntries(MODEL_ROLES.map((r) => [r, { current: name ?? label, default: label }]));
+    const models = Object.fromEntries(MODEL_ROLES.map((r) => [r, { current: name ?? label(r), default: label(r) }]));
     const message = name === null ? "Reset all models to defaults." : `Switched agent, sentinel, title, and compaction to: ${name}`;
     return { command: "model", data: { models, message } };
   }
   const command = `model-${role}`;
   const value = args.slice(1).join(" ");
-  if (!value) return { command, data: { current: currentModel(context.session, role, label), default: label } };
+  if (!value) return { command, data: { current: currentModel(context.session, role, label(role)), default: label(role) } };
   const name = value === "reset" ? null : value;
   const note = await setModels(context, [role], name);
-  return { command, data: { message: (name === null ? `Reset to default: ${label}` : `Switched to: ${name}`) + note } };
+  return { command, data: { message: (name === null ? `Reset to default: ${label(role)}` : `Switched to: ${name}`) + note } };
 }
 
 async function runBudget(args: string[], context: ShorthandContext): Promise<ShorthandResult> {

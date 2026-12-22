@@ -541,6 +541,8 @@ async def update_admin_user(
             changed = store.set_password(username, password.get_secret_value())
         if changed is not None and changed.enabled and (not existing_user.enabled or git_config_changed):
             await _bootstrap_user_knowledge_repo(username, changed.config.git)
+        if changed is not None and changed.config.default_models != existing_user.config.default_models:
+            server._engine.reset_user_models(username)
     except Exception as exc:
         if changed is not None:
             store.rollback_user_change(username, changed, existing_user)

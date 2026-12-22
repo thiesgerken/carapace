@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from pydantic import BaseModel
+
 from .memory.models import ModelRole
 from .models.config import Config
-from .models.session import SessionBudget, SessionState
+from .models.session import ModelType, SessionBudget
 from .models.user import UserConfig
 
 
@@ -12,31 +14,31 @@ def effective_user_budget(config: Config, user_config: UserConfig) -> SessionBud
     return config.agent.default_session_budget.model_copy(deep=True)
 
 
-def apply_user_model_defaults(state: SessionState, user_config: UserConfig) -> None:
-    defaults = user_config.default_models
-    if defaults.agent is not None:
-        state.agent_model_name = defaults.agent
-    if defaults.sentinel is not None:
-        state.sentinel_model_name = defaults.sentinel
-    if defaults.title is not None:
-        state.title_model_name = defaults.title
-    if defaults.compaction is not None:
-        state.compaction_model_name = defaults.compaction
+class DefaultModel(BaseModel):
+    model: str
+    # The user's own default, not the platform's.
+    own: bool
 
 
-def apply_automation_model_defaults(
-    state: SessionState,
-    user_config: UserConfig,
-    *,
-    agent_model_name: str | None,
-    sentinel_model_name: str | None,
-    title_model_name: str | None,
-) -> None:
-    defaults = user_config.default_models
-    state.agent_model_name = agent_model_name or defaults.agent
-    state.sentinel_model_name = sentinel_model_name or defaults.sentinel
-    state.title_model_name = title_model_name or defaults.title
-    state.compaction_model_name = defaults.compaction
+def session_default_model(config: Config, user_config: UserConfig, role: ModelType) -> DefaultModel:
+    """The model of a session that selects none for *role*: the user's own default, or else the platform's.
+
+    An own default that was removed from the catalog doesn't count. A disabled one does, and a turn reports it.
+    """
+    agent = config.agent
+    own: str | None = getattr(user_config.default_models, role)
+    if own is not None and any(entry.model_id == own for entry in agent.available_models):
+        return DefaultModel(model=own, own=True)
+    match role:
+        case "agent":
+            platform = agent.model
+        case "sentinel":
+            platform = agent.sentinel_model
+        case "title":
+            platform = agent.title_model
+        case "compaction":
+            platform = agent.compaction_model or agent.title_model
+    return DefaultModel(model=platform, own=False)
 
 
 def effective_memory_model(config: Config, user_config: UserConfig, role: ModelRole) -> str:

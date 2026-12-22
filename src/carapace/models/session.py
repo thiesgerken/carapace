@@ -156,6 +156,10 @@ class SessionOwner(BaseModel):
     id: str
 
 
+# The roles whose model a session can select.
+ModelType = Literal["agent", "sentinel", "title", "compaction"]
+
+
 class SessionState(BaseModel):
     session_id: str
     origin: SessionOrigin

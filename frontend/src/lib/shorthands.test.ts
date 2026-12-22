@@ -22,7 +22,7 @@ function context(updates: SessionInfo[] = []): ShorthandContext {
     sessionId: "s1",
     session: SESSION,
     budgetGauges: [],
-    defaultModelLabel: "default",
+    defaultModelLabel: () => "default",
     onSessionUpdate: (session) => updates.push(session),
   };
 }

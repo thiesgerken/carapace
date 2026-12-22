@@ -79,12 +79,8 @@ export function useLockedRoles(session: SessionInfo | null | undefined): LockedR
   const outcome = useKeyedFetch(status?.connected === false ? server : null, load);
 
   if (session === null || outcome === null || !("value" in outcome)) return [];
-  const { server_defaults: platform, settings } = outcome.value;
-  // The user's own defaults are copied into a session when it starts, so an existing one inherits only the platform's.
-  const chosen = session === undefined
-    ? settings.default_models
-    : { agent: session.agent_model_name, sentinel: session.sentinel_model_name };
+  const { effective_default_models: defaults } = outcome.value;
   return (["agent", "sentinel"] as const)
-    .map((role) => ({ role, model: chosen[role] ?? platform.models[role] }))
+    .map((role) => ({ role, model: session?.[`${role}_model_name`] ?? defaults[role].model }))
     .filter(({ model }) => isLocked(model));
 }

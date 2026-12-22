@@ -17,6 +17,7 @@ from ..artifacts import artifact_index, artifact_title
 from ..auth import UserIdentity
 from ..models.compaction import CompactionPreview
 from ..models.session import (
+    ModelType,
     SessionAttributes,
     SessionAutomationRunContext,
     SessionBudget,
@@ -28,11 +29,10 @@ from ..models.session import (
     VisibilityCause,
 )
 from ..sandbox.state import SessionSandboxSnapshot
-from ..session.model_selection import ModelType
 from ..session.transcript import is_turn_terminal_event
 from ..session.usage_budget import BUDGET_METRIC_FIELDS, parse_budget_limit
 from ..usage import BudgetMetric, CostSplit, SessionUsageDetails
-from ..user_defaults import apply_user_model_defaults, effective_user_budget
+from ..user_defaults import effective_user_budget
 from .auth import owned_session_state, require
 from .history import _history_from_messages
 from .state import server_module
@@ -338,8 +338,6 @@ async def create_session(
         ask_mode=False if body.ask_mode is None else body.ask_mode,
         yolo_mode=False if body.yolo_mode is None else body.yolo_mode,
     )
-    apply_user_model_defaults(state, user.config)
-    server._engine.session_mgr.save_state(state)
     return SessionInfo.from_state(state, status=SessionStatus())
 
 

@@ -7,6 +7,7 @@ import { NextIntlClientProvider } from "next-intl";
 
 import english from "../../messages/en.json";
 import { automation, run } from "../../test/automation-fixtures";
+import { effectiveDefaults } from "../../test/default-models";
 import { click, installDom, renderReact, runInAct, setInputValue } from "../../test/react-test-utils";
 import type { Automation, AutomationRunNotice, SessionInfo } from "@/lib/types";
 import type { AutomationRunListener } from "./app-shell-context";
@@ -33,7 +34,8 @@ interface FakeServer extends Array<Request> {
 /** The user settings with the platform's default models and the user's *own*. */
 function defaultModels(own: { agent?: string }) {
   return {
-    server_defaults: { models: { agent: "anthropic:platform", sentinel: "anthropic:guard", title: "anthropic:title" }, budget: {}, memory_prompt_budget_tokens: 4000 },
+    server_defaults: { models: {}, budget: {}, memory_prompt_budget_tokens: 4000 },
+    effective_default_models: effectiveDefaults(own),
     available_models: [],
     settings: { timezone: "UTC", default_models: own, memory: { auto_mode: false, budget: {}, prompt_budget_tokens: null } },
   };
@@ -169,7 +171,7 @@ test("a role without a model names the user's own default, or else the platform'
   try {
     const view = await renderDetail(automation());
     const pickers = Array.from(view.container.querySelectorAll("button[aria-haspopup=listbox]")).map((picker) => picker.textContent);
-    assert.deepEqual(pickers, ["Defaultanthropic:own", "Defaultanthropic:guard", "Defaultanthropic:title"]);
+    assert.deepEqual(pickers, ["Defaultanthropic:own", "Platform defaultanthropic:guard", "Platform defaultanthropic:title"]);
     await view.unmount();
   } finally {
     restore();

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { effectiveDefaults } from "../../test/default-models";
+
 import type { UserSettingsResponseInfo } from "@/lib/api";
 import type { SessionBudgetSettings } from "@/lib/types";
 import { buildUserSettingsPatch, draftFromSettings } from "./user-settings-view";
@@ -24,6 +26,7 @@ function userSettingsResponse(
       budget: serverBudget,
       memory_prompt_budget_tokens: 4000,
     },
+    effective_default_models: effectiveDefaults(),
     available_models: [
       { id: "anthropic:default", prefix: "anthropic", provider: "anthropic", name: "default" },
     ],

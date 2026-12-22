@@ -40,6 +40,7 @@ from ..agent.history_compaction import HistoryCompactor
 from ..codex_auth import CODEX_RECONNECT_MESSAGE, CodexNotConnectedError, CodexUnavailableError
 from ..llm import DisabledModelError, ProviderCompaction
 from ..models.config import Config
+from ..models.session import ModelType
 from ..models.tooling import ToolCallCallback, ToolResult
 from ..notifications.router import NotificationRouter, TurnOutcomeKind, build_turn_outcome_notification_id
 from ..sandbox.manager import SandboxManager
@@ -168,6 +169,8 @@ class SessionTurnHost(Protocol):
     _notification_router: NotificationRouter | None
 
     def _session_changed(self, session_id: str) -> None: ...
+
+    def model_id(self, active: ActiveSession, role: ModelType) -> str: ...
 
     def _queue_changed(self, active: ActiveSession) -> None: ...
 
@@ -600,7 +603,7 @@ class SessionTurnMixin(SessionTurnHost):
 
         message_history = await self.history_for_agent_model(active, self._session_mgr.load_history(session_id))
         logger.info(
-            f"Turn start session={session_id} model={active.agent_model_name or self._config.agent.model} "
+            f"Turn start session={session_id} model={self.model_id(active, 'agent')} "
             + f"history_messages={len(message_history)} messages={len(messages)} "
             + f"prompt={_truncate_for_log(messages[0].content)}"
         )
@@ -966,7 +969,7 @@ class SessionTurnMixin(SessionTurnHost):
         else:
             logger.info(
                 f"Turn done session={session_id} "
-                + f"model={usage_payload.model or active.agent_model_name or self._config.agent.model} "
+                + f"model={usage_payload.model or self.model_id(active, 'agent')} "
                 + f"input_tokens={usage_payload.input_tokens} output_tokens={usage_payload.output_tokens} "
                 + f"thinking_chars={len(thinking)} output_chars={len(output)}"
             )

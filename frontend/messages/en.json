@@ -369,7 +369,6 @@
             "noLimit": "no limit",
             "overBudget": "This exceeds the remaining budget. Tasks beyond it wait in the queue until the budget window resets.",
             "model": "Model",
-            "default": "Default",
             "nothingToRun": "Nothing to run in this selection. Only pending and failed tasks run.",
             "unestimated": "{count, plural, one {# task has no estimate.} other {# tasks have no estimate.}} Mirrors cost nothing. A task whose input cannot be prepared fails again before any call.",
             "cancel": "Cancel",

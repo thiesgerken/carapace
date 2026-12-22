@@ -35,7 +35,7 @@ import { useAppLocale } from "@/components/locale-provider";
 import { ModelPicker, withSelectedModelOption } from "@/components/model-picker";
 import { SwitchTrack } from "@/components/switch-row";
 import { useDismiss } from "@/hooks/use-dismiss";
-import { useDefaultModels } from "@/hooks/use-default-models";
+import { useDefaultChoice, useDefaultModels } from "@/hooks/use-default-models";
 import { useOwnerSessions } from "@/hooks/use-owner-sessions";
 import {
   type AvailableModelInfo,
@@ -139,6 +139,7 @@ export function AutomationDetail({
   const [runDialogOpen, setRunDialogOpen] = useState(false);
   const [models, setModels] = useState<AvailableModelInfo[]>([]);
   const defaultModels = useDefaultModels(server, token);
+  const defaultChoice = useDefaultChoice();
   const [detectedTimeZone] = useState(browserTimeZone);
 
   useEffect(() => {
@@ -270,8 +271,7 @@ export function AutomationDetail({
           entries={withSelectedModelOption(models, base[field])}
           onChange={(value) => saveNow(field, { [field]: value })}
           disabled={busy}
-          defaultLabel={tRoot("commandResult.models.default")}
-          defaultModels={defaultModels ? [{ id: defaultModels.own[role] ?? defaultModels.platform[role] }] : undefined}
+          {...defaultChoice(defaultModels?.[role])}
         />
       </span>
     </label>

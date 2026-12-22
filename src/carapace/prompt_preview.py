@@ -40,7 +40,7 @@ from .memory.periods import month_key_for_week, period_dates, week_key
 from .memory.prompt_block import MemoryBlock
 from .memory.prompts import MONTH_DIGEST, SESSION_EXTRACT, WEEK_DIGEST, PromptTemplate, system_prompt
 from .models.config import Config
-from .models.session import MemorySnapshot, SessionState, SessionVisibility
+from .models.session import MemorySnapshot, ModelType, SessionState, SessionVisibility
 from .models.skills import SkillInfo
 from .models.user import UserConfig
 from .prompt_prefix import shared_prompt_prefix
@@ -50,7 +50,7 @@ from .security.sentinel import SENTINEL_INSTRUCTIONS, Sentinel, SentinelDeps, lo
 from .session.compaction_summarizer import FOLD_INSTRUCTIONS, summary_agent
 from .session.titler import TITLE_INSTRUCTIONS, title_agent
 from .usage import UsageTracker, count_text_tokens
-from .user_defaults import apply_user_model_defaults, effective_memory_model, effective_memory_prompt_budget
+from .user_defaults import effective_memory_model, effective_memory_prompt_budget, session_default_model
 
 _PREVIEW_SESSION_ID = "prompt-preview"
 _PLACEHOLDER = "[Placeholder material for the preview. A real call has the {what} here.]"
@@ -125,8 +125,8 @@ async def _never_moves(_visibility: SessionVisibility, _reason: str | None) -> N
 
 
 async def _agent(inputs: PreviewInputs) -> PromptPreview:
-    state = _fresh_session(inputs)
-    model = state.agent_model_name or inputs.config.agent.model
+    state = SessionState.now(origin="user", session_id=_PREVIEW_SESSION_ID)
+    model = _model_id(inputs, "agent")
     memory = inputs.memory_block(inputs.user, state.session_id)
     state.memory = MemorySnapshot(text=memory.text, as_of=inputs.now)
     deps = Deps(
@@ -172,9 +172,8 @@ async def _agent(inputs: PreviewInputs) -> PromptPreview:
 
 
 async def _sentinel(inputs: PreviewInputs) -> PromptPreview:
-    state = _fresh_session(inputs)
-    sentinel = _sentinel_for(inputs, state)
-    model = state.sentinel_model_name or inputs.config.agent.sentinel_model
+    sentinel = _sentinel_for(inputs)
+    model = _model_id(inputs, "sentinel")
     request = await _record(sentinel.agent, deps=SentinelDeps(agent_reads_verdict=True))
     sections = [
         *_tool_sections(request, model),
@@ -186,8 +185,7 @@ async def _sentinel(inputs: PreviewInputs) -> PromptPreview:
 
 
 async def _titler(inputs: PreviewInputs) -> PromptPreview:
-    state = _fresh_session(inputs)
-    model = state.title_model_name or inputs.config.agent.title_model
+    model = _model_id(inputs, "title")
     request = await _record(
         title_agent(None, entry=resolve_available_model_entry(inputs.config, model), model_settings=None)
     )
@@ -200,9 +198,7 @@ async def _titler(inputs: PreviewInputs) -> PromptPreview:
 
 
 async def _compaction(inputs: PreviewInputs) -> PromptPreview:
-    state = _fresh_session(inputs)
-    config = inputs.config.agent
-    model = state.compaction_model_name or config.compaction_model or config.title_model
+    model = _model_id(inputs, "compaction")
     prefix = _prompt_prefix(inputs)
     request = await _record(
         summary_agent(
@@ -281,15 +277,13 @@ def _memory_call(role: PromptRole, inputs: PreviewInputs) -> tuple[PromptTemplat
 # --- helpers ---
 
 
-def _fresh_session(inputs: PreviewInputs) -> SessionState:
-    state = SessionState.now(origin="user", session_id=_PREVIEW_SESSION_ID)
-    apply_user_model_defaults(state, inputs.user_config)
-    return state
+def _model_id(inputs: PreviewInputs, role: ModelType) -> str:
+    return session_default_model(inputs.config, inputs.user_config, role).model
 
 
-def _sentinel_for(inputs: PreviewInputs, state: SessionState) -> Sentinel:
+def _sentinel_for(inputs: PreviewInputs) -> Sentinel:
     return Sentinel(
-        model=state.sentinel_model_name or inputs.config.agent.sentinel_model,
+        model=_model_id(inputs, "sentinel"),
         user=inputs.user,
         knowledge_dir=inputs.repo.knowledge_dir,
         # The preview records the first request and runs no tool.

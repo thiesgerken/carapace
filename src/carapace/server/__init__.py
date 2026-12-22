@@ -326,6 +326,12 @@ def _user_config(username: str) -> UserConfig:
     return user.config
 
 
+def _session_owner_config(username: str) -> UserConfig:
+    """The settings of a session's owner. Sessions outlive their account, and can still be active when it is deleted."""
+    user = _auth_store.get_user(username)
+    return user.config if user is not None else UserConfig()
+
+
 def _credential_config_fingerprint(username: str) -> str:
     user = _auth_store.get_user(username)
     if user is None:
@@ -694,6 +700,7 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
         memory_block_for=lambda user, state: _memory_service.session_prompt_block(user, state).text,
         # Late-bound like the memory service: the automations store is built after the engine.
         allowed_skills_for=lambda state: allowed_skills(state, _automations_store.get_automation),
+        user_config_for=_session_owner_config,
         model_factory=_model_factory,
         notification_router=_notification_router,
         on_session_change=publish_session_change,

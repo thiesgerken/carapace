@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+
+import { effectiveDefaults } from "../../test/default-models";
 import {
   AUTH_REQUIRED_EVENT,
   createAdminUser,
@@ -394,6 +396,7 @@ test("user settings helpers decode write-only status and patch payloads", async 
           budget: {},
           memory_prompt_budget_tokens: 4000,
         },
+        effective_default_models: effectiveDefaults({ agent: "anthropic:default" }),
         available_models: [
           { id: "anthropic:default", provider: "anthropic", name: "default" },
         ],
@@ -449,6 +452,7 @@ test("user settings helpers decode write-only status and patch payloads", async 
     prompt_budget_tokens: 2000,
   });
   assert.equal(settings.server_defaults.memory_prompt_budget_tokens, 4000);
+  assert.deepEqual(settings.effective_default_models.agent, { model: "anthropic:default", own: true });
   assert.equal(settings.settings.credentials.backends.vault?.type, "bitwarden");
   assert.equal(patched.settings.git.token_set, true);
   assert.equal(

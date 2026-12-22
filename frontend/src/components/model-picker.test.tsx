@@ -4,6 +4,7 @@ import { NextIntlClientProvider } from "next-intl";
 import { useEffect, useState } from "react";
 
 import messages from "../../messages/en.json";
+import { effectiveDefaults } from "../../test/default-models";
 import { click, installDom, renderReact, runInAct, setInputValue } from "../../test/react-test-utils";
 import type { AvailableModelInfo } from "@/lib/api";
 import type { SessionInfo } from "@/lib/types";
@@ -13,6 +14,7 @@ import { ChatGptConnectionProvider, useLockedRoles } from "./chatgpt-connection"
 import { LockedModelNotice } from "./locked-model-notice";
 import { ModelPicker, withSelectedModelOption } from "./model-picker";
 import { RoleModelRow } from "./role-model-row";
+import { SessionModels } from "./session-models";
 
 const SERVER = "https://carapace.example.test";
 const CODEX = { id: "openai-codex:gpt-5.5", prefix: "openai-codex", provider: "openai-codex", name: "gpt-5.5" };
@@ -40,6 +42,7 @@ async function renderFor(connection: { connected: boolean | null }, node: React.
     assert.equal(pathname, "/api/user/settings");
     return Response.json({
       server_defaults: { models: platformModels, budget: {}, memory_prompt_budget_tokens: 4000 },
+      effective_default_models: effectiveDefaults({ sentinel: SONNET.id }, platformModels),
       available_models: [CODEX, SONNET],
       settings: { timezone: "UTC", default_models: { sentinel: SONNET.id }, memory: { auto_mode: false, budget: {}, prompt_budget_tokens: null } },
     });
@@ -207,6 +210,28 @@ test("the default names the models that apply, closed and in the list", async ()
   }
 });
 
+test("a session without a selection names the user's own default, or else the platform's", async () => {
+  const session = { agent_model_name: null, sentinel_model_name: null } as SessionInfo;
+  const page = await renderFor({ connected: true }, (
+    <SessionModels
+      session={session}
+      entries={[SONNET]}
+      defaults={effectiveDefaults({ agent: "anthropic:own" })}
+      linked={false}
+      onToggleLinked={() => undefined}
+      onChange={() => undefined}
+      disabled={false}
+      error={null}
+    />
+  ));
+  try {
+    const pickers = Array.from(page.container.querySelectorAll("button[aria-haspopup=listbox]")).map((picker) => picker.textContent);
+    assert.deepEqual(pickers, ["Defaultanthropic:own", "Platform defaultanthropic:guard"]);
+  } finally {
+    await page.cleanup();
+  }
+});
+
 test("a role's picker is named by the role and described by what it does", async () => {
   const page = await renderFor({ connected: true }, (
     <RoleModelRow role="sentinel" label="Sentinel" value={SONNET.id} entries={[SONNET]} onChange={() => undefined} disabled={false} defaultLabel="Default" />
@@ -281,7 +306,8 @@ test("the notice covers inherited and chosen models", async () => {
   const codexDefaults = { agent: CODEX.id, sentinel: CODEX.id };
   const cases: [string, React.ReactNode, { agent: string; sentinel: string } | undefined, RegExp][] = [
     ["new session, own sentinel default", <Notice key="1" />, codexDefaults, /^The agent model openai-codex:gpt-5\.5 runs on/],
-    ["session without own models", <Notice key="2" session={session(null, null)} />, codexDefaults, /^The agent and sentinel models run on/],
+    ["session on the defaults, own sentinel default", <Notice key="2" session={session(null, null)} />, codexDefaults, /^The agent model openai-codex/],
+    ["session with both locked", <Notice key="7" session={session(null, CODEX.id)} />, codexDefaults, /^The agent and sentinel models run on/],
     ["session with a locked sentinel", <Notice key="3" session={session(null, CODEX.id)} />, undefined, /^The sentinel model openai-codex/],
     ["session that overrides the locked defaults", <Notice key="4" session={session(SONNET.id, SONNET.id)} />, codexDefaults, /^usable$/],
     ["default that is no longer offered", <Notice key="6" session={session(null, null)} />, { agent: GONE_CODEX, sentinel: SONNET.id }, /^The agent model codex-legacy runs on/],
