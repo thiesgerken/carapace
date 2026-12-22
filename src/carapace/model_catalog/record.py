@@ -36,5 +36,8 @@ class CatalogModel(BaseModel):
     vision: bool | None = None
     tools: bool | None = None
     thinking: bool | None = None
-    # The provider's own names, which can include levels that carapace has no setting for.
+    # False for a model that always thinks.
+    thinking_optional: bool | None = None
+    # The provider's own names, which can include levels that carapace has no setting for. "Off" is not a level, see
+    # thinking_optional.
     thinking_efforts: tuple[str, ...] | None = None

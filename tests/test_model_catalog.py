@@ -54,7 +54,7 @@ async def test_litellm_metadata_is_taken_over() -> None:
             "supports_vision": True,
             "supports_function_calling": True,
             "supports_reasoning": True,
-            "supported_reasoning_efforts": ["low", "high"],
+            "supported_reasoning_efforts": ["none", "low", "high"],
         }
     )
 
@@ -66,6 +66,7 @@ async def test_litellm_metadata_is_taken_over() -> None:
             vision=True,
             tools=True,
             thinking=True,
+            thinking_optional=True,
             thinking_efforts=("low", "high"),
         )
     ]
@@ -90,10 +91,10 @@ async def test_litellm_efforts_decide_over_the_reasoning_flag() -> None:
         {"model_group": "c", "mode": "chat", "supports_reasoning": False, "supported_reasoning_efforts": []},
     )
 
-    assert [(model.thinking, model.thinking_efforts) for model in models] == [
-        (True, ("low",)),
-        (True, None),
-        (False, None),
+    assert [(model.thinking, model.thinking_optional, model.thinking_efforts) for model in models] == [
+        (True, False, ("low",)),
+        (True, None, None),
+        (False, None, None),
     ]
 
 

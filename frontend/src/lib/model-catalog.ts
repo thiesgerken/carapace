@@ -8,6 +8,9 @@ export interface CatalogModel {
   vision: boolean | null;
   tools: boolean | null;
   thinking: boolean | null;
+  /** False for a model that always thinks. */
+  thinking_optional: boolean | null;
+  /** Levels under the provider's own names. "Off" is not one of them, see `thinking_optional`. */
   thinking_efforts: string[] | null;
 }
 

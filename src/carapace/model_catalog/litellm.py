@@ -48,7 +48,8 @@ def _catalog_model(group: _ModelGroup) -> CatalogModel:
         vision=flag(group.supports_vision),
         tools=flag(group.supports_function_calling),
         thinking=True if efforts else flag(group.supports_reasoning),
-        thinking_efforts=efforts,
+        thinking_optional="none" in efforts if efforts else None,
+        thinking_efforts=tuple(effort for effort in efforts if effort != "none") if efforts else None,
     )
 
 

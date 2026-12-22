@@ -8,7 +8,7 @@ import { matchesQuery, pickModel, type CatalogModel, type PickedModel } from "@/
 
 import { AddModelsDialog } from "./add-models-dialog";
 
-const unknown: CatalogModel = { name: "self-hosted", kind: null, context_window: null, vision: null, tools: null, thinking: null, thinking_efforts: null };
+const unknown: CatalogModel = { name: "self-hosted", kind: null, context_window: null, vision: null, tools: null, thinking: null, thinking_optional: null, thinking_efforts: null };
 const flash: CatalogModel = { ...unknown, name: "gemini/gemini-3.5-flash", kind: "chat", context_window: 1_048_576, vision: true, tools: true, thinking: false };
 const small: CatalogModel = { ...flash, name: "small-chat", context_window: 32_768 };
 const embedding: CatalogModel = { ...unknown, name: "gemini/embedding", kind: "embedding", context_window: 2048 };
