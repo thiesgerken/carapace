@@ -12,6 +12,7 @@ from pydantic_ai.exceptions import UserError
 from ..api_keys import Access, Scope
 from ..auth import UserIdentity
 from ..llm import ModelFactory, make_model_factory
+from ..model_catalog import CatalogError, CatalogModel
 from ..models.config import (
     SELF_HOSTED_CONNECTION_TYPES,
     AgentConfig,
@@ -26,10 +27,14 @@ from ..models.config import (
 )
 from ..models.session import SessionBudget
 from .auth import require
+from .model_catalogs import fetch_connection_catalog, has_catalog, with_catalog
 from .state import server_module
 
 server = server_module()
 router = APIRouter()
+
+# The size of the ID column. SQLite doesn't enforce it, PostgreSQL does.
+_MAX_MODEL_ID_LENGTH = 256
 
 
 class PlatformSettingsModel(BaseModel):
@@ -66,8 +71,17 @@ class PublicPlatformModelEntry(PlatformSettingsModel):
     compaction_threshold_tokens: int | None = None
     thinking: bool | Literal["minimal", "low", "medium", "high", "xhigh"] | None = None
     thinking_budget_tokens: int | None = None
-    vision: bool = False
+    vision: bool | None = None
     enabled: bool = True
+    # What the provider says, which applies to the settings above that are None.
+    catalog: CatalogModel | None
+
+
+class SubscriptionUsers(PlatformSettingsModel):
+    """Who can use the models of a connection to which every user signs in on their own."""
+
+    connected: list[str]
+    total: int
 
 
 class PublicPlatformConnection(PlatformSettingsModel):
@@ -79,6 +93,10 @@ class PublicPlatformConnection(PlatformSettingsModel):
     # The pydantic-ai provider that serves the models, as in GET /api/models.
     provider: str
     api_key: PublicSecret
+    # None unless users sign in on their own.
+    users: SubscriptionUsers | None
+    # Whether the provider lists its models. New ones can only be picked from that list then.
+    has_catalog: bool
     models: list[PublicPlatformModelEntry]
 
 
@@ -94,6 +112,10 @@ class PlatformDefaults(PlatformSettingsModel):
     default_models: PlatformDefaultModels
     default_budget: SessionBudget
     compaction: PlatformCompaction
+
+
+class ConnectionCatalog(PlatformSettingsModel):
+    models: list[CatalogModel]
 
 
 class PlatformCatalog(PlatformSettingsModel):
@@ -135,26 +157,30 @@ class NewConnectionInput(ConnectionSettingsInput):
     prefix: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$", max_length=64)]
 
 
-class PlatformModelEntryInput(PlatformSettingsModel):
-    # The ID of a stored model. None adds a new one, whose ID follows from its connection and name.
-    id: str | None = None
-    # The connection's prefix.
-    connection: str
-    name: Text
+class ModelSettingsInput(PlatformSettingsModel):
+    """What an admin can change about a model. None follows the provider.
+
+    The rest is fixed: usage is stored per ID and priced by the model behind it.
+    """
+
     max_input_tokens: int | None = Field(default=None, ge=1)
     compaction_threshold_tokens: int | None = Field(default=None, ge=1)
     thinking: bool | Literal["minimal", "low", "medium", "high", "xhigh"] | None = None
     thinking_budget_tokens: int | None = Field(default=None, ge=0)
-    vision: bool = False
+    vision: bool | None = None
     enabled: bool = True
 
-    @property
-    def model_id(self) -> str:
-        return self.id or f"{self.connection}:{self.name}"
+
+class NewModelInput(ModelSettingsInput):
+    name: Text
+    # Ends the ID of a variant: a further model on the same provider model, with settings of its own.
+    id_suffix: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$", max_length=64)] | None = None
 
 
-class PlatformModelsInput(PlatformSettingsModel):
-    models: list[PlatformModelEntryInput]
+class NewModelsInput(PlatformSettingsModel):
+    # The connection's prefix.
+    connection: str
+    models: list[NewModelInput] = Field(min_length=1)
 
 
 def _public_secret(secret: Secret | None) -> PublicSecret:
@@ -179,7 +205,12 @@ def _public_model_entry(entry: AvailableModelEntry) -> PublicPlatformModelEntry:
         thinking_budget_tokens=entry.thinking_budget_tokens,
         vision=entry.vision,
         enabled=entry.enabled,
+        catalog=entry.catalog,
     )
+
+
+def _subscription_users() -> SubscriptionUsers:
+    return SubscriptionUsers(connected=server._codex_accounts.connected_users(), total=len(server._enabled_usernames()))
 
 
 def _defaults_response() -> PlatformDefaults:
@@ -211,6 +242,8 @@ def _catalog_response() -> PlatformCatalog:
                 api=connection.api,
                 provider=connection.provider,
                 api_key=_public_secret(connection.api_key),
+                users=_subscription_users() if connection.type is ConnectionType.chatgpt else None,
+                has_catalog=has_catalog(connection),
                 models=[_public_model_entry(e) for e in entries if e.connection.prefix == connection.prefix],
             )
             for connection in sorted(agent.connections, key=lambda c: (c.name.casefold(), c.prefix))
@@ -236,23 +269,6 @@ def _secret_from_input(secret: PlatformSecretInput | None, existing: Secret | No
     return Secret(file=secret.value)
 
 
-def _entry_from_input(
-    model: PlatformModelEntryInput, connections: dict[str, ModelConnection], stored: dict[str, AvailableModelEntry]
-) -> AvailableModelEntry:
-    connection = connections.get(model.connection)
-    if connection is None:
-        raise ValueError(f"There is no connection with the prefix {model.connection!r}.")
-    existing = stored.get(model.model_id)
-    if existing is None and model.id is not None:
-        raise ValueError("It is no longer in the catalog. Reload the page.")
-    # Usage is stored per model ID and priced by the model behind it. A new model must not take over an ID either: that
-    # of a migrated model can differ from its name.
-    if existing is not None and (existing.connection.prefix, existing.name) != (model.connection, model.name):
-        raise ValueError(f"This ID belongs to {existing.name!r}. A model's connection and name cannot be changed.")
-    settings = model.model_dump(exclude={"id", "connection", "name"})
-    return AvailableModelEntry(id=model.id, connection=connection, name=model.name, **settings)
-
-
 def _error_detail(exc: ValueError | UserError) -> str:
     if isinstance(exc, ValidationError):
         # str(exc) also prints the rejected input, i.e. the whole agent config.
@@ -268,19 +284,26 @@ def _rejecting_invalid_settings() -> Generator[None]:
         raise HTTPException(status_code=422, detail=_error_detail(exc)) from exc
 
 
-def _catalog_from_input(models: list[PlatformModelEntryInput], agent: AgentConfig) -> list[AvailableModelEntry]:
-    connections = {connection.prefix: connection for connection in agent.connections}
-    stored = {entry.model_id: entry for entry in agent_available_model_entries(agent)}
-    entries: dict[str, AvailableModelEntry] = {}
-    for model in models:
-        model_id = model.model_id
-        try:
-            if model_id in entries:
-                raise ValueError("It is in the catalog twice.")
-            entries[model_id] = _entry_from_input(model, connections, stored)
-        except ValueError as exc:
-            raise ValueError(f"model {model_id!r}: {_error_detail(exc)}") from exc
-    return list(entries.values())
+def _entry_from_input(
+    model_id: str, name: str, settings: ModelSettingsInput, connection: ModelConnection, catalog: CatalogModel | None
+) -> AvailableModelEntry:
+    try:
+        entry = AvailableModelEntry(
+            id=model_id,
+            connection=connection,
+            name=name,
+            catalog=catalog,
+            **settings.model_dump(exclude={"name", "id_suffix"}),
+        )
+        window = entry.context_window
+        if entry.compaction_threshold_tokens is not None and entry.compaction_threshold_tokens >= window:
+            raise ValueError(
+                f"compaction_threshold_tokens must be below the context window ({window:,} tokens; "
+                + "set max_input_tokens for a larger one)"
+            )
+        return entry
+    except ValueError as exc:
+        raise ValueError(f"model {model_id!r}: {_error_detail(exc)}") from exc
 
 
 def _stored_connection(prefix: str) -> ModelConnection:
@@ -288,6 +311,32 @@ def _stored_connection(prefix: str) -> ModelConnection:
         if connection.prefix == prefix:
             return connection
     raise HTTPException(status_code=404, detail=f"There is no connection with the prefix {prefix!r}.")
+
+
+def _check_prefix_is_free(prefix: str) -> None:
+    for connection in server._config.agent.connections:
+        if connection.prefix == prefix:
+            raise ValueError(f"The prefix {prefix!r} is already used by the connection {connection.name!r}.")
+
+
+def _stored_model(model_id: str) -> AvailableModelEntry:
+    for entry in server._config.agent.available_models:
+        if entry.model_id == model_id:
+            return entry
+    raise HTTPException(status_code=404, detail=f"There is no model {model_id!r} in the catalog.")
+
+
+def _models_of(connection: ModelConnection) -> dict[str, AvailableModelEntry]:
+    """The models of *connection* by the provider's name. Variants share one, and with it what the provider says."""
+    entries = server._config.agent.available_models
+    return {entry.name: entry for entry in entries if entry.connection.prefix == connection.prefix}
+
+
+async def _fetch_catalog(connection: ModelConnection) -> list[CatalogModel]:
+    try:
+        return await fetch_connection_catalog(connection)
+    except CatalogError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 def _connection_from_input(
@@ -373,15 +422,67 @@ async def get_platform_models(
     return _catalog_response()
 
 
-@router.put("/admin/platform/models")
-async def update_platform_models(
-    body: PlatformModelsInput,
+@router.post("/admin/platform/models", status_code=201)
+async def add_platform_models(
+    body: NewModelsInput,
     admin: Annotated[UserIdentity, Depends(require(Scope.admin, Access.write))],
 ) -> PlatformCatalog:
-    """Replace the models of all connections."""
+    """Add models to a connection, all of them or none. If the provider lists its models, only those it offers."""
+    connection = _stored_connection(body.connection)
+    listing: list[CatalogModel] = []
+    if has_catalog(connection) and not {model.name for model in body.models} <= _models_of(connection).keys():
+        listing = await _fetch_catalog(connection)
+        # The connection can have changed or gone while the provider answered.
+        connection = _stored_connection(body.connection)
+    # From here on nothing may await, or a change by another admin in between would be lost.
+    entries = with_catalog(server._config.agent.available_models, connection.prefix, listing)
+    records = {name: entry.catalog for name, entry in _models_of(connection).items()} | {m.name: m for m in listing}
+    catalog = {entry.model_id: entry for entry in entries}
     with _rejecting_invalid_settings():
-        catalog = _catalog_from_input(body.models, server._config.agent)
-    _change_agent_config({"available_models": catalog}, user=admin.username)
+        for model in body.models:
+            if has_catalog(connection) and model.name not in records:
+                raise ValueError(f"model {model.name!r}: {connection.name} does not offer it.")
+            suffix = f"-{model.id_suffix}" if model.id_suffix else ""
+            model_id = f"{connection.prefix}:{model.name}{suffix}"
+            if len(model_id) > _MAX_MODEL_ID_LENGTH:
+                raise ValueError(f"model {model_id!r}: Its ID is longer than {_MAX_MODEL_ID_LENGTH} characters.")
+            # The ID of a migrated model can differ from its name, so this can be the ID of another provider model.
+            if model_id in catalog:
+                raise ValueError(f"model {model_id!r}: This ID already belongs to {catalog[model_id].name!r}.")
+            catalog[model_id] = _entry_from_input(model_id, model.name, model, connection, records.get(model.name))
+    _change_agent_config({"available_models": list(catalog.values())}, user=admin.username)
+    return _catalog_response()
+
+
+@router.put("/admin/platform/models/{model_id:path}")
+async def update_platform_model(
+    model_id: str,
+    body: ModelSettingsInput,
+    admin: Annotated[UserIdentity, Depends(require(Scope.admin, Access.write))],
+) -> PlatformCatalog:
+    """Replace the settings of a model."""
+    stored = _stored_model(model_id)
+    with _rejecting_invalid_settings():
+        changed = _entry_from_input(model_id, stored.name, body, stored.connection, stored.catalog)
+    entries = server._config.agent.available_models
+    _change_agent_config(
+        {"available_models": [changed if entry.model_id == model_id else entry for entry in entries]},
+        user=admin.username,
+    )
+    return _catalog_response()
+
+
+@router.delete("/admin/platform/models/{model_id:path}")
+async def remove_platform_model(
+    model_id: str,
+    admin: Annotated[UserIdentity, Depends(require(Scope.admin, Access.write))],
+) -> PlatformCatalog:
+    """Remove a model, unless a role uses it."""
+    _stored_model(model_id)
+    entries = server._config.agent.available_models
+    _change_agent_config(
+        {"available_models": [entry for entry in entries if entry.model_id != model_id]}, user=admin.username
+    )
     return _catalog_response()
 
 
@@ -390,16 +491,28 @@ async def add_platform_connection(
     body: NewConnectionInput,
     admin: Annotated[UserIdentity, Depends(require(Scope.admin, Access.write))],
 ) -> PlatformCatalog:
-    connections = server._config.agent.connections
+    """Add a connection. If the provider lists its models, the URL and the key have to work."""
     with _rejecting_invalid_settings():
         if body.type is ConnectionType.other:
             raise ValueError("Connections of this type cannot be added.")
-        for connection in connections:
-            if connection.prefix == body.prefix:
-                raise ValueError(f"The prefix {body.prefix!r} is already used by the connection {connection.name!r}.")
+        _check_prefix_is_free(body.prefix)
         added = _connection_from_input(body, prefix=body.prefix, stored=None)
-    _change_agent_config({"connections": [*connections, added]}, user=admin.username)
+    if has_catalog(added):
+        await _fetch_catalog(added)
+    with _rejecting_invalid_settings():
+        # Again, because another admin can have taken it while the provider answered.
+        _check_prefix_is_free(added.prefix)
+    _change_agent_config({"connections": [*server._config.agent.connections, added]}, user=admin.username)
     return _catalog_response()
+
+
+@router.get("/admin/platform/connections/{prefix:path}/catalog")
+async def get_connection_catalog(
+    prefix: str,
+    _admin: Annotated[object, Depends(require(Scope.admin, Access.read))],
+) -> ConnectionCatalog:
+    """The models that the provider offers right now."""
+    return ConnectionCatalog(models=await _fetch_catalog(_stored_connection(prefix)))
 
 
 @router.put("/admin/platform/connections/{prefix:path}")

@@ -34,6 +34,7 @@ def _model_to_row(entry: AvailableModelEntry) -> ModelRow:
         id=entry.model_id,
         connection=entry.connection.prefix,
         name=entry.name,
+        catalog=entry.catalog,
         data=entry.model_dump(mode="json", exclude={"id", "name", "provider"}, exclude_defaults=True),
     )
 
@@ -76,7 +77,9 @@ class PlatformSettingsStore:
             for row in connection_rows
         }
         models = [
-            AvailableModelEntry(id=row.id, connection=connections[row.connection], name=row.name, **row.data)
+            AvailableModelEntry(
+                id=row.id, connection=connections[row.connection], name=row.name, catalog=row.catalog, **row.data
+            )
             for row in model_rows
         ]
         return list(connections.values()), models

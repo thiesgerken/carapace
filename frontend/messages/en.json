@@ -762,8 +762,6 @@
             "wholeNumber": "{field} must be a positive whole number.",
             "nonNegativeWholeNumber": "{field} must be a non-negative whole number.",
             "number": "{field} must be a non-negative number.",
-            "nameRequired": "Name is required for the new model of {connection}.",
-            "duplicateModel": "Model id {id} is used more than once.",
             "defaultRequired": "{field} default model is required.",
             "minInt": "{field} must be a whole number of at least {min}."
         },
@@ -783,7 +781,6 @@
             "equivalentCostUsdHint": "List price, includes subscription usage that is not billed per token.",
             "toolCalls": "Tool calls",
             "autonomousToolCalls": "Autonomy limit (tool calls without you)",
-            "name": "Name",
             "maxInputTokens": "Max input tokens",
             "compactionThresholdTokens": "Compaction threshold (tokens)",
             "compactionThresholdTokensHint": "Context size at which this model's conversation is compacted automatically. Leave empty for 60 % of max input tokens, at most 250k.",
@@ -796,8 +793,7 @@
             "disabled": "Disabled",
             "compaction": "Compaction",
             "memoryLow": "Memory: session extraction",
-            "memoryHigh": "Memory: digests",
-            "nameFixedHint": "The name can't be changed. Add a new model instead."
+            "memoryHigh": "Memory: digests"
         },
         "placeholders": {
             "selectModel": "Select model",
@@ -809,23 +805,17 @@
         "actions": {
             "save": "Save",
             "saving": "Saving",
-            "copySuffix": "(copy)",
-            "copyModel": "Duplicate model",
-            "removeModel": "Remove model",
             "confirmRemoveModel": "Remove model \"{name}\"? This cannot be undone."
         },
         "thinking": {
             "default": "Default",
-            "true": "Enabled",
-            "false": "Disabled",
+            "true": "On",
+            "false": "Off",
             "minimal": "Minimal",
             "low": "Low",
             "medium": "Medium",
             "high": "High",
             "xhigh": "Extra high"
-        },
-        "units": {
-            "tokens": "tokens"
         },
         "compaction": {
             "modelDefault": "Default (title model)",
@@ -884,7 +874,26 @@
             "addModel": "Model",
             "noModels": "No models yet.",
             "keyStored": "Key stored",
-            "perUser": "Every user signs in"
+            "users": "Set up for {connected}/{total} users",
+            "ownSubscription": "Every user signs in with their own subscription",
+            "noUsers": "Nobody has signed in yet."
+        },
+        "model": {
+            "connection": "Connection",
+            "providerName": "Provider's name",
+            "search": "Search models",
+            "noMatches": "No model matches.",
+            "addTitle": "Add model",
+            "variantTitle": "Add variant",
+            "addVariant": "Add variant",
+            "remove": "Remove",
+            "close": "Close",
+            "suffix": "ID suffix",
+            "idHint": "The model's ID will be <code>{id}</code>. It cannot be changed later.",
+            "lockedByRole": "Used for: {roles}. Choose another model under Defaults to disable or remove this one.",
+            "tokens": "{tokens} tokens",
+            "thinkingOff": "Thinking off",
+            "thinkingBadge": "Thinking: {level}"
         }
     },
     "home": {

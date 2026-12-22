@@ -16,7 +16,7 @@ import {
   sendTestNotification,
   updateAdminUser,
   removePlatformConnection,
-  updatePlatformModels,
+  updatePlatformModel,
   updateUserSettings,
   wsUrl,
 } from "./api";
@@ -455,7 +455,7 @@ test("user settings helpers decode write-only status and patch payloads", async 
   });
 });
 
-test("platform catalog helpers parse connections and replace the models", async () => {
+test("platform catalog helpers parse connections and escape prefixes and model IDs", async () => {
   const calls: Request[] = [];
   setFetch(async (input, init) => {
     calls.push(new Request(input, init));
@@ -469,6 +469,7 @@ test("platform catalog helpers parse connections and replace the models", async 
           api: "chat",
           provider: "openai-chat",
           api_key: { source: "env", value: "LOCAL_API_KEY", configured: true },
+          users: null,
           models: [{ id: "local:test", name: "gpt-4o-mini", thinking_budget_tokens: 128 }],
         },
       ],
@@ -477,8 +478,8 @@ test("platform catalog helpers parse connections and replace the models", async 
   const server = "https://carapace.example.test";
 
   const [connection] = await getPlatformCatalog(server, "");
-  const entry = { id: "local:test", connection: "team/a b", name: "gpt-4o-mini" };
-  await updatePlatformModels(server, "", [entry]);
+  const { id: _id, name: _name, ...settings } = connection!.models[0]!;
+  await updatePlatformModel(server, "", "proxy:gemini/gemini-3.5-flash", settings);
   await removePlatformConnection(server, "", "team/a b");
 
   assert.equal(connection?.api_key.value, "LOCAL_API_KEY");
@@ -486,10 +487,10 @@ test("platform catalog helpers parse connections and replace the models", async 
   assert.equal(connection?.models[0]?.enabled, true);
   assert.deepEqual(calls.map(({ method, url }) => `${method} ${url.replace(`${server}/api/admin/platform/`, "")}`), [
     "GET models",
-    "PUT models",
+    "PUT models/proxy%3Agemini%2Fgemini-3.5-flash",
     "DELETE connections/team%2Fa%20b",
   ]);
-  assert.deepEqual(JSON.parse(await calls[1]!.text()), { models: [entry] });
+  assert.deepEqual(JSON.parse(await calls[1]!.text()), settings);
 });
 
 test("platform defaults without a required role are an invalid response", async () => {

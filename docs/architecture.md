@@ -206,7 +206,9 @@ A **connection** is one endpoint plus one credential. Every model belongs to exa
 - **Fixed after creation**: a connection's prefix and type, and a model's ID, connection and provider's name. Roles, sessions, automations and stored usage refer to the ID. The one exception is switching between LiteLLM and OpenAI-compatible, which are priced the same way.
 - **Removing** a connection removes its models. That is refused while a role uses one of them.
 
-Routes: `GET` and `PUT /api/admin/platform/models` (the connections with their models, and replacing all models), `POST /api/admin/platform/connections`, `PUT` and `DELETE /api/admin/platform/connections/{prefix}`. Each answers with the new catalog. Users only see a model's ID, provider and settings, never its endpoint.
+Several models can use the same provider model with different settings, e.g. one with thinking off. The ID of such a **variant** gets a suffix: `<prefix>:<provider's name>-<suffix>`. A model can't be disabled or removed while a role uses it.
+
+Routes under `/api/admin/platform`: `GET /models` (the connections with their models), `POST /models` (adds models to a connection, all or none), `PUT` and `DELETE /models/{id}`, `POST /connections`, `PUT` and `DELETE /connections/{prefix}`. Each answers with the new catalog, and a `PUT` replaces all settings it covers. Users only see a model's ID, provider and settings, never its endpoint.
 
 Migration 0037 built the connections from the endpoints and keys that models had before: models with the same provider API, URL and key share one, and all model IDs stayed as they were. The prefix is the one that the IDs share, otherwise the host of the base URL, otherwise the provider. A LiteLLM proxy became an "OpenAI-compatible" connection, since the two look the same, and can be switched by hand. Models of any other provider, such as `groq`, are in connections of type "Other". Those take their credentials from the environment and can't be added in the UI.
 

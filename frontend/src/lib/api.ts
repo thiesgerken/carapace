@@ -1255,15 +1255,25 @@ export interface PlatformSecretInfo {
   configured: boolean;
 }
 
-export interface PlatformModelEntryInfo {
-  id: string;
-  name: string;
+/** What an admin can change about a model. */
+export interface PlatformModelSettings {
   max_input_tokens: number | null;
   compaction_threshold_tokens: number | null;
   thinking: boolean | "minimal" | "low" | "medium" | "high" | "xhigh" | null;
   thinking_budget_tokens: number | null;
   vision: boolean;
   enabled: boolean;
+}
+
+export interface PlatformModelEntryInfo extends PlatformModelSettings {
+  id: string;
+  name: string;
+}
+
+export interface NewPlatformModel extends PlatformModelSettings {
+  name: string;
+  /** Ends the ID of a variant: a further model on the same provider model. */
+  id_suffix: string | null;
 }
 
 export const CONNECTION_TYPES = [
@@ -1282,6 +1292,8 @@ export interface PlatformConnectionInfo {
   /** The API behind it, as `provider` of the models that users see. */
   provider: string;
   api_key: PlatformSecretInfo;
+  /** Null unless users sign in on their own. `connected` has the IDs of those who did. */
+  users: { connected: string[]; total: number } | null;
   models: PlatformModelEntryInfo[];
 }
 
@@ -1423,20 +1435,6 @@ export interface PlatformConnectionInput {
   base_url: string | null;
   api: OpenAIApi | null;
   api_key?: PlatformSecretInput;
-}
-
-export interface PlatformModelEntryInput {
-  /** Null adds a model; its ID follows from the connection's prefix and the name. */
-  id: string | null;
-  /** The connection's prefix. */
-  connection: string;
-  name: string;
-  max_input_tokens?: number | null;
-  compaction_threshold_tokens?: number | null;
-  thinking?: boolean | "minimal" | "low" | "medium" | "high" | "xhigh" | null;
-  thinking_budget_tokens?: number | null;
-  vision?: boolean;
-  enabled?: boolean;
 }
 
 function readBoolean(
@@ -1626,6 +1624,12 @@ function decodePlatformModelEntry(raw: unknown): PlatformModelEntryInfo {
   };
 }
 
+function decodeSubscriptionUsers(raw: unknown): PlatformConnectionInfo["users"] {
+  const connected = isRecord(raw) ? readStringArray(raw, "connected") : undefined;
+  if (!isRecord(raw) || !connected) throw new Error("Invalid users of a connection in the platform catalog");
+  return { connected, total: requireNumber(raw, "total") };
+}
+
 function decodePlatformConnection(raw: unknown): PlatformConnectionInfo {
   if (!isRecord(raw) || !Array.isArray(raw.models)) throw new Error("Invalid connection in the platform catalog");
   const type = raw.type === "other" ? raw.type : CONNECTION_TYPES.find((known) => known === raw.type);
@@ -1638,6 +1642,7 @@ function decodePlatformConnection(raw: unknown): PlatformConnectionInfo {
     api: raw.api === "chat" || raw.api === "responses" ? raw.api : null,
     provider: requireString(raw, "provider"),
     api_key: decodePlatformSecret(raw.api_key),
+    users: raw.users === null ? null : decodeSubscriptionUsers(raw.users),
     models: raw.models.map(decodePlatformModelEntry),
   };
 }
@@ -1857,13 +1862,30 @@ export function getPlatformCatalog(server: string, token: string): Promise<Platf
   return platformCatalogRequest(server, token, "models", "Failed to load the model catalog");
 }
 
-export function updatePlatformModels(
+/** Adds all *models* or none of them. */
+export function addPlatformModels(
   server: string,
   token: string,
-  models: PlatformModelEntryInput[],
+  connection: string,
+  models: NewPlatformModel[],
 ): Promise<PlatformConnectionInfo[]> {
-  const init = { method: "PUT", body: { models } };
-  return platformCatalogRequest(server, token, "models", "Failed to update the model catalog", init);
+  const init = { method: "POST", body: { connection, models } };
+  return platformCatalogRequest(server, token, "models", "Failed to add the model", init);
+}
+
+export function updatePlatformModel(
+  server: string,
+  token: string,
+  id: string,
+  settings: PlatformModelSettings,
+): Promise<PlatformConnectionInfo[]> {
+  const path = `models/${encodeURIComponent(id)}`;
+  return platformCatalogRequest(server, token, path, "Failed to update the model", { method: "PUT", body: settings });
+}
+
+export function removePlatformModel(server: string, token: string, id: string): Promise<PlatformConnectionInfo[]> {
+  const path = `models/${encodeURIComponent(id)}`;
+  return platformCatalogRequest(server, token, path, "Failed to remove the model", { method: "DELETE" });
 }
 
 export function addPlatformConnection(

@@ -177,6 +177,9 @@ class CodexAccounts:
     def connection(self, user: str) -> CodexConnection | None:
         return self._store.connection(user)
 
+    def connected_users(self) -> list[str]:
+        return self._store.connected_users()
+
     def start_login(self, user: str) -> str:
         """Begin a login and return the authorize URL; replaces any login the user left pending."""
         flow = OpenAICodexOAuthFlow()

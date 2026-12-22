@@ -3,14 +3,10 @@ import test from "node:test";
 import { NextIntlClientProvider } from "next-intl";
 
 import english from "../../messages/en.json";
-import { click, flushReact, installDom, renderReact, runInAct, setInputValue } from "../../test/react-test-utils";
+import { click, installDom, renderReact, runInAct, setInputValue } from "../../test/react-test-utils";
 
-import type { PlatformConnectionInfo } from "@/lib/api";
-import { AdminModelsView, type ModelDraft, ModelRow, modelsFromDraft, sortModelDrafts } from "./admin-models-view";
-
-function translate(key: string, values?: Record<string, string | number>): string {
-  return values ? `${key} ${Object.values(values).join(" ")}` : key;
-}
+import type { PlatformConnectionInfo, PlatformModelEntryInfo } from "@/lib/api";
+import { AdminModelsView } from "./admin-models-view";
 
 const connection = {
   prefix: "anthropic",
@@ -20,6 +16,7 @@ const connection = {
   api: null,
   provider: "anthropic",
   api_key: { source: "env", value: "ANTHROPIC_API_KEY", configured: true },
+  users: null,
   models: [],
 } satisfies PlatformConnectionInfo;
 const proxy = {
@@ -33,75 +30,34 @@ const proxy = {
   api_key: { source: "raw", value: null, configured: true },
 } satisfies PlatformConnectionInfo;
 
-const row: ModelDraft = {
-  rowId: "model-1",
-  id: null,
-  connection: "anthropic",
-  name: "claude-haiku-4-5",
-  maxInputTokens: "",
-  compactionThresholdTokens: "",
-  thinking: "",
-  thinkingBudgetTokens: "",
+const chatgpt = {
+  ...connection,
+  prefix: "openai-codex",
+  type: "chatgpt",
+  name: "ChatGPT subscription",
+  provider: "openai-codex",
+  api_key: { source: null, value: null, configured: false },
+  users: { connected: ["ada", "grace"], total: 3 },
+} satisfies PlatformConnectionInfo;
+
+const model = {
+  id: "proxy:large",
+  name: "large",
+  max_input_tokens: null,
+  compaction_threshold_tokens: null,
+  thinking: null,
+  thinking_budget_tokens: null,
   vision: false,
   enabled: true,
+} satisfies PlatformModelEntryInfo;
+
+const defaults = {
+  default_models: { agent: "proxy:agent", sentinel: "proxy:agent", title: "proxy:agent", compaction: null, memory_low: null, memory_high: null },
+  default_budget: {},
+  compaction: { keep_turns: 8, verbatim_tool_turns: 4, tool_output_floor_tokens: 4000 },
 };
 
-function entriesFromDrafts(...models: ModelDraft[]) {
-  return modelsFromDraft({ connections: [connection, proxy], models }, translate);
-}
-
-test("modelsFromDraft sends the compaction threshold, empty as null", () => {
-  const [set, unset] = entriesFromDrafts({ ...row, compactionThresholdTokens: "90000" }, { ...row, name: "other" });
-  assert.equal(set?.compaction_threshold_tokens, 90000);
-  assert.equal(unset?.compaction_threshold_tokens, null);
-});
-
-test("modelsFromDraft sends a thinking budget only for connections that take one", () => {
-  const [anthropic, proxied] = entriesFromDrafts(
-    { ...row, thinkingBudgetTokens: "128" },
-    { ...row, connection: "proxy", thinkingBudgetTokens: "128" },
-  );
-  assert.equal(anthropic?.thinking_budget_tokens, null);
-  assert.equal(proxied?.thinking_budget_tokens, 128);
-});
-
-test("modelsFromDraft rejects a new model that would get the ID of another one", () => {
-  const stored = { ...row, id: "anthropic:claude-haiku-4-5" };
-  assert.throws(() => entriesFromDrafts(stored, row), /errors\.duplicateModel anthropic:claude-haiku-4-5/);
-  assert.throws(() => entriesFromDrafts({ ...row, name: " " }), /errors\.nameRequired Anthropic/);
-});
-
-test("sortModelDrafts keeps new models first and sorts the stored ones by ID", () => {
-  const ids = [null, "b:one", "A:two"];
-  const sorted = sortModelDrafts(ids.map((id, index) => ({ ...row, id, rowId: String(index) })));
-  assert.deepEqual(sorted.map((model) => model.id), [null, "A:two", "b:one"]);
-});
-
-test("ModelRow reopens incomplete rows after a manual collapse", async () => {
-  const cleanup = installDom();
-  try {
-    const view = await renderReact(
-      <ModelRow model={{ ...row, name: "" }} hasThinkingBudget disabled={false} onChange={() => undefined} onRemove={() => undefined} onCopy={() => undefined} t={translate} />,
-    );
-    try {
-      const details = view.container.querySelector<HTMLDetailsElement>("details");
-      assert.ok(details);
-      assert.equal(details.open, true);
-      await runInAct(() => {
-        details.open = false;
-        details.dispatchEvent(new window.Event("toggle", { bubbles: true }));
-      });
-      await flushReact();
-      assert.equal(details.open, true);
-    } finally {
-      await view.unmount();
-    }
-  } finally {
-    cleanup();
-  }
-});
-
-/** The page on a stubbed API that answers each request with what *respond* returns for it. */
+/** The page on a stubbed API that answers each request for the catalog with what *respond* returns for it. */
 async function withPage(
   respond: (method: string, path: string, body: unknown) => Response,
   run: (container: HTMLElement) => Promise<void>,
@@ -117,6 +73,7 @@ async function withPage(
   window.confirm = () => true;
   globalThis.fetch = async (input, init) => {
     const path = new URL(String(input)).pathname.replace("/api/admin/platform/", "");
+    if (path === "defaults") return Response.json(defaults);
     return respond(init?.method ?? "GET", path, init?.body ? JSON.parse(String(init.body)) : null);
   };
   try {
@@ -137,7 +94,6 @@ async function withPage(
   }
 }
 
-// The form loads in a timer, and every request resolves after it.
 const settle = () => runInAct(() => new Promise<void>((resolve) => setTimeout(resolve, 20)));
 
 function button(container: HTMLElement, label: string): HTMLButtonElement {
@@ -152,7 +108,11 @@ function field(container: HTMLElement, label: string): HTMLInputElement {
   return found;
 }
 
-const model = { id: "proxy:large", name: "large", vision: false, enabled: true };
+function row(container: HTMLElement, id: string): HTMLButtonElement {
+  const found = Array.from(container.querySelectorAll<HTMLButtonElement>("li button")).find((item) => item.textContent?.startsWith(id));
+  assert.ok(found, `no row ${id}`);
+  return found;
+}
 
 test("the page groups models by connection and shows where the key comes from, never the key", async () => {
   const catalog = { connections: [{ ...connection, name: "Claude" }, { ...proxy, models: [model] }] };
@@ -163,14 +123,13 @@ test("the page groups models by connection and shows where the key comes from, n
   });
 });
 
-test("adding a connection sends the suggested prefix and keeps unsaved model edits", async () => {
+test("adding a connection sends the suggested prefix and shows the new catalog", async () => {
   const requests: unknown[] = [];
   await withPage((method, path, body) => {
     if (method !== "GET") requests.push({ method, path, body });
     const added = { ...proxy, prefix: "proxy-2", name: "LiteLLM" };
     return Response.json({ connections: method === "GET" ? [{ ...proxy, models: [model] }] : [proxy, added] });
   }, async (container) => {
-    await click(container.querySelector("[aria-label='Vision'], button[role=switch]")!);
     await click(button(container, "Add connection"));
     await setInputValue(field(container, "Base URL"), "https://other.example.com");
     await setInputValue(container.querySelector<HTMLInputElement>("dialog input[type=password]")!, "secret");
@@ -184,8 +143,6 @@ test("adding a connection sends the suggested prefix and keeps unsaved model edi
     }]);
     assert.equal(container.querySelector("dialog"), null);
     assert.equal(container.querySelectorAll("section").length, 2);
-    assert.equal(container.querySelector("button[role=switch]")?.getAttribute("aria-checked"), "true");
-    assert.equal(button(container, "Save").disabled, false);
   });
 });
 
@@ -217,5 +174,110 @@ test("a connection that a role uses stays, with the server's reason", async () =
     await settle();
     assert.match(container.querySelector("section [role=alert]")?.textContent ?? "", /The agent role uses 'proxy:large'/);
     assert.match(container.textContent ?? "", /proxy:large/);
+  });
+});
+
+test("a row names only what deviates: another provider name, roles, thinking and disabled", async () => {
+  const models = [
+    { ...model, id: "proxy:agent", name: "agent" },
+    { ...model, id: "proxy:off", name: "vendor/off", thinking: false, enabled: false, max_input_tokens: 1_000_000 },
+    { ...model, id: "legacy", name: "legacy", thinking: "high", thinking_budget_tokens: 2048 },
+  ];
+  await withPage(() => Response.json({ connections: [{ ...proxy, models }] }), async (container) => {
+    assert.deepEqual(Array.from(container.querySelectorAll("li button")).map((item) => item.textContent), [
+      "proxy:agentAgentSentinelTitle200k tokens",
+      "proxy:offvendor/offThinking offDisabled1M tokens",
+      "legacyThinking: High, 2.05k tokens200k tokens",
+    ]);
+  });
+});
+
+test("the search filters models across connections and hides connections without a match", async () => {
+  const connections = [
+    { ...proxy, models: [model, { ...model, id: "proxy:tiny", name: "vendor/tiny" }] },
+    { ...connection, models: [{ ...model, id: "anthropic:claude", name: "claude" }] },
+  ];
+  await withPage(() => Response.json({ connections }), async (container) => {
+    const search = container.querySelector<HTMLInputElement>("input[type=search]")!;
+    await setInputValue(search, "tiny Vendor");
+    assert.deepEqual(Array.from(container.querySelectorAll("section")).map((item) => item.getAttribute("aria-label")), ["LiteLLM proxy"]);
+    assert.equal(container.querySelectorAll("li").length, 1);
+    await setInputValue(search, "nothing");
+    assert.match(container.textContent ?? "", /No model matches\./);
+  });
+});
+
+test("the ChatGPT connection says that users sign in on their own, and who did", async () => {
+  await withPage(() => Response.json({ connections: [chatgpt] }), async (container) => {
+    assert.match(container.querySelector("section")?.textContent ?? "", /Every user signs in with their own subscription/);
+    const badge = button(container, "Set up for 2/3 users");
+    assert.equal(container.querySelector(`[id="${badge.getAttribute("aria-describedby")}"]`)?.textContent, "ada, grace");
+  });
+});
+
+test("the panel saves one model and keeps a rejection open", async () => {
+  const requests: unknown[] = [];
+  await withPage((method, path, body) => {
+    if (method === "GET") return Response.json({ connections: [{ ...proxy, models: [model] }] });
+    requests.push({ method, path, body });
+    if (requests.length === 1) return Response.json({ detail: "model 'proxy:large': too small" }, { status: 422 });
+    return Response.json({ connections: [{ ...proxy, models: [{ ...model, enabled: false }] }] });
+  }, async (container) => {
+    await click(row(container, "proxy:large"));
+    await setInputValue(field(container, "Max input tokens"), "50000");
+    await click(container.querySelector("dialog input[value=high]")!);
+    await click(Array.from(container.querySelectorAll("dialog [role=switch]")).at(-1)!);
+    await click(button(container, "Save"));
+    await settle();
+    assert.equal(container.querySelector("dialog [role=alert]")?.textContent, "model 'proxy:large': too small");
+    await click(button(container, "Save"));
+    await settle();
+
+    const body = { max_input_tokens: 50_000, compaction_threshold_tokens: null, thinking: "high", thinking_budget_tokens: null, vision: false, enabled: false };
+    assert.deepEqual(requests, Array(2).fill({ method: "PUT", path: "models/proxy%3Alarge", body }));
+    assert.equal(container.querySelectorAll("dialog").length, 0);
+    assert.match(row(container, "proxy:large").textContent ?? "", /Disabled/);
+  });
+});
+
+test("a variant takes the settings of its model and needs a suffix", async () => {
+  const requests: unknown[] = [];
+  await withPage((method, path, body) => {
+    if (method !== "GET") requests.push({ method, path, body });
+    return Response.json({ connections: [{ ...proxy, models: [{ ...model, vision: true }] }] });
+  }, async (container) => {
+    await click(row(container, "proxy:large"));
+    await click(button(container, "Add variant"));
+    const suffix = field(container, "ID suffix");
+    assert.equal(suffix.required, true);
+    await setInputValue(suffix, "none");
+    assert.match(container.querySelector("dialog")?.textContent ?? "", /proxy:large-none/);
+    await click(container.querySelector("dialog input[value=false]")!);
+    await click(button(container, "Add"));
+    await settle();
+
+    const { id: _id, ...settings } = model;
+    assert.deepEqual(requests, [{ method: "POST", path: "models", body: { connection: "proxy", models: [{ ...settings, thinking: false, vision: true, id_suffix: "none" }] } }]);
+  });
+});
+
+test("a model with a role can't be disabled or removed, and the panel names the role", async () => {
+  await withPage(() => Response.json({ connections: [{ ...proxy, models: [{ ...model, id: "proxy:agent", name: "agent" }] }] }), async (container) => {
+    await click(row(container, "proxy:agent"));
+    assert.equal(button(container, "Remove").disabled, true);
+    assert.equal(Array.from(container.querySelectorAll<HTMLButtonElement>("dialog [role=switch]")).at(-1)?.disabled, true);
+    assert.match(container.querySelector("dialog")?.textContent ?? "", /Used for: Agent, Sentinel, Title\./);
+  });
+});
+
+test("removing a model asks first and takes over the new catalog", async () => {
+  await withPage((method, path) => {
+    if (method === "DELETE") assert.equal(path, "models/proxy%3Alarge");
+    return Response.json({ connections: [{ ...proxy, models: method === "GET" ? [model] : [] }] });
+  }, async (container) => {
+    await click(row(container, "proxy:large"));
+    await click(button(container, "Remove"));
+    await settle();
+    assert.equal(container.querySelectorAll("li, dialog").length, 0);
   });
 });
