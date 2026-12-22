@@ -239,7 +239,7 @@ Leave them on "Default", or connect Anthropic directly.
 
 Several models can use the same provider model with different settings, e.g. one with thinking off. The ID of such a **variant** gets a suffix: `<prefix>:<provider's name>-<suffix>`. A model can't be disabled or removed while a role uses it.
 
-**Catalog sync**: carapace reads the model lists of all connections that have one at startup, then once a day, when a connection is saved, and on demand. A sync updates what the provider says about each model, which applies to every setting that an admin left empty. It never adds or removes a model. An instance that still runs on the built-in models is not synced by itself: that starts once an admin saves something under **Models** or **Defaults**, or presses the sync button.
+**Catalog sync**: carapace reads the model lists of all connections that have one at startup, then once a day, when a connection is saved, and on demand. A sync updates what the provider says about each model, which applies to every setting that an admin left empty. It never adds or removes a model. An instance that still runs on the built-in models is not synced by itself: that starts once an admin saves something under **Models** or **Defaults**, or once a sync that they start themselves finds something new about a model.
 
 - A model that the provider listed before but no longer does is **gone**: users can't select it any more, but roles, sessions and automations that use it keep it, and requests still go out. It comes back as soon as a sync lists it again.
 - A model that was never listed is left alone. Providers accept names that they don't list, such as aliases or what a proxy's wildcard route matches.
