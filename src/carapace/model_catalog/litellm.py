@@ -39,15 +39,15 @@ class _ModelGroups(BaseModel):
 
 
 def _catalog_model(group: _ModelGroup) -> CatalogModel:
-    # For a model it has no metadata for, LiteLLM reports every flag as false, every price as 0, no context window, and
-    # a mode that is null or "chat".
-    has_metadata = group.mode is not None and group.max_input_tokens is not None
-
     def flag(value: bool | None) -> bool | None:
+        # For a model it has no metadata for, LiteLLM reports every flag as false, no context window, and a mode that is
+        # null or "chat".
+        has_metadata = group.mode is not None and group.max_input_tokens is not None
         return value if value or has_metadata else None
 
     input_price, output_price = group.input_cost_per_token, group.output_cost_per_token
-    has_price = input_price is not None and (input_price or output_price or has_metadata)
+    # LiteLLM fills in 0 for a price it doesn't know, also for models it has metadata for. A free model looks the same.
+    has_price = input_price is not None and (input_price or output_price)
 
     # An empty list adds nothing to the reasoning flag, and a model with levels thinks, whatever the flag says.
     efforts = group.supported_reasoning_efforts or None

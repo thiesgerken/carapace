@@ -91,13 +91,13 @@ async def test_litellm_model_without_metadata_is_unknown_not_unsupported() -> No
 
 
 @pytest.mark.asyncio
-async def test_a_litellm_price_of_zero_only_counts_with_metadata() -> None:
+async def test_litellm_prices_that_are_both_zero_are_unknown() -> None:
     known = {"mode": "chat", "max_input_tokens": 8192}
-    free = {"input_cost_per_token": 0.0, "output_cost_per_token": 0.0}
+    zero = {"input_cost_per_token": 0.0, "output_cost_per_token": 0.0}
     models = await _litellm_models(
         {"model_group": "a-priced", **known, "input_cost_per_token": 2e-06, "output_cost_per_token": 1e-05},
-        {"model_group": "b-free", **known, **free},
-        {"model_group": "c-without-metadata", "mode": "chat", **free},
+        {"model_group": "b-zero", **known, **zero},
+        {"model_group": "c-zero-without-metadata", "mode": "chat", **zero},
         # An admin can set the price of a model that LiteLLM knows nothing else about.
         {"model_group": "d-only-priced", "mode": None, "input_cost_per_token": 3e-07, "output_cost_per_token": 0.0},
         {"model_group": "e-silent", **known},
@@ -105,7 +105,7 @@ async def test_a_litellm_price_of_zero_only_counts_with_metadata() -> None:
 
     assert [model.price for model in models] == [
         TokenPrice(input=Decimal(2), output=Decimal(10)),
-        TokenPrice(input=Decimal(0), output=Decimal(0)),
+        None,
         None,
         TokenPrice(input=Decimal("0.3"), output=Decimal(0)),
         None,
