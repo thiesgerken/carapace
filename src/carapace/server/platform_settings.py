@@ -29,7 +29,7 @@ from ..models.config import (
 from ..models.session import SessionBudget
 from .auth import require
 from .catalog_sync import sync_connection
-from .model_catalogs import Listing, fetch_connection_catalog, has_catalog, with_catalog
+from .model_catalogs import Listing, fetch_connection_catalog, has_catalog, listed_names, with_catalog
 from .platform_config import store_agent_config
 from .state import server_module
 
@@ -158,12 +158,9 @@ class ConnectionSettingsInput(PlatformSettingsModel):
     # None keeps the stored credential.
     api_key: PlatformSecretInput | None = None
 
-    @field_validator("base_url")
-    @classmethod
-    def _check_base_url(cls, value: str | None) -> str | None:
-        if value is not None and not (value.startswith(("http://", "https://")) and urlsplit(value).hostname):
-            raise ValueError("The base URL must start with http:// or https:// and name a host.")
-        return value
+    @property
+    def keeps_stored_key(self) -> bool:
+        return self.api_key is None or (self.api_key.source == "raw" and self.api_key.value is None)
 
 
 class NewConnectionInput(ConnectionSettingsInput):
@@ -355,9 +352,34 @@ async def _fetch_catalog(connection: ModelConnection) -> Listing:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+def _check_base_url(base_url: str) -> None:
+    if not (base_url.startswith(("http://", "https://")) and urlsplit(base_url).hostname):
+        raise ValueError("The base URL must start with http:// or https:// and name a host.")
+    if "@" in urlsplit(base_url).netloc:
+        raise ValueError("The base URL must not contain a user name or password.")
+
+
+def _server_of(base_url: str | None) -> tuple[str, str] | None:
+    """Scheme, and host with port as written. The user name and password that migrated URLs can have don't count."""
+    if base_url is None:
+        return None
+    url = urlsplit(base_url)
+    return url.scheme, url.netloc.rpartition("@")[2].lower()
+
+
 def _connection_from_input(
     body: ConnectionSettingsInput, *, prefix: str, stored: ModelConnection | None
 ) -> ModelConnection:
+    if body.base_url is not None:
+        _check_base_url(body.base_url)
+    # Nobody can read a stored key, so whoever changes the server may not know which key would go there.
+    if (
+        stored is not None
+        and stored.api_key is not None
+        and body.keeps_stored_key
+        and _server_of(body.base_url) != _server_of(stored.base_url)
+    ):
+        raise ValueError("The base URL points to another server than before. Enter the API key for it.")
     return ModelConnection(
         prefix=prefix,
         type=body.type,
@@ -436,6 +458,7 @@ async def add_platform_models(
 ) -> PlatformCatalog:
     """Add models to a connection, all of them or none. If the provider lists its models, only those it offers."""
     connection = _stored_connection(body.connection)
+    listed_before = listed_names(server._config.agent.available_models, connection.prefix)
     # Knows nothing, so it changes nothing.
     listing = Listing([], complete=False)
     if has_catalog(connection) and not {model.name for model in body.models} <= _models_of(connection).keys():
@@ -443,7 +466,9 @@ async def add_platform_models(
         if _stored_connection(body.connection) != connection:
             raise HTTPException(status_code=409, detail=f"{connection.name} was changed meanwhile. Try again.")
     # From here on nothing may await, or a change by another admin in between would be lost.
-    entries = with_catalog(server._config.agent.available_models, connection.prefix, listing)
+    entries = with_catalog(
+        server._config.agent.available_models, connection.prefix, listing, listed_before=listed_before
+    )
     known = {entry.name: entry for entry in entries if entry.connection.prefix == connection.prefix}
     records = {name: entry.catalog for name, entry in known.items()} | {m.name: m for m in listing.models}
     catalog = {entry.model_id: entry for entry in entries}

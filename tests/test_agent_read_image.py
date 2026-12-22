@@ -130,7 +130,7 @@ def test_a_catalog_sync_changes_nothing_that_the_provider_caches(tmp_path: Path)
         thinking=True,
         thinking_efforts=("low",),
     )
-    entries = with_catalog(before.config.agent.available_models, "anthropic", Listing([listed]))
+    entries = with_catalog(before.config.agent.available_models, "anthropic", Listing([listed]), listed_before=())
     agent = before.config.agent.model_copy(update={"available_models": entries})
     after = before.model_copy(update={"config": before.config.model_copy(update={"agent": agent})})
     assert model_supports_vision(after.config, after.agent_model_id)

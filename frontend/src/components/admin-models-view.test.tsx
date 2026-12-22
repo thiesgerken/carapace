@@ -182,6 +182,35 @@ test("editing a connection without a new key leaves the stored one alone, and a 
   });
 });
 
+test("another server needs its own key, another path keeps the stored one", async () => {
+  const requests: unknown[] = [];
+  await withPage((method, _path, body) => {
+    if (method !== "GET") requests.push(body);
+    return Response.json({ connections: [proxy] });
+  }, async (container) => {
+    const input = { type: "litellm", name: "LiteLLM proxy", api: "chat" };
+    const key = () => container.querySelector<HTMLInputElement>("dialog input[type=password]")!;
+    const save = async () => { await click(button(container.querySelector("dialog")!, "Save")); await settle(); };
+
+    await click(button(container, "Edit connection LiteLLM proxy"));
+    await setInputValue(field(container, "Base URL"), "https://llm.example.com");
+    assert.equal(key().placeholder, "Keep the stored key");
+    await save();
+    assert.deepEqual(requests.splice(0), [{ ...input, base_url: "https://llm.example.com" }]);
+
+    await click(button(container, "Edit connection LiteLLM proxy"));
+    await setInputValue(field(container, "Base URL"), "https://llm.example.com:8443/v1");
+    assert.equal(key().placeholder, "API key");
+    assert.match(container.querySelector("dialog")?.textContent ?? "", /points to another server/);
+    await save();
+    assert.deepEqual(requests, []);
+
+    await setInputValue(key(), "new-secret");
+    await save();
+    assert.deepEqual(requests, [{ ...input, base_url: "https://llm.example.com:8443/v1", api_key: { source: "raw", value: "new-secret" } }]);
+  });
+});
+
 test("a connection that a role uses stays, with the server's reason", async () => {
   await withPage((method) => method === "GET"
     ? Response.json({ connections: [{ ...proxy, models: [model] }] })
