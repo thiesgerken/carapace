@@ -92,7 +92,7 @@ class _Connection:
             # The provider name would make a proxy look like the provider itself, and take its prefix.
             shared = re.sub(r"[^A-Za-z0-9]+", "-", self.host).strip("-")
         base = shared or self.provider
-        return next(p for p in (base, *(f"{base}-{n}" for n in count(2))) if p not in taken)
+        return base if base not in taken else next(p for n in count(2) if (p := f"{base}-{n}") not in taken)
 
 
 def _connection_fields(provider: str, data: dict[str, Any]) -> dict[str, Any]:

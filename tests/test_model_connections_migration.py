@@ -56,13 +56,13 @@ def test_models_with_the_same_endpoint_and_key_share_a_connection_and_keep_ids_a
 
     assert set(connections) == {"proxy", "other", "openai-codex", "anthropic"}
     proxy = connections["proxy"]
-    assert (proxy.type, proxy.api, proxy.name) == ("openai-compatible", "chat", "llm.example.com")
+    assert (proxy.type, proxy.api) == ("openai-compatible", "chat")
     assert proxy.base_url == _PROXY["base_url"]
     assert proxy.api_key is not None and proxy.api_key.raw == "one"
     other = connections["other"]
     assert other.api_key is not None and other.api_key.env == "OTHER_KEY"
     # Two connections to one host are told apart by their prefix.
-    assert {proxy.name, other.name} != {"llm.example.com"}
+    assert (other.name, proxy.name) == ("llm.example.com", "llm.example.com (proxy)")
     assert (connections["openai-codex"].type, connections["openai-codex"].api_key) == ("chatgpt", None)
 
     assert set(entries) == {model["id"] for model in models}
