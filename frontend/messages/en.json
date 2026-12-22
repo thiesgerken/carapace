@@ -707,6 +707,41 @@
             "memoryAgentPrompt": "Agent prompt"
         }
     },
+    "addModels": {
+        "title": "Add models",
+        "close": "Close",
+        "search": "Search models",
+        "filter": "Kinds of models",
+        "chatAndUnknown": "Chat and unknown · {count}",
+        "all": "All · {count}",
+        "columns": {
+            "name": "Provider's name",
+            "kind": "Kind",
+            "context": "Context",
+            "vision": "Vision",
+            "tools": "Tools",
+            "thinking": "Thinking"
+        },
+        "kinds": {
+            "chat": "Chat",
+            "embedding": "Embedding",
+            "image": "Image",
+            "audio": "Audio",
+            "video": "Video",
+            "rerank": "Rerank",
+            "other": "Other"
+        },
+        "yes": "yes",
+        "no": "no",
+        "unknown": "unknown",
+        "alreadyAdded": "already added",
+        "noMatches": "No matching models.",
+        "contextLimit": "Limit context to",
+        "tokens": "tokens",
+        "contextLimitHint": "Models with a smaller context keep theirs. Leave empty for the provider's value.",
+        "cancel": "Cancel",
+        "add": "{count, plural, =0 {Add models} one {Add # model} other {Add # models}}"
+    },
     "modelPicker": {
         "subscriptionTitle": "ChatGPT subscription · needs your own account",
         "subscriptionHint": "These models run on your own ChatGPT plan, not through the platform.",

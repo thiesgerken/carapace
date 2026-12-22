@@ -707,6 +707,41 @@
             "memoryAgentPrompt": "Agenten-Prompt"
         }
     },
+    "addModels": {
+        "title": "Modelle hinzufügen",
+        "close": "Schließen",
+        "search": "Modelle suchen",
+        "filter": "Modellarten",
+        "chatAndUnknown": "Chat und unbekannt · {count}",
+        "all": "Alle · {count}",
+        "columns": {
+            "name": "Name beim Provider",
+            "kind": "Art",
+            "context": "Kontext",
+            "vision": "Vision",
+            "tools": "Tools",
+            "thinking": "Thinking"
+        },
+        "kinds": {
+            "chat": "Chat",
+            "embedding": "Embedding",
+            "image": "Bild",
+            "audio": "Audio",
+            "video": "Video",
+            "rerank": "Rerank",
+            "other": "Andere"
+        },
+        "yes": "ja",
+        "no": "nein",
+        "unknown": "unbekannt",
+        "alreadyAdded": "schon hinzugefügt",
+        "noMatches": "Keine passenden Modelle.",
+        "contextLimit": "Kontext begrenzen auf",
+        "tokens": "Tokens",
+        "contextLimitHint": "Modelle mit kleinerem Kontext behalten ihren. Leer lassen für den Wert des Providers.",
+        "cancel": "Abbrechen",
+        "add": "{count, plural, =0 {Modelle hinzufügen} one {# Modell hinzufügen} other {# Modelle hinzufügen}}"
+    },
     "modelPicker": {
         "subscriptionTitle": "ChatGPT-Abo · braucht dein eigenes Konto",
         "subscriptionHint": "Diese Modelle laufen über dein eigenes ChatGPT-Abo, nicht über die Plattform.",

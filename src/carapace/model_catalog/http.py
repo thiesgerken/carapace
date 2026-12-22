@@ -1,0 +1,79 @@
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+
+import httpx
+from pydantic import BaseModel, ValidationError
+
+from .record import CatalogError
+
+_TIMEOUT_SECONDS = 20.0
+# Far beyond any provider's catalog. Ends a listing whose cursor never does.
+_MAX_PAGES = 50
+
+
+class _ErrorDetail(BaseModel):
+    message: str
+
+
+class _ErrorBody(BaseModel):
+    error: _ErrorDetail
+
+
+def _provider_message(response: httpx.Response) -> str:
+    """The reason in the error format that OpenAI, Anthropic, Google and most compatible servers share."""
+    try:
+        return f": {_ErrorBody.model_validate_json(response.content).error.message[:300]}"
+    except ValidationError:
+        return ""
+
+
+async def fetch_listing[T: BaseModel](
+    response_type: type[T],
+    url: str,
+    *,
+    headers: Mapping[str, str],
+    params: Mapping[str, str] | None = None,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> T:
+    """GET a provider's listing, with every way it can fail turned into a CatalogError."""
+    try:
+        async with httpx.AsyncClient(timeout=_TIMEOUT_SECONDS, transport=transport) as client:
+            response = await client.get(url, headers=headers, params=params)
+    except httpx.TimeoutException as exc:
+        raise CatalogError(f"{url} did not answer within {_TIMEOUT_SECONDS:.0f} seconds") from exc
+    except (httpx.HTTPError, httpx.InvalidURL) as exc:
+        raise CatalogError(f"{url} is not reachable: {exc}") from exc
+    if response.status_code in (httpx.codes.UNAUTHORIZED, httpx.codes.FORBIDDEN):
+        raise CatalogError(f"{url} rejected the API key (HTTP {response.status_code}){_provider_message(response)}")
+    if response.status_code != httpx.codes.OK:
+        raise CatalogError(f"{url} answered with HTTP {response.status_code}{_provider_message(response)}")
+    try:
+        return response_type.model_validate_json(response.content)
+    except ValidationError as exc:
+        raise CatalogError(
+            f"{url} did not answer with a model list. Check the base URL and the provider type."
+        ) from exc
+
+
+async def fetch_paged_listing[T: BaseModel](
+    response_type: type[T],
+    url: str,
+    *,
+    headers: Mapping[str, str],
+    params: Mapping[str, str],
+    next_page: Callable[[T], Mapping[str, str] | None],
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> list[T]:
+    """All pages of a listing. *next_page* names the parameters that lead to the page after the given one."""
+    pages: list[T] = []
+    cursor: Mapping[str, str] | None = {}
+    while cursor is not None:
+        if len(pages) == _MAX_PAGES:
+            raise CatalogError(f"{url} did not come to an end after {_MAX_PAGES} pages")
+        page = await fetch_listing(
+            response_type, url, headers=headers, params={**params, **cursor}, transport=transport
+        )
+        pages.append(page)
+        cursor = next_page(page)
+    return pages
