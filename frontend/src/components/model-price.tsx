@@ -1,12 +1,12 @@
 import { useLocale, useTranslations } from "next-intl";
 
-import { dollarSign, formatPrice, type TokenPrice } from "@/lib/model-catalog";
+import { formatPrice, type TokenPrice } from "@/lib/model-catalog";
 import { cn } from "@/lib/utils";
 
 /**
  * The reported price of a model, or else the estimate with a "~". Nothing if neither is known.
  *
- * The marks and both amounts have places of their own, wide enough for amounts below 100, so prices that end at the
+ * The mark and both amounts have places of their own, wide enough for amounts below 100, so prices that end at the
  * same edge line up. A *compact* price stands on its own and takes only the room it needs.
  */
 export function ModelPrice({ reported, estimated, subscription, compact = false }: {
@@ -22,7 +22,8 @@ export function ModelPrice({ reported, estimated, subscription, compact = false 
   if (!price) return null;
   const input = formatPrice(price.input, locale);
   const output = price.output === null ? null : formatPrice(price.output, locale);
-  const { sign, leads } = dollarSign(locale);
+  // In a monospaced font, so this is also a width.
+  const characters = formatPrice("25", locale).length;
   return (
     <>
       <span className="sr-only">
@@ -35,27 +36,21 @@ export function ModelPrice({ reported, estimated, subscription, compact = false 
         })}
       </span>
       {compact ? (
-        <span aria-hidden="true" className="whitespace-nowrap">
-          {reported ? "" : "~"}{leads ? sign : ""}{output === null ? input : `${input} / ${output}`}{leads ? "" : ` ${sign}`}
+        <span aria-hidden="true" className="whitespace-nowrap font-mono text-[0.93em]">
+          {reported ? "" : "~"}{output === null ? input : `${input} / ${output}`}
         </span>
       ) : (
         <span
           aria-hidden="true"
-          className={cn(
-            "inline-grid whitespace-nowrap text-right tabular-nums",
-            leads
-              ? "grid-cols-[0.9em_auto_minmax(2.6em,auto)_1em_minmax(2.6em,auto)]"
-              : "grid-cols-[0.9em_minmax(2.6em,auto)_1em_minmax(2.6em,auto)_0.9em]",
-          )}
+          className="inline-grid max-w-full whitespace-nowrap text-right font-mono text-[0.93em]"
+          // Shrinks to what the text needs where there is no room, such as in a narrow picker.
+          style={{ gridTemplateColumns: `minmax(1ch, 1.5ch) minmax(min-content, ${characters}ch) minmax(1ch, 2.5ch) minmax(min-content, ${characters}ch)` }}
         >
           {/* Always there, because an empty cell would shift the baseline. */}
           <span className={cn("text-left", reported && "invisible")}>~</span>
-          {leads ? <span>{sign}</span> : null}
           <span>{input}</span>
-          {/* Without an output price, a sign that follows the amount follows the input price. */}
-          <span className="text-center">{output !== null ? "/" : leads ? null : sign}</span>
+          <span className="text-center">{output === null ? null : "/"}</span>
           <span>{output}</span>
-          {leads || output === null ? null : <span>{sign}</span>}
         </span>
       )}
     </>

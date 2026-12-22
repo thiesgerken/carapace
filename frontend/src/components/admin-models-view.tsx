@@ -271,7 +271,7 @@ function ConnectionSection({ connection, disabled, syncing, error, onSync, onEdi
           {!connection.users ? <ConnectionKey connection={connection} /> : enabled ? <SubscriptionUsers {...connection.users} /> : null}
           {connection.has_catalog && enabled ? <SyncState connection={connection} syncing={syncing} onSync={onSync} /> : null}
         </div>
-        <div className="flex items-center gap-1">
+        <div className="ml-auto flex items-center gap-1">
           {enabled ? (
             <SecondaryButton label={addLabel} disabled={disabled} onClick={onAddModel}>
               <Plus className="h-4 w-4" />

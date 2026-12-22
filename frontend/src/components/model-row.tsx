@@ -91,13 +91,13 @@ export function ModelRow({ prefix, connectionEnabled, subscription, model, roles
           {model.gone ? <Badge tone="warning" title={t("model.goneHint")}>{t("model.gone")}</Badge> : null}
           {model.enabled ? null : <Badge>{t("fields.disabled")}</Badge>}
         </span>
-        <span className="flex shrink-0 flex-wrap items-center gap-x-3 text-xs text-muted-foreground @2xl:w-80 @2xl:text-sm">
+        <span className="flex shrink-0 flex-wrap items-center gap-x-3 text-xs text-muted-foreground @2xl:w-84 @2xl:text-sm">
           <span className="@2xl:flex-1">
             {model.catalog?.context_window && tokens !== reported ? t("model.tokensOf", { tokens, reported }) : t("model.tokens", { tokens })}
           </span>
           {model.vision ?? model.catalog?.vision ? <Eye role="img" aria-label={t("fields.visionHint")} className="h-4 w-4" /> : null}
           {/* Keeps its width without a price, so that the values of all rows line up. */}
-          <span className="ml-auto empty:hidden @2xl:min-w-30 @2xl:text-right @2xl:empty:inline">
+          <span className="ml-auto empty:hidden @2xl:min-w-36 @2xl:text-right @2xl:empty:inline">
             <ModelPrice reported={model.catalog?.price ?? null} estimated={model.estimated_price} subscription={subscription} />
           </span>
         </span>

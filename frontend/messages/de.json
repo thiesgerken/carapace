@@ -746,7 +746,7 @@
         "legend": "Preis pro 1 Mio. Tokens: Eingabe / Ausgabe",
         "estimated": "~ geschätzt, der Anbieter meldet keinen Preis",
         "listPrice": "Listenpreis",
-        "spoken": "{listPrice, select, true {Listenpreis: } other {}}Eingabe {input}{hasOutput, select, true {, Ausgabe {output}} other {}} Dollar pro Million Tokens{estimated, select, true {, geschätzt} other {}}"
+        "spoken": "{listPrice, select, true {Listenpreis: } other {}}Eingabe {input}{hasOutput, select, true {, Ausgabe {output}} other {}} pro Million Tokens{estimated, select, true {, geschätzt} other {}}"
     },
     "modelPicker": {
         "subscriptionTitle": "ChatGPT-Abo · braucht dein eigenes Konto",
