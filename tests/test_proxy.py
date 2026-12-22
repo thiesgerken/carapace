@@ -9,6 +9,7 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from sqlalchemy import event
 
 from carapace.builder.client import BuilderUnavailableError
 from carapace.database.models import SandboxTokenRow
@@ -392,6 +393,22 @@ class TestSandboxManagerProxyEnv:
         assert mgr.verify_session_token("sess-1", "persisted-token") is True
         assert mgr._session_tokens["sess-1"] == "persisted-token"
         assert mgr._token_to_session["persisted-token"] == "sess-1"
+
+    def test_a_token_that_another_server_created_at_the_same_time_is_used(self, tmp_path: Path, db_factory):
+        _seed_session_row(db_factory, tmp_path, "sess-1")
+        first, second = (self._make_manager(tmp_path, db_factory) for _ in range(2))
+        second_waits = [True]
+
+        def let_second_win(_cursor: Any, statement: str, _parameters: Any, _context: Any) -> None:
+            if statement.startswith("INSERT INTO sandbox_tokens") and second_waits:
+                second_waits.clear()
+                second._session_lifecycle.get_or_create_token("sess-1")
+
+        event.listen(db_factory.kw["bind"], "do_execute", let_second_win)
+
+        token = first._session_lifecycle.get_or_create_token("sess-1")
+
+        assert token == second._session_tokens["sess-1"] == first._session_tokens["sess-1"]
 
     def test_cleanup_clears_tokens(self, tmp_path: Path, db_factory):
         mgr = self._make_manager(tmp_path, db_factory)

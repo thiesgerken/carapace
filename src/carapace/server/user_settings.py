@@ -4,7 +4,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
 from loguru import logger
-from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from ..api_keys import Access, Scope
 from ..auth import AuthStore, UserIdentity, normalize_username
@@ -136,7 +136,7 @@ class GitSettingsPatch(SettingsModel):
     remote: str | None = None
     branch: str | None = None
     author: str | None = None
-    token: str | None = None
+    token: str | None = Field(default=None, repr=False)
     clear_token: bool = False
 
     @field_validator("remote", "branch", "author", "token")

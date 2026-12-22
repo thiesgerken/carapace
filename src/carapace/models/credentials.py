@@ -62,7 +62,7 @@ class BasicAuthConfig(ConfigModel):
     """HTTP Basic Auth credentials for a credential backend proxy."""
 
     username: str
-    password: str | None = None
+    password: str | None = Field(default=None, repr=False)
 
     @model_validator(mode="after")
     def _normalize(self) -> BasicAuthConfig:

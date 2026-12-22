@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, WebSocket, WebSocketException, status
 from loguru import logger
-from pydantic import BaseModel
+from pydantic import BaseModel, SecretStr
 
 from ..api_keys import Access, ApiKeyGrant, ApiKeyStore, Scope
 from ..auth import AuthStore, UserIdentity, has_admin_role, normalize_username
@@ -28,7 +28,7 @@ router = APIRouter()
 
 class LoginRequest(BaseModel):
     username: str
-    password: str
+    password: SecretStr
 
 
 class PublicUserIdentity(BaseModel):
@@ -51,7 +51,7 @@ class WebSocketTicketResponse(BaseModel):
 
 class AdminUserCreateRequest(BaseModel):
     username: str
-    password: str
+    password: SecretStr
     display_name: str = ""
     email: str | None = None
     roles: list[str] = []
@@ -63,7 +63,7 @@ class AdminUserUpdateRequest(BaseModel):
     email: str | None = None
     roles: list[str] | None = None
     enabled: bool | None = None
-    password: str | None = None
+    password: SecretStr | None = None
     config: UserConfig | None = None
 
 
@@ -419,7 +419,7 @@ async def login(request: Request, response: Response, body: LoginRequest) -> Log
         username = normalize_username(body.username)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
-    user = store.verify_password(username, body.password)
+    user = store.verify_password(username, body.password.get_secret_value())
     if user is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid username or password")
     auth_session = store.create_session(username=username, user_agent=request.headers.get("user-agent", ""))
@@ -503,7 +503,7 @@ async def create_admin_user(
         async with _provision_user_repo(body.username, config.git) as repo:
             store.create_user(
                 username=body.username,
-                password=body.password,
+                password=body.password.get_secret_value(),
                 display_name=body.display_name,
                 email=body.email,
                 roles=body.roles,
@@ -538,7 +538,7 @@ async def update_admin_user(
             _assert_not_removing_last_admin(username, updates)
             changed = store.update_user(username, updates)
         if password is not None:
-            changed = store.set_password(username, password)
+            changed = store.set_password(username, password.get_secret_value())
         if changed is not None and changed.enabled and (not existing_user.enabled or git_config_changed):
             await _bootstrap_user_knowledge_repo(username, changed.config.git)
     except Exception as exc:

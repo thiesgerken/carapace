@@ -1,6 +1,12 @@
 # CHANGELOG
 
 
+## v0.241.1 (2026-12-22)
+
+### 🔒️ Fix security or privacy issues
+
+- fix: Keep secrets out of the log if the database rejects a write
+
 ## v0.241.0 (2026-12-22)
 
 ### ✨ Introduce new features

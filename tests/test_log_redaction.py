@@ -4,6 +4,7 @@ import asyncio
 import io
 import json
 import logging
+import secrets
 import socket
 import sys
 from collections.abc import Callable, Iterator
@@ -24,16 +25,21 @@ from tenacity import wait_none
 
 from carapace import codex_auth
 from carapace.api_keys import Access, ApiKeyGrant, ApiKeyStore, Scope
+from carapace.artifact_shares import ArtifactShareStore
 from carapace.auth import AuthStore
 from carapace.codex_auth import CODEX_RECONNECT_MESSAGE, CODEX_UNAVAILABLE_MESSAGE, CodexAccounts, CodexCredentialStore
-from carapace.database.engine import SecretNotSavedError
+from carapace.database.engine import SecretNotSavedError, SessionFactory
 from carapace.llm import make_model_factory, retry_http_client
 from carapace.models.config import AuthConfig, Config, ConnectionType, ModelConnection, Secret
+from carapace.models.user import UserConfig, UserGitConfig
 from carapace.platform_store import PlatformSettingsStore
 from carapace.server import _setup_logging
 from carapace.ws_models import TurnMessage
 from tests.model_entries import agent_config, model_entry
+from tests.rejected_writes import reject_writes
+from tests.runtime_mocks import make_runtime_mock
 from tests.session_helpers import _drain_background_tasks, _FakeSubscriber, _make_engine, _patch_sentinel
+from tests.test_proxy import _sandbox_manager
 
 
 @pytest.fixture
@@ -273,6 +279,56 @@ def test_model_keys_that_cannot_be_saved_stay_out_of_the_log(log: io.StringIO, d
 
     assert "Saving the models failed" in log.getvalue()
     assert "sk-demo-mod" not in log.getvalue()
+
+
+def _rolled_back_user(factory: SessionFactory, tmp_path: Path) -> None:
+    store = AuthStore(factory, AuthConfig(), tmp_path)
+    config = UserConfig(git=UserGitConfig(token="demo-secret"))
+    before = store.create_user(username="ada", password="secret", config=config)
+    changed = store.update_user("ada", {"config": UserConfig()})
+    reject_writes(factory, "users")
+    store.rollback_user_change("ada", changed, before)
+
+
+def _bootstrap_admin(factory: SessionFactory, tmp_path: Path) -> None:
+    reject_writes(factory, "users")
+    AuthStore(factory, AuthConfig(), tmp_path).ensure_bootstrap_admin()
+
+
+def _artifact_share(factory: SessionFactory, _tmp_path: Path) -> None:
+    reject_writes(factory, "artifacts")
+    ArtifactShareStore(factory).enable("thies", "report")
+
+
+def _sandbox_token(factory: SessionFactory, tmp_path: Path) -> None:
+    reject_writes(factory, "sandbox_tokens")
+    manager = _sandbox_manager(
+        runtime=make_runtime_mock(), data_dir=tmp_path, knowledge_dir=tmp_path, session_factory=factory
+    )
+    manager._session_lifecycle.get_or_create_token("session")
+
+
+@pytest.mark.parametrize("write", [_rolled_back_user, _bootstrap_admin, _artifact_share, _sandbox_token])
+def test_other_secrets_that_cannot_be_saved_stay_out_of_the_log(
+    log: io.StringIO,
+    db_factory: SessionFactory,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    write: Callable[[SessionFactory, Path], None],
+) -> None:
+    monkeypatch.setenv("CARAPACE_TOKEN", "demo-secret-of-the-admin")
+    monkeypatch.setattr(secrets, "token_urlsafe", lambda _size=None: "demo-secret")
+    monkeypatch.setattr(secrets, "token_hex", lambda _size=None: "demo-secret")
+
+    try:
+        write(db_factory, tmp_path)
+    except SecretNotSavedError as error:
+        # Starlette's middleware raises errors again from their context, which would bring the original back.
+        assert (error.__cause__, error.__context__) == (None, None)
+        logger.exception("Saving failed")
+
+    assert "The database rejected the change" in log.getvalue()
+    assert "demo-secret" not in log.getvalue()
 
 
 @pytest.mark.parametrize("rows", [1, 2])

@@ -9,7 +9,7 @@ import dataclasses
 import json
 import shutil
 import subprocess
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator, Mapping
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -135,6 +135,7 @@ from carapace.ws_models import (
 from tests.fake_bitwarden import FakeBitwardenClient, FakeResponse
 from tests.model_entries import agent_config, model_entry
 from tests.pushed_change import pushed_change
+from tests.rejected_writes import reject_writes
 from tests.session_helpers import _drain_background_tasks, _until
 from tests.skills_flake import write_skills_flake
 from tests.test_skill_installs import FakeBuilder as FakeInstallBuilder
@@ -3007,6 +3008,89 @@ def test_codex_login_reports_an_unreachable_token_endpoint(client, auth_headers,
 
     assert resp.status_code == 400
     assert resp.json()["detail"] == CODEX_UNAVAILABLE_MESSAGE
+
+
+@pytest.fixture
+def server_log() -> Iterator[list[str]]:
+    """What the server logs, with the variables of tracebacks."""
+    logged: list[str] = []
+    handler = logger.add(logged.append, backtrace=True, diagnose=True)
+    yield logged
+    logger.remove(handler)
+
+
+async def _app_behind_uvicorn(scope: Any, receive: Any, send: Any) -> None:
+    """Logs an unhandled error like uvicorn, which only sees what the app's middleware makes of it."""
+    try:
+        await app(scope, receive, send)
+    except Exception:
+        logger.exception("Exception in ASGI application")
+        raise
+
+
+def _assert_logged_without_secrets(log: list[str]) -> None:
+    text = "".join(log)
+    assert "SecretNotSavedError: The database rejected the change (IntegrityError)" in text
+    assert "demo-secret" not in text
+    # A long row is cut off in the log, so a secret at its end would go unnoticed.
+    assert "Failing row" not in text
+
+
+_VAULT = {"type": "bitwarden", "basic_auth": {"username": "vault", "password": "demo-secret"}}
+_USER_CONFIG = {"credentials": {"backends": {"vault": _VAULT}}}
+_SUBSCRIPTION = {"endpoint": "https://demo-secret", "p256dh": "demo-secret", "auth": "demo-secret"}
+
+
+@pytest.mark.parametrize(
+    ("table", "method", "path", "body"),
+    [
+        pytest.param(
+            "model_connections",
+            "POST",
+            "/admin/platform/connections",
+            _LOCAL | {"prefix": "local", "api_key": {"source": "raw", "value": "demo-secret"}},
+            id="model key",
+        ),
+        pytest.param(
+            "users",
+            "POST",
+            "/admin/users",
+            {"username": "grace", "password": "demo-secret", "config": _USER_CONFIG},
+            id="new user",
+        ),
+        pytest.param("users", "PATCH", "/admin/users/thies", {"password": "demo-secret"}, id="password"),
+        pytest.param("users", "PATCH", "/admin/users/thies", {"config": _USER_CONFIG}, id="user config"),
+        pytest.param("users", "PATCH", "/user/settings", _USER_CONFIG, id="own settings"),
+        pytest.param(
+            "notification_subscriptions", "POST", "/notifications/subscriptions", _SUBSCRIPTION, id="push endpoint"
+        ),
+    ],
+)
+def test_a_secret_that_cannot_be_saved_stays_out_of_the_log(
+    admin_auth_headers, db_factory, server_log, table: str, method: str, path: str, body: dict[str, Any]
+):
+    reject_writes(db_factory, table)
+
+    client = TestClient(_app_behind_uvicorn, raise_server_exceptions=False)
+    resp = client.request(method, f"/api{path}", headers=admin_auth_headers, json=body)
+
+    assert resp.status_code == 500
+    _assert_logged_without_secrets(server_log)
+
+
+def test_a_codex_login_that_cannot_be_saved_stays_out_of_the_log(auth_headers, db_factory, server_log, monkeypatch):
+    login = OpenAICodexCredentials(access_token="demo-secret", refresh_token="demo-secret", account_id="account")
+    monkeypatch.setattr(OpenAICodexOAuthFlow, "exchange_code", AsyncMock(return_value=login))
+    client = TestClient(_app_behind_uvicorn, raise_server_exceptions=False)
+    started = client.post("/api/user/codex/login", headers=auth_headers)
+    state = parse_qs(urlsplit(started.json()["authorize_url"]).query)["state"][0]
+    reject_writes(db_factory, "user_codex_credentials")
+
+    url = f"http://localhost:1455/auth/callback?code=auth-code&state={state}"
+    resp = client.post("/api/user/codex/login/complete", headers=auth_headers, json={"redirect_url": url})
+
+    assert resp.status_code == 500
+    _assert_logged_without_secrets(server_log)
 
 
 def test_codex_login_complete_rejects_foreign_state(client, auth_headers, admin_auth_headers):
