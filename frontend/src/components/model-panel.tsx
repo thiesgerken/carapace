@@ -5,7 +5,7 @@ import { useTranslations } from "next-intl";
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 
 import { ModelLogo } from "@/components/brand-logos";
-import { Choices, hasOpenAIApi } from "@/components/connection-dialog";
+import { Choices, hasOpenAIApi, isSelfHosted } from "@/components/connection-dialog";
 import { Field, inputClassName, numericLimit, TextInput, type Translate } from "@/components/platform-form";
 import { SwitchTrack } from "@/components/switch-row";
 import {
@@ -17,6 +17,7 @@ import {
   type PlatformModelSettings,
 } from "@/lib/api";
 import { DEFAULT_CONTEXT_WINDOW, type ThinkingChoice, thinkingChoices } from "@/lib/model-catalog";
+import { modelFamily } from "@/lib/model-family";
 import { MODEL_ROLE_LABELS, type ModelRole } from "@/lib/model-roles";
 import { cn } from "@/lib/utils";
 
@@ -77,6 +78,8 @@ export function ModelPanel({ server, token, connection, model, roles, onClose, o
   const defaultWindow = reportedWindow ?? DEFAULT_CONTEXT_WINDOW;
   const [initialThinking] = useState(thinking);
   const lockedRoles = stored ? roles : [];
+  // Not for newer ones, but which those are is only known to the proxy.
+  const mayRejectThinking = isSelfHosted(connection.type) && modelFamily(name) === "claude" && thinking !== "default" && thinking !== "false";
   const newId = `${connection.prefix}:${name.trim()}${suffix === null ? "" : `-${suffix.trim()}`}`;
 
   function settings(): PlatformModelSettings {
@@ -221,6 +224,7 @@ export function ModelPanel({ server, token, connection, model, roles, onClose, o
             />
             {origin(t("fields.thinking"), thinking !== "default", t("model.fromProvider"), () => setThinking("default"))}
             {catalog?.thinking_efforts ? <p className="text-xs text-muted-foreground">{t("model.supportedLevels")}</p> : null}
+            {mayRejectThinking ? <p className="text-xs text-warning">{t("model.claudeBehindProxy")}</p> : null}
           </div>
           {hasOpenAIApi(connection.type) ? (
             <div className="relative">
