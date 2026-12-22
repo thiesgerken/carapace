@@ -98,6 +98,8 @@ export function ModelPicker({ value, entries, onChange, disabled, defaultLabel, 
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const returnFocusRef = useRef(false);
   const filterInputRef = useRef<HTMLInputElement | null>(null);
 
   function closePicker(): void {
@@ -168,10 +170,23 @@ export function ModelPicker({ value, entries, onChange, disabled, defaultLabel, 
   const usableEntries = filteredEntries.filter((entry) => !isLocked(entry));
   const lockedEntries = filteredEntries.filter(isLocked);
 
-  function select(model: string | null): void {
-    onChange(model);
+  function closeAndReturnFocus(): void {
+    returnFocusRef.current = true;
     closePicker();
   }
+
+  function select(model: string | null): void {
+    onChange(model);
+    closeAndReturnFocus();
+  }
+
+  // Closing removes the focused element, which drops the focus to the page. The trigger can't take it while a choice
+  // is being saved and the picker is disabled, so this waits for that, unless the user has moved on by then.
+  useEffect(() => {
+    if (open || disabled || !returnFocusRef.current) return;
+    returnFocusRef.current = false;
+    if (document.activeElement === null || document.activeElement === document.body) triggerRef.current?.focus();
+  }, [disabled, open]);
 
   // Forms wrap the picker in a <label>, where a click on plain text would press the trigger and close the list.
   function keepOpen(event: ReactMouseEvent<HTMLDivElement>): void {
@@ -181,6 +196,7 @@ export function ModelPicker({ value, entries, onChange, disabled, defaultLabel, 
   return (
     <div ref={rootRef} className="relative">
       <button
+        ref={triggerRef}
         type="button"
         onClick={() => {
           if (open) {
@@ -226,7 +242,7 @@ export function ModelPicker({ value, entries, onChange, disabled, defaultLabel, 
               onKeyDown={(event) => {
                 if (event.key === "Escape") {
                   event.preventDefault();
-                  closePicker();
+                  closeAndReturnFocus();
                 }
               }}
               placeholder={tModels("filterPlaceholder")}

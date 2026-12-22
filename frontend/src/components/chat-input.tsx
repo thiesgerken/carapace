@@ -353,6 +353,11 @@ export function ChatInput({
   }, []);
 
   const availableModelIds = useMemo(
+    () => availableModelEntries.map((e) => e.id),
+    [availableModelEntries],
+  );
+  // A locked model is not suggested, but its complete ID still counts as one: Enter has to send it as typed.
+  const suggestedModelIds = useMemo(
     () => availableModelEntries.filter((e) => !isModelLocked(e)).map((e) => e.id),
     [availableModelEntries, isModelLocked],
   );
@@ -408,7 +413,7 @@ export function ChatInput({
           }
 
           return {
-            items: availableModelIds.filter((m) =>
+            items: suggestedModelIds.filter((m) =>
               m.toLowerCase().startsWith(partial),
             ),
             replaceFrom:
@@ -431,13 +436,13 @@ export function ChatInput({
       }
 
       return {
-        items: availableModelIds.filter((m) =>
+        items: suggestedModelIds.filter((m) =>
           m.toLowerCase().startsWith(partial),
         ),
         replaceFrom: replaceFromBase,
       };
     },
-    [value, availableModelIds],
+    [value, availableModelIds, suggestedModelIds],
   );
 
   const showModelMenu = modelSuggestions.items.length > 0;

@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { NextIntlClientProvider } from "next-intl";
+import { useEffect, useState } from "react";
 
 import messages from "../../messages/en.json";
 import { click, installDom, renderReact, runInAct } from "../../test/react-test-utils";
 import type { SessionInfo } from "@/lib/types";
 
+import { ChatInput } from "./chat-input";
 import { ChatGptConnectionProvider, useLockedRoles } from "./chatgpt-connection";
 import { LockedModelNotice } from "./locked-model-notice";
 import { ModelPicker } from "./model-picker";
@@ -19,6 +21,8 @@ const settle = () => runInAct(() => new Promise((resolve) => setTimeout(resolve,
 /** Renders *node* for a user whose subscription status is `connection.connected`; null fails to load it. */
 async function renderFor(connection: { connected: boolean | null }, node: React.ReactNode, platformModels = { agent: SONNET.id, sentinel: SONNET.id }) {
   const restore = installDom();
+  // The composer asks for the pointer type; jsdom has no matchMedia.
+  window.matchMedia = ((query: string) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
   const originalFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const { pathname } = new URL(String(input));
@@ -92,6 +96,56 @@ test("nothing is locked in platform-wide pickers or while the status is unknown"
     } finally {
       await page.cleanup();
     }
+  }
+});
+
+test("choosing a model returns the focus to the picker, also after it was disabled for saving", async () => {
+  let finishSaving = () => {};
+  function SavingPicker() {
+    const [saving, setSaving] = useState(false);
+    useEffect(() => {
+      finishSaving = () => setSaving(false);
+    }, []);
+    return <ModelPicker value={null} entries={[SONNET]} onChange={() => setSaving(true)} disabled={saving} defaultLabel="Default" />;
+  }
+  const page = await renderFor({ connected: true }, <SavingPicker />);
+  try {
+    const trigger = page.container.querySelector("button")!;
+    await click(trigger);
+    const option = page.option(SONNET.id) as HTMLButtonElement;
+    await runInAct(() => option.focus());
+    await click(option);
+    assert.equal(document.activeElement === trigger, false);
+    await runInAct(finishSaving);
+    assert.equal(document.activeElement === trigger, true);
+  } finally {
+    await page.cleanup();
+  }
+});
+
+test("a locked model is not suggested for /model, but its complete ID is sent as typed", async () => {
+  const locked = { ...CODEX, id: "proxy:gpt-5.5" };
+  const usable = { id: "proxy:gpt-5.5-mini", provider: "openai-chat", name: "gpt-5.5-mini" };
+  const sent: string[] = [];
+  const page = await renderFor({ connected: false }, (
+    <ChatInput sessionId="s1" onSend={(content) => { sent.push(content); }} connected agentName="carapace" availableModelEntries={[locked, usable]} />
+  ));
+  try {
+    const textarea = page.container.querySelector("textarea")!;
+    const type = (value: string) => runInAct(() => {
+      Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set?.call(textarea, value);
+      textarea.dispatchEvent(new window.Event("input", { bubbles: true }));
+    });
+    await type("/model proxy:gpt");
+    const text = page.container.textContent ?? "";
+    assert.ok(text.includes(usable.id));
+    assert.equal(text.replaceAll(usable.id, "").includes(locked.id), false);
+
+    await type(`/model ${locked.id}`);
+    await runInAct(() => { textarea.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); });
+    assert.deepEqual(sent, [`/model ${locked.id}`]);
+  } finally {
+    await page.cleanup();
   }
 });
 
