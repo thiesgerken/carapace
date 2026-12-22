@@ -15,7 +15,7 @@ from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Literal, cast
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import ANY, AsyncMock, MagicMock
 from urllib.parse import parse_qs, quote, urlsplit
 
 import httpx
@@ -30,6 +30,7 @@ from pydantic_ai.usage import RunUsage
 # We patch the server module globals directly for testing
 import carapace.server as srv
 import carapace.server.automations as server_automations
+import carapace.server.catalog_sync as catalog_sync
 import carapace.server.knowledge as knowledge_routes
 import carapace.server.model_catalogs as model_catalogs
 import carapace.server.platform_settings as platform_settings
@@ -1916,6 +1917,161 @@ def test_a_change_by_another_admin_while_the_provider_answers_is_kept(
     assert [m["name"] for m in _connection(resp, "proxy")["models"]] == [_FLASH.name]
 
 
+def _sync(client, headers, prefix: str = "proxy") -> dict[str, Any]:
+    resp = client.post(f"/api/admin/platform/connections/{prefix}/sync", headers=headers)
+    assert resp.status_code == 200, resp.text
+    return _connection(resp, prefix)
+
+
+def test_a_sync_updates_the_models_and_flags_the_ones_that_are_gone(
+    client, auth_headers, admin_auth_headers, litellm_offers
+):
+    def offered() -> set[str]:
+        return {m["id"] for m in client.get("/api/models", headers=auth_headers).json()}
+
+    other = CatalogModel(name="other", context_window=10_000)
+    litellm_offers[:] = [_FLASH, other]
+    _add_proxy(client, admin_auth_headers)
+    _add_model(client, admin_auth_headers, "proxy", name=_FLASH.name, max_input_tokens=50_000)
+    _add_model(client, admin_auth_headers, "proxy", name="other")
+    use_flash = client.put(
+        "/api/admin/platform/defaults",
+        headers=admin_auth_headers,
+        json=_platform_defaults(agent=f"proxy:{_FLASH.name}"),
+    )
+    assert use_flash.status_code == 200, use_flash.text
+
+    litellm_offers[:] = [other.model_copy(update={"context_window": 20_000}), CatalogModel(name="new")]
+    models = {m["name"]: m for m in _sync(client, admin_auth_headers)["models"]}
+
+    # No model is added or removed, and what the provider last said about a missing one stays.
+    assert models.keys() == {_FLASH.name, "other"}
+    assert (models["other"]["catalog"]["context_window"], models["other"]["gone"]) == (20_000, False)
+    assert (models[_FLASH.name]["max_input_tokens"], models[_FLASH.name]["gone"]) == (50_000, True)
+    assert models[_FLASH.name]["catalog"] == _FLASH.model_dump(mode="json")
+    assert f"proxy:{_FLASH.name}" not in offered()
+    # The role keeps it, also after a restart.
+    stored = srv._platform_store.assemble_agent_config(AgentConfig())
+    assert stored.model == f"proxy:{_FLASH.name}"
+    assert [e.gone for e in stored.available_models if e.connection.prefix == "proxy"] == [True, False]
+    # Changing its settings doesn't bring it back, only the provider does.
+    url = f"/api/admin/platform/models/proxy:{_FLASH.name}"
+    changed = client.put(url, headers=admin_auth_headers, json={"max_input_tokens": 60_000})
+    assert [m["gone"] for m in _connection(changed, "proxy")["models"]] == [True, False]
+
+    litellm_offers.append(_FLASH)
+    assert [m["gone"] for m in _sync(client, admin_auth_headers)["models"]] == [False, False]
+    assert f"proxy:{_FLASH.name}" in offered()
+
+
+def test_a_failed_sync_changes_no_model_and_says_since_when_and_why(client, admin_auth_headers, litellm_offers):
+    _add_proxy(client, admin_auth_headers)
+    before = _connection(_add_model(client, admin_auth_headers, "proxy", name=_FLASH.name), "proxy")
+
+    litellm_offers[:] = [CatalogError("http://127.0.0.1:1234 is not reachable")]
+    first = _sync(client, admin_auth_headers)
+    litellm_offers[:] = [CatalogError("http://127.0.0.1:1234 answered with HTTP 500")]
+    second = _sync(client, admin_auth_headers)
+
+    assert first["models"] == second["models"] == before["models"]
+    assert first["sync"]["error"].endswith("is not reachable")
+    assert second["sync"]["error"].endswith("HTTP 500")
+    assert first["sync"]["unreachable_since"] == second["sync"]["unreachable_since"] is not None
+    assert second["sync"]["synced_at"] == before["sync"]["synced_at"]
+
+    # Saving the connection syncs it as well.
+    litellm_offers[:] = [_FLASH]
+
+    def save(connection_type: str) -> dict[str, Any]:
+        body = {key: value for key, value in _LOCAL.items() if key != "prefix"} | {"type": connection_type}
+        resp = client.put("/api/admin/platform/connections/proxy", headers=admin_auth_headers, json=body)
+        return _connection(resp, "proxy")
+
+    # This type has no list, so the failure of the old one says nothing about it.
+    assert save("openai-compatible")["sync"] is None
+    sync = save("litellm")["sync"]
+    assert (sync["unreachable_since"], sync["error"]) == (None, None)
+    assert sync["synced_at"] > before["sync"]["synced_at"]
+
+    # A new connection with the same prefix doesn't inherit the state.
+    client.delete("/api/admin/platform/connections/proxy", headers=admin_auth_headers)
+    assert srv._platform_store.load_syncs() == {}
+
+
+def test_a_connection_without_a_list_cannot_be_synced(client, admin_auth_headers):
+    resp = client.post("/api/admin/platform/connections/anthropic/sync", headers=admin_auth_headers)
+
+    assert resp.status_code == 422
+    assert resp.json()["detail"] == "Anthropic does not list its models."
+
+
+def test_a_chatgpt_model_is_only_gone_if_every_login_could_be_asked(client, admin_auth_headers, monkeypatch):
+    answers = [
+        ChatGPTCatalog(models=[CatalogModel(name="gpt-5.5")], failed_users=()),
+        ChatGPTCatalog(models=[], failed_users=("thies",)),
+        ChatGPTCatalog(models=[], failed_users=()),
+    ]
+
+    async def fetch(_providers: Mapping[str, OpenAICodexProvider]) -> ChatGPTCatalog:
+        return answers.pop(0)
+
+    monkeypatch.setattr(model_catalogs, "fetch_chatgpt_catalog", fetch)
+    chatgpt = {"prefix": "openai-codex", "type": "chatgpt", "name": "ChatGPT"}
+    client.post("/api/admin/platform/connections", headers=admin_auth_headers, json=chatgpt)
+    # Without any login there is nothing to ask, and nothing is wrong.
+    assert _sync(client, admin_auth_headers, "openai-codex")["sync"] is None
+
+    credentials = OpenAICodexCredentials(access_token="access", refresh_token="refresh", account_id="account")
+    srv._codex_accounts._store.connect("admin", credentials, email=None)
+    _add_model(client, admin_auth_headers, "openai-codex", name="gpt-5.5")
+
+    incomplete, complete = (_sync(client, admin_auth_headers, "openai-codex") for _ in range(2))
+
+    assert (incomplete["models"][0]["gone"], incomplete["sync"]["error"]) == (False, None)
+    assert complete["models"][0]["gone"] is True
+
+
+async def test_a_slow_connection_does_not_delay_the_others(client, admin_auth_headers, litellm_offers, monkeypatch):
+    _add_proxy(client, admin_auth_headers)
+    _add_model(client, admin_auth_headers, "proxy", name=_FLASH.name)
+    slow = {"prefix": "slow", "type": "litellm", "base_url": "http://slow.example.com/v1"}
+    client.post("/api/admin/platform/connections", headers=admin_auth_headers, json=_LOCAL | slow)
+    answered = asyncio.Event()
+
+    async def fetch(base_url: str, _api_key: str | None) -> list[CatalogModel]:
+        if "slow" in base_url:
+            await answered.wait()
+            # Meanwhile an admin removed the connection. Its late answer must not bring anything back.
+            raise CatalogError("too late")
+        return [_FLASH.model_copy(update={"context_window": 5_000})]
+
+    monkeypatch.setattr(model_catalogs, "fetch_litellm_catalog", fetch)
+    sync = asyncio.create_task(catalog_sync.sync_catalogs())
+
+    async def wait_for_the_fast_one() -> None:
+        while all(e.input_limit != 5_000 for e in srv._config.agent.available_models):
+            await asyncio.sleep(0)
+
+    await asyncio.wait_for(wait_for_the_fast_one(), timeout=5)
+    assert not sync.done()
+    client.delete("/api/admin/platform/connections/slow", headers=admin_auth_headers)
+    answered.set()
+    await sync
+
+    assert srv._platform_store.load_syncs().keys() == {"proxy"}
+
+
+def test_an_unchanged_catalog_leaves_the_active_sessions_alone(client, admin_auth_headers, litellm_offers, monkeypatch):
+    _add_proxy(client, admin_auth_headers)
+    _add_model(client, admin_auth_headers, "proxy", name=_FLASH.name)
+    applied = MagicMock()
+    monkeypatch.setattr(srv._engine, "apply_platform_model_config", applied)
+
+    _sync(client, admin_auth_headers)
+
+    applied.assert_not_called()
+
+
 def test_a_chatgpt_connection_offers_models_once_a_user_has_connected_a_subscription(
     client, admin_auth_headers, monkeypatch
 ):
@@ -1960,6 +2116,7 @@ def test_admin_adds_a_connection_and_models_to_it(client, admin_auth_headers, li
         "api_key": {"source": "raw", "value": None, "configured": True},
         "users": None,
         "has_catalog": True,
+        "sync": {"synced_at": ANY, "unreachable_since": None, "error": None},
         "models": [],
     }
     resp = _add_model(client, admin_auth_headers, "proxy", name="gemini/gemini-3.5-flash")

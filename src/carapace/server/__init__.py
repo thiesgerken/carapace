@@ -80,6 +80,7 @@ from .auth import router as auth_router
 from .auth import verify_ws_token
 from .automations import _automations_scheduler_loop
 from .automations import router as automations_router
+from .catalog_sync import catalog_sync_loop
 from .codex_auth import router as codex_auth_router
 from .history import router as history_router
 from .home import router as home_router
@@ -839,6 +840,8 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
         name="skill catalogs",
     )
     catalogs_task.add_done_callback(_log_loop_crash)
+    model_sync_task = asyncio.create_task(catalog_sync_loop(), name="model catalogs")
+    model_sync_task.add_done_callback(_log_loop_crash)
 
     logger.info(
         f"carapace server ready — model={_config.agent.model}, "
@@ -856,6 +859,7 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
     roots_task.cancel()
     updates_task.cancel()
     catalogs_task.cancel()
+    model_sync_task.cancel()
     sandbox_server.should_exit = True
     internal_server.should_exit = True
     sandbox_task.cancel()

@@ -208,6 +208,13 @@ A **connection** is one endpoint plus one credential. Every model belongs to exa
 
 Several models can use the same provider model with different settings, e.g. one with thinking off. The ID of such a **variant** gets a suffix: `<prefix>:<provider's name>-<suffix>`. A model can't be disabled or removed while a role uses it.
 
+**Catalog sync**: carapace reads the model lists of all connections that have one at startup, then once a day, when a connection is saved, and on demand (`POST /connections/{prefix}/sync`). A sync updates what the provider says about each model, which applies to every setting that an admin left empty. It never adds or removes a model.
+
+- A model that the provider no longer lists is **gone**: users can't select it any more, but roles, sessions and automations that use it keep it. It comes back as soon as a sync lists it again.
+- A failed sync changes no model. The connection keeps the time of its last successful sync and records since when it is unreachable and why.
+- For ChatGPT, a model is only gone if the list could be read for every connected user, because [each plan has its own](chatgpt-subscription.md#model-catalog).
+- Running sessions keep their prompt cache, see [persistent-context.md](persistent-context.md#known-breaks).
+
 Routes under `/api/admin/platform`: `GET /models` (the connections with their models), `POST /models` (adds models to a connection, all or none), `PUT` and `DELETE /models/{id}`, `POST /connections`, `PUT` and `DELETE /connections/{prefix}`. Each answers with the new catalog, and a `PUT` replaces all settings it covers. Users only see a model's ID, provider and settings, never its endpoint.
 
 Migration 0037 built the connections from the endpoints and keys that models had before: models with the same provider API, URL and key share one, and all model IDs stayed as they were. The prefix is the one that the IDs share, otherwise the host of the base URL, otherwise the provider. A LiteLLM proxy became an "OpenAI-compatible" connection, since the two look the same, and can be switched by hand. Models of any other provider, such as `groq`, are in connections of type "Other". Those take their credentials from the environment and can't be added in the UI.

@@ -347,7 +347,7 @@ def _settings_response(username: str) -> UserSettingsResponse:
         ),
         available_models=[
             entry.with_applied_values().model_dump(mode="json", by_alias=True)
-            for entry in server._engine.enabled_model_entries
+            for entry in server._engine.offered_model_entries
         ],
         settings=PublicUserSettings(
             agent_name=config.agent_name,
