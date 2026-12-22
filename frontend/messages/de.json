@@ -870,6 +870,8 @@
                 "chat": "Chat Completions",
                 "responses": "Responses"
             },
+            "enabledHint": "Solange sie aus ist, kontaktiert carapace den Anbieter nicht, und keines ihrer Modelle lässt sich verwenden.",
+            "lockedByRole": "Verwendet für: {roles}. Wähle unter „Standardwerte“ andere Modelle, um diese Verbindung zu deaktivieren.",
             "cancel": "Abbrechen",
             "save": "Speichern",
             "add": "Hinzufügen",

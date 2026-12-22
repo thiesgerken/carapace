@@ -43,7 +43,7 @@ class CodexLoginCompleteRequest(CodexModel):
 
 def _status(connection: CodexConnection | None) -> CodexStatusResponse:
     entries = server._config.agent.available_models
-    models = [entry.model_id for entry in entries if entry.enabled and entry.provider == CODEX_PROVIDER]
+    models = [entry.model_id for entry in entries if entry.usable and entry.provider == CODEX_PROVIDER]
     if connection is None:
         return CodexStatusResponse(connected=False, models=models)
     return CodexStatusResponse(connected=True, email=connection.email, updated_at=connection.updated_at, models=models)

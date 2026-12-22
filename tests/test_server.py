@@ -66,6 +66,7 @@ from carapace.database.models import ArtifactRow
 from carapace.git.http import PushEndedError
 from carapace.git.store import ConcurrentChangeError, GitStore
 from carapace.knowledge import KnowledgeRepoRegistry
+from carapace.llm import DisabledModelError
 from carapace.memory.prompt_block import MemoryBlock
 from carapace.model_catalog import CatalogError, CatalogModel, ChatGPTCatalog, ModelKind, TokenPrice
 from carapace.models.automations import AutomationDefinition
@@ -2458,6 +2459,7 @@ def test_admin_adds_a_connection_and_models_to_it(client, admin_auth_headers, li
         "type": "litellm",
         "provider": "openai-chat",
         "api_key": {"source": "raw", "value": None, "configured": True},
+        "enabled": True,
         "users": None,
         "has_catalog": True,
         "sync": {"synced_at": ANY, "unreachable_since": None, "error": None},
@@ -2616,6 +2618,101 @@ def test_removing_a_connection_removes_its_models_but_no_role_model(client, admi
     connections, models = srv._platform_store.load_catalog()
     assert [c.prefix for c in connections] == ["anthropic"]
     assert [m.model_id for m in models] == [SONNET]
+
+
+async def test_nothing_contacts_the_provider_of_a_disabled_connection(
+    client, admin_auth_headers, asked_servers, monkeypatch
+):
+    connection = ModelConnection.model_validate(_LOCAL | {"prefix": "local", "api_key": {"env": "LOCAL_KEY"}})
+    _use_agent_config(model_entry(SONNET), AvailableModelEntry(connection=connection, name="qwen", id="local:qwen"))
+    url = "/api/admin/platform/connections/local"
+
+    # The key is missing, which neither keeps the connection from being disabled nor shows as an error then.
+    failing = _connection(client.put(url, headers=admin_auth_headers, json=_LOCAL), "local")
+    assert "LOCAL_KEY" in failing["sync"]["error"]
+    disabled = _connection(client.put(url, headers=admin_auth_headers, json=_LOCAL | {"enabled": False}), "local")
+    assert disabled == failing | {"enabled": False, "sync": ANY}
+    assert (disabled["sync"]["error"], disabled["sync"]["unreachable_since"]) == (None, None)
+
+    monkeypatch.setenv("LOCAL_KEY", "from-the-environment")
+    await catalog_sync.sync_catalogs()
+    renamed = {"name": "Renamed", "enabled": False}
+    assert client.put(url, headers=admin_auth_headers, json=_LOCAL | renamed).is_success
+    for refused in (
+        client.post(f"{url}/sync", headers=admin_auth_headers),
+        client.get(f"{url}/catalog", headers=admin_auth_headers),
+        _add_model(client, admin_auth_headers, "local", name="gemma"),
+        _add_model(client, admin_auth_headers, "local", name="qwen", id_suffix="off"),
+    ):
+        assert refused.status_code == 422
+        assert refused.json()["detail"].startswith("Renamed is disabled.")
+    new = _LOCAL | {"prefix": "new", "enabled": False}
+    added = client.post("/api/admin/platform/connections", headers=admin_auth_headers, json=new)
+    assert (added.status_code, added.json()["offered"]) == (201, None)
+    assert asked_servers == []
+
+    enabled = _connection(client.put(url, headers=admin_auth_headers, json=_LOCAL), "local")
+    assert asked_servers == [(_LOCAL["base_url"], "from-the-environment")]
+    assert (enabled["enabled"], enabled["models"]) == (True, failing["models"])
+    assert enabled["sync"]["synced_at"] is not None
+
+
+def test_the_models_of_a_disabled_connection_are_disabled_until_it_is_enabled(client, auth_headers, admin_auth_headers):
+    _use_local_model()
+    _add_model(client, admin_auth_headers, "local", name="gemma", enabled=False)
+    url = "/api/admin/platform/connections/local"
+
+    def offered() -> set[str]:
+        models = client.get("/api/models", headers=auth_headers).json()
+        return {m["id"] for m in models if m["id"].startswith("local:")}
+
+    def restarted() -> AgentConfig:
+        return srv._platform_store.assemble_agent_config(AgentConfig())
+
+    assert offered() == {"local:qwen"}
+    disabled = client.put(url, headers=admin_auth_headers, json=_LOCAL | {"enabled": False})
+
+    # Each model keeps its own setting.
+    own = {m["id"]: m["enabled"] for m in _connection(disabled, "local")["models"]}
+    assert own == {"local:qwen": True, "local:gemma": False}
+    assert offered() == set()
+    with pytest.raises(DisabledModelError):
+        srv._model_factory("local:qwen", user="admin")
+    assert {e.model_id: e.usable for e in restarted().available_models if e.connection.prefix == "local"} == {
+        "local:qwen": False,
+        "local:gemma": False,
+    }
+
+    enabled = client.put(url, headers=admin_auth_headers, json=_LOCAL)
+    assert {m["id"]: m["enabled"] for m in _connection(enabled, "local")["models"]} == own
+    assert offered() == {"local:qwen"}
+    [stored] = [c for c in restarted().connections if c.prefix == "local"]
+    assert (stored.enabled, stored.api_key) == (True, Secret(raw="existing-secret"))
+
+
+def test_a_connection_with_a_role_model_cannot_be_disabled(client, admin_auth_headers):
+    _use_agent_config(model_entry(SONNET), model_entry(HAIKU), title_model=HAIKU)
+    body = {"type": "anthropic", "name": "Anthropic", "enabled": False}
+
+    resp = client.put("/api/admin/platform/connections/anthropic", headers=admin_auth_headers, json=body)
+
+    assert resp.status_code == 422
+    assert resp.json()["detail"] == (
+        f"The agent role uses '{SONNET}', whose connection is disabled. "
+        f"The sentinel role uses '{SONNET}', whose connection is disabled. "
+        f"The title role uses '{HAIKU}', whose connection is disabled."
+    )
+    assert [c.enabled for c in srv._config.agent.connections] == [True]
+
+
+def test_disabled_connections_come_last(client, admin_auth_headers):
+    first = ModelConnection.model_validate(_LOCAL | {"prefix": "a", "name": "Aardvark", "enabled": False})
+    entries = [AvailableModelEntry(connection=first, name="x"), model_entry("openrouter:y")]
+    _use_agent_config(model_entry(SONNET), *entries)
+
+    catalog = client.get(_MODELS_URL, headers=admin_auth_headers).json()
+
+    assert [c["prefix"] for c in catalog["connections"]] == ["anthropic", "openrouter", "a"]
 
 
 def test_connections_need_the_admin_role(client, auth_headers):

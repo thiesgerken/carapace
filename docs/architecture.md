@@ -205,9 +205,10 @@ A **connection** is one endpoint plus one credential. Every model belongs to exa
 - **API**: OpenAI, LiteLLM and OpenAI-compatible connections use Chat Completions or the Responses API. The default is Responses for OpenAI and Chat Completions for the other two.
 - **Prefix**: identifies the connection and starts the ID of every new model, `<prefix>:<provider's name>`. It is unique and fixed.
 - **Fixed after creation**: a connection's prefix and type, and a model's ID, connection and provider's name. Roles, sessions, automations and stored usage refer to the ID. The one exception is switching between LiteLLM and OpenAI-compatible, which are priced the same way.
+- **Disabling** a connection keeps it with its key and models, for a server that isn't always on or a key that is missing for now. carapace doesn't contact the provider then: no sync, no model list, and no request to its models. The models count as disabled, whatever their own setting is, and that setting applies again once the connection is enabled, which also syncs it. No models can be added meanwhile. Disabling is refused while a role uses one of the models.
 - **Removing** a connection removes its models. That is refused while a role uses one of them.
 
-The page lists the connection first whose models are used most by the [default roles](#configuration), and the unused ones last by name. A model counts once, however many roles use it.
+The page lists the connection first whose models are used most by the [default roles](#configuration), then the unused ones by name, and the disabled ones last. A model counts once, however many roles use it.
 
 **What the provider reports.** For a connection with a model list, new models are picked from that list, and nothing is ever added automatically. A model stores only the settings that an admin changed. Everything else follows the provider: context window, vision and the thinking levels on offer. The provider's record is stored with the model and is updated by every sync and whenever models are added to the connection. Anything it doesn't report counts as unknown, not as unsupported: the context window is then taken as 200k tokens, and image input is off until an admin turns it on.
 
@@ -244,7 +245,7 @@ Leave them on "Default", or connect Anthropic directly.
 
 Several models can use the same provider model with different settings, e.g. one with thinking off. The ID of such a **variant** gets a suffix: `<prefix>:<provider's name>-<suffix>`. A model can't be disabled or removed while a role uses it.
 
-**Catalog sync**: carapace reads the model lists of all connections that have one at startup, then once a day, when a connection is saved, and on demand. A sync updates what the provider says about each model, which applies to every setting that an admin left empty. It never adds or removes a model. An instance that still runs on the built-in models is not synced by itself: that starts once an admin saves something under **Models** or **Defaults**, or once a sync that they start themselves finds something new about a model.
+**Catalog sync**: carapace reads the model lists of all enabled connections that have one at startup, then once a day, when a connection is saved, and on demand. A sync updates what the provider says about each model, which applies to every setting that an admin left empty. It never adds or removes a model. An instance that still runs on the built-in models is not synced by itself: that starts once an admin saves something under **Models** or **Defaults**, or once a sync that they start themselves finds something new about a model.
 
 - A model that the provider listed before but no longer does is **gone**: users can't select it any more, but roles, sessions and automations that use it keep it, and requests still go out. It comes back as soon as a sync lists it again.
 - A model that was never listed is left alone. Providers accept names that they don't list, such as aliases or what a proxy's wildcard route matches. So is one that was added while the provider was answering.

@@ -14,7 +14,11 @@ export const MODEL_ROLE_LABELS = {
 
 const ROLES = Object.keys(MODEL_ROLE_LABELS) as ModelRole[];
 
-/** The roles that name the model with this *id*. A role that follows another one doesn't count. */
+/** The roles that name one of the models with these *ids*. A role that follows another one doesn't count. */
+export function rolesOfModels(defaults: PlatformDefaultsInfo["default_models"], ids: string[]): ModelRole[] {
+  return ROLES.filter((role) => ids.includes(defaults[role] ?? ""));
+}
+
 export function rolesOfModel(defaults: PlatformDefaultsInfo["default_models"], id: string): ModelRole[] {
-  return ROLES.filter((role) => defaults[role] === id);
+  return rolesOfModels(defaults, [id]);
 }
