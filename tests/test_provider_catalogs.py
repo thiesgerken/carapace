@@ -1,0 +1,329 @@
+"""Adapters against invented models in the shape that each provider documents."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import httpx
+import pytest
+
+from carapace.model_catalog import (
+    CatalogError,
+    CatalogModel,
+    ModelKind,
+    fetch_anthropic_catalog,
+    fetch_google_catalog,
+    fetch_openai_catalog,
+    fetch_openai_compatible_catalog,
+    fetch_openrouter_catalog,
+)
+
+LOCAL_URL = "http://llm.example.com:8080/v1"
+
+
+class _Server:
+    """Answers by path, each path with its responses in turn, and with 404 anywhere else."""
+
+    def __init__(self, **responses: list[dict[str, Any]]) -> None:
+        self._responses = responses
+        self.requests: list[httpx.Request] = []
+        self.transport = httpx.MockTransport(self._answer)
+
+    def _answer(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        remaining = self._responses.get(request.url.path)
+        return httpx.Response(200, json=remaining.pop(0)) if remaining else httpx.Response(404)
+
+
+def _supported(value: bool) -> dict[str, bool]:
+    return {"supported": value}
+
+
+@pytest.mark.asyncio
+async def test_openai_reports_only_names() -> None:
+    entry = {"object": "model", "created": 1, "owned_by": "openai", "shutdown_date": None}
+    server = _Server(**{"/v1/models": [{"object": "list", "data": [{"id": "b", **entry}, {"id": "a", **entry}]}]})
+
+    models = await fetch_openai_catalog("sk-test", transport=server.transport)
+
+    assert models == [CatalogModel(name="a"), CatalogModel(name="b")]
+    assert str(server.requests[0].url) == "https://api.openai.com/v1/models"
+    assert server.requests[0].headers["Authorization"] == "Bearer sk-test"
+
+
+@pytest.mark.asyncio
+async def test_anthropic_reads_capabilities_and_all_pages() -> None:
+    effort = {**_supported(True), "low": _supported(True), "medium": _supported(True), "high": _supported(True)}
+    big = {
+        "id": "claude-big",
+        "max_input_tokens": 1_000_000,
+        "capabilities": {
+            "image_input": _supported(True),
+            "thinking": {**_supported(True), "types": {"disabled": _supported(False), "adaptive": _supported(True)}},
+            "effort": {**effort, "xhigh": None, "max": _supported(True)},
+        },
+    }
+    budget = {
+        "id": "claude-budget",
+        "max_input_tokens": 200_000,
+        "capabilities": {
+            "image_input": _supported(False),
+            "thinking": {**_supported(True), "types": {"disabled": _supported(True)}},
+            "effort": {level: _supported(False) for level in ("low", "medium", "high", "max")} | _supported(False),
+        },
+    }
+    bare = {"id": "claude-bare", "max_input_tokens": None, "capabilities": None}
+    server = _Server(
+        **{
+            "/v1/models": [
+                {"data": [big, budget], "has_more": True, "first_id": "claude-big", "last_id": "claude-budget"},
+                {"data": [bare], "has_more": False, "first_id": "claude-bare", "last_id": "claude-bare"},
+            ]
+        }
+    )
+
+    models = await fetch_anthropic_catalog("sk-test", transport=server.transport)
+
+    chat = ModelKind.chat
+    assert models == [
+        CatalogModel(name="claude-bare", kind=chat),
+        CatalogModel(
+            name="claude-big",
+            kind=chat,
+            context_window=1_000_000,
+            vision=True,
+            thinking=True,
+            thinking_optional=False,
+            thinking_efforts=("low", "medium", "high", "max"),
+        ),
+        CatalogModel(
+            name="claude-budget",
+            kind=chat,
+            context_window=200_000,
+            vision=False,
+            thinking=True,
+            thinking_optional=True,
+        ),
+    ]
+    assert [dict(request.url.params) for request in server.requests] == [
+        {"limit": "1000"},
+        {"limit": "1000", "after_id": "claude-budget"},
+    ]
+    assert server.requests[0].headers["x-api-key"] == "sk-test"
+
+
+@pytest.mark.asyncio
+async def test_google_reads_methods_and_all_pages() -> None:
+    server = _Server(
+        **{
+            "/v1beta/models": [
+                {
+                    "models": [
+                        {
+                            "name": "models/gemini-chat",
+                            "inputTokenLimit": 1_048_576,
+                            "supportedGenerationMethods": ["generateContent", "countTokens"],
+                            "thinking": True,
+                        }
+                    ],
+                    "nextPageToken": "page-2",
+                },
+                {
+                    "models": [
+                        {"name": "models/embedder", "supportedGenerationMethods": ["embedContent"]},
+                        {"name": "models/answers", "supportedGenerationMethods": ["generateAnswer"]},
+                        {"name": "models/unclear"},
+                    ],
+                    "nextPageToken": "page-3",
+                },
+                {},
+            ]
+        }
+    )
+
+    models = await fetch_google_catalog("key", transport=server.transport)
+
+    assert models == [
+        CatalogModel(name="answers", kind=ModelKind.other),
+        CatalogModel(name="embedder", kind=ModelKind.embedding),
+        CatalogModel(name="gemini-chat", kind=ModelKind.chat, context_window=1_048_576, thinking=True),
+        CatalogModel(name="unclear"),
+    ]
+    assert [request.url.params.get("pageToken") for request in server.requests] == [None, "page-2", "page-3"]
+    assert server.requests[0].headers["x-goog-api-key"] == "key"
+
+
+@pytest.mark.asyncio
+async def test_a_listing_that_never_ends_is_an_error() -> None:
+    server = _Server(**{"/v1beta/models": [{"models": [], "nextPageToken": "same"} for _ in range(100)]})
+
+    with pytest.raises(CatalogError, match="did not come to an end after 50 pages"):
+        await fetch_google_catalog("key", transport=server.transport)
+
+
+@pytest.mark.asyncio
+async def test_openrouter_reads_modalities_parameters_and_reasoning() -> None:
+    def entry(name: str, outputs: list[str], **fields: Any) -> dict[str, Any]:
+        architecture = {"input_modalities": ["text", "image"], "output_modalities": outputs}
+        return {
+            "id": name,
+            "context_length": 128_000,
+            "architecture": architecture,
+            "supported_parameters": [],
+            **fields,
+        }
+
+    server = _Server(
+        **{
+            "/api/v1/models/user": [
+                {
+                    "data": [
+                        entry(
+                            "a/optional",
+                            ["text"],
+                            supported_parameters=["tools", "reasoning"],
+                            reasoning={"mandatory": False, "supported_efforts": ["high", "low", "none"]},
+                        ),
+                        entry("b/mandatory", ["text"], reasoning={"mandatory": True}),
+                        entry("c/image", ["image"]),
+                        entry("d/decisions", ["decisions"]),
+                    ]
+                }
+            ]
+        }
+    )
+
+    models = await fetch_openrouter_catalog("sk-test", transport=server.transport)
+
+    known = {"context_window": 128_000, "vision": True}
+    assert models == [
+        CatalogModel(
+            name="a/optional",
+            kind=ModelKind.chat,
+            tools=True,
+            thinking=True,
+            thinking_optional=True,
+            thinking_efforts=("low", "high"),
+            **known,
+        ),
+        CatalogModel(
+            name="b/mandatory", kind=ModelKind.chat, tools=False, thinking=True, thinking_optional=False, **known
+        ),
+        CatalogModel(name="c/image", kind=ModelKind.image, tools=False, thinking=False, **known),
+        CatalogModel(name="d/decisions", kind=ModelKind.other, tools=False, thinking=False, **known),
+    ]
+
+
+def _llama_entry(name: str, inputs: list[str], outputs: list[str], **fields: Any) -> dict[str, Any]:
+    return {"id": name, "architecture": {"input_modalities": inputs, "output_modalities": outputs}, **fields}
+
+
+@pytest.mark.asyncio
+async def test_llama_cpp_reports_the_usable_context_and_vision() -> None:
+    meta = {"n_ctx": 32_768, "n_ctx_train": 131_072, "n_vocab": 128_256}
+    server = _Server(**{"/v1/models": [{"data": [_llama_entry("local", ["text", "image"], ["text"], meta=meta)]}]})
+
+    models = await fetch_openai_compatible_catalog(f"{LOCAL_URL}/", None, transport=server.transport)
+
+    assert models == [CatalogModel(name="local", context_window=32_768, vision=True)]
+    assert len(server.requests) == 1
+    assert "Authorization" not in server.requests[0].headers
+
+
+@pytest.mark.asyncio
+async def test_llama_cpp_router_claims_nothing_about_models_it_has_not_loaded() -> None:
+    text = ["text"]
+    server = _Server(
+        **{
+            "/v1/models": [
+                {
+                    "data": [
+                        _llama_entry("loaded", text, text, context_length=8192, meta={"n_ctx": 8192}),
+                        _llama_entry("not-loaded", text, text, context_length=4096),
+                        _llama_entry("decider", text, ["decisions"]),
+                        _llama_entry("speaker", text, ["audio"]),
+                    ]
+                }
+            ]
+        }
+    )
+
+    models = await fetch_openai_compatible_catalog(LOCAL_URL, "key", transport=server.transport)
+
+    assert models == [
+        CatalogModel(name="decider", kind=ModelKind.other),
+        CatalogModel(name="loaded", context_window=8192, vision=False),
+        CatalogModel(name="not-loaded", context_window=4096),
+        CatalogModel(name="speaker", kind=ModelKind.audio),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_lm_studio_adds_metadata_from_its_own_api() -> None:
+    def capabilities(options: list[str] | None) -> dict[str, Any]:
+        reasoning = {"reasoning": {"allowed_options": options, "default": options[0]}} if options else {}
+        return {"vision": True, "trained_for_tool_use": False, **reasoning}
+
+    def llm(key: str, options: list[str] | None, *instances: tuple[str, int]) -> dict[str, Any]:
+        loaded = [{"id": name, "config": {"context_length": context}} for name, context in instances]
+        return {
+            "type": "llm",
+            "key": key,
+            "loaded_instances": loaded,
+            "max_context_length": 262_144,
+            "capabilities": capabilities(options),
+        }
+
+    embedding = {"type": "embedding", "key": "embedder", "loaded_instances": [], "max_context_length": 2048}
+    names = ["org/switchable", "org/always", "org/levels", "my-instance", "embedder", "unlisted"]
+    server = _Server(
+        **{
+            "/v1/models": [{"object": "list", "data": [{"id": name, "object": "model"} for name in names]}],
+            "/api/v1/models": [
+                {
+                    "models": [
+                        llm("org/switchable", ["off", "on"], ("org/switchable", 4096)),
+                        llm("org/always", ["on"]),
+                        llm("org/levels", ["off", "low", "high"], ("other", 1024), ("my-instance", 8192)),
+                        embedding,
+                    ]
+                }
+            ],
+        }
+    )
+
+    models = {
+        model.name: model
+        for model in await fetch_openai_compatible_catalog(LOCAL_URL, "key", transport=server.transport)
+    }
+
+    known = {"kind": ModelKind.chat, "vision": True, "tools": False, "thinking": True}
+    levels = {"thinking_optional": True, "thinking_efforts": ("low", "high")}
+    assert models == {
+        "org/switchable": CatalogModel(name="org/switchable", context_window=4096, thinking_optional=True, **known),
+        "org/always": CatalogModel(name="org/always", context_window=262_144, thinking_optional=False, **known),
+        "org/levels": CatalogModel(name="org/levels", context_window=1024, **levels, **known),
+        "my-instance": CatalogModel(name="my-instance", context_window=8192, **levels, **known),
+        "embedder": CatalogModel(name="embedder", kind=ModelKind.embedding, context_window=2048),
+        "unlisted": CatalogModel(name="unlisted"),
+    }
+    assert [request.url.path for request in server.requests] == ["/v1/models", "/api/v1/models"]
+    assert server.requests[1].headers["Authorization"] == "Bearer key"
+
+
+@pytest.mark.asyncio
+async def test_other_compatible_servers_list_names_without_metadata() -> None:
+    server = _Server(**{"/v1/models": [{"data": [{"id": "plain", "object": "model"}]}]})
+
+    assert await fetch_openai_compatible_catalog(LOCAL_URL, None, transport=server.transport) == [
+        CatalogModel(name="plain")
+    ]
+
+
+@pytest.mark.asyncio
+async def test_the_providers_reason_is_part_of_the_error() -> None:
+    body = {"error": {"code": 400, "message": "API key not valid.", "status": "INVALID_ARGUMENT"}}
+    transport = httpx.MockTransport(lambda _request: httpx.Response(400, json=body))
+
+    with pytest.raises(CatalogError, match="HTTP 400: API key not valid"):
+        await fetch_google_catalog("wrong", transport=transport)
