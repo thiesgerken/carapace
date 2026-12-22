@@ -2636,6 +2636,29 @@ def test_users_see_no_endpoint_and_no_key_of_a_model(client, auth_headers):
         assert "127.0.0.1:1234" not in resp.text and "secret" not in resp.text
 
 
+def test_users_see_reported_and_estimated_prices_apart(client, auth_headers):
+    reported = CatalogModel(name="m", price=TokenPrice(input=Decimal(2), output=Decimal(10)))
+    entries = [
+        model_entry("openai-chat:reported").model_copy(update={"catalog": reported}),
+        model_entry(HAIKU),
+        model_entry("openai-chat:unknown"),
+    ]
+    _use_agent_config(*entries)
+    srv._engine._config = srv._config
+    estimate = list_token_price(entries[1].origin)
+    assert estimate is not None
+
+    models = client.get("/api/models", headers=auth_headers).json()
+
+    assert client.get("/api/user/settings", headers=auth_headers).json()["available_models"] == models
+    assert {m["id"]: (m["price"], m["estimated_price"]) for m in models} == {
+        "openai-chat:reported": ({"input": "2", "output": "10"}, None),
+        HAIKU: (None, estimate.model_dump(mode="json")),
+        "openai-chat:unknown": (None, None),
+    }
+    assert not {"connection", "catalog", "gone"} & models[0].keys()
+
+
 def test_admin_platform_settings_preserve_agent_settings_without_a_form(client, admin_auth_headers):
     scalars = {
         "max_parallel_llm": 7,

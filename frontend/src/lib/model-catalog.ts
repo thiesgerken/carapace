@@ -1,6 +1,9 @@
 export const MODEL_KINDS = ["chat", "embedding", "image", "audio", "video", "rerank", "other"] as const;
 export type ModelKind = (typeof MODEL_KINDS)[number];
 
+/** Its users pay with a subscription of their own, so a price is only what the tokens would cost without it. */
+export const SUBSCRIPTION_PROVIDER = "openai-codex";
+
 /** USD per 1M tokens, as decimal strings. */
 export interface TokenPrice {
   input: string;

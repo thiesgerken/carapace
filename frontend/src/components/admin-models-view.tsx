@@ -10,6 +10,7 @@ import { ConnectionDialog } from "@/components/connection-dialog";
 import { ModelPanel } from "@/components/model-panel";
 import { ModelRow } from "@/components/model-row";
 import { inputClassName } from "@/components/platform-form";
+import { PriceLegend } from "@/components/price-legend";
 import {
   addPlatformModels,
   getConnectionCatalog,
@@ -50,7 +51,6 @@ type Editing =
 
 export function AdminModelsView({ server, token }: { server: string; token: string }) {
   const t = useTranslations("platformSettings");
-  const tAdd = useTranslations("addModels");
   const [connections, setConnections] = useState<PlatformConnectionInfo[] | null>(null);
   const [roleModels, setRoleModels] = useState<PlatformDefaultsInfo["default_models"] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -139,8 +139,7 @@ export function AdminModelsView({ server, token }: { server: string; token: stri
         {searching && !shown.length ? <p role="status" className="text-sm text-muted-foreground">{t("model.noMatches")}</p> : null}
         {shownModels.some(hasPrice) ? (
           <p className="text-xs text-muted-foreground">
-            {t("model.priceLegend")}
-            {shownModels.some((model) => model.estimated_price !== null) ? ` · ${tAdd("estimatedPrice")}` : null}
+            <PriceLegend hasEstimates={shownModels.some((model) => model.estimated_price !== null)} />
           </p>
         ) : null}
         {shown.map(({ connection, models }) => (

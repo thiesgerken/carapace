@@ -20,6 +20,7 @@ import { SessionOptionSwitches } from "@/components/session-option-tiles";
 import { WaitingIndicator } from "@/components/waiting-indicator";
 import { useAppLocale } from "@/components/locale-provider";
 import { useAppShell } from "@/components/app-shell-context";
+import { useModelLink } from "@/hooks/use-model-link";
 import { useSessionPresence } from "@/hooks/use-session-presence";
 import { useNow } from "@/hooks/use-now";
 import { useWebSocket } from "@/hooks/use-websocket";
@@ -1229,7 +1230,7 @@ export function ChatView({
   const [updatingSessionAttribute, setUpdatingSessionAttribute] = useState<"archived" | "private" | "pinned" | "favorite" | "mode" | "visibility" | null>(null);
   const [showDelayedSessionAttributeStatus, setShowDelayedSessionAttributeStatus] = useState(false);
   const [updatingSessionModel, setUpdatingSessionModel] = useState<"agent" | "sentinel" | null>(null);
-  const [modelsUnlocked, setModelsUnlocked] = useState(false);
+  const [modelsLinked, toggleModelsLinked] = useModelLink(server, token, sessionId);
   const [modelUpdateError, setModelUpdateError] = useState<string | null>(null);
   // The session the per-session UI state above belongs to; a switch resets it during render.
   const [sessionUiSessionId, setSessionUiSessionId] = useState(sessionId);
@@ -1326,7 +1327,6 @@ export function ChatView({
     setSessionUiSessionId(sessionId);
     setMobileInspectorOpen(false);
     setModelUpdateError(null);
-    setModelsUnlocked(false);
   }
 
   const handleMobileInspectorTouchStart = useCallback((event: React.TouchEvent<HTMLDivElement>) => {
@@ -2346,8 +2346,8 @@ export function ChatView({
 
     const currentAgentValue = session.agent_model_name ?? null;
     const currentSentinelValue = session.sentinel_model_name ?? null;
-    const nextAgentValue = !modelsUnlocked || modelType === "agent" ? value : currentAgentValue;
-    const nextSentinelValue = !modelsUnlocked || modelType === "sentinel" ? value : currentSentinelValue;
+    const nextAgentValue = modelsLinked || modelType === "agent" ? value : currentAgentValue;
+    const nextSentinelValue = modelsLinked || modelType === "sentinel" ? value : currentSentinelValue;
     const patch: { agent_model_name?: string | null; sentinel_model_name?: string | null } = {};
 
     if (nextAgentValue !== currentAgentValue) {
@@ -2661,16 +2661,16 @@ export function ChatView({
             </div>
             <button
               type="button"
-              onClick={() => setModelsUnlocked((current) => !current)}
-              aria-pressed={!modelsUnlocked}
-              aria-label={modelsUnlocked ? tRoot("automations.fields.modelsUnlinked") : tRoot("automations.fields.modelsLinked")}
-              title={modelsUnlocked ? tRoot("automations.fields.modelsUnlinkedHelp") : tRoot("automations.fields.modelsLinkedHelp")}
+              onClick={toggleModelsLinked}
+              aria-pressed={modelsLinked}
+              aria-label={modelsLinked ? tRoot("automations.fields.modelsLinked") : tRoot("automations.fields.modelsUnlinked")}
+              title={modelsLinked ? tRoot("automations.fields.modelsLinkedHelp") : tRoot("automations.fields.modelsUnlinkedHelp")}
               className={cn(
                 "inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground",
-                !modelsUnlocked && "text-primary",
+                modelsLinked && "text-primary",
               )}
             >
-              {modelsUnlocked ? <Link2Off className="h-3.5 w-3.5" /> : <Link2 className="h-3.5 w-3.5" />}
+              {modelsLinked ? <Link2 className="h-3.5 w-3.5" /> : <Link2Off className="h-3.5 w-3.5" />}
             </button>
           </div>
 

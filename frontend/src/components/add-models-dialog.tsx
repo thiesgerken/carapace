@@ -80,6 +80,7 @@ export function AddModelsDialog({ connectionName, subscription, catalog, loadErr
   onClose: () => void;
 }) {
   const t = useTranslations("addModels");
+  const tPrice = useTranslations("modelPrice");
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const [query, setQuery] = useState("");
   const [showAll, setShowAll] = useState(false);
@@ -218,7 +219,7 @@ export function AddModelsDialog({ connectionName, subscription, catalog, loadErr
         <div className="border-t border-border px-5 py-3">
           {error ? <p role="alert" className="mb-2 text-sm text-destructive">{error}</p> : null}
           <div className="flex flex-wrap items-center justify-end gap-2">
-            {hasEstimates ? <p className="mr-auto text-xs text-muted-foreground max-sm:basis-full">{t("estimatedPrice")}</p> : null}
+            {hasEstimates ? <p className="mr-auto text-xs text-muted-foreground max-sm:basis-full">{tPrice("estimated")}</p> : null}
             <button
               type="button"
               onClick={() => dialogRef.current?.close()}

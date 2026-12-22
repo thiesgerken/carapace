@@ -10,6 +10,7 @@ from ..codex_auth import CodexAccounts
 from ..model_catalog import (
     CatalogError,
     CatalogModel,
+    TokenPrice,
     fetch_anthropic_catalog,
     fetch_chatgpt_catalog,
     fetch_google_catalog,
@@ -18,7 +19,8 @@ from ..model_catalog import (
     fetch_openai_compatible_catalog,
     fetch_openrouter_catalog,
 )
-from ..models.config import AvailableModelEntry, ConnectionType, ModelConnection
+from ..models.config import AvailableModelEntry, ConnectionType, ModelConnection, ModelOrigin
+from ..usage import list_token_price
 
 
 @dataclass(frozen=True)
@@ -102,6 +104,11 @@ async def _fetch_from_endpoint(connection: ModelConnection) -> list[CatalogModel
             return await fetch_openrouter_catalog(base_url, api_key)
         case _:
             return await fetch_openai_compatible_catalog(base_url, api_key)
+
+
+def estimated_price(origin: ModelOrigin, catalog: CatalogModel | None) -> TokenPrice | None:
+    """carapace's own list price, only if the provider reports none. None if that isn't known either."""
+    return None if catalog is not None and catalog.price is not None else list_token_price(origin)
 
 
 def listed_names(entries: Iterable[AvailableModelEntry], prefix: str) -> set[str]:
