@@ -15,6 +15,7 @@ from pydantic_ai.providers.openai_codex import OpenAICodexProvider
 from pydantic_ai.providers.openrouter import OpenRouterProvider
 
 from carapace.llm import make_model_factory, model_settings_for_config, normalize_provider_prefix
+from carapace.model_catalog import CatalogModel
 from carapace.models.automations import AutomationCronTrigger, AutomationDefinition, AutomationsFile
 from carapace.models.config import (
     AgentConfig,
@@ -277,16 +278,20 @@ def test_available_model_entry_compaction_threshold(data, threshold):
     assert e.compaction_threshold == threshold
 
 
-@pytest.mark.parametrize(
-    "data",
-    [
-        {"max_input_tokens": 100_000, "compaction_threshold_tokens": 100_000},
-        {"compaction_threshold_tokens": 200_000},  # against the assumed 200k window
-    ],
-)
-def test_available_model_entry_rejects_threshold_at_context_window(data):
-    with pytest.raises(ValidationError, match="below the context window"):
-        model_entry("anthropic:m", **data)
+def test_unset_fields_of_a_model_follow_the_provider():
+    listed = CatalogModel(name="m", context_window=100_000, vision=True)
+    unknown = CatalogModel(name="m")
+
+    def applied(catalog: CatalogModel | None, **own: Any) -> tuple[int | None, int, int, bool]:
+        e = model_entry("anthropic:m", catalog=catalog, **own)
+        return e.input_limit, e.context_window, e.compaction_threshold, e.accepts_images
+
+    assert applied(None) == applied(unknown) == (None, 200_000, 120_000, False)
+    assert applied(listed) == (100_000, 100_000, 60_000, True)
+    assert applied(listed, max_input_tokens=50_000, vision=False) == (50_000, 50_000, 30_000, False)
+    # The provider shrank the window below the stored threshold.
+    assert applied(listed, compaction_threshold_tokens=150_000) == (100_000, 100_000, 60_000, True)
+    assert model_entry("anthropic:m", catalog=listed).with_applied_values().max_input_tokens == 100_000
 
 
 def test_available_model_entry_rejects_string_without_colon():

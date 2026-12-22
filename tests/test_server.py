@@ -31,6 +31,7 @@ from pydantic_ai.usage import RunUsage
 import carapace.server as srv
 import carapace.server.automations as server_automations
 import carapace.server.knowledge as knowledge_routes
+import carapace.server.model_catalogs as model_catalogs
 import carapace.server.platform_settings as platform_settings
 import carapace.server.sandbox_api as sandbox_api
 from carapace.api_keys import Access, ApiKeyGrant, ApiKeyStore, Scope
@@ -64,6 +65,7 @@ from carapace.git.http import PushEndedError
 from carapace.git.store import ConcurrentChangeError, GitStore
 from carapace.knowledge import KnowledgeRepoRegistry
 from carapace.memory.prompt_block import MemoryBlock
+from carapace.model_catalog import CatalogError, CatalogModel, ModelKind
 from carapace.models.automations import AutomationDefinition
 from carapace.models.config import (
     AgentConfig,
@@ -1694,7 +1696,7 @@ def test_admin_platform_models_leave_the_defaults_untouched(client, admin_auth_h
     models = {m["id"]: m for m in _connection(resp, "anthropic")["models"]}
     assert models[SONNET]["vision"] is True
     assert models[SONNET]["compaction_threshold_tokens"] == 90_000
-    assert models[HAIKU]["vision"] is False
+    assert models[HAIKU]["vision"] is None
     assert client.get("/api/admin/platform/defaults", headers=admin_auth_headers).json() == defaults
     assert "anthropic:claude-opus-4-6" in {e.model_id for e in srv._engine.config.agent.available_models}
     stored = srv._platform_store.assemble_agent_config(AgentConfig())
@@ -1737,6 +1739,7 @@ def test_admin_platform_models_cannot_remove_or_disable_a_role_model(client, adm
         ({"name": "new", "compaction_threshold_tokens": 999_999}, "'anthropic:new': compaction_threshold_tokens must"),
         ({"name": "new", "thinking_budget_tokens": 1}, "'anthropic:new': thinking_budget_tokens is only supported"),
         ({"name": "claude-sonnet-4-6"}, f"'{SONNET}': This ID already belongs to 'claude-sonnet-4-6'."),
+        ({"name": "x" * 300}, f"'anthropic:{'x' * 300}': Its ID is longer than 256 characters."),
         ({"name": "first"}, "'anthropic:first': This ID already belongs to 'first'."),
     ],
 )
@@ -1778,6 +1781,9 @@ def test_admin_changes_and_removes_a_model_with_a_slash_in_its_id(client, admin_
     _add_model(client, admin_auth_headers, "local", name="gemini/gemini-3.5-flash")
     url = f"{_MODELS_URL}/{quote('local:gemini/gemini-3.5-flash', safe='')}"
 
+    # The page leaves slashes as they are, because some ingresses reject or decode %2F. Scripts may encode them.
+    plain = client.put(f"{_MODELS_URL}/local:gemini/gemini-3.5-flash", headers=admin_auth_headers, json={})
+    assert plain.status_code == 200
     changed = client.put(url, headers=admin_auth_headers, json={"max_input_tokens": 50_000})
     limits = {m["id"]: m["max_input_tokens"] for m in _connection(changed, "local")["models"]}
     assert limits == {"local:gemini/gemini-3.5-flash": 50_000, "local:qwen": None}
@@ -1803,7 +1809,114 @@ def test_the_chatgpt_connection_counts_the_users_who_signed_in(client, admin_aut
     assert _connection(resp, "anthropic")["users"] is None
 
 
-def test_admin_adds_a_connection_and_models_to_it(client, admin_auth_headers):
+_FLASH = CatalogModel(name="gemini/gemini-3.5-flash", kind=ModelKind.chat, context_window=1_000_000, vision=True)
+
+
+@pytest.fixture()
+def litellm_offers(monkeypatch: pytest.MonkeyPatch) -> list[CatalogModel | CatalogError]:
+    """What every LiteLLM proxy answers: these models, or the error."""
+    answer: list[CatalogModel | CatalogError] = [_FLASH]
+
+    async def fetch(_base_url: str, _api_key: str | None) -> list[CatalogModel]:
+        for item in answer:
+            if isinstance(item, CatalogError):
+                raise item
+        return [item for item in answer if isinstance(item, CatalogModel)]
+
+    monkeypatch.setattr(model_catalogs, "fetch_litellm_catalog", fetch)
+    return answer
+
+
+def _add_proxy(client, headers):
+    return client.post("/api/admin/platform/connections", headers=headers, json=_LOCAL | _PROXY)
+
+
+_PROXY = {"prefix": "proxy", "type": "litellm"}
+
+
+def test_a_connection_that_cannot_list_its_models_is_not_added(client, admin_auth_headers, litellm_offers):
+    litellm_offers[:] = [CatalogError("http://127.0.0.1:1234 rejected the API key (HTTP 401)")]
+
+    rejected = _add_proxy(client, admin_auth_headers)
+
+    assert rejected.status_code == 422
+    assert "rejected the API key" in rejected.json()["detail"]
+    body = _LOCAL | _PROXY | {"api_key": {"source": "env", "value": "CARAPACE_TEST_UNSET_KEY"}}
+    resp = client.post("/api/admin/platform/connections", headers=admin_auth_headers, json=body)
+    assert resp.json()["detail"] == "Environment variable 'CARAPACE_TEST_UNSET_KEY' is not set"
+    assert [c.prefix for c in srv._config.agent.connections] == ["anthropic"]
+
+
+def test_only_offered_models_can_be_added_and_they_follow_the_provider(
+    client, auth_headers, admin_auth_headers, litellm_offers
+):
+    assert _connection(_add_proxy(client, admin_auth_headers), "proxy")["has_catalog"] is True
+    catalog = client.get("/api/admin/platform/connections/proxy/catalog", headers=admin_auth_headers)
+    assert [m["name"] for m in catalog.json()["models"]] == [_FLASH.name]
+    assert client.get("/api/admin/platform/connections/proxy/catalog", headers=auth_headers).status_code == 403
+
+    missing = _add_model(client, admin_auth_headers, "proxy", name="unknown")
+    added = _add_model(client, admin_auth_headers, "proxy", name=_FLASH.name)
+
+    assert missing.status_code == 422
+    assert missing.json()["detail"] == "model 'unknown': Local does not offer it."
+    [model] = _connection(added, "proxy")["models"]
+    assert (model["max_input_tokens"], model["vision"]) == (None, None)
+    assert model["catalog"] == _FLASH.model_dump(mode="json")
+    stored = srv._platform_store.assemble_agent_config(AgentConfig())
+    assert next(e for e in stored.available_models if e.connection.prefix == "proxy").catalog == _FLASH
+    # Users get the values that apply.
+    shown = next(m for m in client.get("/api/models", headers=auth_headers).json() if m["id"] == model["id"])
+    assert (shown["max_input_tokens"], shown["vision"]) == (1_000_000, True)
+    assert "catalog" not in shown
+
+
+def test_overrides_survive_a_new_listing_and_variants_need_no_listing(client, admin_auth_headers, litellm_offers):
+    _add_proxy(client, admin_auth_headers)
+    _add_model(client, admin_auth_headers, "proxy", name=_FLASH.name, max_input_tokens=200_000)
+    url = f"{_MODELS_URL}/{quote(f'proxy:{_FLASH.name}', safe='')}"
+
+    # Too large for the stored limit, but not for what the provider reports.
+    too_large = client.put(
+        url, headers=admin_auth_headers, json={"max_input_tokens": 200_000, "compaction_threshold_tokens": 300_000}
+    )
+    follows = client.put(url, headers=admin_auth_headers, json={"compaction_threshold_tokens": 300_000})
+    assert (too_large.status_code, follows.status_code) == (422, 200)
+
+    litellm_offers[:] = [_FLASH.model_copy(update={"context_window": 250_000}), CatalogModel(name="other")]
+    _add_model(client, admin_auth_headers, "proxy", name="other")
+    litellm_offers[:] = [CatalogError("unreachable")]
+    variant = _add_model(client, admin_auth_headers, "proxy", name=_FLASH.name, id_suffix="off", thinking=False)
+
+    assert variant.status_code == 201
+    models = {m["id"]: m for m in _connection(variant, "proxy")["models"]}
+    assert models[f"proxy:{_FLASH.name}"]["compaction_threshold_tokens"] == 300_000
+    assert models[f"proxy:{_FLASH.name}"]["catalog"]["context_window"] == 250_000
+    assert models[f"proxy:{_FLASH.name}-off"]["catalog"]["context_window"] == 250_000
+
+
+def test_a_change_by_another_admin_while_the_provider_answers_is_kept(
+    client, admin_auth_headers, litellm_offers, monkeypatch: pytest.MonkeyPatch
+):
+    _add_proxy(client, admin_auth_headers)
+
+    async def fetch(_base_url: str, _api_key: str | None) -> list[CatalogModel]:
+        entries = srv._config.agent.available_models
+        changed = [e.model_copy(update={"max_input_tokens": 77_000}) if e.model_id == SONNET else e for e in entries]
+        agent = srv._config.agent.model_copy(update={"available_models": changed})
+        srv.__dict__["_config"] = srv._config.model_copy(update={"agent": agent})
+        return [_FLASH]
+
+    monkeypatch.setattr(model_catalogs, "fetch_litellm_catalog", fetch)
+
+    resp = _add_model(client, admin_auth_headers, "proxy", name=_FLASH.name)
+
+    limits = {m["id"]: m["max_input_tokens"] for m in _connection(resp, "anthropic")["models"]}
+    assert limits == {SONNET: 77_000, HAIKU: None}
+    assert [m["name"] for m in _connection(resp, "proxy")["models"]] == [_FLASH.name]
+
+
+def test_admin_adds_a_connection_and_models_to_it(client, admin_auth_headers, litellm_offers):
     body = _LOCAL | {"prefix": "proxy", "type": "litellm", "api_key": {"source": "raw", "value": "new-secret"}}
 
     resp = client.post("/api/admin/platform/connections", headers=admin_auth_headers, json=body)
@@ -1816,6 +1929,7 @@ def test_admin_adds_a_connection_and_models_to_it(client, admin_auth_headers):
         "provider": "openai-chat",
         "api_key": {"source": "raw", "value": None, "configured": True},
         "users": None,
+        "has_catalog": True,
         "models": [],
     }
     resp = _add_model(client, admin_auth_headers, "proxy", name="gemini/gemini-3.5-flash")

@@ -214,7 +214,7 @@ def fold_text_budget(
     *, sentinel: bool, prompt_prefix: str, model: str, config: Config, focus: str | None = None
 ) -> int | None:
     """Tokens the rendered history may take in one fold request, or None when the model's window is unknown."""
-    max_input_tokens = resolve_available_model_entry(config, model).max_input_tokens
+    max_input_tokens = resolve_available_model_entry(config, model).input_limit
     if max_input_tokens is None:
         return None
     system, empty_prompt = (

@@ -161,7 +161,7 @@ def resolve_available_model_entry(config: Config, model_name: str) -> AvailableM
 def model_supports_vision(config: Config, model_name: str) -> bool:
     """Whether the registered model accepts image input. Unknown ids are treated as text-only."""
     try:
-        return resolve_available_model_entry(config, model_name).vision
+        return resolve_available_model_entry(config, model_name).accepts_images
     except ValueError:
         return False
 
