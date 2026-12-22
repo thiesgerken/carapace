@@ -39,9 +39,9 @@ def _may_chat(model: _Model) -> bool:
 
 def _catalog_model(model: _Model) -> CatalogModel:
     reasoning = model.reasoning or _Reasoning()
-    # Listed from the highest to the lowest.
     # An empty list says nothing about the model.
     parameters = model.supported_parameters or None
+    # Listed from the highest to the lowest.
     efforts = tuple(effort for effort in reversed(reasoning.supported_efforts or []) if effort != "none")
     return CatalogModel(
         name=model.id,
