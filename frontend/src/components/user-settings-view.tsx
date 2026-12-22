@@ -777,8 +777,8 @@ export function UserSettingsView({ server, token }: { server: string; token: str
           </div>
         </Section>
 
-        <Section title={t("sections.chatgpt")}>
-          <ChatGptSubscriptionPanel server={server} token={token} />
+        <Section id="chatgpt" title={t("sections.chatgpt")}>
+          <ChatGptSubscriptionPanel />
         </Section>
 
         <Section title={t("sections.defaultBudgets")}>

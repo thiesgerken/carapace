@@ -1,8 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, ChevronDown } from "lucide-react";
+import { useEffect, useId, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { ArrowRight, Check, ChevronDown, Lock, User } from "lucide-react";
+import Link from "next/link";
 import { useTranslations } from "next-intl";
+import { useModelLock } from "@/components/chatgpt-connection";
 import type { AvailableModelInfo } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
@@ -44,10 +46,55 @@ interface ModelPickerProps {
   disabled: boolean;
   defaultLabel: string;
   defaultDescription?: string;
+  /** The choice applies to every user, so the lack of an own ChatGPT subscription locks nothing. */
+  forAllUsers?: boolean;
 }
 
-export function ModelPicker({ value, entries, onChange, disabled, defaultLabel, defaultDescription }: ModelPickerProps) {
+function ModelOption({ entry, selected, onSelect, lockedHintId }: {
+  entry: AvailableModelInfo;
+  selected: boolean;
+  onSelect: () => void;
+  /** Set on a locked model: the element that explains why it can't be chosen. */
+  lockedHintId?: string;
+}) {
+  const secondaryLabel = formatModelSecondaryLabel(entry);
+  const contextLabel = formatModelContextLabel(entry);
+  const locked = lockedHintId !== undefined;
+  return (
+    <button
+      type="button"
+      role="option"
+      aria-selected={selected}
+      // Not `disabled`: keyboard users must be able to reach the option to learn that it is locked, and why.
+      aria-disabled={locked || undefined}
+      aria-describedby={lockedHintId}
+      onClick={locked ? undefined : onSelect}
+      className={cn(
+        "mt-1 flex w-full items-start justify-between gap-3 rounded-xl px-3 py-2.5 text-left transition-colors",
+        locked && "cursor-not-allowed text-muted-foreground",
+        selected ? "bg-accent text-accent-foreground" : !locked && "hover:bg-accent/50",
+      )}
+    >
+      <span className="min-w-0 flex-1">
+        <span className="block break-all font-mono text-xs font-medium leading-tight">{entry.id}</span>
+        {secondaryLabel && (
+          <span className="mt-0.5 block break-all text-xs text-muted-foreground">{secondaryLabel}</span>
+        )}
+        {contextLabel && (
+          <span className="mt-0.5 block text-[11px] text-muted-foreground">{contextLabel}</span>
+        )}
+      </span>
+      {selected && <Check aria-hidden="true" className="h-4 w-4 shrink-0" />}
+      {locked && <Lock aria-hidden="true" className="h-4 w-4 shrink-0" />}
+    </button>
+  );
+}
+
+export function ModelPicker({ value, entries, onChange, disabled, defaultLabel, defaultDescription, forAllUsers = false }: ModelPickerProps) {
   const tModels = useTranslations("commandResult.models");
+  const t = useTranslations("modelPicker");
+  const lockedForUser = useModelLock();
+  const lockedId = useId();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -117,6 +164,19 @@ export function ModelPicker({ value, entries, onChange, disabled, defaultLabel, 
       return searchableParts.some((part) => part.includes(normalizedQuery));
     });
   }, [entries, normalizedQuery]);
+  const isLocked = (entry: AvailableModelInfo) => !forAllUsers && lockedForUser(entry);
+  const usableEntries = filteredEntries.filter((entry) => !isLocked(entry));
+  const lockedEntries = filteredEntries.filter(isLocked);
+
+  function select(model: string | null): void {
+    onChange(model);
+    closePicker();
+  }
+
+  // Forms wrap the picker in a <label>, where a click on plain text would press the trigger and close the list.
+  function keepOpen(event: ReactMouseEvent<HTMLDivElement>): void {
+    if (!(event.target as Element).closest("a")) event.preventDefault();
+  }
 
   return (
     <div ref={rootRef} className="relative">
@@ -144,7 +204,15 @@ export function ModelPicker({ value, entries, onChange, disabled, defaultLabel, 
         ) : (
           <span className="min-w-0 break-all text-sm font-medium leading-tight text-muted-foreground">{defaultLabel}</span>
         )}
-        <ChevronDown className={cn("h-4 w-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-180")} />
+        <span className="flex shrink-0 items-center gap-1.5 text-muted-foreground">
+          {selected && isLocked(selected) ? (
+            <>
+              <Lock aria-hidden="true" className="h-3.5 w-3.5" />
+              <span className="sr-only">{t("subscriptionTitle")}</span>
+            </>
+          ) : null}
+          <ChevronDown className={cn("h-4 w-4 transition-transform", open && "rotate-180")} />
+        </span>
       </button>
 
       {open && (
@@ -165,69 +233,67 @@ export function ModelPicker({ value, entries, onChange, disabled, defaultLabel, 
               className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm outline-none transition-colors focus:border-ring focus:ring-2 focus:ring-ring/30"
             />
           </div>
-          <div className="max-h-72 overflow-y-auto p-2" role="listbox">
-            <button
-              type="button"
-              role="option"
-              aria-selected={!selected}
-              onMouseDown={(event) => {
-                event.preventDefault();
-                onChange(null);
-                closePicker();
-              }}
-              className={cn(
-                "flex w-full items-start justify-between gap-3 rounded-xl px-3 py-2.5 text-left transition-colors",
-                !selected ? "bg-accent text-accent-foreground" : "hover:bg-accent/50",
-              )}
-            >
-              <span className="min-w-0 flex-1">
-                <span className="block break-all text-xs font-medium leading-tight">{defaultLabel}</span>
-                {defaultDescription ? (
-                  <span className="mt-0.5 block break-all font-mono text-xs text-muted-foreground">{defaultDescription}</span>
-                ) : null}
-              </span>
-              {!selected && <Check className="h-4 w-4 shrink-0" />}
-            </button>
+          <div className="max-h-72 overflow-y-auto p-2">
+            <div role="listbox">
+              <button
+                type="button"
+                role="option"
+                aria-selected={!selected}
+                onClick={() => select(null)}
+                className={cn(
+                  "flex w-full items-start justify-between gap-3 rounded-xl px-3 py-2.5 text-left transition-colors",
+                  !selected ? "bg-accent text-accent-foreground" : "hover:bg-accent/50",
+                )}
+              >
+                <span className="min-w-0 flex-1">
+                  <span className="block break-all text-xs font-medium leading-tight">{defaultLabel}</span>
+                  {defaultDescription ? (
+                    <span className="mt-0.5 block break-all font-mono text-xs text-muted-foreground">{defaultDescription}</span>
+                  ) : null}
+                </span>
+                {!selected && <Check className="h-4 w-4 shrink-0" />}
+              </button>
 
-            {entries.length === 0 ? (
-              <div className="px-3 py-2 text-sm text-muted-foreground">{tModels("noneAvailable")}</div>
-            ) : filteredEntries.length === 0 ? (
-              <div className="px-3 py-2 text-sm text-muted-foreground">{tModels("noMatches")}</div>
-            ) : (
-              filteredEntries.map((entry) => {
-                const secondaryLabel = formatModelSecondaryLabel(entry);
-                const contextLabel = formatModelContextLabel(entry);
-                const isSelected = entry.id === normalizedValue;
-                return (
-                  <button
-                    key={entry.id}
-                    type="button"
-                    role="option"
-                    aria-selected={isSelected}
-                    onMouseDown={(event) => {
-                      event.preventDefault();
-                      onChange(entry.id);
-                      closePicker();
-                    }}
-                    className={cn(
-                      "mt-1 flex w-full items-start justify-between gap-3 rounded-xl px-3 py-2.5 text-left transition-colors",
-                      isSelected ? "bg-accent text-accent-foreground" : "hover:bg-accent/50",
-                    )}
+              {entries.length === 0 ? (
+                <div className="px-3 py-2 text-sm text-muted-foreground">{tModels("noneAvailable")}</div>
+              ) : filteredEntries.length === 0 ? (
+                <div className="px-3 py-2 text-sm text-muted-foreground">{tModels("noMatches")}</div>
+              ) : (
+                usableEntries.map((entry) => (
+                  <ModelOption key={entry.id} entry={entry} selected={entry.id === normalizedValue} onSelect={() => select(entry.id)} />
+                ))
+              )}
+            </div>
+            {lockedEntries.length > 0 ? (
+              <>
+                <div className="mt-2 space-y-1.5 rounded-xl bg-info/10 px-3 py-2.5 text-xs" onClick={keepOpen}>
+                  <div id={`${lockedId}-title`} className="flex items-center gap-1.5 font-medium text-info">
+                    <User aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+                    {t("subscriptionTitle")}
+                  </div>
+                  <p id={`${lockedId}-hint`} className="text-muted-foreground">{t("subscriptionHint")}</p>
+                  <Link
+                    href="/settings/account#chatgpt"
+                    onClick={closePicker}
+                    className="inline-flex items-center gap-1 font-medium text-primary underline underline-offset-4"
                   >
-                    <span className="min-w-0 flex-1">
-                      <span className="block break-all font-mono text-xs font-medium leading-tight">{entry.id}</span>
-                      {secondaryLabel && (
-                        <span className="mt-0.5 block break-all text-xs text-muted-foreground">{secondaryLabel}</span>
-                      )}
-                      {contextLabel && (
-                        <span className="mt-0.5 block text-[11px] text-muted-foreground">{contextLabel}</span>
-                      )}
-                    </span>
-                    {isSelected && <Check className="h-4 w-4 shrink-0" />}
-                  </button>
-                );
-              })
-            )}
+                    {t("connect")}
+                    <ArrowRight aria-hidden="true" className="h-3.5 w-3.5" />
+                  </Link>
+                </div>
+                <div role="listbox" aria-labelledby={`${lockedId}-title`}>
+                  {lockedEntries.map((entry) => (
+                    <ModelOption
+                      key={entry.id}
+                      entry={entry}
+                      selected={entry.id === normalizedValue}
+                      onSelect={() => select(entry.id)}
+                      lockedHintId={`${lockedId}-hint`}
+                    />
+                  ))}
+                </div>
+              </>
+            ) : null}
           </div>
         </div>
       )}

@@ -707,6 +707,12 @@
             "memoryAgentPrompt": "Agent prompt"
         }
     },
+    "modelPicker": {
+        "subscriptionTitle": "ChatGPT subscription · needs your own account",
+        "subscriptionHint": "These models run on your own ChatGPT plan, not through the platform.",
+        "connect": "Connect ChatGPT subscription",
+        "lockedNotice": "{count, plural, one {The {role, select, agent {agent} other {sentinel}} model {model} runs} other {The agent and sentinel models run}} on your own ChatGPT plan, which is not connected. Connect it or choose another model."
+    },
     "platformSettings": {
         "status": {
             "loading": "Loading platform settings",

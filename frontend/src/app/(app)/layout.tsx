@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { Menu, X } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { AppShellProvider, OpenSidebarProvider, useAppShell } from "@/components/app-shell-context";
+import { ChatGptConnectionProvider } from "@/components/chatgpt-connection";
 import { ConnectForm } from "@/components/connect-form";
 import { showsSessionHeader } from "@/components/session-header";
 import { Sidebar } from "@/components/sidebar";
@@ -124,7 +125,9 @@ function AppChrome({ children }: { children: ReactNode }) {
           </div>
         </div>}
 
-        <OpenSidebarProvider value={openSidebar}>{children}</OpenSidebarProvider>
+        <OpenSidebarProvider value={openSidebar}>
+          <ChatGptConnectionProvider server={shell.server} token={shell.token}>{children}</ChatGptConnectionProvider>
+        </OpenSidebarProvider>
       </main>
 
       {shell.pendingArchive ? (
