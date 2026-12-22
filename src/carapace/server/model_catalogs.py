@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 
 from ..codex_auth import CodexAccounts
@@ -104,8 +104,19 @@ async def _fetch_from_endpoint(connection: ModelConnection) -> list[CatalogModel
             return await fetch_openai_compatible_catalog(base_url, api_key)
 
 
-def with_catalog(entries: Iterable[AvailableModelEntry], prefix: str, listing: Listing) -> list[AvailableModelEntry]:
-    """*entries* with what the *listing* of the connection *prefix* says. A model that isn't listed keeps its record."""
+def listed_names(entries: Iterable[AvailableModelEntry], prefix: str) -> set[str]:
+    """The models of the connection *prefix* that its provider has listed so far, by the provider's names."""
+    return {entry.name for entry in entries if entry.connection.prefix == prefix and entry.catalog is not None}
+
+
+def with_catalog(
+    entries: Iterable[AvailableModelEntry], prefix: str, listing: Listing, *, listed_before: Collection[str]
+) -> list[AvailableModelEntry]:
+    """*entries* with what the *listing* of the connection *prefix* says. A model that isn't listed keeps its record.
+
+    Only the models in *listed_before*, the ``listed_names()`` from before the listing was requested, can be gone. One
+    that was added while the provider answered comes from a newer listing.
+    """
     listed = {model.name: model for model in listing.models}
     # A proxy can answer with an empty list before it has loaded its models.
     complete = listing.complete and bool(listed)
@@ -116,7 +127,6 @@ def with_catalog(entries: Iterable[AvailableModelEntry], prefix: str, listing: L
         if entry.name in listed:
             return entry.model_copy(update={"catalog": listed[entry.name], "gone": False})
         # Providers also accept names that they never list, such as aliases or what a proxy's wildcard route matches.
-        was_listed = entry.catalog is not None
-        return entry.model_copy(update={"gone": True}) if complete and was_listed else entry
+        return entry.model_copy(update={"gone": True}) if complete and entry.name in listed_before else entry
 
     return [updated(entry) for entry in entries]

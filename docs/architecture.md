@@ -200,7 +200,8 @@ A **connection** is one endpoint plus one credential. Every model belongs to exa
 | OpenRouter | | `OPENROUTER_API_KEY` (`OPENROUTER_APP_URL` and `OPENROUTER_APP_TITLE` are read as well) |
 | ChatGPT subscription | | takes no key: every user connects their own account, see [chatgpt-subscription.md](chatgpt-subscription.md) |
 
-- **Key**: a value stored in the database, the name of an environment variable, or the path of a file on the server (see [Secrets](#secrets)). The API never returns a stored value, only that there is one.
+- **Key**: a value stored in the database, the name of an environment variable, or the path of a file on the server (see [Secrets](#secrets)). The API never returns a stored value, only that there is one. When the scheme, host or port of the base URL changes, the key has to be entered again, so that it never goes to another server unnoticed.
+- **Base URL**: without a user name or password. Migrated ones that have them keep working until the connection is edited.
 - **API**: OpenAI, LiteLLM and OpenAI-compatible connections use Chat Completions or the Responses API. The default is Responses for OpenAI and Chat Completions for the other two.
 - **Prefix**: identifies the connection and starts the ID of every new model, `<prefix>:<provider's name>`. It is unique and fixed.
 - **Fixed after creation**: a connection's prefix and type, and a model's ID, connection and provider's name. Roles, sessions, automations and stored usage refer to the ID. The one exception is switching between LiteLLM and OpenAI-compatible, which are priced the same way.
@@ -242,7 +243,7 @@ Several models can use the same provider model with different settings, e.g. one
 **Catalog sync**: carapace reads the model lists of all connections that have one at startup, then once a day, when a connection is saved, and on demand. A sync updates what the provider says about each model, which applies to every setting that an admin left empty. It never adds or removes a model. An instance that still runs on the built-in models is not synced by itself: that starts once an admin saves something under **Models** or **Defaults**, or once a sync that they start themselves finds something new about a model.
 
 - A model that the provider listed before but no longer does is **gone**: users can't select it any more, but roles, sessions and automations that use it keep it, and requests still go out. It comes back as soon as a sync lists it again.
-- A model that was never listed is left alone. Providers accept names that they don't list, such as aliases or what a proxy's wildcard route matches.
+- A model that was never listed is left alone. Providers accept names that they don't list, such as aliases or what a proxy's wildcard route matches. So is one that was added while the provider was answering.
 - A failed sync changes no model. The connection keeps the time of its last successful sync and records since when it is unreachable and why.
 - An empty list marks nothing as gone: a proxy can answer before it has loaded its models. For ChatGPT, a model is only gone if the list could be read for every connected user, because [each plan has its own](chatgpt-subscription.md#model-catalog).
 - Running sessions keep their prompt cache: nothing in the system prompt or the tool definitions depends on what a provider reports.

@@ -50,6 +50,11 @@ function defaultApi(type: ConnectionType): OpenAIApi {
   return type === "openai" ? "responses" : "chat";
 }
 
+/** Scheme, host and port as written, without a user name and password. The server compares the same, and rejects other URLs. */
+function serverOf(baseUrl: string): string | undefined {
+  return /^(https?:\/\/)(?:[^/?#]*@)?([^/?#]*)/.exec(baseUrl.trim())?.slice(1).join("").toLowerCase();
+}
+
 /** The usual prefix of the type, numbered like the server does it for migrated connections. */
 export function suggestedPrefix(type: ConnectionType, taken: string[]): string {
   const base = DEFAULT_PREFIXES[type] ?? type;
@@ -95,7 +100,11 @@ export function ConnectionDialog({
   const name = typedName ?? t(`types.${type}`);
   const prefix = connection?.prefix ?? typedPrefix ?? suggestedPrefix(type, takenPrefixes);
   const api = typedApi ?? defaultApi(type);
-  const keepsStoredKey = source === "raw" && storedSource === "raw" && !secret;
+  const hasStoredKey = source === "raw" && storedSource === "raw";
+  const typedServer = serverOf(baseUrl);
+  // A stored key never goes to another server.
+  const needsNewKey = hasStoredKey && isSelfHosted(type) && typedServer !== undefined && typedServer !== serverOf(connection?.base_url ?? "");
+  const keepsStoredKey = hasStoredKey && !needsNewKey && !secret;
   const typeOptions = !connection ? CONNECTION_TYPES : isSelfHosted(connection.type) ? SELF_HOSTED : [];
 
   function changeSource(next: SecretSource): void {
@@ -192,14 +201,17 @@ export function ConnectionDialog({
                 type={source === "raw" ? "password" : "text"}
                 value={secret}
                 disabled={saving}
+                required={needsNewKey}
                 aria-label={t(`values.${source}`)}
-                placeholder={source === "raw" && storedSource === "raw" ? t("keepKey") : t(`values.${source}`)}
+                aria-describedby={needsNewKey ? "connection-new-key-hint" : undefined}
+                placeholder={hasStoredKey && !needsNewKey ? t("keepKey") : t(`values.${source}`)}
                 autoComplete="new-password"
                 spellCheck={false}
                 onChange={(event) => setSecret(event.target.value)}
                 className={cn(inputClassName, "font-mono")}
               />
             )}
+            {needsNewKey ? <p id="connection-new-key-hint" className="text-xs text-muted-foreground">{t("newKeyHint")}</p> : null}
           </div>
         ) : type === "chatgpt" ? (
           <p className="text-sm text-muted-foreground">{t("chatgptHint")}</p>

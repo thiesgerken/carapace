@@ -2255,6 +2255,67 @@ async def test_a_database_error_ends_neither_the_other_syncs_nor_the_loop(
     assert recorded == ["proxy"]
 
 
+async def test_a_failed_database_read_only_skips_its_round(client, admin_auth_headers, litellm_offers, monkeypatch):
+    _add_proxy(client, admin_auth_headers)
+    before = srv._platform_store.load_syncs()["proxy"].synced_at
+    load = srv._platform_store.load_catalog
+    reads: list[Exception | None] = [OSError("top-secret host is unreachable"), None]
+
+    def load_catalog():
+        if error := reads.pop(0):
+            raise error
+        return load()
+
+    monkeypatch.setattr(srv._platform_store, "load_catalog", load_catalog)
+    synced: list[tuple[float, bool]] = []
+
+    async def next_day(seconds: float) -> None:
+        synced.append((seconds, srv._platform_store.load_syncs()["proxy"].synced_at != before))
+        if len(synced) == 2:
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(catalog_sync.asyncio, "sleep", next_day)
+    logged: list[str] = []
+    handler = logger.add(logged.append)
+    with pytest.raises(asyncio.CancelledError):
+        await catalog_sync.catalog_sync_loop()
+    logger.remove(handler)
+
+    assert synced == [(86_400, False), (86_400, True)]
+    assert "Catalog sync failed: OSError" in "".join(logged)
+    assert "top-secret" not in "".join(logged)
+
+
+async def test_a_model_added_during_a_sync_is_not_gone(client, admin_auth_headers, monkeypatch):
+    old, new = CatalogModel(name="old"), CatalogModel(name="new")
+    asked, answered = asyncio.Event(), asyncio.Event()
+    delay = False
+
+    async def fetch(_base_url: str, _api_key: str | None) -> list[CatalogModel]:
+        if not delay:
+            return [old, new]
+        asked.set()
+        await answered.wait()
+        return [CatalogModel(name="unrelated")]
+
+    monkeypatch.setattr(model_catalogs, "fetch_litellm_catalog", fetch)
+    _add_proxy(client, admin_auth_headers)
+    _add_model(client, admin_auth_headers, "proxy", name="old")
+    [connection] = [c for c in srv._config.agent.connections if c.prefix == "proxy"]
+    delay = True
+    sync = asyncio.create_task(catalog_sync.sync_connection(connection))
+    await asyncio.wait_for(asked.wait(), timeout=5)
+    delay = False
+    assert _add_model(client, admin_auth_headers, "proxy", name="new").status_code == 201
+    answered.set()
+    await sync
+
+    def gone() -> dict[str, bool]:
+        return {e.name: e.gone for e in srv._config.agent.available_models if e.connection.prefix == "proxy"}
+
+    assert gone() == {"old": True, "new": False}
+
+
 async def test_a_slow_connection_does_not_delay_the_others(client, admin_auth_headers, litellm_offers, monkeypatch):
     _add_proxy(client, admin_auth_headers)
     _add_model(client, admin_auth_headers, "proxy", name=_FLASH.name)
@@ -2357,6 +2418,7 @@ def test_admin_adds_a_connection_and_models_to_it(client, admin_auth_headers, li
         ({"type": "other"}, "Connections of this type cannot be added."),
         ({"base_url": None}, "a connection of type 'openai-compatible' requires base_url"),
         ({"base_url": "llm.example.com"}, "The base URL must start with http:// or https://"),
+        ({"base_url": "https://user:pw@llm.example.com/v1"}, "The base URL must not contain a user name or password."),
         ({"prefix": "with:colon"}, "String should match pattern"),
         ({"prefix": "with space"}, "String should match pattern"),
         ({"name": " "}, "String should have at least 1 character"),
@@ -2397,6 +2459,77 @@ def test_a_new_key_applies_to_all_models_of_the_connection_at_once(client, admin
     stored = srv._platform_store.assemble_agent_config(AgentConfig())
     [connection] = [c for c in stored.connections if c.prefix == "local"]
     assert connection.api_key == Secret(raw="rotated-secret")
+
+
+@pytest.fixture
+def asked_servers(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str | None]]:
+    """URL and key of every request for the model list of an OpenAI-compatible server."""
+    asked: list[tuple[str, str | None]] = []
+
+    async def fetch(base_url: str, api_key: str | None) -> list[CatalogModel]:
+        asked.append((base_url, api_key))
+        return []
+
+    monkeypatch.setattr(model_catalogs, "fetch_openai_compatible_catalog", fetch)
+    return asked
+
+
+@pytest.mark.parametrize("key", [{}, {"api_key": {"source": "raw"}}])
+@pytest.mark.parametrize(
+    "base_url", ["http://llm.example.com/v1", "https://127.0.0.1:1234/v1", "http://127.0.0.1:1235/v1"]
+)
+def test_a_stored_key_is_not_sent_to_another_server(client, admin_auth_headers, asked_servers, base_url, key):
+    _use_local_model()
+    url = "/api/admin/platform/connections/local"
+
+    # Also what a form sends that was opened before the connection got its current server and key.
+    resp = client.put(url, headers=admin_auth_headers, json=_LOCAL | {"base_url": base_url} | key)
+
+    assert resp.status_code == 422
+    assert resp.json()["detail"] == "The base URL points to another server than before. Enter the API key for it."
+    assert asked_servers == []
+    [stored] = [c for c in srv._config.agent.connections if c.prefix == "local"]
+    assert (stored.base_url, stored.api_key) == (_LOCAL["base_url"], Secret(raw="existing-secret"))
+
+    new_key = {"api_key": {"source": "raw", "value": "new-secret"}}
+    assert client.put(url, headers=admin_auth_headers, json=_LOCAL | {"base_url": base_url} | new_key).is_success
+    assert asked_servers == [(base_url, "new-secret")]
+
+
+def test_a_reference_to_a_key_has_to_be_repeated_for_another_server(
+    client, admin_auth_headers, asked_servers, monkeypatch
+):
+    monkeypatch.setenv("LOCAL_KEY", "from-the-environment")
+    connection = ModelConnection.model_validate(_LOCAL | {"prefix": "local", "api_key": {"env": "LOCAL_KEY"}})
+    _use_agent_config(model_entry(SONNET), AvailableModelEntry(connection=connection, name="qwen", id="local:qwen"))
+    url = "/api/admin/platform/connections/local"
+    moved = _LOCAL | {"base_url": "http://llm.example.com/v1"}
+
+    assert client.put(url, headers=admin_auth_headers, json=moved).status_code == 422
+    assert asked_servers == []
+
+    reference = {"api_key": {"source": "env", "value": "LOCAL_KEY"}}
+    assert client.put(url, headers=admin_auth_headers, json=moved | reference).is_success
+    assert asked_servers == [("http://llm.example.com/v1", "from-the-environment")]
+
+
+def test_a_stored_key_stays_with_its_server(client, admin_auth_headers, asked_servers):
+    # A migrated URL can still have a user name and password. They have to go with the first edit.
+    migrated = _LOCAL | {
+        "prefix": "local",
+        "base_url": "http://user:pw@127.0.0.1:1234/v1",
+        "api_key": "existing-secret",
+    }
+    connection = ModelConnection.model_validate(migrated)
+    _use_agent_config(model_entry(SONNET), AvailableModelEntry(connection=connection, name="qwen", id="local:qwen"))
+    url = "/api/admin/platform/connections/local"
+
+    rejected = client.put(url, headers=admin_auth_headers, json=_LOCAL | {"base_url": migrated["base_url"]})
+    assert rejected.status_code == 422
+    assert rejected.json()["detail"] == "The base URL must not contain a user name or password."
+
+    assert client.put(url, headers=admin_auth_headers, json=_LOCAL | {"base_url": "http://127.0.0.1:1234"}).is_success
+    assert asked_servers == [("http://127.0.0.1:1234", "existing-secret")]
 
 
 def test_the_type_of_a_connection_is_fixed(client, admin_auth_headers):

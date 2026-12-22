@@ -861,6 +861,7 @@
                 "file": "Path of the file on the server"
             },
             "keepKey": "Keep the stored key",
+            "newKeyHint": "The base URL points to another server. Enter the API key for it, the stored one is not sent there.",
             "noKeyVariable": "Uses {variable} from the server's environment.",
             "noKeyVertex": "Uses the Google Cloud credentials from the server's environment.",
             "noKey": "Requests are sent without a key.",

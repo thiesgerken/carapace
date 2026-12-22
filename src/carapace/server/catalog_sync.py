@@ -9,7 +9,7 @@ from loguru import logger
 
 from ..model_catalog import CatalogError
 from ..models.config import ConnectionType, ModelConnection
-from .model_catalogs import fetch_connection_catalog, has_catalog, with_catalog
+from .model_catalogs import fetch_connection_catalog, has_catalog, listed_names, with_catalog
 from .platform_config import store_agent_config
 from .state import server_module
 
@@ -18,10 +18,10 @@ server = server_module()
 _INTERVAL_SECONDS = 24 * 3600
 
 
-def _log_unexpected(connection: ModelConnection, error: Exception) -> None:
-    """Without the message and loguru's variables, both of which can hold the connection's key."""
+def _log_unexpected(what: str, error: Exception) -> None:
+    """Without the message and loguru's variables, both of which can hold a connection's key."""
     where = "".join(traceback.format_tb(error.__traceback__))
-    logger.error(f"Catalog sync of the connection {connection.prefix!r} failed: {type(error).__name__}\n{where}")
+    logger.error(f"{what} failed: {type(error).__name__}\n{where}")
 
 
 async def sync_connection(connection: ModelConnection) -> None:
@@ -30,21 +30,23 @@ async def sync_connection(connection: ModelConnection) -> None:
         # Nothing is wrong with the connection. Its list needs a user's login, and nobody has one now.
         server._platform_store.clear_sync_failure(connection.prefix)
         return
+    what = f"Catalog sync of the connection {connection.prefix!r}"
+    listed_before = listed_names(server._config.agent.available_models, connection.prefix)
     listing, error = None, None
     try:
         listing = await fetch_connection_catalog(connection, server._codex_accounts)
     except CatalogError as exc:
         error = str(exc)
-        logger.warning(f"Catalog sync of the connection {connection.prefix!r} failed: {error}")
+        logger.warning(f"{what} failed: {error}")
     except Exception as exc:
         error = "Unexpected error, see the server's log"
-        _log_unexpected(connection, exc)
+        _log_unexpected(what, exc)
     agent = server._config.agent
     if connection not in agent.connections:
         # Changed or removed while the provider answered.
         return
     if listing is not None:
-        entries = with_catalog(agent.available_models, connection.prefix, listing)
+        entries = with_catalog(agent.available_models, connection.prefix, listing, listed_before=listed_before)
         # Mostly nothing changed. Then the active sessions can keep their models.
         if entries != agent.available_models:
             store_agent_config(agent.model_copy(update={"available_models": entries}))
@@ -64,10 +66,14 @@ async def sync_catalogs() -> None:
     results = await asyncio.gather(*map(sync_connection, connections), return_exceptions=True)
     for connection, result in zip(connections, results, strict=True):
         if isinstance(result, Exception):
-            _log_unexpected(connection, result)
+            _log_unexpected(f"Catalog sync of the connection {connection.prefix!r}", result)
 
 
 async def catalog_sync_loop() -> None:
     while True:
-        await sync_catalogs()
+        try:
+            await sync_catalogs()
+        except Exception as exc:
+            # Such as a database that is unavailable for a moment, which must not end the sync until the next restart.
+            _log_unexpected("Catalog sync", exc)
         await asyncio.sleep(_INTERVAL_SECONDS)
