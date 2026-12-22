@@ -186,7 +186,9 @@ async def test_openrouter_reads_modalities_parameters_and_reasoning() -> None:
                         ),
                         entry("b/mandatory", ["text"], reasoning={"mandatory": True}),
                         entry("c/image", ["image"]),
-                        entry("d/decisions", ["decisions"]),
+                        entry("d/decisions", ["decisions"], supported_parameters=["seed"]),
+                        entry("e/chat", ["text"], endpoints=["/api/v1/chat/completions", "/api/v1/responses"]),
+                        entry("e/chat:batch", ["text"], endpoints=["/api/v1/batches"]),
                     ]
                 }
             ]
@@ -206,11 +208,11 @@ async def test_openrouter_reads_modalities_parameters_and_reasoning() -> None:
             thinking_efforts=("low", "high"),
             **known,
         ),
-        CatalogModel(
-            name="b/mandatory", kind=ModelKind.chat, tools=False, thinking=True, thinking_optional=False, **known
-        ),
-        CatalogModel(name="c/image", kind=ModelKind.image, tools=False, thinking=False, **known),
+        CatalogModel(name="b/mandatory", kind=ModelKind.chat, thinking=True, thinking_optional=False, **known),
+        CatalogModel(name="c/image", kind=ModelKind.other, **known),
         CatalogModel(name="d/decisions", kind=ModelKind.other, tools=False, thinking=False, **known),
+        CatalogModel(name="e/chat", kind=ModelKind.chat, **known),
+        CatalogModel(name="e/chat:batch", kind=ModelKind.other, **known),
     ]
 
 
@@ -312,6 +314,17 @@ async def test_lm_studio_adds_metadata_from_its_own_api() -> None:
 
 
 @pytest.mark.asyncio
+async def test_vllm_reports_the_context_window() -> None:
+    entry = {"id": "org/model", "object": "model", "owned_by": "vllm", "root": "org/model", "max_model_len": 32_768}
+    server = _Server(**{"/v1/models": [{"data": [entry]}]})
+
+    models = await fetch_openai_compatible_catalog(LOCAL_URL, None, transport=server.transport)
+
+    assert models == [CatalogModel(name="org/model", context_window=32_768)]
+    assert len(server.requests) == 1
+
+
+@pytest.mark.asyncio
 async def test_other_compatible_servers_list_names_without_metadata() -> None:
     server = _Server(**{"/v1/models": [{"data": [{"id": "plain", "object": "model"}]}]})
 
@@ -339,3 +352,17 @@ async def test_a_key_that_the_server_quotes_is_not_part_of_the_error(status: int
         await fetch_openai_compatible_catalog(LOCAL_URL, "sk-secret", transport=transport)
 
     assert "sk-secret" not in str(error.value)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("host", ["127.0.0.1:9", "llm.example.com:port"])
+@pytest.mark.parametrize("password", ["hunter2", "hun/ter2"])
+async def test_credentials_in_the_url_are_not_part_of_the_error(host: str, password: str) -> None:
+    def refuse(_request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused")
+
+    with pytest.raises(CatalogError) as error:
+        await fetch_openai_catalog(f"https://user:{password}@{host}/v1", "key", transport=httpx.MockTransport(refuse))
+
+    assert str(error.value).startswith(f"https://{host}/v1/models is not")
+    assert "hun" not in str(error.value) and "user" not in str(error.value)

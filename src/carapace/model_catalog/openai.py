@@ -20,17 +20,23 @@ class _Meta(BaseModel):
 
 
 class _Model(BaseModel):
-    """An entry of ``GET /v1/models``. OpenAI reports only the ID, the other fields are llama.cpp's."""
+    """An entry of ``GET /v1/models``. OpenAI reports only the ID, the other fields are llama.cpp's and vLLM's."""
 
     id: str
     architecture: _Architecture | None = None
     meta: _Meta | None = None
     # Only from llama.cpp's router.
     context_length: int | None = None
+    # Only from vLLM.
+    max_model_len: int | None = None
+
+    @property
+    def context_window(self) -> int | None:
+        return self.context_length or (self.meta.n_ctx if self.meta else None) or self.max_model_len or None
 
     @property
     def described(self) -> bool:
-        return any(field is not None for field in (self.architecture, self.meta, self.context_length))
+        return any(field is not None for field in (self.architecture, self.meta, self.context_window))
 
 
 class _Models(BaseModel):
@@ -92,7 +98,7 @@ def _catalog_model(model: _Model) -> CatalogModel:
     return CatalogModel(
         name=model.id,
         kind=_llama_kind(model.architecture),
-        context_window=model.context_length or (model.meta.n_ctx if model.meta else None) or None,
+        context_window=model.context_window,
         vision=_llama_vision(model),
     )
 
