@@ -3262,25 +3262,32 @@ def test_own_default_models_apply_to_every_session_without_a_selection(client, a
     assert (state.budget.tool_calls, state.budget.cost_usd) == (3, Decimal("1.50"))
 
 
-def test_an_own_sentinel_default_without_its_key_blocks_neither_the_session_nor_an_admin(
-    client, auth_headers, admin_auth_headers
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ({"api_key": {"source": "env", "value": "CARAPACE_TEST_UNSET_KEY"}}, "'CARAPACE_TEST_UNSET_KEY' is not set"),
+        ({"enabled": False}, "sentinel model 'local:qwen' is disabled"),
+    ],
+)
+def test_an_unusable_own_sentinel_default_only_fails_the_turn(
+    client, auth_headers, admin_auth_headers, change: dict[str, Any], reason: str
 ):
     _use_local_model()
     store_agent_config(srv._config.agent)
     default = {"default_models": {"sentinel": "local:qwen"}}
     assert client.patch("/api/user/settings", headers=auth_headers, json=default).status_code == 200
-    active = srv._engine.get_or_activate(client.post("/api/sessions", headers=auth_headers).json()["session_id"])
-    connection = _LOCAL | {"api_key": {"source": "env", "value": "CARAPACE_TEST_UNSET_KEY"}}
+    sid = client.post("/api/sessions", headers=auth_headers).json()["session_id"]
+    srv._engine.get_or_activate(sid)
 
-    saved = client.put("/api/admin/platform/connections/local", headers=admin_auth_headers, json=connection)
-
-    assert saved.status_code == 200
-    assert client.patch("/api/user/settings", headers=auth_headers, json={"default_models": {}}).status_code == 200
-    assert client.patch("/api/user/settings", headers=auth_headers, json=default).status_code == 200
-    srv._engine.deactivate(active.state.session_id)
-    reopened = srv._engine.get_or_activate(active.state.session_id)
-    with pytest.raises(ValueError, match="'CARAPACE_TEST_UNSET_KEY' is not set"):
-        srv._engine._build_deps(reopened)
+    url = "/api/admin/platform/connections/local"
+    assert client.put(url, headers=admin_auth_headers, json=_LOCAL | change).status_code == 200
+    for attributes in ({"ask_mode": True}, {"unattended": True}):
+        switched = client.patch(f"/api/sessions/{sid}", headers=auth_headers, json={"attributes": attributes})
+        assert switched.status_code == 200
+    srv._engine.reset_user_models("thies")
+    srv._engine.deactivate(sid)
+    with pytest.raises(ValueError, match=reason):
+        srv._engine._build_deps(srv._engine.get_or_activate(sid))
 
 
 def test_an_admin_changes_the_defaults_of_active_sessions(client, auth_headers, admin_auth_headers):

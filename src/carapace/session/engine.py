@@ -15,7 +15,7 @@ from collections.abc import Awaitable, Callable, Generator, Sequence
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 from loguru import logger
 from pydantic_ai.messages import (
@@ -36,6 +36,7 @@ from ..models.config import Config
 from ..models.credentials import CredentialRegistryProtocol
 from ..models.session import (
     MemorySnapshot,
+    ModelType,
     SessionAttributes,
     SessionFork,
     SessionOwner,
@@ -337,8 +338,7 @@ class SessionEngine(
         security.load_sentinel_state()
         knowledge_dir = self._knowledge_dir_for_session(session_id)
         sentinel = Sentinel(
-            # Never disabled, unlike the session's own model, which _restore_persisted_model_overrides() sets.
-            model=self._config.agent.sentinel_model,
+            model=state.sentinel_model_name or self._default_model_id(owner, "sentinel"),
             user=owner,
             knowledge_dir=knowledge_dir,
             skill_builds=self._skill_builds,
@@ -377,7 +377,7 @@ class SessionEngine(
             title_model_name=state.title_model_name,
             compaction_model_name=state.compaction_model_name,
         )
-        self._restore_persisted_model_overrides(active)
+        self._drop_invalid_overrides(active, get_args(ModelType))
         self._active[session_id] = active
 
         # Wire security callbacks so domain escalation / info works
@@ -558,8 +558,8 @@ class SessionEngine(
     ) -> Deps:
         assert active.security is not None and active.sentinel is not None
         self.assert_models_enabled(active)
-        if active.sentinel_outdated:
-            self.set_sentinel_model(active)
+        # Built now rather than at the first review, so that the turn reports a sentinel model it can't use.
+        _ = active.sentinel.agent
         session_id = active.state.session_id
         agent_model_id = self.model_id(active, "agent")
         agent_model = active.agent_model

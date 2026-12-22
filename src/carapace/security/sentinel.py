@@ -384,7 +384,8 @@ class Sentinel:
         # Server-side compaction for a sentinel model, looked up again whenever the model changes.
         self._provider_compaction = provider_compaction
         self._on_provider_compaction_rejected = on_provider_compaction_rejected
-        self._agent = self._create_agent()
+        # Built on first use, so that a model that is disabled or lacks its key only fails what needs the agent.
+        self._agent: Agent[SentinelDeps, _SentinelOutput] | None = None
         # (skill, path) -> the build key it was read under, which changes with any change of the skill.
         self._skill_file_cache: dict[tuple[str, str], str] = {}
         self._eval_skill_reads: int = 0
@@ -398,13 +399,15 @@ class Sentinel:
 
     @property
     def agent(self) -> Agent[SentinelDeps, _SentinelOutput]:
-        """The agent evaluations run on."""
+        """The agent evaluations run on. Raises if its model is disabled or can't be built."""
+        if self._agent is None:
+            self._agent = self._create_agent()
         return self._agent
 
     def set_model(self, model: str) -> None:
-        """Switch the sentinel model, recreating the internal agent."""
+        """Switch the sentinel model."""
         self._model = model
-        self._agent = self._create_agent()
+        self._agent = None
 
     def set_model_runtime(
         self,
@@ -417,7 +420,7 @@ class Sentinel:
             self._model = model
         self._model_factory = model_factory
         self._model_entry_resolver = model_entry_resolver
-        self._agent = self._create_agent()
+        self._agent = None
 
     def set_policy(self, *, ask_mode: bool | None = None, unattended: bool | None = None) -> None:
         """Update live mutable policy flags without discarding sentinel conversation state."""
@@ -430,7 +433,7 @@ class Sentinel:
             changed = True
 
         if changed:
-            self._agent = self._create_agent()
+            self._agent = None
 
     def _load_system_prompt(self, _ctx: RunContext[SentinelDeps]) -> str:
         return self._system_prompt()
@@ -648,7 +651,7 @@ class Sentinel:
                 in_flight = "sentinel"
                 if session.skill_reads_due:
                     prompt = _with_skill_reads(prompt, session)
-                result = await self._agent.run(
+                result = await self.agent.run(
                     prompt,
                     deps=SentinelDeps(agent_reads_verdict=agent_reads_verdict),
                     message_history=session.sentinel_messages or None,
@@ -756,7 +759,7 @@ class Sentinel:
         def rejected(reason: str) -> None:
             on_rejected(model, reason)
             # The agent carries the setting: rebuild it, so the next evaluation goes out without it.
-            self._agent = self._create_agent()
+            self._agent = None
 
         return [provider.capability, ProviderCompactionRejectionCapability(rejected)]
 

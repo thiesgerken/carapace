@@ -217,7 +217,7 @@ async def test_sentinel_timeout_between_requests_leaves_the_completed_context_al
     # real deadline would race the first request's bookkeeping on a slow runner; this one must just never fire.
     sentinel = _sentinel(tmp_path, ReplayStreamModel(_call_tool), timeout=timedelta(hours=1))
 
-    @sentinel._agent.tool_plain
+    @sentinel.agent.tool_plain
     async def tool_cut_by_timeout() -> str:
         raise TimeoutError
 

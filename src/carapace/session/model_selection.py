@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Protocol, get_args
 
 from loguru import logger
@@ -50,21 +50,6 @@ class SessionModelMixin(SessionModelHost):
         """The catalog id of the model that *role* runs on: the session's selection, or else its owner's default."""
         selected: str | None = getattr(active, f"{role}_model_name")
         return selected or self._default_model_id(active.owner, role)
-
-    def set_sentinel_model(self, active: ActiveSession) -> None:
-        """Put the sentinel on the session's model. Raises if that model is disabled or can't be built."""
-        if active.sentinel is None:
-            return
-        active.sentinel_outdated = True
-        active.sentinel.set_model(self.model_id(active, "sentinel"))
-        active.sentinel_outdated = False
-
-    def _try_sentinel_model(self, active: ActiveSession) -> None:
-        """``set_sentinel_model()`` outside a turn, where nobody would see the error: the next turn reports it."""
-        try:
-            self.set_sentinel_model(active)
-        except Exception as exc:
-            _logger().warning(f"The sentinel of session {active.state.session_id} can't use its model: {exc}")
 
     @property
     def available_models(self) -> list[str]:
@@ -136,28 +121,13 @@ class SessionModelMixin(SessionModelHost):
         self._model_factory = model_factory
         for active in self._active.values():
             active.agent_model = None
-            if active.sentinel is None:
-                continue
-            active.sentinel_outdated = True
-            try:
+            self._drop_invalid_overrides(active, ["sentinel"])
+            if active.sentinel is not None:
                 active.sentinel.set_model_runtime(
                     model=self.model_id(active, "sentinel"),
                     model_factory=model_factory,
                     model_entry_resolver=self._resolve_model_entry,
                 )
-                active.sentinel_outdated = False
-            except Exception as exc:
-                selected = active.sentinel_model_name
-                _logger().warning(
-                    f"The sentinel of session {active.state.session_id} can't use its model after a platform config "
-                    + f"update: {exc}. {'Its next turn reports it.' if selected is None else 'It loses its selection.'}"
-                )
-                if selected is None or isinstance(exc, DisabledModelError):
-                    continue
-                active.sentinel_model_name = None
-                active.state.sentinel_model_name = None
-                self._session_mgr.save_state(active.state)
-                self._try_sentinel_model(active)
 
     def reset_user_models(self, user: str) -> None:
         """Rebuild the cached models of *user*'s active sessions.
@@ -169,37 +139,30 @@ class SessionModelMixin(SessionModelHost):
             if active.owner != user:
                 continue
             active.agent_model = None
-            self._try_sentinel_model(active)
+            if active.sentinel is not None:
+                active.sentinel.set_model(self.model_id(active, "sentinel"))
 
-    def _restore_persisted_model_overrides(self, active: ActiveSession) -> None:
-        """Validate restored overrides, falling back to defaults when they are no longer usable.
+    def _drop_invalid_overrides(self, active: ActiveSession, roles: Sequence[ModelType]) -> None:
+        """Fall back to the defaults where a selected model no longer exists or can't be built.
 
         A disabled model is kept as the override: no silent fallback, the next request fails with
         the disabled-model error so the user sees why nothing runs.
         """
-        state_changed = False
-        for role in get_args(ModelType):
+        for role in roles:
             name: str | None = getattr(active, f"{role}_model_name")
             if name is None:
                 continue
             try:
-                model = self._resolve_model(name, active.owner)
+                self._resolve_model(name, active.owner)
             except DisabledModelError:
                 continue
             except Exception as exc:
                 _logger().warning(
-                    f"Persisted {role} model override {name!r} for session {active.state.session_id} "
-                    + f"is no longer valid: {exc}. Falling back to the default."
+                    f"The {role} model {name!r} of session {active.state.session_id} is no longer valid: {exc}. "
+                    + "Falling back to the default."
                 )
                 self._apply_model_override(active, role, None)
-                state_changed = True
-            else:
-                if role == "agent":
-                    active.agent_model = model
-        self._try_sentinel_model(active)
-
-        if state_changed:
-            self._session_mgr.save_state(active.state)
+                self._session_mgr.save_state(active.state)
 
     def update_session_model_overrides(
         self, session_id: str, overrides: Mapping[ModelType, str | None]
@@ -233,7 +196,8 @@ class SessionModelMixin(SessionModelHost):
         elif model_type == "sentinel":
             active.sentinel_model_name = name
             active.state.sentinel_model_name = name
-            self._try_sentinel_model(active)
+            if active.sentinel is not None:
+                active.sentinel.set_model(self.model_id(active, "sentinel"))
         elif model_type == "title":
             active.title_model_name = name
             active.state.title_model_name = name
