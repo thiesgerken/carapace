@@ -1,6 +1,112 @@
 # CHANGELOG
 
 
+## v0.241.0 (2026-12-22)
+
+### ✨ Introduce new features
+
+- feat: Disable a whole model connection
+- feat: Show prices in the model picker, and link models by the user's defaults
+- feat: List the connections in use first
+- feat: Show what models cost
+- feat(models): sync the models with their providers' catalogs
+- feat(models): show the last sync and models that are gone
+- feat(models): offer the ChatGPT catalog for its connection
+- feat(models): read the ChatGPT catalog with the connected users' logins
+- feat(models): pick models from the list of every provider that has one
+- feat(models): read the catalogs of the other providers
+- feat(models): pick the models of a LiteLLM connection from its list
+- feat(models): models follow what their provider reports
+- feat(models): model rows and a panel that saves one model
+- feat(models): logos for connection types and model families
+- feat(models): lock ChatGPT models until the user connects a subscription
+- feat(models): dialog to pick models from a connection's catalog
+- feat(models): read the model catalog of a LiteLLM proxy
+- feat(admin): split platform settings into Models and Defaults
+
+### 🐛 Fix a bug
+
+- fix: Change the ChatGPT login of all sessions despite a disabled sentinel model
+- fix: Leave the models of a disabled connection out of the default roles
+- fix: Don't show models as free when LiteLLM knows no price
+- fix: Keep stored keys on their server and make the catalog sync more robust
+- fix(models): keep the ChatGPT notice for models that are gone
+- fix: Prefer llama.cpp's real context window to the trained one
+- fix: Leave a fresh database empty until an admin saves a catalog
+- fix(models): keep the catalog sync going and never forget what is known
+- fix(models): leave OpenAI's own API alone and say what older Claude models reject
+- fix(models): offer no batch-only models, read vLLM's context window
+- fix(models): send the thinking setting to models behind a proxy
+- fix(models): keep keys out of errors and vision out of the prompt prefix
+- fix(chat): clear the composer's speech support timer on unmount
+- fix(models): protect stored model IDs and keep proxies off OpenAI's prefix
+- fix: migration 0037 no longer builds an endless list of prefixes
+- fix(models): keep the focus in the picker and send a locked ID as typed
+
+### 💄 Add or update the UI and style files
+
+- feat: Tidy the header of a model connection
+- fix: Narrow the gap before the dollar sign in German prices
+- fix: Set prices in the mono font, with the dollar sign on both amounts
+- fix: Show the dollar sign once per price, and tighten the columns
+- feat: Line up prices so that expensive models stand out
+- fix: Note missing tools only on models that may chat
+- fix: Show less in the add models dialog
+- feat(models): say why a sync fails and what a missing model means
+- style(models): one format for token counts, aligned labels
+- style(models): logos in the add dialog, one header row on phones
+- style(models): align the catalog header with its columns
+
+### 🔒️ Fix security or privacy issues
+
+- fix(models): keep every failure of a ChatGPT login to that user and out of the log
+- fix(models): never repeat a key that the provider quotes
+- fix(models): never send the OpenAI key from the environment to another host
+
+### 💬 Add or update text and literals
+
+- fix: Write out how many users have set up the ChatGPT connection
+- fix(models): say how to get a ChatGPT model list
+- feat(models): say that ChatGPT users sign in on their own
+
+### ♻️ Refactor code
+
+- refactor(models): drop an exception type that is already covered
+- refactor(models): record separately whether thinking can be turned off
+
+### 🌐 Internationalization and localization
+
+- i18n(models): keep the hint clear of other new texts
+
+### ⚡️ Improve performance
+
+- perf(models): go on with the list that was read to check a connection
+
+### 📝 Add or update documentation
+
+- docs: Say where the window for the compaction threshold comes from
+- docs: Say exactly when a fresh instance starts to sync
+- docs(models): name the connection tables and the catalog modules
+- docs(models): put a comment above the line it explains
+- docs(models): where the ChatGPT model list comes from
+- docs: model connections
+
+### 🚧 Work in progress
+
+- wip: group the Models page by connection
+- wip: connections own the endpoint and the credential
+- feat(models): lock ChatGPT models until the user connects a subscription
+
+### ✅ Add, update, or pass tests
+
+- test(models): only adding needs a server that is reachable
+- test(models): context sizes with three digits
+- test: models and keys follow their connection
+
+### 🎉 Begin a project
+
+- chore: start the model connections integration branch
+
 ## v0.240.7 (2026-12-22)
 
 ### 🐛 Fix a bug
