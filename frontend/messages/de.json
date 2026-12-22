@@ -874,6 +874,7 @@
             "save": "Speichern",
             "add": "Hinzufügen",
             "addModel": "Modell",
+            "addModels": "Modelle",
             "noModels": "Noch keine Modelle.",
             "keyStored": "Key gespeichert",
             "users": "Eingerichtet für {connected}/{total} Benutzer",

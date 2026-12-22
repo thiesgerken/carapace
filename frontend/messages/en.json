@@ -874,6 +874,7 @@
             "save": "Save",
             "add": "Add",
             "addModel": "Model",
+            "addModels": "Models",
             "noModels": "No models yet.",
             "keyStored": "Key stored",
             "users": "Set up for {connected}/{total} users",

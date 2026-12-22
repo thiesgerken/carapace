@@ -212,6 +212,7 @@ function ConnectionSection({ connection, disabled, error, onEdit, onRemove, onAd
   const { type, name, base_url: baseUrl, provider } = connection;
   const typeLabel = type === "other" ? provider : t(`types.${type}`);
   const details = [typeLabel === name ? null : typeLabel, baseUrl ? baseUrlHost(baseUrl) : null, connection.users ? t("ownSubscription") : null].filter((detail) => detail && detail !== name);
+  const addLabel = t(connection.has_catalog ? "addModels" : "addModel");
   const iconButton = "inline-flex h-10 w-10 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50";
   return (
     <section aria-label={name} className="rounded-2xl bg-surface">
@@ -228,9 +229,9 @@ function ConnectionSection({ connection, disabled, error, onEdit, onRemove, onAd
           {connection.users ? <SubscriptionUsers {...connection.users} /> : <ConnectionKey connection={connection} />}
         </div>
         <div className="flex items-center gap-1">
-          <SecondaryButton label={t("addModel")} disabled={disabled} onClick={onAddModel}>
+          <SecondaryButton label={addLabel} disabled={disabled} onClick={onAddModel}>
             <Plus className="h-4 w-4" />
-            <span className="hidden sm:inline">{t("addModel")}</span>
+            <span className="hidden sm:inline">{addLabel}</span>
           </SecondaryButton>
           <button type="button" disabled={disabled} onClick={onEdit} title={t("editTitle")} aria-label={t("edit", { name })} className={cn(iconButton, "hover:text-foreground")}>
             <Pencil className="h-4 w-4" />

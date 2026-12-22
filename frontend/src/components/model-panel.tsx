@@ -193,14 +193,14 @@ export function ModelPanel({ server, token, connection, model, roles, onClose, o
 
           <div className="relative space-y-1.5">
             <TextInput label={t("fields.maxInputTokens")} value={maxInputTokens} disabled={saving} placeholder={t("placeholders.compactionThresholdDefault", { tokens: defaultWindow.toLocaleString() })} onChange={setMaxInputTokens} />
-            {origin(t("fields.maxInputTokens"), maxInputTokens.trim() !== "", reported(reportedWindow), () => setMaxInputTokens(""))}
+            {origin(t("fields.maxInputTokens"), maxInputTokens.trim() !== "", reported(reportedWindow), () => setMaxInputTokens(""), "right-0 top-1")}
             {reportedWindow !== null && maxInputTokens.trim() ? (
               <p className="text-xs text-muted-foreground">{t("model.reportedWindow", { tokens: reportedWindow.toLocaleString() })}</p>
             ) : null}
           </div>
           <div className="relative">
             <TextInput label={t("fields.compactionThresholdTokens")} title={t("fields.compactionThresholdTokensHint")} value={compactAt} disabled={saving} placeholder={t("placeholders.compactionThresholdDefault", { tokens: defaultCompactionThreshold(Number(maxInputTokens.trim()) || defaultWindow).toLocaleString() })} onChange={setCompactAt} />
-            {origin(t("fields.compactionThresholdTokens"), compactAt.trim() !== "", t("model.automatic"), () => setCompactAt(""))}
+            {origin(t("fields.compactionThresholdTokens"), compactAt.trim() !== "", t("model.automatic"), () => setCompactAt(""), "right-0 top-1")}
           </div>
           <div className="relative space-y-1.5">
             <Choices

@@ -202,7 +202,7 @@ test("a row names only what deviates: another provider name, roles, thinking and
     assert.deepEqual(Array.from(container.querySelectorAll("li button")).map((item) => item.textContent), [
       "proxy:agentAgentSentinelTitle200k tokens",
       "proxy:offvendor/offThinking offDisabled1M tokens",
-      "legacyThinking: High, 2.05k tokens200k tokens",
+      "legacyThinking: High, 2k tokens200k tokens",
     ]);
   });
 });
@@ -328,7 +328,7 @@ test("the picker says why there is no catalog", async () => {
     ? Response.json({ connections: [listed] })
     : Response.json({ detail: "https://llm.example.com rejected the API key (HTTP 401)" }, { status: 422 }),
   async (container) => {
-    await click(button(container, "Model"));
+    await click(button(container, "Models"));
     await settle();
     assert.match(container.querySelector("dialog [role=alert]")?.textContent ?? "", /rejected the API key/);
   });

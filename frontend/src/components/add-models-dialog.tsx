@@ -1,12 +1,12 @@
 "use client";
 
 import { Loader2, Search, X } from "lucide-react";
-import { useLocale, useTranslations } from "next-intl";
+import { useTranslations } from "next-intl";
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 
 import { ModelLogo } from "@/components/brand-logos";
+import { compactTokens } from "@/components/model-row";
 import { numericLimit } from "@/components/platform-form";
-import { formatTokens } from "@/lib/memory";
 import { matchesQuery, mayChat, pickModel, type CatalogModel, type PickedModel } from "@/lib/model-catalog";
 import { cn } from "@/lib/utils";
 
@@ -27,10 +27,9 @@ const CatalogRow = memo(function CatalogRow({ model, picked, added, onToggle }: 
   onToggle: (name: string) => void;
 }) {
   const t = useTranslations("addModels");
-  const locale = useLocale();
   const facts = [
     { key: "kind", value: model.kind && t(`kinds.${model.kind}`) },
-    { key: "context", value: model.context_window && formatTokens(model.context_window, locale) },
+    { key: "context", value: model.context_window && compactTokens(model.context_window) },
     ...FACTS.map((key) => ({ key, value: model[key] === null ? null : t(model[key] ? "yes" : "no") })),
   ];
   return (
