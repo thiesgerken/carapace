@@ -219,11 +219,12 @@ A **connection** is one endpoint plus one credential. Every model belongs to exa
 | vLLM (as OpenAI-compatible) | the same | context window |
 | llama.cpp (as OpenAI-compatible) | the same | the context window that the server allows, vision of a loaded model |
 | LM Studio (as OpenAI-compatible) | also `GET /api/v1/models` | kind, context window (of the loaded instance if there is one), vision, tools, thinking levels |
+| ChatGPT subscription | `GET /models` of the Codex backend, with the logins of the connected users, see [chatgpt-subscription.md](chatgpt-subscription.md#model-catalog) | context window, vision, thinking levels |
 | Google Vertex, other providers | none, the provider's name of a model is typed in | |
 
 The list is read from where the requests go. `OPENAI_BASE_URL`, `ANTHROPIC_BASE_URL` and `GOOGLE_GEMINI_BASE_URL` in the server's environment redirect both.
 
-Adding a connection with a model list fails if the list can't be read, e.g. because of a wrong URL or key.
+Adding a connection with a model list fails if the list can't be read, e.g. because of a wrong URL or key. ChatGPT is the exception: it can be added before any user has connected.
 
 **Thinking.** A setting chosen for a model is always sent. "Off" goes out as `reasoning_effort: none` on OpenAI's APIs, which LiteLLM, vLLM and llama.cpp understand. A model that can't turn thinking off then thinks as little as possible or rejects the request, depending on the server. Without a setting, a model on a LiteLLM or OpenAI-compatible connection thinks as its provider decides, unless it has the name of one of OpenAI's reasoning models. On all other connections, carapace asks for thinking.
 

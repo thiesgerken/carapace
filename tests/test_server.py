@@ -9,7 +9,7 @@ import dataclasses
 import json
 import shutil
 import subprocess
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -24,7 +24,7 @@ from fastapi import HTTPException, WebSocketDisconnect
 from fastapi.testclient import TestClient
 from loguru import logger
 from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, UserPromptPart
-from pydantic_ai.providers.openai_codex import OpenAICodexCredentials, OpenAICodexOAuthFlow
+from pydantic_ai.providers.openai_codex import OpenAICodexCredentials, OpenAICodexOAuthFlow, OpenAICodexProvider
 from pydantic_ai.usage import RunUsage
 
 # We patch the server module globals directly for testing
@@ -65,7 +65,7 @@ from carapace.git.http import PushEndedError
 from carapace.git.store import ConcurrentChangeError, GitStore
 from carapace.knowledge import KnowledgeRepoRegistry
 from carapace.memory.prompt_block import MemoryBlock
-from carapace.model_catalog import CatalogError, CatalogModel, ModelKind
+from carapace.model_catalog import CatalogError, CatalogModel, ChatGPTCatalog, ModelKind
 from carapace.models.automations import AutomationDefinition
 from carapace.models.config import (
     AgentConfig,
@@ -1956,6 +1956,36 @@ def test_a_change_by_another_admin_while_the_provider_answers_is_kept(
     limits = {m["id"]: m["max_input_tokens"] for m in _connection(resp, "anthropic")["models"]}
     assert limits == {SONNET: 77_000, HAIKU: None}
     assert [m["name"] for m in _connection(resp, "proxy")["models"]] == [_FLASH.name]
+
+
+def test_a_chatgpt_connection_offers_models_once_a_user_has_connected_a_subscription(
+    client, admin_auth_headers, monkeypatch
+):
+    chatgpt = {"prefix": "openai-codex", "type": "chatgpt", "name": "ChatGPT"}
+
+    def catalog() -> httpx.Response:
+        return client.get("/api/admin/platform/connections/openai-codex/catalog", headers=admin_auth_headers)
+
+    added = client.post("/api/admin/platform/connections", headers=admin_auth_headers, json=chatgpt)
+    without_login = catalog()
+
+    assert _connection(added, "openai-codex")["has_catalog"] is True
+    assert without_login.status_code == 422
+    assert without_login.json()["detail"].startswith("No user has connected a ChatGPT subscription yet.")
+
+    async def fetch(providers: Mapping[str, OpenAICodexProvider]) -> ChatGPTCatalog:
+        assert list(providers) == ["admin"]
+        return ChatGPTCatalog(models=[CatalogModel(name="gpt-5.5", context_window=400_000)], failed_users=())
+
+    monkeypatch.setattr(model_catalogs, "fetch_chatgpt_catalog", fetch)
+    credentials = OpenAICodexCredentials(access_token="access", refresh_token="refresh", account_id="account")
+    srv._codex_accounts._store.connect("admin", credentials, email=None)
+
+    assert [m["name"] for m in catalog().json()["models"]] == ["gpt-5.5"]
+    [model] = _connection(_add_model(client, admin_auth_headers, "openai-codex", name="gpt-5.5"), "openai-codex")[
+        "models"
+    ]
+    assert (model["max_input_tokens"], model["catalog"]["context_window"]) == (None, 400_000)
 
 
 def test_admin_adds_a_connection_and_models_to_it(client, admin_auth_headers, litellm_offers):

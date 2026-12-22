@@ -170,6 +170,10 @@ class CodexAccounts:
             self._providers[user] = provider
         return provider
 
+    def connected_providers(self) -> dict[str, OpenAICodexProvider]:
+        """The provider of every enabled user with a connected subscription."""
+        return {user: self.provider_for(user) for user in self._store.connected_users()}
+
     def connection(self, user: str) -> CodexConnection | None:
         return self._store.connection(user)
 

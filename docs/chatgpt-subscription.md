@@ -4,7 +4,7 @@ carapace can run models on a user's own ChatGPT subscription instead of a platfo
 
 ## Admin setup
 
-Under **Admin** -> **Models**, add a connection of type **ChatGPT subscription** and add the Codex models to it, e.g. `gpt-5.5`. The connection has no key and no base URL. Its models may be used as platform defaults (agent, sentinel, title, compaction). Saving the platform settings does not need a connected subscription: building a Codex model loads no credentials, they are read on the first request.
+Under **Admin** -> **Models**, add a connection of type **ChatGPT subscription** and pick its models from the [list that ChatGPT offers](#model-catalog). That needs at least one user with a connected subscription, for example the admin. The connection has no key and no base URL. Its models may be used as platform defaults (agent, sentinel, title, compaction). Saving the platform settings does not need a connected subscription: building a Codex model loads no credentials, they are read on the first request.
 
 Users without a connected subscription see these models locked in every model picker, with a link to the connect setting. The pickers unlock as soon as they connect one. If a session's agent or sentinel model is locked, chosen or inherited, a notice above the message input says so. **Admin** -> **Defaults** never locks them, because a platform default applies to every user and not just to the admin who sets it.
 
@@ -40,6 +40,14 @@ The provider refreshes the access token when it expires and writes the rotated t
 If a refresh is rejected (the grant was revoked, for example by logging out of all ChatGPT sessions, or its refresh token was spent by another client), the turn fails with a message asking the user to reconnect under **Settings** -> **Account** -> **ChatGPT subscription**; the upstream error goes to the server log.
 
 The server needs outbound HTTPS access to `auth.openai.com` and `chatgpt.com`.
+
+## Model catalog
+
+The models that ChatGPT offers depend on the plan, and the platform has no login of its own. So carapace reads the list **with the logins of the connected users**: it queries the Codex backend once per enabled user with a connected subscription and offers the union. Without any connected user there is no catalog, and the dialog says so. A user whose login fails is skipped, and the log names the user and the kind of error, never a token, account or email.
+
+The queries run through the same provider as the user's chats. A second client could spend the single-use refresh token and log the user out. For the same reason, a query that takes too long is left to finish in the background instead of being cancelled.
+
+The source is `GET /models`, which the Codex CLI reads as well. It is not a documented API and can change. The backend hides models that need a newer Codex CLI than the `client_version` in the request. carapace sends `99.0.0`, so new models show up without an update of carapace.
 
 ## Usage and cost
 
