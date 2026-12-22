@@ -246,9 +246,9 @@ async def test_estimate_counts_prompt_and_caps_output() -> None:
     # The system prompt goes through the prompt cache and is priced as a cache write (the upper bound).
     cached = count_text_tokens(system, model_name=MODEL)
     assert estimate.cost_usd == estimate_cost(
-        model_entry(MODEL).origin, expected_input, SESSION_EXTRACT_OUTPUT_CAP, cached_tokens=cached
+        model_entry(MODEL), expected_input, SESSION_EXTRACT_OUTPUT_CAP, cached_tokens=cached
     )
-    uncached = estimate_cost(model_entry(MODEL).origin, expected_input, SESSION_EXTRACT_OUTPUT_CAP)
+    uncached = estimate_cost(model_entry(MODEL), expected_input, SESSION_EXTRACT_OUTPUT_CAP)
     assert uncached is not None and estimate.cost_usd > uncached
 
 

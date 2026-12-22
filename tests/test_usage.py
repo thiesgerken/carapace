@@ -9,12 +9,11 @@ from genai_prices.types import ModelPrice, Tier, TieredPrices
 from pydantic_ai.messages import ModelRequest, ModelResponse
 from pydantic_ai.usage import RequestUsage, RunUsage
 
-from carapace.model_catalog import TokenPrice
+from carapace.model_catalog import CatalogModel, TokenPrice
 from carapace.models.config import AvailableModelEntry, ModelOrigin
 from carapace.models.session import SessionBudget
 from carapace.usage import (
     CostSplit,
-    ModelUsage,
     SessionBudgetExceededError,
     UsageTracker,
     agent_request_limit,
@@ -27,6 +26,8 @@ from carapace.usage import (
     usage_limits_for_remaining_budget,
 )
 from tests.model_entries import model_entry
+
+_ONLY_INPUT = RunUsage(input_tokens=1_000_000, requests=1)
 
 
 def test_record_accumulates_tokens_across_events() -> None:
@@ -96,29 +97,29 @@ def test_estimated_cost_uses_provider_cost_when_available() -> None:
     assert t.cost_by_category()["agent"] == cost
 
 
-def test_estimated_cost_uses_token_price_when_provider_cost_is_partial(monkeypatch: pytest.MonkeyPatch) -> None:
-    class Price:
-        total_price = Decimal("0.05")
-
-    def fake_calc_price(*_args: Any, **_kwargs: Any) -> Price:
-        return Price()
-
-    monkeypatch.setattr("carapace.usage.calc_price", fake_calc_price)
+def test_a_charged_cost_counts_for_its_request_and_the_price_for_the_others() -> None:
+    model = model_entry("openrouter:anthropic/claude-haiku-4.5")
     t = UsageTracker()
-    t.record(
-        model_entry("openrouter:openai/gpt-5.2"),
-        "agent",
-        RunUsage(input_tokens=100, output_tokens=50, requests=1),
-        cost_usd=Decimal("0.0123"),
-    )
-    t.record(
-        model_entry("openrouter:openai/gpt-5.2"),
-        "agent",
-        RunUsage(input_tokens=1000, output_tokens=500, requests=1),
-    )
+    t.record(model, "agent", _ONLY_INPUT, cost_usd=Decimal("0.0123"))
+    t.record(model, "agent", _ONLY_INPUT)
 
-    assert t.cost_by_model()["openrouter:openai/gpt-5.2"].actual == Decimal("0.05")
-    assert t.cost_by_category()["agent"].actual == Decimal("0.05")
+    price = list_token_price(model.origin)
+    assert price is not None
+    assert t.total_cost().actual == Decimal("0.0123") + price.input
+    assert t.cost_by_category() == {"agent": t.total_cost()}
+    assert t.models[model.model_id].cost_usd == Decimal("0.0123")
+
+
+def test_a_key_of_your_own_at_openrouter_counts_what_its_provider_bills() -> None:
+    fee = ModelResponse(parts=[], provider_details={"cost": 0.01, "is_byok": True, "upstream_inference_cost": 0.2})
+    free = ModelResponse(parts=[], provider_details={"is_byok": True, "upstream_inference_cost": 0.3})
+    resold = ModelResponse(parts=[], provider_details={"cost": 0.4, "is_byok": False, "upstream_inference_cost": 0.35})
+
+    assert [provider_cost_usd_from_messages([response]) for response in (fee, free, resold)] == [
+        Decimal("0.21"),
+        Decimal("0.3"),
+        Decimal("0.4"),
+    ]
 
 
 def test_estimated_cost_falls_back_to_provider_cost_when_pricing_is_unknown(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -156,8 +157,9 @@ def test_the_list_token_price_is_what_usage_is_priced_with(
     assert price is not None and price.output is not None
     assert price == list_token_price(ModelOrigin(provider=priced_as[0], name=priced_as[1]))
     # Below the threshold of every tier.
-    assert price_for_usage(origin, ModelUsage(input_tokens=1000)) == price.input / 1000
-    assert price_for_usage(origin, ModelUsage(output_tokens=1000)) == price.output / 1000
+    model = model_entry(f"{provider}:{name}")
+    assert price_for_usage(model, RequestUsage(input_tokens=1000)) == price.input / 1000
+    assert price_for_usage(model, RequestUsage(output_tokens=1000)) == price.output / 1000
 
 
 @pytest.mark.parametrize(
@@ -384,17 +386,122 @@ def test_a_subscription_model_with_a_custom_id_has_only_an_equivalent_cost() -> 
 
     assert tracker.has_subscription_usage
     assert tracker.total_cost().actual == 0
-    assert tracker.total_cost().equivalent == price_for_usage(
-        model_entry("openai:gpt-5.4").origin, tracker.models["proxy:gpt-5.4"]
-    )
+    assert tracker.total_cost().equivalent == price_for_usage(model_entry("openai:gpt-5.4"), _MILLION_IN)
 
 
 @pytest.mark.parametrize("name", ["my-own-model", "gemini/my-own-model", "hosted_vllm/my-own-model"])
 def test_a_model_without_a_known_price_is_unpriced_not_free(name: str) -> None:
     entry = _proxied(name)
-    assert price_for_usage(entry.origin, ModelUsage(input_tokens=1_000)) is None
+    assert price_for_usage(entry, RequestUsage(input_tokens=1_000)) is None
     response = ModelResponse(parts=[], usage=RequestUsage(input_tokens=1_000))
-    assert request_cost(entry.origin, response).cost_usd is None
+    assert request_cost(entry, response).cost_usd is None
+
+
+# Has a discount for cached input and higher rates above 272k input tokens.
+_TIERED = "openai:gpt-5.5"
+_SHORT = RequestUsage(input_tokens=100_000, cache_read_tokens=60_000, output_tokens=2_000)
+_LONG = RequestUsage(input_tokens=300_000, cache_read_tokens=60_000, output_tokens=2_000)
+
+
+def _reporting(model_id: str, price: TokenPrice | None) -> AvailableModelEntry:
+    """A model whose provider reports *price*."""
+    entry = model_entry(model_id)
+    return entry.model_copy(update={"catalog": CatalogModel(name=entry.name, price=price)})
+
+
+@pytest.mark.parametrize("usage", [_SHORT, _LONG], ids=["base tier", "higher tier"])
+def test_a_reported_price_keeps_the_cache_discount_and_the_tiers_of_the_list(usage: RequestUsage) -> None:
+    model = model_entry(_TIERED)
+    listed, price = price_for_usage(model, usage), list_token_price(model.origin)
+    assert listed is not None and price is not None and price.output is not None
+    # The usage is one that these matter for.
+    flat = (usage.input_tokens * price.input + usage.output_tokens * price.output) / 1_000_000
+    assert listed != flat
+
+    assert price_for_usage(_reporting(_TIERED, None), usage) == listed
+    assert price_for_usage(_reporting(_TIERED, price), usage) == listed
+    halved = TokenPrice(input=price.input / 2, output=price.output / 2)
+    assert price_for_usage(_reporting(_TIERED, halved), usage) == listed / 2
+
+
+def test_input_and_output_follow_their_own_reported_price() -> None:
+    price = list_token_price(model_entry(_TIERED).origin)
+    assert price is not None and price.output is not None
+    model = _reporting(_TIERED, TokenPrice(input=price.input * 2, output=price.output * 3))
+
+    for usage, factor in ((RequestUsage(input_tokens=1000), 2), (RequestUsage(output_tokens=1000), 3)):
+        listed = price_for_usage(model_entry(_TIERED), usage)
+        assert listed is not None and price_for_usage(model, usage) == listed * factor
+
+
+def test_a_price_that_only_the_provider_knows_costs_and_reaches_a_budget() -> None:
+    model = _reporting("openai-chat:my-alias", TokenPrice(input=Decimal(2), output=Decimal(10)))
+    tracker = UsageTracker()
+    # Cached input counts in full: nothing tells its discount.
+    tracker.record(model, "agent", RunUsage(input_tokens=500_000, cache_read_tokens=400_000, output_tokens=100_000))
+
+    assert tracker.total_cost() == CostSplit(actual=Decimal(2), equivalent=Decimal(2))
+    assert usage_budget_exceeded_error(tracker, SessionBudget(cost_usd=Decimal("2.01"))) is None
+    assert usage_budget_exceeded_error(tracker, SessionBudget(cost_usd=Decimal(2))) is not None
+
+
+def test_a_reported_price_of_zero_is_free() -> None:
+    free = TokenPrice(input=Decimal(0), output=Decimal(0))
+
+    assert price_for_usage(_reporting(_TIERED, free), _SHORT) == 0
+    assert price_for_usage(_reporting("openai-chat:my-alias", free), _SHORT) == 0
+
+
+def test_the_cost_of_past_usage_stays_when_the_price_changes() -> None:
+    tracker = UsageTracker()
+    for price in (Decimal(2), Decimal(5)):
+        model = _reporting("openai-chat:my-alias", TokenPrice(input=price, output=None))
+        tracker.record(model, "agent", _ONLY_INPUT)
+
+    stored = UsageTracker.model_validate_json(tracker.model_dump_json())
+    assert stored.total_cost().actual == 7
+    assert stored.cost_by_category()["agent"].actual == 7
+
+
+def test_requests_that_only_together_pass_a_tier_cost_the_base_rate() -> None:
+    model = model_entry(_TIERED)
+    price = price_for_usage(model, _SHORT)
+    assert price is not None
+    tracker = UsageTracker()
+    for _ in range(10):
+        tracker.record(model, "agent", RunUsage() + _SHORT)
+
+    assert tracker.total_input > 272_000
+    assert tracker.total_cost().actual == 10 * price
+
+
+def test_usage_from_before_costs_were_stored_adds_up_with_new_usage() -> None:
+    usage = {"input_tokens": 1_000_000, "requests": 4}
+    charged = {"input_tokens": 10, "requests": 1, "cost_usd": "0.5"}
+    models = {_API_MODEL: usage, "openrouter:unknown": charged}
+    old = {
+        "models": models,
+        "origins": {model_id: model_entry(model_id).origin.model_dump() for model_id in models},
+        "categories": {"agent": {"input_tokens": 1_000_010, "requests": 5, "cost_usd": "0.5"}},
+        "category_by_model": {"agent": models},
+    }
+    tracker = UsageTracker.model_validate(old)
+    listed = list_token_price(model_entry(_API_MODEL).origin)
+    assert listed is not None
+    assert tracker.total_cost().actual == listed.input + Decimal("0.5")
+
+    # The new usage is cheaper, comes from another provider and is partly in a new category.
+    new = _reporting("openai-chat:my-alias", TokenPrice(input=Decimal("0.1"), output=None)).model_copy(
+        update={"id": _API_MODEL}
+    )
+    tracker.record(new, "agent", _ONLY_INPUT)
+    tracker.record(new, "titler", _ONLY_INPUT)
+    tracker.record(model_entry("openrouter:unknown"), "agent", _ONLY_INPUT, cost_usd=Decimal("0.25"))
+
+    by_model = {model_id: cost.actual for model_id, cost in tracker.cost_by_model().items()}
+    assert by_model == {_API_MODEL: listed.input + Decimal("0.2"), "openrouter:unknown": Decimal("0.75")}
+    by_category = {category: cost.actual for category, cost in tracker.cost_by_category().items()}
+    assert by_category == {"agent": listed.input + Decimal("0.85"), "titler": Decimal("0.1")}
 
 
 _SUBSCRIPTION_MODEL = "openai-codex:gpt-5.4"
@@ -403,13 +510,13 @@ _API_MODEL = "anthropic:claude-haiku-4-5"
 
 def _mixed_session() -> tuple[UsageTracker, Decimal, Decimal]:
     """Agent on a ChatGPT subscription, sentinel on a pay-per-token API; returns both model prices."""
+    subscription_usage = RunUsage(input_tokens=100_000, output_tokens=10_000, requests=3)
+    api_usage = RunUsage(input_tokens=20_000, output_tokens=1_000, requests=2)
     tracker = UsageTracker()
-    tracker.record(
-        model_entry(_SUBSCRIPTION_MODEL), "agent", RunUsage(input_tokens=100_000, output_tokens=10_000, requests=3)
-    )
-    tracker.record(model_entry(_API_MODEL), "sentinel", RunUsage(input_tokens=20_000, output_tokens=1_000, requests=2))
-    subscription_price = price_for_usage(model_entry(_SUBSCRIPTION_MODEL).origin, tracker.models[_SUBSCRIPTION_MODEL])
-    api_price = price_for_usage(model_entry(_API_MODEL).origin, tracker.models[_API_MODEL])
+    tracker.record(model_entry(_SUBSCRIPTION_MODEL), "agent", subscription_usage)
+    tracker.record(model_entry(_API_MODEL), "sentinel", api_usage)
+    subscription_price = price_for_usage(model_entry(_SUBSCRIPTION_MODEL), subscription_usage)
+    api_price = price_for_usage(model_entry(_API_MODEL), api_usage)
     assert subscription_price and api_price
     return tracker, subscription_price, api_price
 

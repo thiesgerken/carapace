@@ -162,7 +162,7 @@ class SessionInfo(BaseModel):
     knowledge_last_archive_path: str | None = None
     knowledge_last_commit_trigger: str | None = None
     message_count: int = 0
-    # Billed per token; subscription usage is only in the equivalent cost (list price).
+    # Billed per token; subscription usage is only in the equivalent cost.
     total_cost_usd: float | None = None
     total_equivalent_cost_usd: float | None = None
     sandbox: SessionSandboxSnapshot | None = None

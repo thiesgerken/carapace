@@ -63,7 +63,7 @@ class MemoryBudget(UserConfigModel):
     """Spend limits for memory LLM tasks. ``None`` disables that limit.
 
     Cost limits come in pairs like session budgets: actual cost (billed per token, subscription
-    usage free) and equivalent cost (list price of everything). Token limits exist for local models
+    usage free) and equivalent cost (the price of everything). Token limits exist for local models
     without pricing, where cost limits cannot apply.
     """
 

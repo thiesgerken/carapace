@@ -255,7 +255,7 @@
             "autoModeHint": "Auto-Modus und Budgets in den Einstellungen ändern",
             "today": "Heute",
             "equivalent": "{label} (äquivalent)",
-            "equivalentHint": "Listenpreis, inklusive Abo-Nutzung, die nicht pro Token abgerechnet wird.",
+            "equivalentHint": "Was die gesamte Nutzung zum Preis pro Token kosten würde, Abo-Nutzung eingeschlossen.",
             "tokens": "Tokens",
             "noLimit": "kein Limit",
             "queue": "Warteschlange",
@@ -601,7 +601,7 @@
             "outputTokens": "Output-Tokens",
             "costUsd": "Kosten (in $)",
             "equivalentCostUsd": "Äquivalente Kosten (in $)",
-            "equivalentCostUsdHint": "Listenpreis, inklusive Abo-Nutzung, die nicht pro Token abgerechnet wird.",
+            "equivalentCostUsdHint": "Was die gesamte Nutzung zum Preis pro Token kosten würde, Abo-Nutzung eingeschlossen.",
             "toolCalls": "Tool-Aufrufe",
             "autonomousToolCalls": "Autonomie-Limit (Tool-Aufrufe ohne dich)",
             "remote": "Remote",
@@ -784,7 +784,7 @@
             "outputTokens": "Output-Tokens",
             "costUsd": "Kosten (in $)",
             "equivalentCostUsd": "Äquivalente Kosten (in $)",
-            "equivalentCostUsdHint": "Listenpreis, inklusive Abo-Nutzung, die nicht pro Token abgerechnet wird.",
+            "equivalentCostUsdHint": "Was die gesamte Nutzung zum Preis pro Token kosten würde, Abo-Nutzung eingeschlossen.",
             "toolCalls": "Tool-Aufrufe",
             "autonomousToolCalls": "Autonomie-Limit (Tool-Aufrufe ohne dich)",
             "maxInputTokens": "Max. Input-Tokens",
@@ -1216,7 +1216,7 @@
             "max": "Maximal: {value}",
             "remaining": "Verbleibend: {value}",
             "exhausted": "Budget ausgeschöpft.",
-            "equivalentCostHint": "Listenpreis, inklusive Abo-Nutzung, die nicht pro Token abgerechnet wird."
+            "equivalentCostHint": "Was die gesamte Nutzung zum Preis pro Token kosten würde, Abo-Nutzung eingeschlossen."
         },
         "queue": {
             "label": "Wartende Nachrichten",
@@ -1502,7 +1502,7 @@
                 "used": "Verwendet",
                 "blocked": "blockiert"
             },
-            "equivalentCostHint": "Listenpreis, inklusive Abo-Nutzung, die nicht pro Token abgerechnet wird."
+            "equivalentCostHint": "Was die gesamte Nutzung zum Preis pro Token kosten würde, Abo-Nutzung eingeschlossen."
         },
         "compact": {
             "title": "Compaction",
@@ -1667,7 +1667,7 @@
             "editLimit": "Limit für {label} bearbeiten",
             "hint": "Klicke auf ein Limit, um es zu ändern. Leer lassen für kein Limit. Werte wie 100k oder 2M sind erlaubt.",
             "saveFailed": "Das Limit konnte nicht gespeichert werden.",
-            "equivalentCostHint": "Listenpreis, inklusive Abo-Nutzung, die nicht pro Token abgerechnet wird."
+            "equivalentCostHint": "Was die gesamte Nutzung zum Preis pro Token kosten würde, Abo-Nutzung eingeschlossen."
         },
         "source": {
             "unknown": "Unbekannt",
@@ -2044,7 +2044,7 @@
             "runs": "Läufe",
             "failed": "Fehlgeschlagen"
         },
-        "costTitle": "Geschätzt zum Listenpreis: {estimate}. Abgerechnet: {billed}.",
+        "costTitle": "Mit Abo-Nutzung: {estimate}. Abgerechnet: {billed}.",
         "runDialog": {
             "title": "Mit Eingabe ausführen",
             "input": "Eingabe",

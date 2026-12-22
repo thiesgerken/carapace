@@ -1103,7 +1103,7 @@ def _context(
         messages=messages,
         tool_definitions=tools or [],
         response=response,
-        cost=request_cost(DEMO_MODEL_ENTRY.origin, response),
+        cost=request_cost(DEMO_MODEL_ENTRY, response),
     )
 
 
@@ -1232,7 +1232,7 @@ def _request(
         output_tokens=usage.output_tokens,
         cache_read_tokens=usage.cache_read_tokens,
         cache_write_tokens=usage.cache_write_tokens,
-        cost=request_cost(DEMO_MODEL_ENTRY.origin, ModelResponse(parts=[], usage=usage)),
+        cost=request_cost(DEMO_MODEL_ENTRY, ModelResponse(parts=[], usage=usage)),
         started_at=started_at,
         completed_at=completed_at,
         reasoning_tokens=usage.details.get("reasoning_tokens"),

@@ -34,10 +34,8 @@ from carapace.session.types import ActiveSession
 from carapace.usage import (
     LlmRequestLogCapability,
     LlmRequestState,
-    ModelUsage,
     RequestCost,
     note_llm_stream_event,
-    price_for_usage,
 )
 from tests.model_entries import model_entry
 from tests.session_helpers import _FakeSubscriber, _make_engine, _patch_sentinel
@@ -280,11 +278,7 @@ async def test_completed_context_is_priced_with_the_carapace_model_id(
     context = engine.session_mgr.load_llm_context(active.state.session_id, "agent")
     assert context is not None
     assert context.model_name == model_id
-    expected = price_for_usage(
-        model_entry(model_id).origin,
-        ModelUsage(input_tokens=10_000, output_tokens=500, cache_read_tokens=2_000, cost_usd=Decimal("0.01")),
-    )
-    assert expected is not None and expected > Decimal("0.01")
+    expected = Decimal("0.01")
     assert context.cost == RequestCost(
         cost_usd=expected if billed else Decimal(0), equivalent_cost_usd=expected, provider_cost_usd=Decimal("0.01")
     )

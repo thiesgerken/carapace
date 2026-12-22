@@ -440,7 +440,7 @@ class MemoryStore:
         every running task at its estimate, a reservation that keeps parallel claims from
         overshooting a limit.
 
-        The billed cost is list price; grouping it by model origin splits it into actual and equivalent cost.
+        The billed cost is the equivalent cost; grouping it by model origin splits it into actual and equivalent cost.
 
         ponytail: a task's billed totals count in the window of its latest billed finish, so a
         failure yesterday plus a retry today lands entirely in today. Likewise all attempts count

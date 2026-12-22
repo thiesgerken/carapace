@@ -19,7 +19,7 @@ class SessionBudget(BaseModel):
     output_tokens: int | None = None
     # Billed per token; subscription usage costs nothing here.
     cost_usd: Decimal | None = None
-    # List price of everything, subscription usage included.
+    # The price of everything, subscription usage included.
     equivalent_cost_usd: Decimal | None = None
     tool_calls: int | None = None
     # Tool call attempts since the last human interaction (the autonomous streak).

@@ -106,8 +106,8 @@ def prepare(session: Session, model: AvailableModelEntry, system: str) -> Prepar
         rendered=rendered,
         user_prompt=user_prompt,
         input_tokens=input_tokens,
-        cost_usd=estimate_cost(model.origin, input_tokens, SESSION_EXTRACT_OUTPUT_CAP),
-        input_cost_usd=estimate_cost(model.origin, input_tokens, 0),
+        cost_usd=estimate_cost(model, input_tokens, SESSION_EXTRACT_OUTPUT_CAP),
+        input_cost_usd=estimate_cost(model, input_tokens, 0),
     )
 
 

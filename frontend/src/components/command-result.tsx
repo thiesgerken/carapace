@@ -373,7 +373,7 @@ export interface UsagePayload {
   total_input: number;
   total_output: number;
   total_tool_calls?: number;
-  /** One number per model; subscription models show their list price, marked as such. */
+  /** One number per model; subscription models show their equivalent cost, marked as such. */
   model_costs?: Record<string, { cost: string; subscription: boolean }>;
   category_costs?: Record<string, CostSplit>;
   total_cost?: CostSplit;
@@ -382,7 +382,7 @@ export interface UsagePayload {
   last_llm_sentinel?: LastLlmRequestRow | null;
 }
 
-/** USD amounts as decimal strings: billed per token, and at list price with subscription usage included. */
+/** USD amounts as decimal strings: billed per token, and with subscription usage included. */
 interface CostSplit {
   actual: string;
   equivalent: string;

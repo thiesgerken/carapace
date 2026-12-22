@@ -18,7 +18,6 @@ from ..llm import ModelFactory, model_settings_for_config, resolve_available_mod
 from ..models.config import AvailableModelEntry, Config
 from ..usage import (
     LlmRequestLogCapability,
-    UsageTracker,
     count_text_tokens,
     price_for_usage,
     provider_cost_usd_from_messages,
@@ -29,7 +28,7 @@ from ..usage import (
 class CallUsage:
     input_tokens: int
     output_tokens: int
-    # List price; None when the model has no known pricing and the provider reported no cost.
+    # None when the model has no known price and the provider charged none.
     equivalent_cost_usd: Decimal | None
     duration_ms: int
 
@@ -135,11 +134,10 @@ async def run_structured[OutputT: BaseModel](
 
 
 def _call_usage(model: AvailableModelEntry, usage: RunUsage, messages: list[ModelMessage], started: float) -> CallUsage:
-    tracker = UsageTracker()
-    tracker.record(model, "memory", usage, cost_usd=provider_cost_usd_from_messages(messages))
+    charged = provider_cost_usd_from_messages(messages)
     return CallUsage(
         input_tokens=usage.input_tokens or 0,
         output_tokens=usage.output_tokens or 0,
-        equivalent_cost_usd=price_for_usage(model.origin, tracker.models[model.model_id]),
+        equivalent_cost_usd=price_for_usage(model, usage) if charged is None else charged,
         duration_ms=round((time.monotonic() - started) * 1000),
     )

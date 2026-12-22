@@ -1362,7 +1362,7 @@ export interface GitSettingsInfo {
   token_set: boolean;
 }
 
-/** Null disables that limit. Costs are decimal strings: actual cost and equivalent cost (list price). */
+/** Null disables that limit. Costs are decimal strings: actual cost and equivalent cost. */
 export interface MemoryBudgetSettings {
   cost_usd_per_day: string | null;
   cost_usd_per_month: string | null;

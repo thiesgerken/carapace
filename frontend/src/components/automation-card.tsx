@@ -47,12 +47,12 @@ const OUTCOME_BAR: Record<AutomationRunOutcome, string> = {
 
 type RunCost = { cost_usd: string; equivalent_cost_usd: string };
 
-/** The one figure a cost shows as: the estimate at list price, which counts subscription usage too. */
+/** The one figure a cost shows as: the equivalent cost, which counts subscription usage too. */
 export function formatRunCost(cost: RunCost, locale: string): string {
   return formatUsd(cost.equivalent_cost_usd, locale);
 }
 
-/** The tooltip of that figure: what was billed against the estimate. */
+/** The tooltip of that figure: what was billed against the equivalent cost. */
 export function runCostTitle(
   cost: RunCost,
   locale: string,

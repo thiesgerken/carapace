@@ -24,7 +24,7 @@ _COST_QUANTUM = Decimal("0.000001")
 
 
 class RunCost(BaseModel):
-    """A run's share of its turn's cost, split like everywhere else (billed, and list price)."""
+    """A run's share of its turn's cost, split like everywhere else (billed, and equivalent)."""
 
     cost_usd: Decimal
     equivalent_cost_usd: Decimal
