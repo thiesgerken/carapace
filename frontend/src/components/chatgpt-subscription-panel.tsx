@@ -58,7 +58,7 @@ export function ChatGptSubscriptionPanel() {
 
   const disconnect = () => run(async () => {
     await disconnectCodex(server, token);
-    setStatus({ connected: false, email: null, updated_at: null });
+    if (status) setStatus({ ...status, connected: false, email: null, updated_at: null });
     setAuthorizeUrl(null);
   });
 

@@ -14,6 +14,10 @@ import { ModelPicker } from "./model-picker";
 
 const SERVER = "https://carapace.example.test";
 const CODEX = { id: "openai-codex:gpt-5.5", provider: "openai-codex", name: "gpt-5.5" };
+/** An ID says nothing about the provider. */
+const CUSTOM_CODEX = "proxy:gpt-5.5";
+/** Needs a subscription as well, but is no longer offered to anyone. */
+const GONE_CODEX = "codex-legacy";
 const SONNET = { id: "anthropic:claude-sonnet-4-6", provider: "anthropic", name: "claude-sonnet-4-6" };
 
 const settle = () => runInAct(() => new Promise((resolve) => setTimeout(resolve, 0)));
@@ -29,7 +33,7 @@ async function renderFor(connection: { connected: boolean | null }, node: React.
     if (pathname === "/api/user/codex") {
       return connection.connected === null
         ? Response.json({ detail: "boom" }, { status: 500 })
-        : Response.json({ connected: connection.connected, email: null, updated_at: null });
+        : Response.json({ connected: connection.connected, email: null, updated_at: null, models: [CODEX.id, CUSTOM_CODEX, GONE_CODEX] });
     }
     assert.equal(pathname, "/api/user/settings");
     return Response.json({
@@ -124,7 +128,7 @@ test("choosing a model returns the focus to the picker, also after it was disabl
 });
 
 test("a locked model is not suggested for /model, but its complete ID is sent as typed", async () => {
-  const locked = { ...CODEX, id: "proxy:gpt-5.5" };
+  const locked = { ...CODEX, id: CUSTOM_CODEX };
   const usable = { id: "proxy:gpt-5.5-mini", provider: "openai-chat", name: "gpt-5.5-mini" };
   const sent: string[] = [];
   const page = await renderFor({ connected: false }, (
@@ -162,6 +166,7 @@ test("the notice covers inherited and chosen models", async () => {
     ["session without own models", <Notice key="2" session={session(null, null)} />, codexDefaults, /^The agent and sentinel models run on/],
     ["session with a locked sentinel", <Notice key="3" session={session(null, CODEX.id)} />, undefined, /^The sentinel model openai-codex/],
     ["session that overrides the locked defaults", <Notice key="4" session={session(SONNET.id, SONNET.id)} />, codexDefaults, /^usable$/],
+    ["default that is no longer offered", <Notice key="6" session={session(null, null)} />, { agent: GONE_CODEX, sentinel: SONNET.id }, /^The agent model codex-legacy runs on/],
     ["session not loaded yet", <Notice key="5" session={null} />, codexDefaults, /^usable$/],
   ];
   for (const [name, node, defaults, expected] of cases) {

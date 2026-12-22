@@ -166,7 +166,7 @@ export function ModelPicker({ value, entries, onChange, disabled, defaultLabel, 
       return searchableParts.some((part) => part.includes(normalizedQuery));
     });
   }, [entries, normalizedQuery]);
-  const isLocked = (entry: AvailableModelInfo) => !forAllUsers && lockedForUser(entry);
+  const isLocked = (entry: AvailableModelInfo) => !forAllUsers && lockedForUser(entry.id);
   const usableEntries = filteredEntries.filter((entry) => !isLocked(entry));
   const lockedEntries = filteredEntries.filter(isLocked);
 

@@ -59,7 +59,7 @@ All routes require the `preferences` scope (`read` for the status, `write` other
 
 | Route                            | Method   | Purpose                                                                |
 | -------------------------------- | -------- | ---------------------------------------------------------------------- |
-| `/api/user/codex`                | `GET`    | Connection status: `connected`, `email`, `updated_at`                  |
+| `/api/user/codex`                | `GET`    | Connection status: `connected`, `email`, `updated_at`, and `models`, the IDs that need a subscription |
 | `/api/user/codex/login`          | `POST`   | Start a login; returns `authorize_url`                                 |
 | `/api/user/codex/login/complete` | `POST`   | Body `{"redirect_url": "..."}`; exchanges the code, returns the status |
 | `/api/user/codex`                | `DELETE` | Disconnect (404 when nothing is connected)                             |
