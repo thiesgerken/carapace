@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any
 
 import httpx
 from pydantic import BaseModel
@@ -29,6 +31,17 @@ class _Model(BaseModel):
     context_length: int | None = None
     # Only from vLLM.
     max_model_len: int | None = None
+    # From llama.cpp's router. Other servers may use the name for anything, which must not fail the listing.
+    status: Any = None
+
+    @property
+    def not_loaded(self) -> bool:
+        """Whether llama.cpp says that it hasn't loaded the model, and so may not know everything about it yet."""
+        match self.status:
+            case {"value": str(state)}:
+                return state != "loaded"
+        # Without the router, older versions send ``"meta": null`` while they load their model.
+        return self.meta is None and "meta" in self.model_fields_set
 
     @property
     def context_window(self) -> int | None:
@@ -72,6 +85,13 @@ class _LmStudioModel(BaseModel):
 
 class _LmStudioModels(BaseModel):
     models: list[_LmStudioModel]
+
+
+@dataclass(frozen=True)
+class OpenAICompatibleCatalog:
+    models: list[CatalogModel]
+    # The names of models that the server hasn't loaded. What it doesn't say about them isn't necessarily unknown.
+    not_loaded: frozenset[str]
 
 
 def _authorization(api_key: str | None) -> Mapping[str, str]:
@@ -149,7 +169,7 @@ async def fetch_openai_catalog(
 
 async def fetch_openai_compatible_catalog(
     base_url: str, api_key: str | None, *, transport: httpx.AsyncBaseTransport | None = None
-) -> list[CatalogModel]:
+) -> OpenAICompatibleCatalog:
     """The models of any server with OpenAI's API, with the metadata that llama.cpp and LM Studio add to it."""
     base_url = base_url.rstrip("/")
     listing = await fetch_listing(_Models, f"{base_url}/models", headers=_authorization(api_key), transport=transport)
@@ -157,4 +177,7 @@ async def fetch_openai_compatible_catalog(
     if not any(model.described for model in listing.data):
         described = await _lm_studio_models(base_url, api_key, transport)
         models |= {name: _lm_studio_catalog_model(name, described[name]) for name in models if name in described}
-    return sorted(models.values(), key=lambda model: model.name)
+    return OpenAICompatibleCatalog(
+        sorted(models.values(), key=lambda model: model.name),
+        not_loaded=frozenset(model.id for model in listing.data if model.not_loaded),
+    )

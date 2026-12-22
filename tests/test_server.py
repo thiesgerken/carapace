@@ -68,7 +68,14 @@ from carapace.git.store import ConcurrentChangeError, GitStore
 from carapace.knowledge import KnowledgeRepoRegistry
 from carapace.llm import DisabledModelError
 from carapace.memory.prompt_block import MemoryBlock
-from carapace.model_catalog import CatalogError, CatalogModel, ChatGPTCatalog, ModelKind, TokenPrice
+from carapace.model_catalog import (
+    CatalogError,
+    CatalogModel,
+    ChatGPTCatalog,
+    ModelKind,
+    OpenAICompatibleCatalog,
+    TokenPrice,
+)
 from carapace.models.automations import AutomationDefinition
 from carapace.models.config import (
     AgentConfig,
@@ -1652,9 +1659,12 @@ def _no_real_provider(monkeypatch: pytest.MonkeyPatch) -> None:
     async def fetch(_base_url: str, _api_key: str | None) -> list[CatalogModel]:
         return [CatalogModel(name=name) for name in _OFFERED]
 
+    async def fetch_compatible(base_url: str, api_key: str | None) -> OpenAICompatibleCatalog:
+        return OpenAICompatibleCatalog(await fetch(base_url, api_key), not_loaded=frozenset())
+
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
     monkeypatch.setattr(model_catalogs, "fetch_anthropic_catalog", fetch)
-    monkeypatch.setattr(model_catalogs, "fetch_openai_compatible_catalog", fetch)
+    monkeypatch.setattr(model_catalogs, "fetch_openai_compatible_catalog", fetch_compatible)
 
 
 def _add_model(client, headers, connection: str, **model: Any):
@@ -1957,10 +1967,33 @@ def test_overrides_survive_a_new_listing_and_variants_need_no_listing(client, ad
     assert models[f"proxy:{_FLASH.name}-off"]["catalog"]["context_window"] == 250_000
 
 
+def test_a_model_that_is_not_loaded_keeps_its_window_also_for_a_new_variant(
+    client, admin_auth_headers, monkeypatch: pytest.MonkeyPatch
+):
+    windows: dict[str, int | None] = {"qwen/qwen3-32b": 32_000}
+
+    async def fetch(_base_url: str, _api_key: str | None) -> OpenAICompatibleCatalog:
+        models = [CatalogModel(name=name, context_window=window) for name, window in windows.items()]
+        return OpenAICompatibleCatalog(models, frozenset(name for name, window in windows.items() if window is None))
+
+    monkeypatch.setattr(model_catalogs, "fetch_openai_compatible_catalog", fetch)
+    _use_local_model()
+    assert client.post("/api/admin/platform/connections/local/sync", headers=admin_auth_headers).is_success
+    windows |= {"qwen/qwen3-32b": None, "gemma": 8_000}
+
+    # The new name makes carapace read the list, and the variant is added from the same one.
+    body = {"connection": "local", "models": [{"name": "gemma"}, {"name": "qwen/qwen3-32b", "id_suffix": "off"}]}
+    added = client.post(_MODELS_URL, headers=admin_auth_headers, json=body)
+
+    assert added.status_code == 201
+    shown = {m["id"]: m["catalog"]["context_window"] for m in _connection(added, "local")["models"]}
+    assert shown == {"local:qwen": 32_000, "local:gemma": 8_000, "local:qwen/qwen3-32b-off": 32_000}
+
+
 def test_only_adding_needs_a_server_that_is_reachable(client, admin_auth_headers, monkeypatch: pytest.MonkeyPatch):
     _use_local_model()
 
-    async def unreachable(_base_url: str, _api_key: str | None) -> list[CatalogModel]:
+    async def unreachable(_base_url: str, _api_key: str | None) -> OpenAICompatibleCatalog:
         raise CatalogError("http://127.0.0.1:1234/v1/models is not reachable")
 
     monkeypatch.setattr(model_catalogs, "fetch_openai_compatible_catalog", unreachable)
@@ -2527,9 +2560,9 @@ def asked_servers(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str | None
     """URL and key of every request for the model list of an OpenAI-compatible server."""
     asked: list[tuple[str, str | None]] = []
 
-    async def fetch(base_url: str, api_key: str | None) -> list[CatalogModel]:
+    async def fetch(base_url: str, api_key: str | None) -> OpenAICompatibleCatalog:
         asked.append((base_url, api_key))
-        return []
+        return OpenAICompatibleCatalog([], not_loaded=frozenset())
 
     monkeypatch.setattr(model_catalogs, "fetch_openai_compatible_catalog", fetch)
     return asked
