@@ -1255,6 +1255,8 @@ export function decodeSlashCommand(raw: unknown): SlashCommand | null {
 
 export interface AvailableModelInfo {
   id: string;
+  /** Of its connection. Null for a model that the server doesn't offer. */
+  prefix: string | null;
   provider: string;
   name: string;
   max_input_tokens?: number | null;
@@ -1756,11 +1758,12 @@ export function decodeAvailableModel(raw: unknown): AvailableModelInfo | null {
     if (!raw) return null;
     const splitIndex = raw.indexOf(":");
     if (splitIndex === -1) {
-      return { id: raw, provider: "", name: raw, max_input_tokens: null };
+      return { id: raw, prefix: null, provider: "", name: raw, max_input_tokens: null };
     }
 
     return {
       id: raw,
+      prefix: null,
       provider: raw.slice(0, splitIndex),
       name: raw.slice(splitIndex + 1),
       max_input_tokens: null,
@@ -1776,6 +1779,7 @@ export function decodeAvailableModel(raw: unknown): AvailableModelInfo | null {
 
   return {
     id: rawId,
+    prefix: readString(raw, "prefix") ?? null,
     provider: readString(raw, "provider") ?? "",
     name: readString(raw, "name") ?? "",
     max_input_tokens: readNumber(raw, "max_input_tokens") ?? null,

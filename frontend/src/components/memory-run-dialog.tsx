@@ -7,6 +7,7 @@ import { useMemoryStatus } from "@/components/memory-status";
 import { useFormatCost } from "@/components/memory-ui";
 import { ModelPicker } from "@/components/model-picker";
 import { estimateMemoryTasks, fetchModels, runMemoryTasks, type AvailableModelInfo } from "@/lib/api";
+import { MODEL_ROLE_LABELS } from "@/lib/model-roles";
 import { exceedsBudget, formatTokenEstimate, formatTokens, formatUsd, remainingBudget, roleDefaultModels } from "@/lib/memory";
 import type { MemoryRunEstimate, MemoryTaskKind, MemoryTaskSelection } from "@/lib/types";
 
@@ -25,6 +26,7 @@ type EstimateOutcome = { model: string | null; includeDependencies: boolean } & 
 
 export function MemoryRunDialog({ server, token, selection, kinds, onClose, onQueued }: MemoryRunDialogProps) {
   const t = useTranslations("memory.run");
+  const tFields = useTranslations("accountSettings.fields");
   const locale = useLocale();
   const formatPricedCost = useFormatCost();
   const { status } = useMemoryStatus();
@@ -87,7 +89,7 @@ export function MemoryRunDialog({ server, token, selection, kinds, onClose, onQu
     : [];
   const remainingText = remainingParts.length > 0 ? remainingParts.join(" · ") : t("noLimit");
   const overBudget = estimate !== null && status !== null && exceedsBudget(estimate, status);
-  const defaultModels = status ? roleDefaultModels(kinds, status.models) : null;
+  const defaults = status ? roleDefaultModels(kinds, status.models) : [];
 
   return (
     <dialog
@@ -158,7 +160,8 @@ export function MemoryRunDialog({ server, token, selection, kinds, onClose, onQu
               setRunError(null);
             }}
             disabled={running}
-            defaultLabel={defaultModels ? t("roleDefaultResolved", { models: defaultModels }) : t("roleDefault")}
+            defaultLabel={t("default")}
+            defaultModels={defaults.map(({ role, model }) => ({ id: model, label: defaults.length > 1 ? tFields(MODEL_ROLE_LABELS[role]) : undefined }))}
           />
         </div>
 

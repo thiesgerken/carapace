@@ -20,6 +20,7 @@ import { SessionOptionSwitches } from "@/components/session-option-tiles";
 import { WaitingIndicator } from "@/components/waiting-indicator";
 import { useAppLocale } from "@/components/locale-provider";
 import { useAppShell } from "@/components/app-shell-context";
+import { useDefaultModels } from "@/hooks/use-default-models";
 import { useModelLink } from "@/hooks/use-model-link";
 import { useSessionPresence } from "@/hooks/use-session-presence";
 import { useNow } from "@/hooks/use-now";
@@ -1230,7 +1231,8 @@ export function ChatView({
   const [updatingSessionAttribute, setUpdatingSessionAttribute] = useState<"archived" | "private" | "pinned" | "favorite" | "mode" | "visibility" | null>(null);
   const [showDelayedSessionAttributeStatus, setShowDelayedSessionAttributeStatus] = useState(false);
   const [updatingSessionModel, setUpdatingSessionModel] = useState<"agent" | "sentinel" | null>(null);
-  const [modelsLinked, toggleModelsLinked] = useModelLink(server, token, sessionId);
+  const defaultModels = useDefaultModels(server, token);
+  const [modelsLinked, toggleModelsLinked] = useModelLink(defaultModels, sessionId);
   const [modelUpdateError, setModelUpdateError] = useState<string | null>(null);
   // The session the per-session UI state above belongs to; a switch resets it during render.
   const [sessionUiSessionId, setSessionUiSessionId] = useState(sessionId);
@@ -1987,7 +1989,7 @@ export function ChatView({
         sessionId,
         session: session ?? null,
         budgetGauges: usage?.budget_gauges ?? [],
-        defaultModelLabel: tRoot("commandResult.models.default"),
+        defaultModelLabel: tRoot("accountSettings.defaults.platformDefault"),
         onSessionUpdate: (updated) => onSessionUpdate?.(updated),
       });
     } catch (error) {
@@ -2505,7 +2507,7 @@ export function ChatView({
         : undefined;
   const sessionDisplayTitle = session?.title?.trim() || sessionId;
   const source = localizedSessionSourceInfo(session, t);
-    const defaultModelLabel = tRoot("commandResult.models.default");
+    const defaultModelLabel = tRoot("accountSettings.defaults.platformDefault");
     const agentModelOptions = useMemo(
       () => withSelectedModelOption(availableModelEntries, session?.agent_model_name),
       [availableModelEntries, session?.agent_model_name],
@@ -2681,6 +2683,8 @@ export function ChatView({
                 value={session?.agent_model_name}
                 entries={agentModelOptions}
                 onChange={(value) => void handleUpdateSessionModel("agent", value)}
+                // The user's own default was copied into the session when it started, so this isn't it.
+                defaultModels={defaultModels ? [{ id: defaultModels.platform.agent }] : undefined}
                 disabled={!session || waiting || deletingSession || sessionArchived || updatingSessionModel !== null}
                 defaultLabel={defaultModelLabel}
               />
@@ -2692,6 +2696,8 @@ export function ChatView({
                 value={session?.sentinel_model_name}
                 entries={sentinelModelOptions}
                 onChange={(value) => void handleUpdateSessionModel("sentinel", value)}
+                // The user's own default was copied into the session when it started, so this isn't it.
+                defaultModels={defaultModels ? [{ id: defaultModels.platform.sentinel }] : undefined}
                 disabled={!session || waiting || deletingSession || sessionArchived || updatingSessionModel !== null}
                 defaultLabel={defaultModelLabel}
               />

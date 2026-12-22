@@ -12,8 +12,9 @@ import {
   type PlatformDefaultsInfo,
 } from "@/lib/api";
 import type { SessionBudgetSettings } from "@/lib/types";
-import { ModelPicker, withSelectedModelOption } from "@/components/model-picker";
-import { Field, numericLimit, PlatformForm, Section, TextInput, usePlatformForm, type Translate } from "@/components/platform-form";
+import { withSelectedModelOption } from "@/components/model-picker";
+import { numericLimit, PlatformForm, Section, TextInput, usePlatformForm, type Translate } from "@/components/platform-form";
+import { RoleModelRow, RoleModelRows } from "@/components/role-model-row";
 
 type Role = keyof PlatformDefaultModelsSettings;
 
@@ -28,13 +29,13 @@ export interface DefaultsDraft {
 }
 
 /** Every role with its label, and what an unset role falls back to. Roles without a fallback are required. */
-const ROLES: { role: Role; label: string; fallback?: string }[] = [
+const ROLES: { role: Role; label: string; fallback?: { role: Role; label: string } }[] = [
   { role: "agent", label: "fields.agent" },
   { role: "sentinel", label: "fields.sentinel" },
   { role: "title", label: "fields.title" },
-  { role: "compaction", label: "fields.compaction", fallback: "compaction.modelDefault" },
-  { role: "memory_low", label: "fields.memoryLow", fallback: "placeholders.memoryLowDefault" },
-  { role: "memory_high", label: "fields.memoryHigh", fallback: "placeholders.memoryHighDefault" },
+  { role: "compaction", label: "fields.compaction", fallback: { role: "title", label: "compaction.modelDefault" } },
+  { role: "memory_low", label: "fields.memoryLow", fallback: { role: "sentinel", label: "placeholders.memoryLowDefault" } },
+  { role: "memory_high", label: "fields.memoryHigh", fallback: { role: "agent", label: "placeholders.memoryHighDefault" } },
 ];
 
 function budgetCostValue(value: number | string | null | undefined): string {
@@ -125,9 +126,9 @@ export function AdminDefaultsView({ server, token }: { server: string; token: st
 
   const load = useCallback(async () => {
     const [defaults, connections] = await Promise.all([getPlatformDefaults(server, token), getPlatformCatalog(server, token)]);
-    setModelOptions(connections.filter(({ enabled }) => enabled).flatMap(({ provider, models }) => (
+    setModelOptions(connections.filter(({ enabled }) => enabled).flatMap(({ prefix, provider, models }) => (
       models.filter(({ enabled, gone }) => enabled && !gone).map(({ id, name, max_input_tokens: limit, catalog, estimated_price }) => (
-        { id, provider, name, max_input_tokens: limit ?? catalog?.context_window ?? null, price: catalog?.price ?? null, estimated_price }
+        { id, prefix, provider, name, max_input_tokens: limit ?? catalog?.context_window ?? null, price: catalog?.price ?? null, estimated_price }
       ))
     )));
     return draftFromDefaults(defaults);
@@ -145,20 +146,22 @@ export function AdminDefaultsView({ server, token }: { server: string; token: st
         return (
           <>
             <Section title={t("sections.defaultModels")}>
-              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              <RoleModelRows>
                 {ROLES.map(({ role, label, fallback }) => (
-                  <Field key={role} label={t(label)}>
-                    <ModelPicker
-                      value={defaultModels[role]}
-                      entries={withSelectedModelOption(modelOptions, defaultModels[role])}
-                      onChange={(model) => updateDraft({ defaultModels: { ...defaultModels, [role]: model ?? "" } })}
-                      disabled={saving}
-                      forAllUsers
-                      defaultLabel={t(fallback ?? "placeholders.selectModel")}
-                    />
-                  </Field>
+                  <RoleModelRow
+                    key={role}
+                    role={role}
+                    label={t(label)}
+                    value={defaultModels[role]}
+                    entries={withSelectedModelOption(modelOptions, defaultModels[role])}
+                    onChange={(model) => updateDraft({ defaultModels: { ...defaultModels, [role]: model ?? "" } })}
+                    disabled={saving}
+                    forAllUsers
+                    defaultLabel={t(fallback?.label ?? "placeholders.selectModel")}
+                    defaultModels={fallback && defaultModels[fallback.role] ? [{ id: defaultModels[fallback.role] }] : undefined}
+                  />
                 ))}
-              </div>
+              </RoleModelRows>
             </Section>
 
             <Section title={t("sections.defaultBudgets")}>

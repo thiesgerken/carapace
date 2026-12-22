@@ -3,12 +3,13 @@ import test from "node:test";
 
 import { click, installDom, renderReact, runInAct } from "../../test/react-test-utils";
 
+import { useDefaultModels } from "./use-default-models";
 import { useModelLink } from "./use-model-link";
 
 const settle = () => runInAct(() => new Promise((resolve) => setTimeout(resolve, 0)));
 
 function Link({ sessionId }: { sessionId: string }) {
-  const [linked, toggle] = useModelLink("https://carapace.example.test", "", sessionId);
+  const [linked, toggle] = useModelLink(useDefaultModels("https://carapace.example.test", ""), sessionId);
   return <button onClick={toggle}>{linked ? "linked" : "unlinked"}</button>;
 }
 

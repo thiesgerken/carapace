@@ -4,22 +4,23 @@ import { NextIntlClientProvider } from "next-intl";
 import { useEffect, useState } from "react";
 
 import messages from "../../messages/en.json";
-import { click, installDom, renderReact, runInAct } from "../../test/react-test-utils";
+import { click, installDom, renderReact, runInAct, setInputValue } from "../../test/react-test-utils";
 import type { AvailableModelInfo } from "@/lib/api";
 import type { SessionInfo } from "@/lib/types";
 
 import { ChatInput } from "./chat-input";
 import { ChatGptConnectionProvider, useLockedRoles } from "./chatgpt-connection";
 import { LockedModelNotice } from "./locked-model-notice";
-import { ModelPicker } from "./model-picker";
+import { ModelPicker, withSelectedModelOption } from "./model-picker";
+import { RoleModelRow } from "./role-model-row";
 
 const SERVER = "https://carapace.example.test";
-const CODEX = { id: "openai-codex:gpt-5.5", provider: "openai-codex", name: "gpt-5.5" };
+const CODEX = { id: "openai-codex:gpt-5.5", prefix: "openai-codex", provider: "openai-codex", name: "gpt-5.5" };
 /** An ID says nothing about the provider. */
 const CUSTOM_CODEX = "proxy:gpt-5.5";
 /** Needs a subscription as well, but is no longer offered to anyone. */
 const GONE_CODEX = "codex-legacy";
-const SONNET = { id: "anthropic:claude-sonnet-4-6", provider: "anthropic", name: "claude-sonnet-4-6" };
+const SONNET = { id: "anthropic:claude-sonnet-4-6", prefix: "anthropic", provider: "anthropic", name: "claude-sonnet-4-6" };
 
 const settle = () => runInAct(() => new Promise((resolve) => setTimeout(resolve, 0)));
 
@@ -52,7 +53,10 @@ async function renderFor(connection: { connected: boolean | null }, node: React.
   await settle();
   return {
     container: view.container,
-    option: (id: string) => Array.from(view.container.querySelectorAll("[role=option]")).find((option) => option.textContent?.includes(id)),
+    /** By the ID without its connection's prefix. */
+    option: (id: string) => (
+      Array.from(view.container.querySelectorAll("[role=group] [role=option]")).find((option) => option.querySelector(".font-medium")?.textContent === id)
+    ),
     async cleanup() {
       await view.unmount();
       globalThis.fetch = originalFetch;
@@ -71,11 +75,11 @@ test("a subscription model is locked with a reason until the user connects", asy
   const page = await renderFor(connection, picker((value) => chosen.push(value)));
   try {
     await click(page.container.querySelector("button")!);
-    const locked = page.option(CODEX.id)!;
+    const locked = page.option(CODEX.name)!;
     assert.equal(locked.getAttribute("aria-disabled"), "true");
     assert.equal(document.getElementById(locked.getAttribute("aria-describedby")!)?.textContent, messages.modelPicker.subscriptionHint);
     assert.equal(page.container.querySelector("a")?.getAttribute("href"), "/settings/account#chatgpt");
-    assert.equal(page.option(SONNET.id)?.hasAttribute("aria-disabled"), false);
+    assert.equal(page.option(SONNET.name)?.hasAttribute("aria-disabled"), false);
     await click(locked);
     assert.deepEqual(chosen, []);
 
@@ -85,7 +89,7 @@ test("a subscription model is locked with a reason until the user connects", asy
     await settle();
     // Not compared to null: on failure, assert would inspect the element and with it the whole React tree.
     assert.equal(page.container.querySelectorAll("a").length, 0);
-    await click(page.option(CODEX.id)!);
+    await click(page.option(CODEX.name)!);
     assert.deepEqual(chosen, [CODEX.id]);
   } finally {
     await page.cleanup();
@@ -97,7 +101,7 @@ test("nothing is locked in platform-wide pickers or while the status is unknown"
     const page = await renderFor({ connected }, picker(() => undefined, forAllUsers));
     try {
       await click(page.container.querySelector("button")!);
-      assert.equal(page.option(CODEX.id)?.hasAttribute("aria-disabled"), false);
+      assert.equal(page.option(CODEX.name)?.hasAttribute("aria-disabled"), false);
     } finally {
       await page.cleanup();
     }
@@ -107,8 +111,8 @@ test("nothing is locked in platform-wide pickers or while the status is unknown"
 test("prices are told apart as reported, estimated and unknown, and the list explains them once", async () => {
   const cheap = { input: "0.0750000", output: "0.3000000" };
   const reported = { ...SONNET, price: { input: "2.0000000", output: "10.0000000" } };
-  const estimated = { id: "proxy:estimated", provider: "openai-chat", name: "estimated", estimated_price: cheap };
-  const unknown = { id: "proxy:unknown", provider: "openai-chat", name: "unknown" };
+  const estimated = { id: "proxy:estimated", prefix: "proxy", provider: "openai-chat", name: "estimated", estimated_price: cheap };
+  const unknown = { id: "proxy:unknown", prefix: "proxy", provider: "openai-chat", name: "unknown" };
   const subscription = { ...CODEX, estimated_price: cheap };
   const render = (entries: AvailableModelInfo[]) => renderFor({ connected: true }, (
     <ModelPicker value={reported.id} entries={entries} onChange={() => undefined} disabled={false} defaultLabel="Default" />
@@ -118,11 +122,11 @@ test("prices are told apart as reported, estimated and unknown, and the list exp
     const trigger = page.container.querySelector("button")!;
     assert.ok(trigger.textContent?.endsWith("$2.00 / $10.00"));
     await click(trigger);
-    const price = (id: string) => page.option(id)?.textContent?.match(/(List price: )?input .* tokens(, estimated)?/)?.[0];
-    assert.equal(price(reported.id), "input $2.00, output $10.00 per million tokens");
-    assert.equal(price(estimated.id), "input $0.08, output $0.30 per million tokens, estimated");
-    assert.equal(price(unknown.id), undefined);
-    assert.equal(price(subscription.id), "List price: input $0.08, output $0.30 per million tokens, estimated");
+    const price = (name: string) => page.option(name)?.textContent?.match(/(List price: )?input .* tokens(, estimated)?/)?.[0];
+    assert.equal(price(reported.name), "input $2.00, output $10.00 per million tokens");
+    assert.equal(price(estimated.name), "input $0.08, output $0.30 per million tokens, estimated");
+    assert.equal(price(unknown.name), undefined);
+    assert.equal(price(subscription.name), "List price: input $0.08, output $0.30 per million tokens, estimated");
     assert.equal(page.container.textContent?.split(messages.modelPrice.estimated).length, 2);
   } finally {
     await page.cleanup();
@@ -140,6 +144,83 @@ test("prices are told apart as reported, estimated and unknown, and the list exp
   }
 });
 
+/** Every group with its options, by what identifies them: the rest of the ID, and the provider's name where it differs. */
+function groups(container: HTMLElement): [string | null, (string | undefined)[]][] {
+  return Array.from(container.querySelectorAll("[role=group]")).map((group) => [
+    group.getAttribute("aria-label"),
+    Array.from(group.querySelectorAll("[role=option]")).map((option) => option.querySelector(".font-mono")?.textContent ?? undefined),
+  ]);
+}
+
+const MANY: AvailableModelInfo[] = [
+  { id: "proxy:gemini-3.5-flash-lite", prefix: "proxy", provider: "openai-chat", name: "google/gemini-3.5-flash-lite", max_input_tokens: 1_000_000 },
+  { id: "proxy:gemini-3.5-flash", prefix: "proxy", provider: "openai-chat", name: "gemini-3.5-flash" },
+  { id: "proxy:gemini-3.5-flash-off", prefix: "proxy", provider: "openai-chat", name: "gemini-3.5-flash" },
+  { ...CODEX, estimated_price: { input: "5", output: "30" } },
+  // Migrated models keep their IDs, whatever their connection is called.
+  { id: "openai-chat:small", prefix: "a-example-com", provider: "openai-chat", name: "small" },
+  { id: "legacy", prefix: "a-example-com", provider: "openai-chat", name: "legacy" },
+  { id: "openai-chat:large", prefix: "b-example-com", provider: "openai-chat", name: "large" },
+  { id: "fast:v2", prefix: "b-example-com", provider: "openai-chat", name: "fast:v2" },
+];
+
+test("models are grouped by connection in the server's order, and rows leave out what the group says", async () => {
+  const page = await renderFor({ connected: true }, (
+    <ModelPicker value="gone:old" entries={withSelectedModelOption(MANY, "gone:old")} onChange={() => undefined} disabled={false} defaultLabel="Default" />
+  ));
+  try {
+    const trigger = page.container.querySelector("button")!;
+    assert.equal(trigger.textContent, "gone:old");
+    await click(trigger);
+    assert.deepEqual(groups(page.container), [
+      ["proxy", ["gemini-3.5-flash-lite google/gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.5-flash-off"]],
+      ["openai-codex · List prices", ["gpt-5.5"]],
+      ["a-example-com", ["openai-chat:small", "legacy"]],
+      ["b-example-com", ["openai-chat:large", "fast:v2"]],
+      ["Other", ["gone:old"]],
+    ]);
+    const search = async (query: string) => {
+      await setInputValue(page.container.querySelector("input")!, query);
+      return groups(page.container).flatMap(([, options]) => options.map((option) => option?.split(" ")[0]));
+    };
+    assert.deepEqual(await search("Google  LITE"), ["gemini-3.5-flash-lite"]);
+    assert.deepEqual(await search("b-example v2"), ["fast:v2"]);
+    assert.deepEqual(await search("lite v2"), []);
+  } finally {
+    await page.cleanup();
+  }
+});
+
+test("the default names the models that apply, closed and in the list", async () => {
+  const defaultModels = [{ id: "proxy:gemini-3.5-flash", label: "Digests" }, { id: "gone:old" }];
+  const page = await renderFor({ connected: true }, (
+    <ModelPicker value={null} entries={MANY} onChange={() => undefined} disabled={false} defaultLabel="Default" defaultModels={defaultModels} />
+  ));
+  try {
+    const shown = "DefaultDigests: proxy:gemini-3.5-flashgone:old";
+    const trigger = page.container.querySelector("button")!;
+    assert.equal(trigger.textContent, shown);
+    await click(trigger);
+    assert.equal(page.container.querySelector("[role=option]")?.textContent, shown);
+  } finally {
+    await page.cleanup();
+  }
+});
+
+test("a role's picker is named by the role and described by what it does", async () => {
+  const page = await renderFor({ connected: true }, (
+    <RoleModelRow role="sentinel" label="Sentinel" value={SONNET.id} entries={[SONNET]} onChange={() => undefined} disabled={false} defaultLabel="Default" />
+  ));
+  try {
+    const trigger = page.container.querySelector("button")!;
+    const texts = (attribute: string) => trigger.getAttribute(attribute)?.split(" ").map((id) => document.getElementById(id)?.textContent);
+    assert.deepEqual(texts("aria-labelledby"), ["Sentinel", trigger.textContent]);
+    assert.deepEqual(texts("aria-describedby"), [messages.modelRoles.sentinel]);
+  } finally {
+    await page.cleanup();
+  }
+});
+
 test("choosing a model returns the focus to the picker, also after it was disabled for saving", async () => {
   let finishSaving = () => {};
   function SavingPicker() {
@@ -153,7 +234,7 @@ test("choosing a model returns the focus to the picker, also after it was disabl
   try {
     const trigger = page.container.querySelector("button")!;
     await click(trigger);
-    const option = page.option(SONNET.id) as HTMLButtonElement;
+    const option = page.option(SONNET.name) as HTMLButtonElement;
     await runInAct(() => option.focus());
     await click(option);
     assert.equal(document.activeElement === trigger, false);
@@ -166,7 +247,7 @@ test("choosing a model returns the focus to the picker, also after it was disabl
 
 test("a locked model is not suggested for /model, but its complete ID is sent as typed", async () => {
   const locked = { ...CODEX, id: CUSTOM_CODEX };
-  const usable = { id: "proxy:gpt-5.5-mini", provider: "openai-chat", name: "gpt-5.5-mini" };
+  const usable = { id: "proxy:gpt-5.5-mini", prefix: "proxy", provider: "openai-chat", name: "gpt-5.5-mini" };
   const sent: string[] = [];
   const page = await renderFor({ connected: false }, (
     <ChatInput sessionId="s1" onSend={(content) => { sent.push(content); }} connected agentName="carapace" availableModelEntries={[locked, usable]} />

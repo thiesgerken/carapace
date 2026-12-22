@@ -369,8 +369,7 @@
             "noLimit": "kein Limit",
             "overBudget": "Das übersteigt das Restbudget. Aufgaben darüber hinaus warten in der Warteschlange, bis das Budgetfenster zurückgesetzt wird.",
             "model": "Modell",
-            "roleDefault": "Standard der Rolle",
-            "roleDefaultResolved": "Standard der Rolle ({models})",
+            "default": "Standard",
             "nothingToRun": "Nichts auszuführen in dieser Auswahl. Nur ausstehende und fehlgeschlagene Aufgaben laufen.",
             "unestimated": "{count, plural, one {# Aufgabe ohne Schätzung.} other {# Aufgaben ohne Schätzung.}} Spiegel kosten nichts. Eine Aufgabe, deren Eingabe sich nicht vorbereiten lässt, schlägt vor jedem Aufruf erneut fehl.",
             "cancel": "Abbrechen",
@@ -630,10 +629,9 @@
             "previewPrompts": "Systemprompts ansehen"
         },
         "defaults": {
-            "serverDefault": "Serverstandard",
-            "currentModel": "{model}",
+            "platformDefault": "Plattformstandard",
             "noLimit": "Kein Limit",
-            "serverDefaultTokens": "Serverstandard ({tokens})"
+            "platformDefaultTokens": "Plattformstandard ({tokens})"
         },
         "placeholders": {
             "addIdentifier": "Kennung hinzufügen, Enter oder Komma"
@@ -674,9 +672,7 @@
             "agentIcon": "Ein einzelnes Emoji als Favicon und Logo in der Seitenleiste. Leer lassen für Standard.",
             "memoryAutoMode": "Ausstehende Gedächtnis-Aufgaben automatisch ausführen, solange das Budget reicht. Aus heißt: Aufgaben laufen nur, wenn du sie startest.",
             "timezone": "Bestimmt Wochen, Monate und Budgetfenster des Gedächtnisses.",
-            "memoryLow": "memory_low: fasst einzelne Sessions zusammen. Ein günstiges Modell reicht.",
-            "memoryHigh": "memory_high: schreibt Wochen- und Monatszusammenfassungen. Ein stärkeres Modell lohnt sich.",
-            "memoryPromptBudget": "Wie viel aktuelles Gedächtnis der Systemprompt einer neuen Session enthält. Leer nutzt den Serverstandard, 0 schaltet es ab."
+            "memoryPromptBudget": "Wie viel aktuelles Gedächtnis der Systemprompt einer neuen Session enthält. Leer nutzt den Plattformstandard, 0 schaltet es ab."
         },
         "chatgpt": {
             "description": "Nutze dein eigenes ChatGPT-Abo für openai-codex-Modelle statt der API-Schlüssel der Plattform. Die Nutzung zählt gegen die Limits deines Abos; Kostenangaben zeigen den entsprechenden API-Preis.",
@@ -748,7 +744,17 @@
         "listPrice": "Listenpreis",
         "spoken": "{listPrice, select, true {Listenpreis: } other {}}Eingabe {input}{hasOutput, select, true {, Ausgabe {output}} other {}} pro Million Tokens{estimated, select, true {, geschätzt} other {}}"
     },
+    "modelRoles": {
+        "agent": "Führt die Gespräche und benutzt die Tools",
+        "sentinel": "Prüft, was die Sandbox verlässt",
+        "title": "Benennt neue Sessions",
+        "compaction": "Fasst lange Verläufe zusammen",
+        "memory_low": "Fasst einzelne Sessions zusammen, ein günstiges Modell reicht",
+        "memory_high": "Schreibt Wochen- und Monatsberichte, ein starkes Modell lohnt sich"
+    },
     "modelPicker": {
+        "listPrices": "Listenpreise",
+        "other": "Weitere",
         "subscriptionTitle": "ChatGPT-Abo · braucht dein eigenes Konto",
         "subscriptionHint": "Diese Modelle laufen über dein eigenes ChatGPT-Abo, nicht über die Plattform.",
         "connect": "ChatGPT-Abo verbinden",

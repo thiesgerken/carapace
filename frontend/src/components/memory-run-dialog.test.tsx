@@ -61,7 +61,7 @@ test("a selection with nothing to run says so, and re-picking the current model 
     assert.match(text(), /Nothing to run in this selection\./);
     assert.equal(runButton()?.disabled, true);
 
-    const trigger = Array.from(view.container.querySelectorAll("button")).find((element) => element.textContent?.includes("Role default (opus)"));
+    const trigger = Array.from(view.container.querySelectorAll("button")).find((element) => element.textContent === "Defaultopus");
     assert.ok(trigger);
     await click(trigger);
     await click(view.container.querySelector('[role="option"]')!);

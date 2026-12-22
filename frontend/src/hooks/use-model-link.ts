@@ -1,13 +1,11 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useState } from "react";
 
-import { useKeyedFetch } from "@/hooks/use-keyed-fetch";
-import { getUserSettings, type UserSettingsResponseInfo } from "@/lib/api";
+import type { DefaultModels } from "@/hooks/use-default-models";
 
-function sameDefaultModels({ settings, server_defaults: platform }: UserSettingsResponseInfo): boolean {
-  const own = settings.default_models;
-  return (own.agent ?? platform.models.agent) === (own.sentinel ?? platform.models.sentinel);
+function sameDefaultModels({ own, platform }: DefaultModels): boolean {
+  return (own.agent ?? platform.agent) === (own.sentinel ?? platform.sentinel);
 }
 
 /**
@@ -15,12 +13,8 @@ function sameDefaultModels({ settings, server_defaults: platform }: UserSettings
  * it. Until the user has done that in this session, it depends on whether new sessions of theirs start with one model
  * for both.
  */
-export function useModelLink(server: string, token: string, sessionId: string): [boolean, () => void] {
-  const load = useCallback(() => getUserSettings(server, token), [server, token]);
-  const outcome = useKeyedFetch(server, load);
+export function useModelLink(defaults: DefaultModels | null, sessionId: string): [boolean, () => void] {
   const [choice, setChoice] = useState<{ sessionId: string; linked: boolean } | null>(null);
-  const linked = choice?.sessionId === sessionId
-    ? choice.linked
-    : outcome !== null && "value" in outcome && sameDefaultModels(outcome.value);
+  const linked = choice?.sessionId === sessionId ? choice.linked : defaults !== null && sameDefaultModels(defaults);
   return [linked, () => setChoice({ sessionId, linked: !linked })];
 }
