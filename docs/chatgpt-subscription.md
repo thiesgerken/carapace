@@ -41,6 +41,14 @@ If a refresh is rejected (the grant was revoked, for example by logging out of a
 
 The server needs outbound HTTPS access to `auth.openai.com` and `chatgpt.com`.
 
+## Model catalog
+
+The models that ChatGPT offers depend on the plan, and the platform has no login of its own. So carapace reads the list **with the logins of the connected users**: it queries the Codex backend once per enabled user with a connected subscription and offers the union. Without any connected user there is no catalog. A user whose login fails is skipped, and the log names the user and the kind of error, never a token, account or email.
+
+The queries run through the same provider as the user's chats. A second client could spend the single-use refresh token and log the user out. For the same reason, a query that takes too long is left to finish in the background instead of being cancelled.
+
+The source is `GET /models`, which the Codex CLI reads as well. It is not a documented API and can change. The backend hides models that need a newer Codex CLI than the `client_version` in the request. carapace sends `99.0.0`, so new models show up without an update of carapace.
+
 ## Usage and cost
 
 Codex requests count against the user's ChatGPT subscription limits, not an API bill. Their equivalent cost is the list price of the same model on the `openai` provider. See [Actual and equivalent cost](budgets-and-cost.md#actual-and-equivalent-cost) for `/usage`, the two budget limits and how older limits carry over.

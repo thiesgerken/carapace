@@ -16,10 +16,10 @@ from pydantic_ai.providers.openai_codex import (
     OpenAICodexOAuthFlow,
     OpenAICodexProvider,
 )
-from sqlalchemy import delete, update
+from sqlalchemy import delete, select, update
 
 from .database.engine import SessionFactory, affected_rows
-from .database.models import UserCodexCredentialsRow
+from .database.models import User, UserCodexCredentialsRow
 from .llm import retry_http_client
 from .models.config import CODEX_PROVIDER
 
@@ -79,6 +79,12 @@ class CodexCredentialStore:
             return OpenAICodexCredentials(
                 access_token=row.access_token, refresh_token=row.refresh_token, account_id=row.account_id
             )
+
+    def connected_users(self) -> list[str]:
+        """The enabled users with a connected subscription."""
+        with self._session_factory() as db:
+            connected = select(UserCodexCredentialsRow.user).join(User, User.username == UserCodexCredentialsRow.user)
+            return list(db.scalars(connected.where(User.enabled).order_by(User.username)))
 
     def connect(self, user: str, credentials: OpenAICodexCredentials, *, email: str | None) -> CodexConnection:
         now = datetime.now(tz=UTC)
@@ -163,6 +169,10 @@ class CodexAccounts:
             )
             self._providers[user] = provider
         return provider
+
+    def connected_providers(self) -> dict[str, OpenAICodexProvider]:
+        """The provider of every enabled user with a connected subscription."""
+        return {user: self.provider_for(user) for user in self._store.connected_users()}
 
     def connection(self, user: str) -> CodexConnection | None:
         return self._store.connection(user)

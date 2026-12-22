@@ -1,6 +1,7 @@
 """What a provider's listing endpoint says about the models it offers, one adapter module per provider type."""
 
 from .anthropic import fetch_anthropic_catalog
+from .chatgpt import ChatGPTCatalog, fetch_chatgpt_catalog
 from .google import fetch_google_catalog
 from .litellm import fetch_litellm_catalog
 from .openai import fetch_openai_catalog, fetch_openai_compatible_catalog
@@ -10,8 +11,10 @@ from .record import CatalogError, CatalogModel, ModelKind
 __all__ = [
     "CatalogError",
     "CatalogModel",
+    "ChatGPTCatalog",
     "ModelKind",
     "fetch_anthropic_catalog",
+    "fetch_chatgpt_catalog",
     "fetch_google_catalog",
     "fetch_litellm_catalog",
     "fetch_openai_catalog",
