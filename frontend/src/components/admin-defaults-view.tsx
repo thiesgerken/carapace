@@ -149,6 +149,7 @@ export function AdminDefaultsView({ server, token }: { server: string; token: st
                       entries={withSelectedModelOption(modelOptions, defaultModels[role])}
                       onChange={(model) => updateDraft({ defaultModels: { ...defaultModels, [role]: model ?? "" } })}
                       disabled={saving}
+                      forAllUsers
                       defaultLabel={t(fallback ?? "placeholders.selectModel")}
                     />
                   </Field>

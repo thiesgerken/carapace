@@ -2,15 +2,14 @@
 
 import { ExternalLink, Link2Off, Loader2, LogIn, RefreshCw } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 
 import {
   completeCodexLogin,
   disconnectCodex,
-  getCodexStatus,
   startCodexLogin,
-  type CodexStatusInfo,
 } from "@/lib/api";
+import { useChatGptConnection } from "@/components/chatgpt-connection";
 import { cn } from "@/lib/utils";
 
 const buttonClassName = cn(
@@ -26,9 +25,9 @@ const inputClassName = cn(
 
 // Acts immediately through its own endpoints instead of the settings form's save draft: the login
 // is a multi-step exchange with OpenAI, and the stored tokens are never part of the settings blob.
-export function ChatGptSubscriptionPanel({ server, token }: { server: string; token: string }) {
+export function ChatGptSubscriptionPanel() {
   const t = useTranslations("accountSettings.chatgpt");
-  const [status, setStatus] = useState<CodexStatusInfo | null>(null);
+  const { server, token, status, error: loadError, setStatus } = useChatGptConnection();
   const [authorizeUrl, setAuthorizeUrl] = useState<string | null>(null);
   const [redirectUrl, setRedirectUrl] = useState("");
   const [busy, setBusy] = useState(false);
@@ -45,21 +44,6 @@ export function ChatGptSubscriptionPanel({ server, token }: { server: string; to
       setBusy(false);
     }
   }, [t]);
-
-  useEffect(() => {
-    let cancelled = false;
-    getCodexStatus(server, token).then(
-      (next) => {
-        if (!cancelled) setStatus(next);
-      },
-      (loadError: unknown) => {
-        if (!cancelled) setError(loadError instanceof Error ? loadError.message : t("errors.generic"));
-      },
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [server, t, token]);
 
   const startLogin = () => run(async () => {
     setAuthorizeUrl(await startCodexLogin(server, token));
@@ -80,8 +64,8 @@ export function ChatGptSubscriptionPanel({ server, token }: { server: string; to
 
   if (status === null) {
     return (
-      <div className={cn("flex items-center gap-2 text-sm", error ? "text-destructive" : "text-muted-foreground")}>
-        {error ?? <><Loader2 className="h-4 w-4 animate-spin" />{t("status.loading")}</>}
+      <div className={cn("flex items-center gap-2 text-sm", loadError ? "text-destructive" : "text-muted-foreground")}>
+        {loadError ?? <><Loader2 className="h-4 w-4 animate-spin" />{t("status.loading")}</>}
       </div>
     );
   }

@@ -12,6 +12,8 @@ import { useMemorySessionDetail } from "@/components/memory-extraction-detail";
 import { SandboxGitControls } from "@/components/git-sync";
 import { availableRanges, SandboxStatsSection, useSandboxStats } from "@/components/sandbox-stats-section";
 import { ModelPicker, withSelectedModelOption } from "@/components/model-picker";
+import { useLockedRoles } from "@/components/chatgpt-connection";
+import { LockedModelNotice } from "@/components/locked-model-notice";
 import { SessionBudgetSection, type SessionBudgetField } from "@/components/session-budget-section";
 import { InspectorTabs } from "@/components/inspector-tabs";
 import { SessionOptionSwitches } from "@/components/session-option-tiles";
@@ -1345,6 +1347,8 @@ export function ChatView({
       setMobileInspectorOpen(false);
     }
   }, []);
+
+  const lockedRoles = useLockedRoles(session ?? null);
 
   // Fetch the available models on mount
   useEffect(() => {
@@ -3092,7 +3096,9 @@ export function ChatView({
                 ? { icon: Archive, message: t("archivedNotice") }
                 : recallTooLate
                   ? { icon: Clock, message: t("recallTooLate") }
-                  : null
+                  : lockedRoles.length > 0
+                    ? { icon: Lock, message: <LockedModelNotice locked={lockedRoles} />, warning: true }
+                    : null
             }
             commands={SHORTHANDS}
             availableModelEntries={availableModelEntries}
