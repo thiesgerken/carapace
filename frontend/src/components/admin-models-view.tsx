@@ -1,8 +1,8 @@
 "use client";
 
-import { FileText, KeyRound, Loader2, Pencil, Plus, RefreshCw, Search, Terminal, Trash2, User } from "lucide-react";
+import { Loader2, Pencil, Plus, RefreshCw, Search, User } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
-import { useEffect, useId, useMemo, useState } from "react";
+import { Fragment, useEffect, useId, useMemo, useState } from "react";
 
 import { ConnectionLogo } from "@/components/brand-logos";
 import { AddModelsDialog } from "@/components/add-models-dialog";
@@ -16,7 +16,6 @@ import {
   getConnectionCatalog,
   getPlatformCatalog,
   getPlatformDefaults,
-  removePlatformConnection,
   syncPlatformConnection,
   type PlatformConnectionInfo,
   type PlatformDefaultsInfo,
@@ -57,7 +56,6 @@ export function AdminModelsView({ server, token }: { server: string; token: stri
   const [query, setQuery] = useState("");
   // What is open in a dialog; null adds a new connection or model.
   const [editing, setEditing] = useState<Editing | null>(null);
-  const [removing, setRemoving] = useState(false);
   const [syncing, setSyncing] = useState<ReadonlySet<string>>(new Set());
   const [actionError, setActionError] = useState<{ prefix: string; message: string } | null>(null);
 
@@ -81,19 +79,6 @@ export function AdminModelsView({ server, token }: { server: string; token: stri
   }
   if (!connections || !roleModels) {
     return <div className="flex min-h-0 flex-1 items-center justify-center text-sm text-muted-foreground"><Loader2 className="mr-2 h-4 w-4 animate-spin" />{t("status.loading")}</div>;
-  }
-
-  async function removeConnection({ prefix, name, models }: PlatformConnectionInfo): Promise<void> {
-    if (!window.confirm(t("connection.confirmRemove", { name, count: models.length }))) return;
-    setActionError(null);
-    setRemoving(true);
-    try {
-      setConnections(await removePlatformConnection(server, token, prefix));
-    } catch (error) {
-      setActionError({ prefix, message: error instanceof Error ? error.message : String(error) });
-    } finally {
-      setRemoving(false);
-    }
   }
 
   // Other connections stay usable meanwhile: a server that doesn't answer takes about 20 seconds.
@@ -124,14 +109,14 @@ export function AdminModelsView({ server, token }: { server: string; token: stri
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-6">
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-4">
+      <div className="@container mx-auto flex w-full max-w-6xl flex-col gap-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <label className="relative min-w-0 flex-1 basis-56 sm:max-w-sm">
             <span className="sr-only">{t("model.search")}</span>
             <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <input type="search" value={query} placeholder={t("model.search")} onChange={(event) => setQuery(event.target.value)} className={cn(inputClassName, "pl-9")} />
           </label>
-          <SecondaryButton disabled={removing} onClick={() => setEditing({ kind: "connection", connection: null })}>
+          <SecondaryButton onClick={() => setEditing({ kind: "connection", connection: null })}>
             <Plus className="h-4 w-4" />
             {t("connection.addTitle")}
           </SecondaryButton>
@@ -146,12 +131,10 @@ export function AdminModelsView({ server, token }: { server: string; token: stri
           <ConnectionSection
             key={connection.prefix}
             connection={connection}
-            disabled={removing}
             syncing={syncing.has(connection.prefix)}
             error={actionError?.prefix === connection.prefix ? actionError.message : null}
             onSync={() => void syncConnection(connection.prefix)}
             onEdit={() => setEditing({ kind: "connection", connection })}
-            onRemove={() => void removeConnection(connection)}
             onAddModel={() => setEditing({ kind: "model", connection, model: null })}
           >
             {models.map((model) => (
@@ -235,55 +218,73 @@ function CatalogDialog({ server, token, connection, offered, onClose, onSaved }:
   );
 }
 
-function ConnectionSection({ connection, disabled, syncing, error, onSync, onEdit, onRemove, onAddModel, children }: {
+/** A connection with its models. On the left what is the case, on the right what can be done, at the same place for every connection. */
+function ConnectionSection({ connection, syncing, error, onSync, onEdit, onAddModel, children }: {
   connection: PlatformConnectionInfo;
-  disabled: boolean;
   syncing: boolean;
   error: string | null;
   onSync: () => void;
   onEdit: () => void;
-  onRemove: () => void;
   onAddModel: () => void;
   children: React.ReactNode[];
 }) {
   const t = useTranslations("platformSettings.connection");
   const tFields = useTranslations("platformSettings.fields");
-  const { type, name, base_url: baseUrl, provider, enabled } = connection;
+  const { type, name, base_url: baseUrl, provider, enabled, api_key: key } = connection;
   const typeLabel = type === "other" ? provider : t(`types.${type}`);
-  const details = [typeLabel === name ? null : typeLabel, baseUrl ? baseUrlHost(baseUrl) : null, connection.users ? t("ownSubscription") : null, type === "chatgpt" && connection.models.some(hasPrice) ? t("listPrices") : null].filter((detail) => detail && detail !== name);
+  const host = baseUrl ? baseUrlHost(baseUrl) : null;
+  const syncs = connection.has_catalog && enabled;
+  const details = [
+    typeLabel === name ? null : typeLabel,
+    host === name ? null : host,
+    connection.users ? t("ownSubscription") : null,
+    type === "chatgpt" && connection.models.some(hasPrice) ? t("listPrices") : null,
+    // A stored key is the usual case, and the edit dialog shows it.
+    key.source && key.source !== "raw" ? <><span className="sr-only">{t("keyFrom", { source: key.source })}</span><span className="break-all font-mono">{key.value}</span></> : null,
+    syncs ? <SyncState sync={connection.sync} /> : null,
+  ].filter((detail) => detail !== null);
   const addLabel = t(connection.has_catalog ? "addModels" : "addModel");
-  const iconButton = "inline-flex h-10 w-10 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50";
+  const iconButton = "inline-flex h-10 w-10 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:cursor-progress";
   return (
     <section aria-label={name} className="rounded-2xl bg-surface">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 p-4 sm:px-5">
         <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-muted">
           <ConnectionLogo type={type} className={cn("h-5 w-5", !enabled && "opacity-50")} />
         </span>
-        <div className="min-w-0 flex-1 sm:basis-48">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <h2 className={cn("break-words text-sm font-semibold", enabled ? "text-foreground" : "text-muted-foreground")}>{name}</h2>
+        {/* Where it is narrow, the details take a row of their own below the name and the buttons. */}
+        <div className="contents @lg:block @lg:min-w-0 @lg:flex-1">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+            <h2 className={cn("min-w-0 break-words text-sm font-semibold", enabled ? "text-foreground" : "text-muted-foreground")}>{name}</h2>
             {enabled ? null : <Badge>{tFields("disabled")}</Badge>}
           </div>
-          {details.length ? <p className="break-words text-xs text-muted-foreground">{details.join(" · ")}</p> : null}
-        </div>
-        {/* On a phone below the name and the buttons, in a row of its own. */}
-        <div className="order-last flex min-w-0 basis-full flex-wrap items-center gap-x-4 gap-y-1 empty:hidden sm:order-none sm:basis-auto">
-          {!connection.users ? <ConnectionKey connection={connection} /> : enabled ? <SubscriptionUsers {...connection.users} /> : null}
-          {connection.has_catalog && enabled ? <SyncState connection={connection} syncing={syncing} onSync={onSync} /> : null}
-        </div>
-        <div className="ml-auto flex items-center gap-1">
-          {enabled ? (
-            <SecondaryButton label={addLabel} disabled={disabled} onClick={onAddModel}>
-              <Plus className="h-4 w-4" />
-              <span className="hidden sm:inline">{addLabel}</span>
-            </SecondaryButton>
+          {details.length ? (
+            <p className="order-last basis-full break-words text-xs text-muted-foreground">
+              {/* The space before the dot doesn't break, so that no line starts with one. */}
+              {details.map((detail, index) => <Fragment key={index}>{index ? "\u00a0· " : null}{detail}</Fragment>)}
+            </p>
           ) : null}
-          <button type="button" disabled={disabled} onClick={onEdit} title={t("editTitle")} aria-label={t("edit", { name })} className={cn(iconButton, "hover:text-foreground")}>
+        </div>
+        {connection.users && enabled ? (
+          <div className="order-last flex basis-full @lg:pl-14 @3xl:order-none @3xl:basis-auto @3xl:pl-0"><SubscriptionUsers {...connection.users} /></div>
+        ) : null}
+        <div className="flex items-center gap-1">
+          {syncs ? (
+            <button type="button" disabled={syncing} onClick={onSync} title={t("syncTitle")} aria-label={t("sync", { name })} className={iconButton}>
+              <RefreshCw className={cn("h-4 w-4", syncing && "animate-spin")} />
+            </button>
+          ) : null}
+          <button type="button" onClick={onEdit} title={t("editTitle")} aria-label={t("edit", { name })} className={iconButton}>
             <Pencil className="h-4 w-4" />
           </button>
-          <button type="button" disabled={disabled} onClick={onRemove} title={t("removeTitle")} aria-label={t("remove", { name })} className={cn(iconButton, "hover:text-destructive")}>
-            <Trash2 className="h-4 w-4" />
-          </button>
+          {/* Always as wide, also without the button, so that the others don't move. */}
+          <div className="ml-1 grid w-10 @lg:w-28">
+            {enabled ? (
+              <SecondaryButton label={addLabel} onClick={onAddModel}>
+                <Plus className="h-4 w-4 shrink-0" />
+                <span className="hidden @lg:inline">{addLabel}</span>
+              </SecondaryButton>
+            ) : null}
+          </div>
         </div>
       </div>
       {connection.sync?.error ? (
@@ -292,21 +293,6 @@ function ConnectionSection({ connection, disabled, syncing, error, onSync, onEdi
       {error ? <p role="alert" className="px-4 pb-4 text-sm text-destructive sm:px-5">{error}</p> : null}
       {children.length ? <ul className="divide-y divide-border border-t border-border">{children}</ul> : <p className="px-4 pb-4 text-sm text-muted-foreground sm:px-5">{t("noModels")}</p>}
     </section>
-  );
-}
-
-const KEY_ICONS = { raw: KeyRound, env: Terminal, file: FileText };
-
-/** Where the key comes from. Nothing without a key of its own: that is the provider's default from the environment. */
-function ConnectionKey({ connection: { api_key: key } }: { connection: PlatformConnectionInfo }) {
-  const t = useTranslations("platformSettings.connection");
-  if (!key.source) return null;
-  const Icon = KEY_ICONS[key.source];
-  return (
-    <span className={cn("inline-flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground", key.source !== "raw" && "break-all font-mono")}>
-      <Icon className="h-3.5 w-3.5 shrink-0" />
-      {key.source === "raw" ? t("keyStored") : key.value}
-    </span>
   );
 }
 
@@ -322,26 +308,21 @@ function LastSync({ at }: { at: string }) {
   return <span title={formatAbsoluteTime(at, locale)}>{t("synced", { time: formatRelativeTime(at, locale, now, t("justNow")) })}</span>;
 }
 
-/** When the provider's list was last read, or since when that fails, and a button to read it now. */
-function SyncState({ connection: { name, sync }, syncing, onSync }: { connection: PlatformConnectionInfo; syncing: boolean; onSync: () => void }) {
+/** When the provider's list was last read, or since when that fails. */
+function SyncState({ sync }: Pick<PlatformConnectionInfo, "sync">) {
   const t = useTranslations("platformSettings.connection");
   const locale = useLocale();
   const { synced_at: syncedAt = null, unreachable_since: unreachableSince = null } = sync ?? {};
   return (
-    <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-      <span role="status">
-        {unreachableSince ? (
-          <span title={formatAbsoluteTime(unreachableSince, locale)} className="text-warning">
-            {t("syncFailingSince", { time: shortTime(unreachableSince, locale) })}
-          </span>
-        ) : syncedAt ? (
-          // Keyed, so that its idea of "now" is never older than the sync.
-          <LastSync key={syncedAt} at={syncedAt} />
-        ) : t("notSynced")}
-      </span>
-      <button type="button" disabled={syncing} onClick={onSync} title={t("syncTitle")} aria-label={t("sync", { name })} className="inline-flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-muted hover:text-foreground disabled:cursor-progress">
-        <RefreshCw className={cn("h-3.5 w-3.5", syncing && "animate-spin")} />
-      </button>
+    <span role="status">
+      {unreachableSince ? (
+        <span title={formatAbsoluteTime(unreachableSince, locale)} className="text-warning">
+          {t("syncFailingSince", { time: shortTime(unreachableSince, locale) })}
+        </span>
+      ) : syncedAt ? (
+        // Keyed, so that its idea of "now" is never older than the sync.
+        <LastSync key={syncedAt} at={syncedAt} />
+      ) : t("notSynced")}
     </span>
   );
 }
@@ -374,9 +355,9 @@ function SubscriptionUsers({ connected, total }: NonNullable<PlatformConnectionI
   );
 }
 
-function SecondaryButton({ label, children, disabled, onClick }: { label?: string; children: React.ReactNode; disabled?: boolean; onClick: () => void }) {
+function SecondaryButton({ label, children, onClick }: { label?: string; children: React.ReactNode; onClick: () => void }) {
   return (
-    <button type="button" aria-label={label} disabled={disabled} onClick={onClick} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-border bg-background px-3 py-2 text-sm font-medium transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50">
+    <button type="button" aria-label={label} onClick={onClick} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-border bg-background px-3 py-2 text-sm font-medium transition-colors hover:bg-muted">
       {children}
     </button>
   );

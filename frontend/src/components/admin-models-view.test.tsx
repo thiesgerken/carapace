@@ -140,8 +140,8 @@ test("the page groups models by connection and shows where the key comes from, n
   const catalog = { connections: [{ ...connection, name: "Claude" }, { ...proxy, models: [model] }] };
   await withPage(() => Response.json(catalog), async (container) => {
     const [claude, litellm] = Array.from(container.querySelectorAll("section"));
-    assert.match(claude?.textContent ?? "", /ClaudeAnthropicANTHROPIC_API_KEY.*No models yet\./);
-    assert.match(litellm?.textContent ?? "", /LiteLLM proxyLiteLLM · llm\.example\.comKey stored.*proxy:large/);
+    assert.match(claude?.textContent ?? "", /ClaudeAnthropic\s· API key from the environment variable ANTHROPIC_API_KEYModelNo models yet\./);
+    assert.match(litellm?.textContent ?? "", /LiteLLM proxyLiteLLM\s· llm\.example\.comModelproxy:large/);
   });
 });
 
@@ -216,15 +216,46 @@ test("another server needs its own key, another path keeps the stored one", asyn
   });
 });
 
-test("a connection that a role uses stays, with the server's reason", async () => {
-  await withPage((method) => method === "GET"
-    ? Response.json({ connections: [{ ...proxy, models: [model] }] })
-    : Response.json({ detail: "The agent role uses 'proxy:large', which is not in the model catalog." }, { status: 422 }),
-  async (container) => {
-    await click(button(container, "Remove connection LiteLLM proxy"));
+test("removing a connection is in its dialog, asks first and shows why it was refused", async () => {
+  const requests: unknown[] = [];
+  await withPage((method, path) => {
+    if (method === "GET") return Response.json({ connections: [{ ...proxy, enabled: false, models: [model] }, connection] });
+    requests.push({ method, path });
+    return requests.length === 1 ? Response.json({ detail: "not now" }, { status: 422 }) : Response.json({ connections: [connection] });
+  }, async (container) => {
+    const asked: (string | undefined)[] = [];
+    let answer = false;
+    window.confirm = (question) => { asked.push(question); return answer; };
+    await click(button(container, "Edit connection LiteLLM proxy"));
+    await click(button(container, "Remove connection"));
+    assert.deepEqual(asked, ['Remove connection "LiteLLM proxy" and its model? This cannot be undone.']);
+    assert.deepEqual(requests, []);
+
+    answer = true;
+    await click(button(container, "Remove connection"));
     await settle();
-    assert.match(container.querySelector("section [role=alert]")?.textContent ?? "", /The agent role uses 'proxy:large'/);
-    assert.match(container.textContent ?? "", /proxy:large/);
+    assert.equal(container.querySelector("dialog [role=alert]")?.textContent, "not now");
+    await click(button(container, "Remove connection"));
+    await settle();
+    assert.deepEqual(requests, Array(2).fill({ method: "DELETE", path: "connections/proxy" }));
+    assert.equal(container.querySelectorAll("dialog").length, 0);
+    assert.deepEqual(Array.from(container.querySelectorAll("section")).map((item) => item.getAttribute("aria-label")), ["Anthropic"]);
+
+    await click(button(container, "Add connection"));
+    assert.doesNotMatch(container.querySelector("dialog")?.textContent ?? "", /Remove connection/);
+  });
+});
+
+test("every connection has its actions in the same order, and a disabled one only editing", async () => {
+  const connections = [listed, connection, { ...listed, prefix: "off", name: "Off", enabled: false }];
+  await withPage(() => Response.json({ connections }), async (container) => {
+    const actions = Array.from(container.querySelectorAll("section")).map((section) =>
+      Array.from(section.querySelectorAll("button")).map((item) => item.getAttribute("aria-label")));
+    assert.deepEqual(actions, [
+      ["Sync LiteLLM proxy now", "Edit connection LiteLLM proxy", "Models"],
+      ["Edit connection Anthropic", "Model"],
+      ["Edit connection Off"],
+    ]);
   });
 });
 
@@ -399,8 +430,8 @@ test("the list shows prices where they are known, explains them once, and names 
     assert.equal(price("openai-codex:gpt"), "List price: input $0.08, output $0.30 per million tokens, estimated");
     assert.equal(container.textContent?.match(/~\sestimated/g)?.length, 1);
     const [litellm, subscription] = Array.from(container.querySelectorAll("section"));
-    assert.doesNotMatch(litellm.textContent ?? "", / · List\sprices/);
-    assert.match(subscription.textContent ?? "", / · List\sprices/);
+    assert.doesNotMatch(litellm.textContent ?? "", /\s· List\sprices/);
+    assert.match(subscription.textContent ?? "", /\s· List\sprices/);
   });
   await withPage(() => Response.json({ connections: [{ ...listed, models: [model] }] }), async (container) => {
     assert.doesNotMatch(container.textContent ?? "", /per 1M|estimated/);
@@ -527,7 +558,7 @@ test("a disabled connection is muted, shows no sync and takes no models", async 
   });
 });
 
-test("the switch of a connection is locked while its models have roles", async () => {
+test("a connection can't be disabled or removed while its models have roles, and the dialog names them", async () => {
   const requests: unknown[] = [];
   const used = { ...proxy, models: [{ ...model, id: "proxy:agent", name: "agent" }] };
   await withPage((method, path, body) => {
@@ -537,6 +568,7 @@ test("the switch of a connection is locked while its models have roles", async (
     const enabled = () => container.querySelector<HTMLButtonElement>("dialog [role=switch]")!;
     await click(button(container, "Edit connection LiteLLM proxy"));
     assert.equal(enabled().disabled, true);
+    assert.equal(button(container, "Remove connection").disabled, true);
     assert.match(enabled().textContent ?? "", /Used for: Agent, Sentinel, Title\./);
     await click(button(container, "Cancel"));
 

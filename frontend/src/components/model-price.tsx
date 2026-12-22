@@ -3,6 +3,15 @@ import { useLocale, useTranslations } from "next-intl";
 import { formatPrice, type TokenPrice } from "@/lib/model-catalog";
 import { cn } from "@/lib/utils";
 
+/** In characters. A space is a whole one in a monospaced font, so the sign would seem to belong to the slash. */
+const SIGN_GAP = 0.25;
+
+/** An amount from `formatPrice`, with a narrow gap where the language has a space before the sign. */
+function Amount({ children }: { children: string }) {
+  const [number, sign] = children.split(/\s/);
+  return <>{number}{sign ? <span style={{ marginLeft: `${SIGN_GAP}ch` }}>{sign}</span> : null}</>;
+}
+
 /**
  * The reported price of a model, or else the estimate with a "~". Nothing if neither is known.
  *
@@ -22,8 +31,8 @@ export function ModelPrice({ reported, estimated, subscription, compact = false 
   if (!price) return null;
   const input = formatPrice(price.input, locale);
   const output = price.output === null ? null : formatPrice(price.output, locale);
-  // In a monospaced font, so this is also a width.
-  const characters = formatPrice("25", locale).length;
+  const widest = formatPrice("25", locale);
+  const amountWidth = `minmax(${widest.replace(/\s/, "").length + (/\s/.test(widest) ? SIGN_GAP : 0)}ch, auto)`;
   return (
     <>
       <span className="sr-only">
@@ -37,20 +46,20 @@ export function ModelPrice({ reported, estimated, subscription, compact = false 
       </span>
       {compact ? (
         <span aria-hidden="true" className="whitespace-nowrap font-mono text-[0.93em]">
-          {reported ? "" : "~"}{output === null ? input : `${input} / ${output}`}
+          {reported ? "" : "~"}<Amount>{input}</Amount>{output === null ? null : <> / <Amount>{output}</Amount></>}
         </span>
       ) : (
         <span
           aria-hidden="true"
           className="inline-grid max-w-full whitespace-nowrap text-right font-mono text-[0.93em]"
-          // Shrinks to what the text needs where there is no room, such as in a narrow picker.
-          style={{ gridTemplateColumns: `minmax(1ch, 1.5ch) minmax(min-content, ${characters}ch) minmax(1ch, 2.5ch) minmax(min-content, ${characters}ch)` }}
+          // The gaps shrink where there is no room, such as in a narrow picker.
+          style={{ gridTemplateColumns: `minmax(1ch, 1.5ch) ${amountWidth} minmax(1.5ch, 2.5ch) ${amountWidth}` }}
         >
           {/* Always there, because an empty cell would shift the baseline. */}
           <span className={cn("text-left", reported && "invisible")}>~</span>
-          <span>{input}</span>
+          <span><Amount>{input}</Amount></span>
           <span className="text-center">{output === null ? null : "/"}</span>
-          <span>{output}</span>
+          <span>{output === null ? null : <Amount>{output}</Amount>}</span>
         </span>
       )}
     </>

@@ -9,6 +9,7 @@ import { inputClassName, SwitchField, TextInput } from "@/components/platform-fo
 import {
   addPlatformConnection,
   CONNECTION_TYPES,
+  removePlatformConnection,
   updatePlatformConnection,
   type ConnectionType,
   type OpenAIApi,
@@ -64,7 +65,7 @@ export function suggestedPrefix(type: ConnectionType, taken: string[]): string {
   return prefix;
 }
 
-/** Adds a connection, or edits *connection*, which can't be disabled while its models have *roles*. *onSaved* gets the new catalog, and what the provider of a new connection offers. */
+/** Adds a connection, or edits *connection*, which can't be disabled or removed while its models have *roles*. *onSaved* gets the new catalog, and what the provider of a new connection offers. */
 export function ConnectionDialog({
   server,
   token,
@@ -117,10 +118,21 @@ export function ConnectionDialog({
     setSecret(next === storedSource ? connection?.api_key.value ?? "" : "");
   }
 
-  async function save(event: FormEvent): Promise<void> {
-    event.preventDefault();
+  /** Closes the dialog once *request* is through. If that fails, the dialog stays and says why. */
+  async function change(request: () => Promise<void>): Promise<void> {
     setSaving(true);
     setError(null);
+    try {
+      await request();
+      dialogRef.current?.close();
+    } catch (changeError) {
+      setError(changeError instanceof Error ? changeError.message : String(changeError));
+      setSaving(false);
+    }
+  }
+
+  function save(event: FormEvent): void {
+    event.preventDefault();
     const input: PlatformConnectionInput = {
       type,
       name,
@@ -129,18 +141,19 @@ export function ConnectionDialog({
       enabled,
       ...(takesKey(type) && !keepsStoredKey ? { api_key: source === "none" ? { source: null } : { source, value: secret } } : {}),
     };
-    try {
+    void change(async () => {
       if (connection) {
         onSaved(await updatePlatformConnection(server, token, connection.prefix, input), null);
       } else {
         const added = await addPlatformConnection(server, token, { ...input, prefix });
         onSaved(added.connections, added.offered);
       }
-      dialogRef.current?.close();
-    } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : String(saveError));
-      setSaving(false);
-    }
+    });
+  }
+
+  function remove({ prefix, name, models }: PlatformConnectionInfo): void {
+    if (!window.confirm(t("confirmRemove", { name, count: models.length }))) return;
+    void change(async () => onSaved(await removePlatformConnection(server, token, prefix), null));
   }
 
   const variable = KEY_VARIABLES[type];
@@ -151,7 +164,7 @@ export function ConnectionDialog({
       aria-labelledby="connection-dialog-title"
       className="m-auto max-h-[calc(100vh-2rem)] w-[min(38rem,calc(100vw-2rem))] overflow-y-auto rounded-2xl border border-border bg-background p-0 text-foreground shadow-xl backdrop:bg-black/40"
     >
-      <form onSubmit={(event) => void save(event)} className="space-y-5 p-5">
+      <form onSubmit={save} className="space-y-5 p-5">
         <h2 id="connection-dialog-title" className="text-lg font-semibold tracking-tight">
           {connection ? t("editTitle") : t("addTitle")}
         </h2>
@@ -248,14 +261,21 @@ export function ConnectionDialog({
 
         {error ? <p role="alert" className="break-words text-sm text-destructive">{error}</p> : null}
 
-        <div className="flex justify-end gap-2">
-          <button type="button" disabled={saving} onClick={() => dialogRef.current?.close()} className="min-h-10 rounded-lg bg-muted px-4 text-sm font-medium transition-colors hover:bg-muted/80 disabled:opacity-50">
-            {t("cancel")}
-          </button>
-          <button type="submit" disabled={saving} className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50">
-            {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-            {connection ? t("save") : t("add")}
-          </button>
+        <div className="flex flex-wrap justify-end gap-2">
+          {connection ? (
+            <button type="button" disabled={saving || roles.length > 0} onClick={() => remove(connection)} className="-ml-3 mr-auto min-h-10 rounded-lg px-3 text-sm font-medium text-destructive transition-colors hover:bg-destructive/10 disabled:cursor-not-allowed disabled:opacity-50">
+              {t("remove")}
+            </button>
+          ) : null}
+          <div className="flex gap-2">
+            <button type="button" disabled={saving} onClick={() => dialogRef.current?.close()} className="min-h-10 rounded-lg bg-muted px-4 text-sm font-medium transition-colors hover:bg-muted/80 disabled:opacity-50">
+              {t("cancel")}
+            </button>
+            <button type="submit" disabled={saving} className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50">
+              {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+              {connection ? t("save") : t("add")}
+            </button>
+          </div>
         </div>
       </form>
     </dialog>
