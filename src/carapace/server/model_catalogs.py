@@ -78,6 +78,8 @@ class Listing:
     models: list[CatalogModel]
     # False if a model can be missing although the provider still offers it.
     complete: bool = True
+    # The names of models that the provider hasn't loaded, so it may not say everything it said before.
+    not_loaded: Collection[str] = frozenset()
 
 
 async def fetch_connection_catalog(connection: ModelConnection, accounts: CodexAccounts) -> Listing:
@@ -88,24 +90,25 @@ async def fetch_connection_catalog(connection: ModelConnection, accounts: CodexA
     if connection.type is ConnectionType.chatgpt:
         catalog = await fetch_chatgpt_catalog(accounts.connected_providers())
         return Listing(catalog.models, complete=not catalog.failed_users)
-    return Listing(await _fetch_from_endpoint(connection))
+    return await _fetch_from_endpoint(connection)
 
 
-async def _fetch_from_endpoint(connection: ModelConnection) -> list[CatalogModel]:
+async def _fetch_from_endpoint(connection: ModelConnection) -> Listing:
     base_url, api_key = _endpoint(connection)
     match connection.type:
         case ConnectionType.litellm:
-            return await fetch_litellm_catalog(base_url, api_key)
+            return Listing(await fetch_litellm_catalog(base_url, api_key))
         case ConnectionType.openai:
-            return await fetch_openai_catalog(base_url, api_key)
+            return Listing(await fetch_openai_catalog(base_url, api_key))
         case ConnectionType.anthropic:
-            return await fetch_anthropic_catalog(base_url, api_key)
+            return Listing(await fetch_anthropic_catalog(base_url, api_key))
         case ConnectionType.google:
-            return await fetch_google_catalog(base_url, api_key)
+            return Listing(await fetch_google_catalog(base_url, api_key))
         case ConnectionType.openrouter:
-            return await fetch_openrouter_catalog(base_url, api_key)
+            return Listing(await fetch_openrouter_catalog(base_url, api_key))
         case _:
-            return await fetch_openai_compatible_catalog(base_url, api_key)
+            catalog = await fetch_openai_compatible_catalog(base_url, api_key)
+            return Listing(catalog.models, not_loaded=catalog.not_loaded)
 
 
 def estimated_price(origin: ModelOrigin, catalog: CatalogModel | None) -> TokenPrice | None:
@@ -118,10 +121,19 @@ def listed_names(entries: Iterable[AvailableModelEntry], prefix: str) -> set[str
     return {entry.name for entry in entries if entry.connection.prefix == prefix and entry.catalog is not None}
 
 
+def _completed(listed: CatalogModel, known: CatalogModel | None) -> CatalogModel:
+    """*listed* with what was *known* wherever it says nothing."""
+    if known is None:
+        return listed
+    said = {field: value for field in CatalogModel.model_fields if (value := getattr(listed, field)) is not None}
+    return known.model_copy(update=said)
+
+
 def with_catalog(
     entries: Iterable[AvailableModelEntry], prefix: str, listing: Listing, *, listed_before: Collection[str]
 ) -> list[AvailableModelEntry]:
-    """*entries* with what the *listing* of the connection *prefix* says. A model that isn't listed keeps its record.
+    """*entries* with what the *listing* of the connection *prefix* says. A model that isn't listed keeps its record,
+    and one that isn't loaded keeps what the listing leaves out, such as its context window.
 
     Only the models in *listed_before*, the ``listed_names()`` from before the listing was requested, can be gone. One
     that was added while the provider answered comes from a newer listing.
@@ -133,8 +145,9 @@ def with_catalog(
     def updated(entry: AvailableModelEntry) -> AvailableModelEntry:
         if entry.connection.prefix != prefix:
             return entry
-        if entry.name in listed:
-            return entry.model_copy(update={"catalog": listed[entry.name], "gone": False})
+        if (model := listed.get(entry.name)) is not None:
+            catalog = _completed(model, entry.catalog) if entry.name in listing.not_loaded else model
+            return entry.model_copy(update={"catalog": catalog, "gone": False})
         # Providers also accept names that they never list, such as aliases or what a proxy's wildcard route matches.
         return entry.model_copy(update={"gone": True}) if complete and entry.name in listed_before else entry
 

@@ -19,6 +19,8 @@ from carapace.model_catalog import (
     fetch_openai_compatible_catalog,
     fetch_openrouter_catalog,
 )
+from carapace.server.model_catalogs import Listing, with_catalog
+from tests.model_entries import model_entry
 
 LOCAL_URL = "http://llm.example.com:8080/v1"
 
@@ -227,7 +229,7 @@ async def test_llama_cpp_reports_the_usable_context_and_vision() -> None:
     meta = {"n_ctx": 32_768, "n_ctx_train": 131_072, "n_vocab": 128_256}
     server = _Server(**{"/v1/models": [{"data": [_llama_entry("local", ["text", "image"], ["text"], meta=meta)]}]})
 
-    models = await fetch_openai_compatible_catalog(f"{LOCAL_URL}/", None, transport=server.transport)
+    models = (await fetch_openai_compatible_catalog(f"{LOCAL_URL}/", None, transport=server.transport)).models
 
     assert models == [CatalogModel(name="local", context_window=32_768, vision=True)]
     assert len(server.requests) == 1
@@ -239,9 +241,61 @@ async def test_llama_cpp_router_reports_the_usable_context_next_to_the_trained_o
     entry = _llama_entry("local", ["text"], ["text"], context_length=262_144, meta={"n_ctx": 32_000})
     server = _Server(**{"/v1/models": [{"data": [entry]}]})
 
-    [model] = await fetch_openai_compatible_catalog(LOCAL_URL, None, transport=server.transport)
+    [model] = (await fetch_openai_compatible_catalog(LOCAL_URL, None, transport=server.transport)).models
 
     assert model.context_window == 32_000
+
+
+_TEXT, _VISION = (["text"], ["text"]), (["text", "image"], ["text"])
+_UNLOADED, _LOADED = {"value": "unloaded", "args": ["-c", "0"]}, {"value": "loaded", "args": ["-c", "0"]}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("entry", "window", "vision"),
+    [
+        (_llama_entry("m", *_TEXT, status=_UNLOADED), 32_000, True),
+        (_llama_entry("m", *_TEXT, status={"value": "loading"}), 32_000, True),
+        (_llama_entry("m", *_TEXT, status=_UNLOADED, context_length=16_000), 16_000, True),
+        (_llama_entry("m", *_VISION, status=_LOADED, meta={"n_ctx": 8_000}, context_length=262_144), 8_000, True),
+        (_llama_entry("m", *_TEXT, status=_LOADED, meta={"n_ctx": 8_000}), 8_000, False),
+        (_llama_entry("m", *_TEXT, meta=None), 32_000, True),
+        # What a loaded model no longer has is unknown, and so is what any other server stops to report.
+        (_llama_entry("m", *_TEXT, status=_LOADED), None, None),
+        ({"id": "m", "object": "model"}, None, None),
+        ({"id": "m", "status": "ready"}, None, None),
+        ({"id": "m", "max_model_len": 4_096}, 4_096, None),
+    ],
+    ids=[
+        "router, unloaded",
+        "router, loading",
+        "router, unloaded, says the usable window",
+        "router, loaded, says both windows",
+        "router, loaded with a smaller window",
+        "single model, still loading",
+        "router, loaded without a window",
+        "other server",
+        "other server with a status of its own",
+        "vLLM",
+    ],
+)
+async def test_a_sync_keeps_what_is_known_about_a_model_that_is_not_loaded(
+    entry: dict[str, Any], window: int | None, vision: bool | None
+) -> None:
+    known = CatalogModel(name="m", context_window=32_000, vision=True)
+    model = model_entry("openai-chat:m", base_url=LOCAL_URL).model_copy(update={"catalog": known})
+    server = _Server(**{"/v1/models": [{"data": [entry]}]})
+
+    catalog = await fetch_openai_compatible_catalog(LOCAL_URL, None, transport=server.transport)
+    listing = Listing(catalog.models, not_loaded=catalog.not_loaded)
+    [synced] = with_catalog([model], model.connection.prefix, listing, listed_before={"m"})
+
+    assert synced.catalog == CatalogModel(name="m", context_window=window, vision=vision)
+    # Without a record from before there is nothing to keep.
+    [added] = with_catalog(
+        [model.model_copy(update={"catalog": None})], model.connection.prefix, listing, listed_before=()
+    )
+    assert added.catalog == catalog.models[0]
 
 
 @pytest.mark.asyncio
@@ -262,7 +316,7 @@ async def test_llama_cpp_router_claims_nothing_about_models_it_has_not_loaded() 
         }
     )
 
-    models = await fetch_openai_compatible_catalog(LOCAL_URL, "key", transport=server.transport)
+    models = (await fetch_openai_compatible_catalog(LOCAL_URL, "key", transport=server.transport)).models
 
     assert models == [
         CatalogModel(name="decider", kind=ModelKind.other),
@@ -308,7 +362,7 @@ async def test_lm_studio_adds_metadata_from_its_own_api() -> None:
 
     models = {
         model.name: model
-        for model in await fetch_openai_compatible_catalog(LOCAL_URL, "key", transport=server.transport)
+        for model in (await fetch_openai_compatible_catalog(LOCAL_URL, "key", transport=server.transport)).models
     }
 
     known = {"kind": ModelKind.chat, "vision": True, "tools": False, "thinking": True}
@@ -356,7 +410,7 @@ async def test_a_server_that_may_be_lm_studio_is_never_listed_without_its_metada
         with pytest.raises(CatalogError):
             await listing
     else:
-        assert await listing == [CatalogModel(name="a")]
+        assert (await listing).models == [CatalogModel(name="a")]
 
 
 @pytest.mark.asyncio
@@ -364,7 +418,7 @@ async def test_vllm_reports_the_context_window() -> None:
     entry = {"id": "org/model", "object": "model", "owned_by": "vllm", "root": "org/model", "max_model_len": 32_768}
     server = _Server(**{"/v1/models": [{"data": [entry]}]})
 
-    models = await fetch_openai_compatible_catalog(LOCAL_URL, None, transport=server.transport)
+    models = (await fetch_openai_compatible_catalog(LOCAL_URL, None, transport=server.transport)).models
 
     assert models == [CatalogModel(name="org/model", context_window=32_768)]
     assert len(server.requests) == 1
@@ -374,7 +428,7 @@ async def test_vllm_reports_the_context_window() -> None:
 async def test_other_compatible_servers_list_names_without_metadata() -> None:
     server = _Server(**{"/v1/models": [{"data": [{"id": "plain", "object": "model"}]}]})
 
-    assert await fetch_openai_compatible_catalog(LOCAL_URL, None, transport=server.transport) == [
+    assert (await fetch_openai_compatible_catalog(LOCAL_URL, None, transport=server.transport)).models == [
         CatalogModel(name="plain")
     ]
 

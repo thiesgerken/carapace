@@ -514,7 +514,8 @@ async def add_platform_models(
         server._config.agent.available_models, connection.prefix, listing, listed_before=listed_before
     )
     known = {entry.name: entry for entry in entries if entry.connection.prefix == connection.prefix}
-    records = {name: entry.catalog for name, entry in known.items()} | {m.name: m for m in listing.models}
+    # A model that is in use already has the listing's record, completed with what was known before.
+    records = {m.name: m for m in listing.models} | {name: entry.catalog for name, entry in known.items()}
     catalog = {entry.model_id: entry for entry in entries}
     with _rejecting_invalid_settings():
         for model in body.models:

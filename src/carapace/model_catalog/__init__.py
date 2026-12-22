@@ -4,7 +4,7 @@ from .anthropic import fetch_anthropic_catalog
 from .chatgpt import ChatGPTCatalog, fetch_chatgpt_catalog
 from .google import fetch_google_catalog
 from .litellm import fetch_litellm_catalog
-from .openai import fetch_openai_catalog, fetch_openai_compatible_catalog
+from .openai import OpenAICompatibleCatalog, fetch_openai_catalog, fetch_openai_compatible_catalog
 from .openrouter import fetch_openrouter_catalog
 from .record import CatalogError, CatalogModel, ModelKind, TokenPrice
 
@@ -13,6 +13,7 @@ __all__ = [
     "CatalogModel",
     "ChatGPTCatalog",
     "ModelKind",
+    "OpenAICompatibleCatalog",
     "TokenPrice",
     "fetch_anthropic_catalog",
     "fetch_chatgpt_catalog",
