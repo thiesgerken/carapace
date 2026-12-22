@@ -207,21 +207,25 @@ A **connection** is one endpoint plus one credential. Every model belongs to exa
 - **Fixed after creation**: a connection's prefix and type, and a model's ID, connection and provider's name. Roles, sessions, automations and stored usage refer to the ID. The one exception is switching between LiteLLM and OpenAI-compatible, which are priced the same way.
 - **Removing** a connection removes its models. That is refused while a role uses one of them.
 
+The page lists the connection first whose models are used most by the [default roles](#configuration), and the unused ones last by name. A model counts once, however many roles use it.
+
 **What the provider reports.** For a connection with a model list, new models are picked from that list, and nothing is ever added automatically. A model stores only the settings that an admin changed. Everything else follows the provider: context window, vision and the thinking levels on offer. The provider's record is stored with the model and is updated by every sync and whenever models are added to the connection. Anything it doesn't report counts as unknown, not as unsupported: the context window is then taken as 200k tokens, and image input is off until an admin turns it on.
 
 | Type | Model list | Reported |
 | --- | --- | --- |
-| LiteLLM | `GET /model_group/info` next to `/v1`, only the models that the key may use | kind, context window, vision, tools, thinking levels. Usually nothing for self-hosted models |
+| LiteLLM | `GET /model_group/info` next to `/v1`, only the models that the key may use | kind, context window, vision, tools, thinking levels, price. Usually nothing for self-hosted models |
 | OpenAI | `GET /v1/models` | names only. Embedding, image and speech models are listed with the chat models, as unknown |
 | Anthropic | `GET /v1/models` | context window, vision, thinking levels, whether thinking can be turned off |
 | Google AI Studio | `GET /v1beta/models` | kind, context window, thinking. Some image and speech models look like chat models |
-| OpenRouter | `GET /api/v1/models/user`, the models that the key may use | whether it can chat, context window, vision, tools, thinking levels, whether thinking can be turned off |
+| OpenRouter | `GET /api/v1/models/user`, the models that the key may use | whether it can chat, context window, vision, tools, thinking levels, whether thinking can be turned off, price |
 | OpenAI-compatible | `GET /v1/models` | names only, except for the three below |
 | vLLM (as OpenAI-compatible) | the same | context window |
 | llama.cpp (as OpenAI-compatible) | the same | the context window that the server allows, vision of a loaded model |
 | LM Studio (as OpenAI-compatible) | also `GET /api/v1/models` | kind, context window (of the loaded instance if there is one), vision, tools, thinking levels |
 | ChatGPT subscription | `GET /models` of the Codex backend, with the logins of the connected users, see [chatgpt-subscription.md](chatgpt-subscription.md#model-catalog) | context window, vision, thinking levels |
 | Google Vertex, other providers | none, the provider's name of a model is typed in | |
+
+**Price.** The models list and the dialog that adds models show what 1M input and output tokens cost. The price that the provider reports comes first. If it reports none, carapace shows its own [list price](budgets-and-cost.md#actual-and-equivalent-cost), marked with "~". This estimate isn't stored. For a ChatGPT connection this is always such a list price, since users pay with their subscription. Higher rates for long requests are left out. LiteLLM reports 0 for input and output when it knows no price, so that counts as none, and a model that is really free shows the estimate or nothing. On OpenRouter, routers and models that are billed only per request have no price. These prices are only shown: cost and budgets [are calculated](budgets-and-cost.md#actual-and-equivalent-cost) without the price in the provider's list.
 
 The list is read from where the requests go. `OPENAI_BASE_URL`, `ANTHROPIC_BASE_URL` and `GOOGLE_GEMINI_BASE_URL` in the server's environment redirect both.
 
@@ -248,7 +252,7 @@ Several models can use the same provider model with different settings, e.g. one
 - An empty list marks nothing as gone: a proxy can answer before it has loaded its models. For ChatGPT, a model is only gone if the list could be read for every connected user, because [each plan has its own](chatgpt-subscription.md#model-catalog).
 - Running sessions keep their prompt cache: nothing in the system prompt or the tool definitions depends on what a provider reports.
 
-Routes under `/api/admin/platform`: `GET /models` (the connections with their models), `POST /models` (adds models to a connection, all or none), `PUT` and `DELETE /models/{id}`, `POST /connections`, `PUT` and `DELETE /connections/{prefix}`. Each answers with the new catalog, and a `PUT` replaces all settings it covers. `GET /connections/{prefix}/catalog` reads the provider's model list, and `POST /connections/{prefix}/sync` syncs the connection. For a provider with a model list, the answer to `POST /connections` also has that list as `offered`. Slashes in an ID or prefix need no encoding in the path, other special characters do. Users only see a model's ID, provider and settings, never its endpoint.
+Routes under `/api/admin/platform`: `GET /models` (the connections with their models), `POST /models` (adds models to a connection, all or none), `PUT` and `DELETE /models/{id}`, `POST /connections`, `PUT` and `DELETE /connections/{prefix}`. Each answers with the new catalog, and a `PUT` replaces all settings it covers. `GET /connections/{prefix}/catalog` reads the provider's model list, and `POST /connections/{prefix}/sync` syncs the connection. For a provider with a model list, the answer to `POST /connections` also has that list as `offered`. In both lists and for each stored model, `estimated_price` is the list price, and null if the provider reports a `price`. Slashes in an ID or prefix need no encoding in the path, other special characters do. Users only see a model's ID, provider and settings, never its endpoint.
 
 Migration 0037 built the connections from the endpoints and keys that models had before: models with the same provider API, URL and key share one, and all model IDs stayed as they were. The prefix is the one that the IDs share, otherwise the host of the base URL, otherwise the provider. A LiteLLM proxy became an "OpenAI-compatible" connection, since the two look the same, and can be switched by hand. Models of any other provider, such as `groq`, are in connections of type "Other". Those take their credentials from the environment and can't be added in the UI.
 

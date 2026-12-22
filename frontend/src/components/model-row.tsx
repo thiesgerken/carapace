@@ -1,12 +1,12 @@
 "use client";
 
 import { Bot, Database, Eye, FoldVertical, Lightbulb, Shield, Type, type LucideIcon } from "lucide-react";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import type { ReactNode } from "react";
 
 import { ModelLogo } from "@/components/brand-logos";
 import type { PlatformModelEntryInfo } from "@/lib/api";
-import { DEFAULT_CONTEXT_WINDOW } from "@/lib/model-catalog";
+import { DEFAULT_CONTEXT_WINDOW, formatModelPrice } from "@/lib/model-catalog";
 import { MODEL_ROLE_LABELS, type ModelRole } from "@/lib/model-roles";
 import { cn } from "@/lib/utils";
 
@@ -53,14 +53,18 @@ function ThinkingBadge({ thinking, thinking_budget_tokens: budget }: PlatformMod
   );
 }
 
-/** One model in its connection's list, a button that opens the model's settings. */
-export function ModelRow({ prefix, model, roles, onOpen }: {
+/** One model in its connection's list, a button that opens the model's settings. Its parent has to be a `@container`. */
+export function ModelRow({ prefix, subscription, model, roles, onOpen }: {
   prefix: string;
+  /** As in AddModelsDialog. */
+  subscription: boolean;
   model: PlatformModelEntryInfo;
   roles: ModelRole[];
   onOpen: () => void;
 }) {
   const t = useTranslations("platformSettings");
+  const tColumns = useTranslations("addModels.columns");
+  const price = formatModelPrice(model.catalog?.price ?? null, model.estimated_price, useLocale());
   // A migrated model can have an ID without its connection's prefix.
   const idPrefix = model.id.startsWith(`${prefix}:`) ? `${prefix}:` : "";
   const ownId = model.id.slice(idPrefix.length);
@@ -72,10 +76,10 @@ export function ModelRow({ prefix, model, roles, onOpen }: {
     <button
       type="button"
       onClick={onOpen}
-      className="flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:items-center sm:px-5"
+      className="flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring @2xl:items-center @2xl:px-5"
     >
-      <ModelLogo name={model.name} className={cn("mt-0.5 h-5 w-5 shrink-0 sm:mt-0", !selectable && "opacity-50")} />
-      <span className="flex min-w-0 flex-1 flex-col gap-x-4 gap-y-1.5 sm:flex-row sm:items-center">
+      <ModelLogo name={model.name} className={cn("mt-0.5 h-5 w-5 shrink-0 @2xl:mt-0", !selectable && "opacity-50")} />
+      <span className="flex min-w-0 flex-1 flex-col gap-x-4 gap-y-1.5 @2xl:flex-row @2xl:items-center">
         <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1.5">
           <span className="break-all font-mono text-sm text-muted-foreground">
             {idPrefix}<span className={selectable ? "text-foreground" : undefined}>{ownId}</span>
@@ -87,11 +91,15 @@ export function ModelRow({ prefix, model, roles, onOpen }: {
           {model.gone ? <Badge tone="warning" title={t("model.goneHint")}>{t("model.gone")}</Badge> : null}
           {model.enabled ? null : <Badge>{t("fields.disabled")}</Badge>}
         </span>
-        <span className="flex shrink-0 items-center gap-3 text-xs text-muted-foreground sm:w-44 sm:text-sm">
-          <span className="sm:flex-1">
+        <span className="flex shrink-0 flex-wrap items-center gap-x-3 text-xs text-muted-foreground @2xl:w-80 @2xl:text-sm">
+          <span className="@2xl:flex-1">
             {model.catalog?.context_window && tokens !== reported ? t("model.tokensOf", { tokens, reported }) : t("model.tokens", { tokens })}
           </span>
           {model.vision ?? model.catalog?.vision ? <Eye role="img" aria-label={t("fields.visionHint")} className="h-4 w-4" /> : null}
+          {/* Keeps its width without a price, so that the values of all rows line up. */}
+          <span className="whitespace-nowrap empty:hidden @2xl:w-34 @2xl:text-right @2xl:empty:inline">
+            {price ? <><span className="sr-only">{tColumns(subscription ? "listPrice" : "price")}{" "}</span>{price}</> : null}
+          </span>
         </span>
       </span>
     </button>

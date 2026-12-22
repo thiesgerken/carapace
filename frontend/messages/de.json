@@ -719,7 +719,9 @@
             "kind": "Art",
             "context": "Kontext",
             "vision": "Vision",
-            "thinking": "Thinking"
+            "thinking": "Thinking",
+            "price": "Preis pro 1 Mio.",
+            "listPrice": "Listenpreis pro 1 Mio."
         },
         "kinds": {
             "chat": "Chat",
@@ -734,6 +736,7 @@
         "no": "nein",
         "unknown": "unbekannt",
         "noTools": "ohne Tools",
+        "estimatedPrice": "~ geschätzt, der Anbieter meldet keinen Preis",
         "noMatches": "Keine passenden Modelle.",
         "cancel": "Abbrechen",
         "add": "{count, plural, =0 {Modelle hinzufügen} one {# Modell hinzufügen} other {# Modelle hinzufügen}}",
@@ -876,6 +879,7 @@
             "keyStored": "Key gespeichert",
             "users": "Eingerichtet für {connected}/{total} Benutzer",
             "ownSubscription": "Alle melden sich mit ihrem eigenen Abo an",
+            "listPrices": "Listenpreise",
             "noUsers": "Noch hat sich niemand angemeldet.",
             "synced": "Abgeglichen {time}",
             "justNow": "gerade eben",
@@ -901,6 +905,7 @@
             "thinkingOff": "Thinking aus",
             "thinkingBadge": "Thinking: {level}",
             "tokensOf": "{tokens} von {reported} Tokens",
+            "priceLegend": "Preis pro 1 Mio. Tokens: Eingabe / Ausgabe",
             "fromProvider": "vom Anbieter",
             "notReported": "vom Anbieter nicht gemeldet",
             "claudeBehindProxy": "Ältere Claude-Modelle hinter einem Proxy scheitern mit einer Stufe: als Sentinel und für Memory immer, als Agent, wenn LiteLLM nicht modify_params: true hat.",

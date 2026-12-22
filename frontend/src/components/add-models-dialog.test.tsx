@@ -4,16 +4,16 @@ import { NextIntlClientProvider } from "next-intl";
 
 import messages from "../../messages/en.json";
 import { click, installDom, renderReact, runInAct, setInputValue } from "../../test/react-test-utils";
-import { matchesQuery, type CatalogModel } from "@/lib/model-catalog";
+import { matchesQuery, type OfferedModel } from "@/lib/model-catalog";
 
 import { AddModelsDialog } from "./add-models-dialog";
 
-const unknown: CatalogModel = { name: "self-hosted", kind: null, context_window: null, vision: null, tools: null, thinking: null, thinking_optional: null, thinking_efforts: null };
-const flash: CatalogModel = { ...unknown, name: "gemini/gemini-3.5-flash", kind: "chat", context_window: 1_048_576, vision: true, tools: true, thinking: false };
-const small: CatalogModel = { ...flash, name: "small-chat", context_window: 32_768 };
-const embedding: CatalogModel = { ...unknown, name: "gemini/embedding", kind: "embedding", context_window: 2048 };
+const unknown: OfferedModel = { name: "self-hosted", kind: null, context_window: null, vision: null, tools: null, thinking: null, thinking_optional: null, thinking_efforts: null, price: null, estimated_price: null };
+const flash: OfferedModel = { ...unknown, name: "gemini/gemini-3.5-flash", kind: "chat", context_window: 1_048_576, vision: true, tools: true, thinking: false };
+const small: OfferedModel = { ...flash, name: "small-chat", context_window: 32_768 };
+const embedding: OfferedModel = { ...unknown, name: "gemini/embedding", kind: "embedding", context_window: 2048 };
 
-async function renderDialog(onAdd: (names: string[]) => Promise<void>, catalog = [flash, small, embedding, unknown], added = new Set<string>()) {
+async function renderDialog(onAdd: (names: string[]) => Promise<void>, catalog = [flash, small, embedding, unknown], added = new Set<string>(), subscription = false) {
   const restore = installDom();
   // jsdom has no modal dialogs.
   window.HTMLDialogElement.prototype.showModal = function showModal() { this.open = true; };
@@ -24,7 +24,7 @@ async function renderDialog(onAdd: (names: string[]) => Promise<void>, catalog =
   let closed = 0;
   const view = await renderReact(
     <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
-      <AddModelsDialog loadError={null} connectionName="LiteLLM proxy" catalog={catalog} addedNames={added} onAdd={onAdd} onClose={() => { closed += 1; }} />
+      <AddModelsDialog loadError={null} connectionName="LiteLLM proxy" subscription={subscription} catalog={catalog} addedNames={added} onAdd={onAdd} onClose={() => { closed += 1; }} />
     </NextIntlClientProvider>,
   );
   const rows = () => Array.from(view.container.querySelectorAll("li"));
@@ -37,6 +37,7 @@ async function renderDialog(onAdd: (names: string[]) => Promise<void>, catalog =
     button,
     input: (selector: string) => view.container.querySelector<HTMLInputElement>(selector)!,
     count: (selector: string) => view.container.querySelectorAll(selector).length,
+    text: () => view.container.textContent ?? "",
     alert: () => view.container.querySelector("[role=alert]")?.textContent,
     async submit() {
       await click(button("Add "));
@@ -120,6 +121,45 @@ test("only a chat model that is known to lack tools says so, and it can still be
     assert.match(dialog.row(without.name).textContent ?? "", /no tools/);
     assert.equal(dialog.checkbox(without.name).disabled, false);
     for (const { name } of [withTools, unknown, embedding]) assert.doesNotMatch(dialog.row(name).textContent ?? "", /tools/i);
+  } finally {
+    await dialog.cleanup();
+  }
+});
+
+const cheap = { input: "0.0750000", output: "0.3000000" };
+
+test("an estimated price is marked, and the mark is explained", async () => {
+  const models = [
+    { ...flash, price: { input: "2.0000000", output: "10.0000000" } },
+    { ...small, estimated_price: cheap },
+    { ...embedding, estimated_price: { input: "0.02", output: null } },
+    unknown,
+  ];
+  const dialog = await renderDialog(async () => {}, models);
+  try {
+    await click(dialog.button("All"));
+    const price = (name: string) => dialog.row(name).textContent?.match(/Price per 1M (.*)$/)?.[1];
+    assert.deepEqual([flash, small, embedding, unknown].map(({ name }) => price(name)), ["$2 / $10", "~$0.075 / $0.30", "~$0.02", "unknown"]);
+    assert.match(dialog.text(), /~ estimated, the provider reports no price/);
+  } finally {
+    await dialog.cleanup();
+  }
+});
+
+test("without estimates there is nothing to explain", async () => {
+  const dialog = await renderDialog(async () => {}, [{ ...flash, price: { input: "0", output: "0" } }, unknown]);
+  try {
+    assert.match(dialog.row(flash.name).textContent ?? "", /Price per 1M \$0 \/ \$0$/);
+    assert.doesNotMatch(dialog.text(), /estimated/);
+  } finally {
+    await dialog.cleanup();
+  }
+});
+
+test("a subscription has list prices", async () => {
+  const dialog = await renderDialog(async () => {}, [{ ...flash, estimated_price: cheap }], undefined, true);
+  try {
+    assert.match(dialog.row(flash.name).textContent ?? "", /List price per 1M ~\$0\.075/);
   } finally {
     await dialog.cleanup();
   }

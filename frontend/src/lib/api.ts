@@ -1,4 +1,4 @@
-import { MODEL_KINDS, type CatalogModel } from "@/lib/model-catalog";
+import { MODEL_KINDS, type CatalogModel, type OfferedModel, type TokenPrice } from "@/lib/model-catalog";
 import type {
   Attachment,
   BackgroundGroupSummary,
@@ -1271,6 +1271,8 @@ export interface PlatformModelEntryInfo extends PlatformModelSettings {
   name: string;
   /** What the provider said when the model was last listed. Null if it never was. */
   catalog: CatalogModel | null;
+  /** carapace's own list price, only if the provider reports none. */
+  estimated_price: TokenPrice | null;
   /** The provider listed it once, but doesn't any more. It can't be chosen, but stays where it is in use. */
   gone: boolean;
 }
@@ -1621,6 +1623,12 @@ function optionalBoolean(value: unknown): boolean | null {
   return typeof value === "boolean" ? value : null;
 }
 
+function decodeTokenPrice(raw: unknown): TokenPrice | null {
+  if (raw == null) return null;
+  if (!isRecord(raw)) throw new Error("Invalid price in a provider's catalog");
+  return { input: requireString(raw, "input"), output: readString(raw, "output") ?? null };
+}
+
 function decodeCatalogModel(raw: unknown): CatalogModel {
   if (!isRecord(raw)) throw new Error("Invalid model in a provider's catalog");
   return {
@@ -1632,7 +1640,13 @@ function decodeCatalogModel(raw: unknown): CatalogModel {
     thinking: optionalBoolean(raw.thinking),
     thinking_optional: optionalBoolean(raw.thinking_optional),
     thinking_efforts: readStringArray(raw, "thinking_efforts") ?? null,
+    price: decodeTokenPrice(raw.price),
   };
+}
+
+function decodeOfferedModel(raw: unknown): OfferedModel {
+  const model = decodeCatalogModel(raw);
+  return { ...model, estimated_price: decodeTokenPrice((raw as Record<string, unknown>).estimated_price) };
 }
 
 function decodePlatformModelEntry(raw: unknown): PlatformModelEntryInfo {
@@ -1657,6 +1671,7 @@ function decodePlatformModelEntry(raw: unknown): PlatformModelEntryInfo {
     vision: optionalBoolean(raw.vision),
     enabled: readBoolean(raw, "enabled", true),
     catalog: raw.catalog == null ? null : decodeCatalogModel(raw.catalog),
+    estimated_price: decodeTokenPrice(raw.estimated_price),
     gone: readBoolean(raw, "gone"),
   };
 }
@@ -1917,12 +1932,12 @@ function idPath(id: string): string {
 }
 
 /** The models that the provider of a connection offers right now. */
-export async function getConnectionCatalog(server: string, token: string, prefix: string): Promise<CatalogModel[]> {
+export async function getConnectionCatalog(server: string, token: string, prefix: string): Promise<OfferedModel[]> {
   const res = await fetch(`${server}/api/admin/platform/connections/${idPath(prefix)}/catalog`, { headers: headers(token) });
   if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to load the provider's models"));
   const raw: unknown = await res.json();
   if (!isRecord(raw) || !Array.isArray(raw.models)) throw new Error("Invalid catalog response");
-  return raw.models.map(decodeCatalogModel);
+  return raw.models.map(decodeOfferedModel);
 }
 
 /** Adds all *models* or none of them. */
@@ -1956,12 +1971,12 @@ export async function addPlatformConnection(
   server: string,
   token: string,
   connection: PlatformConnectionInput & { prefix: string },
-): Promise<{ connections: PlatformConnectionInfo[]; offered: CatalogModel[] | null }> {
+): Promise<{ connections: PlatformConnectionInfo[]; offered: OfferedModel[] | null }> {
   const init = { method: "POST", body: connection };
   const raw = await platformRequest(server, token, "connections", "Failed to add the connection", init);
   const connections = decodePlatformCatalog(raw);
   if (!isRecord(raw) || (raw.offered !== null && !Array.isArray(raw.offered))) throw new Error("Invalid response to a new connection");
-  return { connections, offered: raw.offered && raw.offered.map(decodeCatalogModel) };
+  return { connections, offered: raw.offered && raw.offered.map(decodeOfferedModel) };
 }
 
 export function updatePlatformConnection(

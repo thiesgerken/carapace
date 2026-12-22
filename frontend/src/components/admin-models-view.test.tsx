@@ -6,7 +6,7 @@ import english from "../../messages/en.json";
 import { click, installDom, renderReact, runInAct, setInputValue } from "../../test/react-test-utils";
 
 import type { PlatformConnectionInfo, PlatformModelEntryInfo } from "@/lib/api";
-import type { CatalogModel } from "@/lib/model-catalog";
+import type { OfferedModel } from "@/lib/model-catalog";
 import { AdminModelsView } from "./admin-models-view";
 
 const connection = {
@@ -53,6 +53,7 @@ const model = {
   vision: false,
   enabled: true,
   catalog: null,
+  estimated_price: null,
   gone: false,
 } satisfies PlatformModelEntryInfo;
 
@@ -66,7 +67,9 @@ const offered = {
   thinking: true,
   thinking_optional: false,
   thinking_efforts: ["low", "high", "max"],
-} satisfies CatalogModel;
+  price: null,
+  estimated_price: null,
+} satisfies OfferedModel;
 
 const defaults = {
   default_models: { agent: "proxy:agent", sentinel: "proxy:agent", title: "proxy:agent", compaction: null, memory_low: null, memory_high: null },
@@ -302,7 +305,7 @@ test("a variant takes the settings of its model and needs a suffix", async () =>
     await click(button(container, "Add"));
     await settle();
 
-    const { id: _id, catalog: _catalog, gone: _gone, ...settings } = model;
+    const { id: _id, catalog: _catalog, estimated_price: _estimatedPrice, gone: _gone, ...settings } = model;
     assert.deepEqual(requests, [{ method: "POST", path: "models", body: { connection: "proxy", models: [{ ...settings, thinking: false, vision: true, id_suffix: "none" }] } }]);
   });
 });
@@ -365,6 +368,31 @@ test("a row names the reported window only where it reads differently from the o
     assert.deepEqual(Array.from(container.querySelectorAll("li button")).map((item) => item.textContent), [
       "proxy:1000000large1M tokens", "proxy:200000large200k of 1M tokens", "proxy:nulllarge1M tokens",
     ]);
+  });
+});
+
+test("the list shows prices where they are known, explains them once, and names list prices", async () => {
+  const cheap = { input: "0.0750000", output: "0.3000000" };
+  const models = [
+    { ...model, catalog: { ...offered, price: { input: "2.0000000", output: "10.0000000" } } },
+    { ...model, id: "proxy:estimated", estimated_price: cheap },
+    { ...model, id: "proxy:unknown" },
+  ];
+  const chatgpt = { ...proxy, prefix: "openai-codex", type: "chatgpt", name: "ChatGPT", models: [{ ...model, id: "openai-codex:gpt", estimated_price: cheap }] };
+  const page = { connections: [{ ...listed, models }, chatgpt] };
+  await withPage(() => Response.json(page), async (container) => {
+    const price = (id: string) => row(container, id).textContent?.match(/(?:List price|Price) per 1M .+$/)?.[0];
+    assert.equal(price(model.id), "Price per 1M $2 / $10");
+    assert.equal(price("proxy:estimated"), "Price per 1M ~$0.075 / $0.30");
+    assert.equal(price("proxy:unknown"), undefined);
+    assert.equal(price("openai-codex:gpt"), "List price per 1M ~$0.075 / $0.30");
+    assert.equal(container.textContent?.match(/~ estimated/g)?.length, 1);
+    const [litellm, subscription] = Array.from(container.querySelectorAll("section"));
+    assert.doesNotMatch(litellm.textContent ?? "", / · List\sprices/);
+    assert.match(subscription.textContent ?? "", / · List\sprices/);
+  });
+  await withPage(() => Response.json({ connections: [{ ...listed, models: [model] }] }), async (container) => {
+    assert.doesNotMatch(container.textContent ?? "", /per 1M|estimated/);
   });
 });
 

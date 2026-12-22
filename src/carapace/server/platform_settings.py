@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Generator
 from contextlib import contextmanager
 from typing import Annotated, Literal
@@ -12,7 +13,7 @@ from pydantic_ai.exceptions import UserError
 from ..api_keys import Access, Scope
 from ..auth import UserIdentity
 from ..llm import ModelFactory, make_model_factory
-from ..model_catalog import CatalogError, CatalogModel
+from ..model_catalog import CatalogError, CatalogModel, TokenPrice
 from ..models.config import (
     SELF_HOSTED_CONNECTION_TYPES,
     AgentConfig,
@@ -22,11 +23,13 @@ from ..models.config import (
     ConnectionSync,
     ConnectionType,
     ModelConnection,
+    ModelOrigin,
     OpenAIApi,
     Secret,
     agent_available_model_entries,
 )
 from ..models.session import SessionBudget
+from ..usage import list_token_price
 from .auth import require
 from .catalog_sync import sync_connection
 from .model_catalogs import Listing, fetch_connection_catalog, has_catalog, listed_names, with_catalog
@@ -78,6 +81,8 @@ class PublicPlatformModelEntry(PlatformSettingsModel):
     enabled: bool = True
     # What the provider says, which applies to the settings above that are None.
     catalog: CatalogModel | None
+    # carapace's own list price, only if the provider reports none. None if that isn't known either.
+    estimated_price: TokenPrice | None
     # The provider no longer lists it, so users can't select it any more.
     gone: bool
 
@@ -121,8 +126,13 @@ class PlatformDefaults(PlatformSettingsModel):
     compaction: PlatformCompaction
 
 
+class OfferedModel(CatalogModel):
+    # As in PublicPlatformModelEntry.
+    estimated_price: TokenPrice | None
+
+
 class ConnectionCatalog(PlatformSettingsModel):
-    models: list[CatalogModel]
+    models: list[OfferedModel]
 
 
 class PlatformCatalog(PlatformSettingsModel):
@@ -132,7 +142,7 @@ class PlatformCatalog(PlatformSettingsModel):
 class AddedConnectionCatalog(PlatformCatalog):
     # Read to check the new connection. Clients go on with it, because some providers take seconds to list their models.
     # None if there was nothing to check.
-    offered: list[CatalogModel] | None
+    offered: list[OfferedModel] | None
 
 
 def _strip_to_none(value: object) -> object:
@@ -205,6 +215,10 @@ def _public_secret(secret: Secret | None) -> PublicSecret:
     return PublicSecret()
 
 
+def _estimated_price(origin: ModelOrigin, catalog: CatalogModel | None) -> TokenPrice | None:
+    return None if catalog is not None and catalog.price is not None else list_token_price(origin)
+
+
 def _public_model_entry(entry: AvailableModelEntry) -> PublicPlatformModelEntry:
     return PublicPlatformModelEntry(
         id=entry.model_id,
@@ -216,6 +230,7 @@ def _public_model_entry(entry: AvailableModelEntry) -> PublicPlatformModelEntry:
         vision=entry.vision,
         enabled=entry.enabled,
         catalog=entry.catalog,
+        estimated_price=_estimated_price(entry.origin, entry.catalog),
         gone=entry.gone,
     )
 
@@ -244,6 +259,11 @@ def _catalog_response() -> PlatformCatalog:
     agent = server._config.agent
     entries = agent_available_model_entries(agent)
     syncs = server._platform_store.load_syncs()
+    role_models = set(agent.role_models.values())
+    models_in_use = Counter(entry.connection.prefix for entry in entries if entry.model_id in role_models)
+    # What the instance runs on comes first. The total number of models doesn't count, or a connection would move while
+    # an admin adds models to it.
+    ordered = sorted(agent.connections, key=lambda c: (-models_in_use[c.prefix], c.name.casefold(), c.prefix))
     return PlatformCatalog(
         connections=[
             PublicPlatformConnection(
@@ -259,7 +279,7 @@ def _catalog_response() -> PlatformCatalog:
                 sync=syncs.get(connection.prefix),
                 models=[_public_model_entry(e) for e in entries if e.connection.prefix == connection.prefix],
             )
-            for connection in sorted(agent.connections, key=lambda c: (c.name.casefold(), c.prefix))
+            for connection in ordered
         ]
     )
 
@@ -350,6 +370,16 @@ async def _fetch_catalog(connection: ModelConnection) -> Listing:
         return await fetch_connection_catalog(connection, server._codex_accounts)
     except CatalogError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+def _offered_models(connection: ModelConnection, listing: Listing) -> list[OfferedModel]:
+    return [
+        OfferedModel(
+            **dict(model),
+            estimated_price=_estimated_price(ModelOrigin(provider=connection.provider, name=model.name), model),
+        )
+        for model in listing.models
+    ]
 
 
 def _check_base_url(base_url: str) -> None:
@@ -536,7 +566,7 @@ async def add_platform_connection(
         added = _connection_from_input(body, prefix=body.prefix, stored=None)
     # A ChatGPT connection has nothing to get wrong, and the first user may connect a subscription only later.
     checked = has_catalog(added) and added.type is not ConnectionType.chatgpt
-    offered = (await _fetch_catalog(added)).models if checked else None
+    offered = _offered_models(added, await _fetch_catalog(added)) if checked else None
     with _rejecting_invalid_settings():
         # Again, because another admin can have taken it while the provider answered.
         _check_prefix_is_free(added.prefix)
@@ -552,7 +582,8 @@ async def get_connection_catalog(
     _admin: Annotated[object, Depends(require(Scope.admin, Access.read))],
 ) -> ConnectionCatalog:
     """The models that the provider offers right now."""
-    return ConnectionCatalog(models=(await _fetch_catalog(_stored_connection(prefix))).models)
+    connection = _stored_connection(prefix)
+    return ConnectionCatalog(models=_offered_models(connection, await _fetch_catalog(connection)))
 
 
 @router.post("/admin/platform/connections/{prefix:path}/sync")

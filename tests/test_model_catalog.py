@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Any
 
 import httpx
 import pytest
 
-from carapace.model_catalog import CatalogError, CatalogModel, ModelKind, fetch_litellm_catalog
+from carapace.model_catalog import CatalogError, CatalogModel, ModelKind, TokenPrice, fetch_litellm_catalog
 
 BASE_URL = "https://llm.example.com/v1"
 
@@ -86,6 +87,28 @@ async def test_litellm_model_without_metadata_is_unknown_not_unsupported() -> No
         CatalogModel(name="self-hosted"),
         CatalogModel(name="self-hosted-vision", vision=True),
         CatalogModel(name="without-info", kind=ModelKind.chat),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_litellm_prices_that_are_both_zero_are_unknown() -> None:
+    known = {"mode": "chat", "max_input_tokens": 8192}
+    zero = {"input_cost_per_token": 0.0, "output_cost_per_token": 0.0}
+    models = await _litellm_models(
+        {"model_group": "a-priced", **known, "input_cost_per_token": 2e-06, "output_cost_per_token": 1e-05},
+        {"model_group": "b-zero", **known, **zero},
+        {"model_group": "c-zero-without-metadata", "mode": "chat", **zero},
+        # An admin can set the price of a model that LiteLLM knows nothing else about.
+        {"model_group": "d-only-priced", "mode": None, "input_cost_per_token": 3e-07, "output_cost_per_token": 0.0},
+        {"model_group": "e-silent", **known},
+    )
+
+    assert [model.price for model in models] == [
+        TokenPrice(input=Decimal(2), output=Decimal(10)),
+        None,
+        None,
+        TokenPrice(input=Decimal("0.3"), output=Decimal(0)),
+        None,
     ]
 
 
