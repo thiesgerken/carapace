@@ -25,7 +25,7 @@ function userSettingsResponse(
       memory_prompt_budget_tokens: 4000,
     },
     available_models: [
-      { id: "anthropic:default", provider: "anthropic", name: "default" },
+      { id: "anthropic:default", prefix: "anthropic", provider: "anthropic", name: "default" },
     ],
     settings: {
       agent_name: "",

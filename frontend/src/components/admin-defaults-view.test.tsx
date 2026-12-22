@@ -110,7 +110,7 @@ test("a model that is gone is offered only to the role that has it, and one of a
         offered.push(Array.from(view.container.querySelectorAll("[role=option]")).map((option) => option.textContent ?? "").filter((text) => !text.startsWith(english.platformSettings.placeholders.selectModel)));
         await click(trigger);
       }
-      assert.deepEqual(offered.map((texts) => texts.map((text) => text.match(/^(small|large|off|disconnected)/)?.[1]).sort()), [["large", "small"], ["small"]]);
+      assert.deepEqual(offered.map((texts) => texts.map((text) => text.match(/^(?:proxy:)?(small|large|off|disconnected)/)?.[1]).sort()), [["large", "small"], ["small"]]);
     } finally {
       await view.unmount();
     }

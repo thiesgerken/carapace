@@ -30,7 +30,16 @@ interface FakeServer extends Array<Request> {
   holdPuts: (() => void)[] | null;
 }
 
-function fakeServer(runPages: Record<string, { items: ReturnType<typeof run>[]; next_cursor: string | null; has_more: boolean }> = {}) {
+/** The user settings with the platform's default models and the user's *own*. */
+function defaultModels(own: { agent?: string }) {
+  return {
+    server_defaults: { models: { agent: "anthropic:platform", sentinel: "anthropic:guard", title: "anthropic:title" }, budget: {}, memory_prompt_budget_tokens: 4000 },
+    available_models: [],
+    settings: { timezone: "UTC", default_models: own, memory: { auto_mode: false, budget: {}, prompt_budget_tokens: null } },
+  };
+}
+
+function fakeServer(runPages: Record<string, { items: ReturnType<typeof run>[]; next_cursor: string | null; has_more: boolean }> = {}, own: { agent?: string } = {}) {
   const requests = Object.assign([] as Request[], { failNextPut: false, holdPuts: null }) as FakeServer;
   Object.defineProperty(globalThis, "fetch", {
     configurable: true,
@@ -54,6 +63,7 @@ function fakeServer(runPages: Record<string, { items: ReturnType<typeof run>[]; 
         }
         return Response.json({ ...body, summary: automation().summary });
       }
+      if (url.pathname === "/api/user/settings") return Response.json(defaultModels(own));
       if (url.pathname === "/api/knowledge/skills") {
         return Response.json({ skills: [{ name: "mail", icon: "📬" }, { name: "weather", icon: null }] });
       }
@@ -147,6 +157,19 @@ test("a switch saves at once with what the server has, while a changed name wait
     const save = requests.filter((request) => request.method === "PUT").at(-1)!;
     assert.deepEqual([(save.body as Automation).name, (save.body as Automation).memory_enabled], ["Evening digest", true]);
     assert.equal(saved.length, 2);
+    await view.unmount();
+  } finally {
+    restore();
+  }
+});
+
+test("a role without a model names the user's own default, or else the platform's", async () => {
+  const restore = installDom();
+  fakeServer({}, { agent: "anthropic:own" });
+  try {
+    const view = await renderDetail(automation());
+    const pickers = Array.from(view.container.querySelectorAll("button[aria-haspopup=listbox]")).map((picker) => picker.textContent);
+    assert.deepEqual(pickers, ["Defaultanthropic:own", "Defaultanthropic:guard", "Defaultanthropic:title"]);
     await view.unmount();
   } finally {
     restore();

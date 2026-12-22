@@ -12,27 +12,24 @@ import type { AvailableModelInfo } from "@/lib/api";
 import { SUBSCRIPTION_PROVIDER } from "@/lib/model-catalog";
 import { cn } from "@/lib/utils";
 
-/** The prefix of the entry's connection and the rest of its ID. A migrated model can have an ID without a prefix. */
-function splitId({ id, provider, name }: AvailableModelInfo): [string | null, string] {
-  const colon = id.indexOf(":");
-  // Without a provider, nothing but the ID is known, so its name says nothing about the prefix.
-  return colon < 0 || (provider && id === name) ? [null, id] : [id.slice(0, colon), id.slice(colon + 1)];
+/** The entry's ID without the prefix of its connection. A migrated model can have an ID that starts differently. */
+function idWithinConnection({ id, prefix }: AvailableModelInfo): string {
+  return prefix !== null && id.startsWith(`${prefix}:`) ? id.slice(prefix.length + 1) : id;
 }
 
-/** The entries by connection, in the order they came in: the server sorts them. Without a prefix, they go by provider. */
-function groupEntries(entries: AvailableModelInfo[]): [string, AvailableModelInfo[]][] {
-  const groups = new Map<string, AvailableModelInfo[]>();
+/** The entries by the prefix of their connection, in the order they came in: the server sorts them. */
+function groupEntries(entries: AvailableModelInfo[]): [string | null, AvailableModelInfo[]][] {
+  const groups = new Map<string | null, AvailableModelInfo[]>();
   for (const entry of entries) {
-    const key = splitId(entry)[0] ?? entry.provider;
-    const group = groups.get(key);
+    const group = groups.get(entry.prefix);
     if (group) group.push(entry);
-    else groups.set(key, [entry]);
+    else groups.set(entry.prefix, [entry]);
   }
   return [...groups];
 }
 
-function matches({ id, provider, name }: AvailableModelInfo, words: string[]): boolean {
-  const text = `${id} ${provider} ${name}`.toLowerCase();
+function matches({ id, prefix, provider, name }: AvailableModelInfo, words: string[]): boolean {
+  const text = `${id} ${prefix ?? ""} ${provider} ${name}`.toLowerCase();
   return words.every((word) => text.includes(word));
 }
 
@@ -59,7 +56,7 @@ export function withSelectedModelOption(
   if (entries.some((entry) => entry.id === normalizedId)) {
     return entries;
   }
-  return [...entries, { id: normalizedId, provider: "", name: normalizedId, max_input_tokens: null }];
+  return [...entries, { id: normalizedId, prefix: null, provider: "", name: normalizedId, max_input_tokens: null }];
 }
 
 /** A model that applies while none is chosen, with a *label* if there are several. */
@@ -113,9 +110,7 @@ function ModelOption({ entry, selected, onSelect, lockedHintId }: {
   /** Set on a locked model: the element that explains why it can't be chosen. */
   lockedHintId?: string;
 }) {
-  const ownId = splitId(entry)[1];
-  // A variant's ID is the provider's name with a suffix. A model that is no longer known has its ID as its name.
-  const namedLikeId = [entry.id, ownId].includes(entry.name) || ownId.startsWith(`${entry.name}-`);
+  const ownId = idWithinConnection(entry);
   const locked = lockedHintId !== undefined;
   return (
     <button
@@ -136,7 +131,7 @@ function ModelOption({ entry, selected, onSelect, lockedHintId }: {
       <span className="flex min-w-0 flex-1 flex-col gap-x-4 gap-y-0.5 @md:flex-row @md:items-center">
         <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 break-all font-mono text-xs leading-tight">
           <span className="font-medium">{ownId}</span>
-          {entry.name && !namedLikeId ? <>{" "}<span className="text-[11px] text-muted-foreground">{entry.name}</span></> : null}
+          {ownId.includes(entry.name) ? null : <>{" "}<span className="text-[11px] text-muted-foreground">{entry.name}</span></>}
         </span>
         {/* Keeps its columns without a value, so that those of all rows line up. */}
         <span className="flex flex-wrap items-baseline gap-x-3 text-[11px] text-muted-foreground">
@@ -158,11 +153,11 @@ function ModelGroups({ entries, value, onSelect, lockedHintId }: {
   lockedHintId?: string;
 }) {
   const t = useTranslations("modelPicker");
-  return groupEntries(entries).map(([key, group]) => {
-    const name = key || t("other");
+  return groupEntries(entries).map(([prefix, group]) => {
+    const name = prefix ?? t("other");
     const label = group.some((entry) => isSubscription(entry) && hasPrice(entry)) ? `${name} · ${t("listPrices")}` : name;
     return (
-      <div key={key} role="group" aria-label={label}>
+      <div key={prefix} role="group" aria-label={label}>
         <div aria-hidden="true" className="break-all px-3 pb-1 pt-3 text-[11px] font-medium text-muted-foreground">{label}</div>
         {group.map((entry) => (
           <ModelOption key={entry.id} entry={entry} selected={entry.id === value} onSelect={() => onSelect(entry.id)} lockedHintId={lockedHintId} />
@@ -175,13 +170,12 @@ function ModelGroups({ entries, value, onSelect, lockedHintId }: {
 /** What the closed picker shows of the chosen model. */
 function SelectedModel({ entry }: { entry: AvailableModelInfo }) {
   const t = useTranslations("modelPrice");
-  const [prefix, ownId] = splitId(entry);
-  const details = [prefix, entry.max_input_tokens ? compactTokens(entry.max_input_tokens) : null].filter(Boolean).join(" · ");
+  const details = [entry.prefix, entry.max_input_tokens ? compactTokens(entry.max_input_tokens) : null].filter(Boolean).join(" · ");
   return (
     <>
       <ModelLogo name={entry.name || entry.id} className="h-5 w-5 shrink-0" />
       <span className="min-w-0 flex-1 leading-tight">
-        <span className="block break-all font-mono text-xs font-medium">{ownId}</span>
+        <span className="block break-all font-mono text-xs font-medium">{idWithinConnection(entry)}</span>
         <span className="mt-1 flex flex-wrap items-baseline gap-x-2 text-[11px] text-muted-foreground empty:hidden">
           {details ? <span className="break-all">{details}</span> : null}
           {hasPrice(entry) ? (

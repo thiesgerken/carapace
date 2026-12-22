@@ -2896,6 +2896,7 @@ def test_users_see_no_endpoint_and_no_key_of_a_model(client, auth_headers):
     _use_local_model()
     srv._engine._config = srv._config
 
+    assert {m["prefix"] for m in client.get("/api/models", headers=auth_headers).json()} == {"anthropic", "local"}
     for path in ("/api/models", "/api/user/settings"):
         resp = client.get(path, headers=auth_headers)
         assert resp.status_code == 200
@@ -8717,7 +8718,7 @@ def test_removing_a_catalog_takes_its_whole_ref_and_keeps_its_siblings(
 
 def test_the_model_list_has_a_typed_schema() -> None:
     schema = app.openapi()["components"]["schemas"]["SelectableModel"]
-    assert {"provider", "name", "id", "price", "estimated_price"} <= schema["properties"].keys()
+    assert {"prefix", "provider", "name", "id", "price", "estimated_price"} <= schema["properties"].keys()
     assert "api_key" not in schema["properties"]
 
 

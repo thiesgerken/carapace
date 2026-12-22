@@ -26,8 +26,13 @@ class ServerMeta(BaseModel):
 
 
 class SelectableModel(AvailableModelEntry):
-    """A model as users see it, with the values that apply. Its connection and the provider's record stay out."""
+    """A model as users see it, with the values that apply.
 
+    The provider's record and the rest of its connection stay out.
+    """
+
+    # Of its connection. A migrated model can have an ID that starts differently.
+    prefix: str
     # What the provider reports.
     price: TokenPrice | None
     # See estimated_price().
@@ -55,6 +60,7 @@ def selectable_models() -> list[SelectableModel]:
     return [
         SelectableModel(
             **dict(entry.with_applied_values()),
+            prefix=entry.connection.prefix,
             price=entry.catalog.price if entry.catalog is not None else None,
             estimated_price=estimated_price(entry.origin, entry.catalog),
         )
@@ -66,5 +72,5 @@ def selectable_models() -> list[SelectableModel]:
 async def list_models(
     _user: Annotated[UserIdentity, Depends(require(Scope.sessions, Access.read))],
 ) -> list[SelectableModel]:
-    """The models offered for selection. Nothing about their connections leaves the server."""
+    """The models offered for selection. Of their connections, only the prefix leaves the server."""
     return selectable_models()
