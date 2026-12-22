@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Any
 
 import httpx
@@ -11,6 +12,7 @@ from carapace.model_catalog import (
     CatalogError,
     CatalogModel,
     ModelKind,
+    TokenPrice,
     fetch_anthropic_catalog,
     fetch_google_catalog,
     fetch_openai_catalog,
@@ -410,3 +412,27 @@ async def test_credentials_in_the_url_are_not_part_of_the_error(host: str, passw
 
     assert str(error.value).startswith(f"https://{host}/v1/models is not")
     assert "hun" not in str(error.value) and "user" not in str(error.value)
+
+
+@pytest.mark.asyncio
+async def test_openrouter_prices_leave_out_routers_and_models_billed_per_request() -> None:
+    def entry(name: str, **pricing: str) -> dict[str, Any]:
+        architecture = {"input_modalities": ["text"], "output_modalities": ["text"]}
+        return {"id": name, "architecture": architecture, "supported_parameters": [], "pricing": pricing}
+
+    listing = [
+        entry("a/priced", prompt="0.0000025", completion="0.00001", request="0.005", web_search="0.01"),
+        entry("b/free:free", prompt="0", completion="0"),
+        entry("c/router", prompt="-1", completion="-1"),
+        entry("d/per-request", prompt="0", completion="0", request="0.08"),
+    ]
+    server = _Server(**{"/api/v1/models/user": [{"data": listing}]})
+
+    models = await fetch_openrouter_catalog("https://openrouter.ai/api/v1", "sk-test", transport=server.transport)
+
+    assert [model.price for model in models] == [
+        TokenPrice(input=Decimal("2.5"), output=Decimal(10)),
+        TokenPrice(input=Decimal(0), output=Decimal(0)),
+        None,
+        None,
+    ]

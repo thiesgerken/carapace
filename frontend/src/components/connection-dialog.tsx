@@ -15,7 +15,7 @@ import {
   type PlatformConnectionInfo,
   type PlatformConnectionInput,
 } from "@/lib/api";
-import type { CatalogModel } from "@/lib/model-catalog";
+import type { OfferedModel } from "@/lib/model-catalog";
 import { cn } from "@/lib/utils";
 
 type SecretSource = "none" | "raw" | "env" | "file";
@@ -77,7 +77,7 @@ export function ConnectionDialog({
   connection: PlatformConnectionInfo | null;
   takenPrefixes: string[];
   onClose: () => void;
-  onSaved: (catalog: PlatformConnectionInfo[], offered: CatalogModel[] | null) => void;
+  onSaved: (catalog: PlatformConnectionInfo[], offered: OfferedModel[] | null) => void;
 }) {
   const t = useTranslations("platformSettings.connection");
   const dialogRef = useRef<HTMLDialogElement | null>(null);

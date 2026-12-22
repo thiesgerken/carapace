@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from decimal import Decimal
 from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict
@@ -24,6 +25,21 @@ class ModelKind(StrEnum):
     other = "other"
 
 
+class TokenPrice(BaseModel):
+    """USD per 1M tokens, without the higher rates that some models have for long requests."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    input: Decimal
+    # None for a model that is only billed for its input, such as an embedding model.
+    output: Decimal | None
+
+    @classmethod
+    def from_single_token(cls, input: Decimal, output: Decimal | None) -> TokenPrice:
+        """From USD per token, the unit that providers report."""
+        return cls(input=input * 1_000_000, output=None if output is None else output * 1_000_000)
+
+
 class CatalogModel(BaseModel):
     """One model as its provider describes it.
 
@@ -45,3 +61,4 @@ class CatalogModel(BaseModel):
     # The provider's own names, which can include levels that carapace has no setting for. "Off" is not a level, see
     # thinking_optional.
     thinking_efforts: tuple[str, ...] | None = None
+    price: TokenPrice | None = None

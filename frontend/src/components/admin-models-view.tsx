@@ -22,7 +22,7 @@ import {
   type PlatformModelEntryInfo,
 } from "@/lib/api";
 import { formatAbsoluteTime, formatRelativeTime } from "@/lib/format-time";
-import type { CatalogModel } from "@/lib/model-catalog";
+import type { OfferedModel } from "@/lib/model-catalog";
 import { rolesOfModel } from "@/lib/model-roles";
 import { cn } from "@/lib/utils";
 
@@ -39,13 +39,18 @@ function matchingModels(models: PlatformModelEntryInfo[], query: string): Platfo
   });
 }
 
+function hasPrice(model: PlatformModelEntryInfo): boolean {
+  return model.estimated_price !== null || Boolean(model.catalog?.price);
+}
+
 type Editing =
   | { kind: "connection"; connection: PlatformConnectionInfo | null }
   // *offered* is the provider's list if it was read a moment ago.
-  | { kind: "model"; connection: PlatformConnectionInfo; model: PlatformModelEntryInfo | null; offered?: CatalogModel[] | null };
+  | { kind: "model"; connection: PlatformConnectionInfo; model: PlatformModelEntryInfo | null; offered?: OfferedModel[] | null };
 
 export function AdminModelsView({ server, token }: { server: string; token: string }) {
   const t = useTranslations("platformSettings");
+  const tAdd = useTranslations("addModels");
   const [connections, setConnections] = useState<PlatformConnectionInfo[] | null>(null);
   const [roleModels, setRoleModels] = useState<PlatformDefaultsInfo["default_models"] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -104,7 +109,7 @@ export function AdminModelsView({ server, token }: { server: string; token: stri
     }
   }
 
-  function saveConnection(next: PlatformConnectionInfo[], offered: CatalogModel[] | null): void {
+  function saveConnection(next: PlatformConnectionInfo[], offered: OfferedModel[] | null): void {
     const known = new Set(connections?.map(({ prefix }) => prefix));
     const added = next.find(({ prefix }) => !known.has(prefix));
     setConnections(next);
@@ -115,6 +120,7 @@ export function AdminModelsView({ server, token }: { server: string; token: stri
   const shown = connections
     .map((connection) => ({ connection, models: searching ? matchingModels(connection.models, query.trim()) : connection.models }))
     .filter(({ models }) => !searching || models.length > 0);
+  const shownModels = shown.flatMap(({ models }) => models);
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-6">
@@ -131,6 +137,12 @@ export function AdminModelsView({ server, token }: { server: string; token: stri
           </SecondaryButton>
         </div>
         {searching && !shown.length ? <p role="status" className="text-sm text-muted-foreground">{t("model.noMatches")}</p> : null}
+        {shownModels.some(hasPrice) ? (
+          <p className="text-xs text-muted-foreground">
+            {t("model.priceLegend")}
+            {shownModels.some((model) => model.estimated_price !== null) ? ` · ${tAdd("estimatedPrice")}` : null}
+          </p>
+        ) : null}
         {shown.map(({ connection, models }) => (
           <ConnectionSection
             key={connection.prefix}
@@ -144,9 +156,10 @@ export function AdminModelsView({ server, token }: { server: string; token: stri
             onAddModel={() => setEditing({ kind: "model", connection, model: null })}
           >
             {models.map((model) => (
-              <li key={model.id} className="last:*:rounded-b-2xl">
+              <li key={model.id} className="@container last:*:rounded-b-2xl">
                 <ModelRow
                   prefix={connection.prefix}
+                  subscription={connection.type === "chatgpt"}
                   model={model}
                   roles={rolesOfModel(roleModels, model.id)}
                   onOpen={() => setEditing({ kind: "model", connection, model })}
@@ -189,7 +202,7 @@ function CatalogDialog({ server, token, connection, offered, onClose, onSaved }:
   server: string;
   token: string;
   connection: PlatformConnectionInfo;
-  offered: CatalogModel[] | null;
+  offered: OfferedModel[] | null;
   onClose: () => void;
   onSaved: (catalog: PlatformConnectionInfo[]) => void;
 }) {
@@ -211,6 +224,7 @@ function CatalogDialog({ server, token, connection, offered, onClose, onSaved }:
   return (
     <AddModelsDialog
       connectionName={name}
+      subscription={connection.type === "chatgpt"}
       catalog={catalog}
       loadError={loadError}
       addedNames={addedNames}
@@ -234,7 +248,7 @@ function ConnectionSection({ connection, disabled, syncing, error, onSync, onEdi
   const t = useTranslations("platformSettings.connection");
   const { type, name, base_url: baseUrl, provider } = connection;
   const typeLabel = type === "other" ? provider : t(`types.${type}`);
-  const details = [typeLabel === name ? null : typeLabel, baseUrl ? baseUrlHost(baseUrl) : null, connection.users ? t("ownSubscription") : null].filter((detail) => detail && detail !== name);
+  const details = [typeLabel === name ? null : typeLabel, baseUrl ? baseUrlHost(baseUrl) : null, connection.users ? t("ownSubscription") : null, type === "chatgpt" && connection.models.some(hasPrice) ? t("listPrices") : null].filter((detail) => detail && detail !== name);
   const addLabel = t(connection.has_catalog ? "addModels" : "addModel");
   const iconButton = "inline-flex h-10 w-10 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50";
   return (

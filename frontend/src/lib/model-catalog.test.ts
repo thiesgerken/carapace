@@ -4,7 +4,7 @@ import test from "node:test";
 import { type CatalogModel, thinkingChoices } from "./model-catalog";
 
 const unknown: CatalogModel = {
-  name: "m", kind: null, context_window: null, vision: null, tools: null, thinking: null, thinking_optional: null, thinking_efforts: null,
+  name: "m", kind: null, context_window: null, vision: null, tools: null, thinking: null, thinking_optional: null, thinking_efforts: null, price: null,
 };
 const all = ["default", "true", "false", "minimal", "low", "medium", "high", "xhigh"];
 

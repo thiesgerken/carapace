@@ -67,12 +67,13 @@ from carapace.git.http import PushEndedError
 from carapace.git.store import ConcurrentChangeError, GitStore
 from carapace.knowledge import KnowledgeRepoRegistry
 from carapace.memory.prompt_block import MemoryBlock
-from carapace.model_catalog import CatalogError, CatalogModel, ChatGPTCatalog, ModelKind
+from carapace.model_catalog import CatalogError, CatalogModel, ChatGPTCatalog, ModelKind, TokenPrice
 from carapace.models.automations import AutomationDefinition
 from carapace.models.config import (
     AgentConfig,
     AvailableModelEntry,
     ModelConnection,
+    ModelOrigin,
     SandboxConfig,
     Secret,
     agent_available_model_entries,
@@ -121,7 +122,7 @@ from carapace.session.live_stream import LiveStream
 from carapace.session.types import RunningToolCall
 from carapace.skill_usage import SkillUsageStore
 from carapace.spans import Span, TurnTrace
-from carapace.usage import CostSplit, LlmRequestLog, LlmRequestRecord, LlmRequestState, RequestCost
+from carapace.usage import CostSplit, LlmRequestLog, LlmRequestRecord, LlmRequestState, RequestCost, list_token_price
 from carapace.ws_models import (
     ApprovalResponse,
     EscalationResponse,
@@ -2058,6 +2059,33 @@ def test_a_failed_sync_changes_no_model_and_says_since_when_and_why(client, admi
     # A new connection with the same prefix doesn't inherit the state.
     client.delete("/api/admin/platform/connections/proxy", headers=admin_auth_headers)
     assert srv._platform_store.load_syncs() == {}
+
+
+def test_a_reported_price_wins_over_the_estimate(client, admin_auth_headers, litellm_offers):
+    reported = TokenPrice(input=Decimal(7), output=Decimal(9))
+    unknown = CatalogModel(name="self-hosted")
+    litellm_offers[:] = [_FLASH, unknown]
+    connected = _add_proxy(client, admin_auth_headers)
+    for name in (_FLASH.name, unknown.name):
+        _add_model(client, admin_auth_headers, "proxy", name=name)
+
+    def stored_prices() -> list[tuple[Any, Any]]:
+        catalog = client.get("/api/admin/platform/models", headers=admin_auth_headers)
+        return [(m["catalog"]["price"], m["estimated_price"]) for m in _connection(catalog, "proxy")["models"]]
+
+    estimate = list_token_price(ModelOrigin(provider="openai-chat", name=_FLASH.name))
+    assert estimate is not None
+    estimated = [(None, estimate.model_dump(mode="json")), (None, None)]
+    assert [(m["price"], m["estimated_price"]) for m in connected.json()["offered"]] == estimated
+    assert stored_prices() == estimated
+
+    litellm_offers[:] = [_FLASH.model_copy(update={"price": reported}), unknown]
+    offered = client.get("/api/admin/platform/connections/proxy/catalog", headers=admin_auth_headers).json()["models"]
+    _sync(client, admin_auth_headers)
+
+    expected = [({"input": "7", "output": "9"}, None), (None, None)]
+    assert [(m["price"], m["estimated_price"]) for m in offered] == expected
+    assert stored_prices() == expected
 
 
 def test_a_connection_without_a_list_cannot_be_synced(client, admin_auth_headers):

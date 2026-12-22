@@ -1,32 +1,35 @@
 "use client";
 
 import { Loader2, Search, X } from "lucide-react";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 
 import { ModelLogo } from "@/components/brand-logos";
 import { compactTokens } from "@/components/model-row";
-import { matchesQuery, mayChat, type CatalogModel } from "@/lib/model-catalog";
+import { formatModelPrice, matchesQuery, mayChat, type OfferedModel } from "@/lib/model-catalog";
 import { cn } from "@/lib/utils";
 
-const COLUMNS = "sm:grid sm:grid-cols-[minmax(0,1fr)_6rem_4.5rem_4.5rem_4.5rem] sm:items-center sm:gap-3";
+const COLUMNS = "md:grid md:grid-cols-[minmax(0,1fr)_6rem_4.5rem_4.5rem_4.5rem_8.5rem] md:items-center md:gap-3";
 
-const NO_MODELS: CatalogModel[] = [];
+const NO_MODELS: OfferedModel[] = [];
 
 const FACTS = ["vision", "thinking"] as const;
 
 // Memoized: a proxy can offer hundreds of models, and a click changes only one row.
-const CatalogRow = memo(function CatalogRow({ model, picked, added, onToggle }: {
-  model: CatalogModel;
+const CatalogRow = memo(function CatalogRow({ model, priceColumn, picked, added, onToggle }: {
+  model: OfferedModel;
+  priceColumn: "price" | "listPrice";
   picked: boolean;
   added: boolean;
   onToggle: (name: string) => void;
 }) {
   const t = useTranslations("addModels");
+  const locale = useLocale();
   const facts = [
     { key: "kind", value: model.kind && t(`kinds.${model.kind}`) },
     { key: "context", value: model.context_window && compactTokens(model.context_window) },
     ...FACTS.map((key) => ({ key, value: model[key] === null ? null : t(model[key] ? "yes" : "no") })),
+    { key: priceColumn, value: formatModelPrice(model.price, model.estimated_price, locale), muted: model.price === null },
   ];
   return (
     <li className="[contain-intrinsic-size:auto_2.75rem] [content-visibility:auto]">
@@ -46,13 +49,13 @@ const CatalogRow = memo(function CatalogRow({ model, picked, added, onToggle }: 
         <span className={cn("min-w-0 flex-1", COLUMNS)}>
           <span className="flex min-w-0 items-center gap-2">
             <ModelLogo name={model.name} className={cn("h-4 w-4 shrink-0", added && "opacity-50")} />
-            <span className="min-w-0 font-mono text-[13px] max-sm:break-all sm:truncate" title={model.name}>{model.name}</span>
+            <span className="min-w-0 font-mono text-[13px] max-md:break-all md:truncate" title={model.name}>{model.name}</span>
             {model.tools === false && mayChat(model) ? <span className="shrink-0 text-xs text-warning">{t("noTools")}</span> : null}
           </span>
-          <span className="mt-1 flex flex-wrap gap-x-3 text-xs sm:contents sm:text-sm">
-            {facts.map(({ key, value }) => (
-              <span key={key} className={cn(value === null && "text-muted-foreground")}>
-                <span className="text-muted-foreground sm:sr-only">{t(`columns.${key}`)}{" "}</span>
+          <span className="mt-1 flex flex-wrap gap-x-3 text-xs md:contents md:text-sm">
+            {facts.map(({ key, value, muted }) => (
+              <span key={key} className={cn("whitespace-nowrap", (value === null || muted) && "text-muted-foreground")}>
+                <span className="text-muted-foreground md:sr-only">{t(`columns.${key}`)}{" "}</span>
                 {value ?? t("unknown")}
               </span>
             ))}
@@ -63,10 +66,12 @@ const CatalogRow = memo(function CatalogRow({ model, picked, added, onToggle }: 
   );
 });
 
-export function AddModelsDialog({ connectionName, catalog, loadError, addedNames, onAdd, onClose }: {
+export function AddModelsDialog({ connectionName, subscription, catalog, loadError, addedNames, onAdd, onClose }: {
   connectionName: string;
+  /** Users pay the provider with a subscription of their own, so a price is only what the tokens would cost without. */
+  subscription: boolean;
   /** Null while it loads, or if it could not be loaded. */
-  catalog: CatalogModel[] | null;
+  catalog: OfferedModel[] | null;
   loadError: string | null;
   /** Provider's names of the models that the connection already has. */
   addedNames: ReadonlySet<string>;
@@ -90,10 +95,10 @@ export function AddModelsDialog({ connectionName, catalog, loadError, addedNames
   const deferredQuery = useDeferredValue(query);
   const models = catalog ?? NO_MODELS;
   const chatModels = useMemo(() => models.filter(mayChat), [models]);
-  const shown = useMemo(
-    () => (showAll ? models : chatModels).filter((model) => matchesQuery(model, deferredQuery)),
-    [models, chatModels, deferredQuery, showAll],
-  );
+  const listed = showAll ? models : chatModels;
+  const shown = useMemo(() => listed.filter((model) => matchesQuery(model, deferredQuery)), [listed, deferredQuery]);
+  const hasEstimates = listed.some((model) => model.estimated_price !== null);
+  const priceColumn = subscription ? "listPrice" : "price";
 
   const toggle = useCallback((name: string) => {
     setPicked((current) => {
@@ -186,9 +191,9 @@ export function AddModelsDialog({ connectionName, catalog, loadError, addedNames
         <div className="min-h-0 flex-1 overflow-y-auto">
           {/* Each row names its values for screen readers, so the visual header is hidden from them. It scrolls with the
               rows (sticky), so that a scrollbar can't shift the columns against it. */}
-          <div aria-hidden="true" className="sticky top-0 z-10 hidden border-b border-border bg-surface pb-2 pl-12 pr-5 text-xs text-muted-foreground sm:block">
+          <div aria-hidden="true" className="sticky top-0 z-10 hidden border-b border-border bg-surface pb-2 pl-12 pr-5 text-xs text-muted-foreground md:block">
             <div className={COLUMNS}>
-              {(["name", "kind", "context", ...FACTS] as const).map((column) => <span key={column}>{t(`columns.${column}`)}</span>)}
+              {(["name", "kind", "context", ...FACTS, priceColumn] as const).map((column) => <span key={column}>{t(`columns.${column}`)}</span>)}
             </div>
           </div>
           <ul className="px-2 py-1">
@@ -196,6 +201,7 @@ export function AddModelsDialog({ connectionName, catalog, loadError, addedNames
               <CatalogRow
                 key={model.name}
                 model={model}
+                priceColumn={priceColumn}
                 picked={picked.has(model.name)}
                 added={addedNames.has(model.name)}
                 onToggle={toggle}
@@ -211,7 +217,8 @@ export function AddModelsDialog({ connectionName, catalog, loadError, addedNames
 
         <div className="border-t border-border px-5 py-3">
           {error ? <p role="alert" className="mb-2 text-sm text-destructive">{error}</p> : null}
-          <div className="flex justify-end gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {hasEstimates ? <p className="mr-auto text-xs text-muted-foreground max-sm:basis-full">{t("estimatedPrice")}</p> : null}
             <button
               type="button"
               onClick={() => dialogRef.current?.close()}

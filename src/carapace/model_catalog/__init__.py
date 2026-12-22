@@ -6,13 +6,14 @@ from .google import fetch_google_catalog
 from .litellm import fetch_litellm_catalog
 from .openai import fetch_openai_catalog, fetch_openai_compatible_catalog
 from .openrouter import fetch_openrouter_catalog
-from .record import CatalogError, CatalogModel, ModelKind
+from .record import CatalogError, CatalogModel, ModelKind, TokenPrice
 
 __all__ = [
     "CatalogError",
     "CatalogModel",
     "ChatGPTCatalog",
     "ModelKind",
+    "TokenPrice",
     "fetch_anthropic_catalog",
     "fetch_chatgpt_catalog",
     "fetch_google_catalog",

@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 from decimal import Decimal
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from genai_prices.types import ModelPrice, Tier, TieredPrices
 from pydantic_ai.messages import ModelRequest, ModelResponse
 from pydantic_ai.usage import RequestUsage, RunUsage
 
-from carapace.models.config import AvailableModelEntry
+from carapace.model_catalog import TokenPrice
+from carapace.models.config import AvailableModelEntry, ModelOrigin
 from carapace.models.session import SessionBudget
 from carapace.usage import (
     CostSplit,
@@ -15,6 +18,7 @@ from carapace.usage import (
     SessionBudgetExceededError,
     UsageTracker,
     agent_request_limit,
+    list_token_price,
     price_for_usage,
     provider_cost_usd_from_messages,
     request_cost,
@@ -132,6 +136,57 @@ def test_estimated_cost_falls_back_to_provider_cost_when_pricing_is_unknown(monk
 
     assert t.cost_by_model()["openrouter:unknown-model"].actual == Decimal("0.0123")
     assert t.cost_by_category()["agent"].actual == Decimal("0.0123")
+
+
+@pytest.mark.parametrize(
+    ("provider", "name", "priced_as"),
+    [
+        ("anthropic", "claude-haiku-4-5", ("anthropic", "claude-haiku-4-5")),
+        # On an OpenAI-compatible endpoint, a name that isn't OpenAI's is looked up as LiteLLM's.
+        ("openai-chat", "gemini/gemini-3.5-flash", ("google-gla", "gemini-3.5-flash")),
+    ],
+)
+def test_the_list_token_price_is_what_usage_is_priced_with(
+    provider: str, name: str, priced_as: tuple[str, str]
+) -> None:
+    origin = ModelOrigin(provider=provider, name=name)
+
+    price = list_token_price(origin)
+
+    assert price is not None and price.output is not None
+    assert price == list_token_price(ModelOrigin(provider=priced_as[0], name=priced_as[1]))
+    # Below the threshold of every tier.
+    assert price_for_usage(origin, ModelUsage(input_tokens=1000)) == price.input / 1000
+    assert price_for_usage(origin, ModelUsage(output_tokens=1000)) == price.output / 1000
+
+
+@pytest.mark.parametrize(
+    ("model_price", "expected"),
+    [
+        (
+            ModelPrice(
+                input_mtok=TieredPrices(base=Decimal(2), tiers=[Tier(start=200_000, price=Decimal(4))]),
+                output_mtok=Decimal(12),
+            ),
+            TokenPrice(input=Decimal(2), output=Decimal(12)),
+        ),
+        (ModelPrice(input_mtok=Decimal("0.02")), TokenPrice(input=Decimal("0.02"), output=None)),
+        (ModelPrice(), None),
+        (None, None),
+    ],
+    ids=["tiered", "only input", "not per token", "unknown"],
+)
+def test_the_list_token_price_is_the_base_tier_or_none(
+    monkeypatch: pytest.MonkeyPatch, model_price: ModelPrice | None, expected: TokenPrice | None
+) -> None:
+    def fake_calc_price(*_args: Any, **_kwargs: Any) -> SimpleNamespace:
+        if model_price is None:
+            raise LookupError
+        return SimpleNamespace(model_price=model_price)
+
+    monkeypatch.setattr("carapace.usage.calc_price", fake_calc_price)
+
+    assert list_token_price(ModelOrigin(provider="openai-chat", name="m")) == expected
 
 
 def test_estimated_category_cost_sums_to_model_costs_when_disjoint() -> None:

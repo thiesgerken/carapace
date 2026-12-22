@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+from decimal import Decimal
+
 import httpx
 from pydantic import BaseModel
 
 from .http import fetch_listing
-from .record import CatalogModel, ModelKind
+from .record import CatalogModel, ModelKind, TokenPrice
 
 
 class _Architecture(BaseModel):
@@ -17,6 +19,12 @@ class _Reasoning(BaseModel):
     supported_efforts: list[str] | None = None
 
 
+class _Pricing(BaseModel):
+    prompt: Decimal
+    completion: Decimal
+    request: Decimal = Decimal(0)
+
+
 class _Model(BaseModel):
     id: str
     context_length: int | None = None
@@ -24,6 +32,7 @@ class _Model(BaseModel):
     supported_parameters: list[str]
     endpoints: list[str] | None = None
     reasoning: _Reasoning | None = None
+    pricing: _Pricing | None = None
 
 
 class _Models(BaseModel):
@@ -35,6 +44,16 @@ def _may_chat(model: _Model) -> bool:
     if model.endpoints is not None:
         return any(endpoint.endswith("/chat/completions") for endpoint in model.endpoints)
     return "text" in model.architecture.output_modalities
+
+
+def _price(pricing: _Pricing | None) -> TokenPrice | None:
+    # A router that bills the prices of the models it picks has -1.
+    if pricing is None or pricing.prompt < 0 or pricing.completion < 0:
+        return None
+    # Billed only per request, so its tokens cost nothing, but it isn't free.
+    if pricing.request and not (pricing.prompt or pricing.completion):
+        return None
+    return TokenPrice.from_single_token(pricing.prompt, pricing.completion)
 
 
 def _catalog_model(model: _Model) -> CatalogModel:
@@ -52,6 +71,7 @@ def _catalog_model(model: _Model) -> CatalogModel:
         thinking=True if model.reasoning is not None else "reasoning" in parameters if parameters else None,
         thinking_optional=not reasoning.mandatory if reasoning.mandatory is not None else None,
         thinking_efforts=efforts or None,
+        price=_price(model.pricing),
     )
 
 

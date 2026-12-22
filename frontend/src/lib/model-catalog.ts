@@ -1,6 +1,13 @@
 export const MODEL_KINDS = ["chat", "embedding", "image", "audio", "video", "rerank", "other"] as const;
 export type ModelKind = (typeof MODEL_KINDS)[number];
 
+/** USD per 1M tokens, as decimal strings. */
+export interface TokenPrice {
+  input: string;
+  /** Null for a model that is only billed for its input, such as an embedding model. */
+  output: string | null;
+}
+
 /** One model as its provider describes it. Null always means that the provider does not say, never "no". */
 export interface CatalogModel {
   name: string;
@@ -13,6 +20,28 @@ export interface CatalogModel {
   thinking_optional: boolean | null;
   /** Levels under the provider's own names. "Off" is not one of them, see `thinking_optional`. */
   thinking_efforts: string[] | null;
+  price: TokenPrice | null;
+}
+
+/** A model in the list to pick from. */
+export interface OfferedModel extends CatalogModel {
+  /** carapace's own list price, only if the provider reports none. */
+  estimated_price: TokenPrice | null;
+}
+
+/** Input and output, e.g. "$2 / $10", or "~$0.075 / $0.30" if it is only an estimate. Null if neither is known. */
+export function formatModelPrice(reported: TokenPrice | null, estimated: TokenPrice | null, locale: string): string | null {
+  const price = reported ?? estimated;
+  if (!price) return null;
+  const format = new Intl.NumberFormat(locale, {
+    style: "currency",
+    currency: "USD",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 4,
+    trailingZeroDisplay: "stripIfInteger",
+  });
+  const amounts = [price.input, price.output].filter((amount) => amount !== null).map((amount) => format.format(Number(amount)));
+  return `${reported ? "" : "~"}${amounts.join(" / ")}`;
 }
 
 export function mayChat(model: CatalogModel): boolean {

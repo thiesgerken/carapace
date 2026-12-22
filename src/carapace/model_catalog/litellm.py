@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+from decimal import Decimal
+
 import httpx
 from pydantic import BaseModel, Field
 
 from .http import fetch_listing
-from .record import CatalogModel, ModelKind
+from .record import CatalogModel, ModelKind, TokenPrice
 
 _KINDS = {
     "chat": ModelKind.chat,
@@ -28,6 +30,8 @@ class _ModelGroup(BaseModel):
     supports_function_calling: bool | None = None
     supports_reasoning: bool | None = None
     supported_reasoning_efforts: tuple[str, ...] | None = None
+    input_cost_per_token: Decimal | None = None
+    output_cost_per_token: Decimal | None = None
 
 
 class _ModelGroups(BaseModel):
@@ -35,11 +39,15 @@ class _ModelGroups(BaseModel):
 
 
 def _catalog_model(group: _ModelGroup) -> CatalogModel:
+    # For a model it has no metadata for, LiteLLM reports every flag as false, every price as 0, no context window, and
+    # a mode that is null or "chat".
+    has_metadata = group.mode is not None and group.max_input_tokens is not None
+
     def flag(value: bool | None) -> bool | None:
-        # For a model it has no metadata for, LiteLLM reports every flag as false, no context window, and a mode that is
-        # null or "chat".
-        has_metadata = group.mode is not None and group.max_input_tokens is not None
         return value if value or has_metadata else None
+
+    input_price, output_price = group.input_cost_per_token, group.output_cost_per_token
+    has_price = input_price is not None and (input_price or output_price or has_metadata)
 
     # An empty list adds nothing to the reasoning flag, and a model with levels thinks, whatever the flag says.
     efforts = group.supported_reasoning_efforts or None
@@ -52,6 +60,7 @@ def _catalog_model(group: _ModelGroup) -> CatalogModel:
         thinking=True if efforts else flag(group.supports_reasoning),
         thinking_optional="none" in efforts if efforts else None,
         thinking_efforts=tuple(effort for effort in efforts if effort != "none") if efforts else None,
+        price=TokenPrice.from_single_token(input_price, output_price) if has_price else None,
     )
 
 
