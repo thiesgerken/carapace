@@ -107,7 +107,7 @@ The frontend listens on 8080 internally. The web UI uses the same origin for fro
 
 Most configuration lives in the web UI:
 
-- **Admin** -> **Models** manages the model catalog, OpenAI-compatible base URLs, OpenRouter API keys, and reasoning options.
+- **Admin** -> **Models** manages the [connections](architecture.md#model-connections) to model providers with their base URLs and API keys, and the models of each with their reasoning options.
 - **Admin** -> **Defaults** manages the platform default model per role, the default session budget, and the compaction settings.
 - **Admin** -> **Users** manages local users, roles, passwords, profile fields and enabled/disabled state.
 - **Settings** -> **Account** manages each user's default models and budget, ChatGPT subscription for `openai-codex` models ([details](chatgpt-subscription.md)), Git remote, and credential backends.

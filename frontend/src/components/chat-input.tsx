@@ -282,9 +282,10 @@ export function ChatInput({
       webkitSpeechRecognition?: new () => SpeechRecognitionInstance;
     };
     const supported = !!(win.SpeechRecognition || win.webkitSpeechRecognition);
-    setTimeout(() => {
+    const timer = setTimeout(() => {
       setIsSpeechSupported(supported);
     }, 0);
+    return () => clearTimeout(timer);
   }, []);
 
   const toggleListening = useCallback(() => {

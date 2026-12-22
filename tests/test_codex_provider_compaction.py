@@ -22,7 +22,6 @@ from pydantic_ai.usage import RequestUsage
 from carapace.builder.skill_builds import SkillBuilds
 from carapace.builder.skill_updates import no_fetch_credentials
 from carapace.llm import ProviderCompactionRejectionCapability, provider_compaction, skip_limit
-from carapace.models.config import AvailableModelEntry
 from carapace.security.context import SessionSecurity
 from carapace.security.sentinel import Sentinel
 from carapace.session.compaction import is_fold_message
@@ -31,7 +30,7 @@ from tests.session_helpers import _make_engine, _patch_sentinel
 from tests.streaming_model import ReplayStreamModel
 from tests.test_compaction_engine import _AgentAndSummarizer, _seed
 
-_ENTRY = AvailableModelEntry(provider="openai-codex", name="gpt-6.1-sol", compaction_threshold_tokens=90_000)
+_ENTRY = model_entry("openai-codex:gpt-6.1-sol", compaction_threshold_tokens=90_000)
 
 
 def _sse(*events: dict[str, Any]) -> bytes:

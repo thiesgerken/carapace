@@ -17,7 +17,6 @@ import carapace.usage as usage_mod
 from carapace.builder.skill_builds import SkillBuilds
 from carapace.codex_auth import CODEX_RECONNECT_MESSAGE, CodexNotConnectedError
 from carapace.knowledge import KnowledgeRepoRegistry
-from carapace.models.config import AvailableModelEntry
 from carapace.models.session import SessionBudget
 from carapace.models.skills import SkillInfo
 from carapace.session.usage_budget import parse_budget_limit
@@ -429,7 +428,7 @@ def test_the_cost_limit_blocks_a_session_on_a_custom_model_id(tmp_path: Path, db
         sid = engine.session_mgr.create_session("user", user="thies", budget=budget).session_id
         sub = _FakeSubscriber()
         active = engine.subscribe(sid, sub)
-        proxied = AvailableModelEntry(provider="openai-chat", name="gemini-3.5-flash", id="proxy:gemini-3.5-flash")
+        proxied = model_entry("openai-chat:gemini-3.5-flash", id="proxy:gemini-3.5-flash")
         active.usage_tracker.record(proxied, "agent", RunUsage(input_tokens=1_000_000, output_tokens=1_000))
 
         with patch("carapace.session.engine.run_agent_turn", new=AsyncMock()) as mocked_turn:
