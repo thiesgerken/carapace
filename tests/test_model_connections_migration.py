@@ -31,7 +31,8 @@ def _migrate(tmp_path: Path, models: list[dict[str, Any]]) -> tuple[dict, dict, 
         cfg.attributes["connection"] = conn
         command.upgrade(cfg, "0036")
         before = Table("models", MetaData(), Column("data", JSON), autoload_with=conn)
-        conn.execute(before.insert(), models)
+        if models:
+            conn.execute(before.insert(), models)
 
         command.upgrade(cfg, "0037")
         connections, entries = PlatformSettingsStore(sessionmaker(conn)).load_catalog()

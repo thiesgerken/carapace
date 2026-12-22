@@ -1671,7 +1671,9 @@ def test_admin_platform_defaults_leave_the_catalog_untouched(client, admin_auth_
     stored = srv._platform_store.assemble_agent_config(AgentConfig())
     assert stored.model == HAIKU
     assert stored.compaction_model == SONNET
-    assert stored.available_models == agent_available_model_entries(srv._config.agent)
+    assert stored.connections == srv._config.agent.connections
+    running = agent_available_model_entries(srv._config.agent)
+    assert [e.model_dump() for e in stored.available_models] == [e.model_dump() for e in running]
 
 
 def test_admin_platform_models_leave_the_defaults_untouched(client, admin_auth_headers):
@@ -1842,9 +1844,8 @@ def test_a_new_key_applies_to_all_models_of_the_connection_at_once(client, admin
     assert "secret" not in rotated.text
     assert used_keys() == {"rotated-secret"}
     stored = srv._platform_store.assemble_agent_config(AgentConfig())
-    assert {e.connection.api_key for e in stored.available_models if e.connection.prefix == "local"} == {
-        Secret(raw="rotated-secret")
-    }
+    [connection] = [c for c in stored.connections if c.prefix == "local"]
+    assert connection.api_key == Secret(raw="rotated-secret")
 
 
 def test_the_type_of_a_connection_is_fixed(client, admin_auth_headers):

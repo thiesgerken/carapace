@@ -430,6 +430,9 @@ def test_make_model_factory_openrouter_row():
 def test_a_connection_uses_its_own_key_instead_of_the_environments(monkeypatch: pytest.MonkeyPatch, model_id: str):
     for name in ("ANTHROPIC_API_KEY", "GOOGLE_API_KEY", "OPENROUTER_API_KEY", "OPENAI_API_KEY"):
         monkeypatch.setenv(name, "from-the-environment")
+    # Vertex prefers these over a key from the environment.
+    for name in ("GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CLOUD_PROJECT", "GOOGLE_CLOUD_LOCATION"):
+        monkeypatch.delenv(name, raising=False)
 
     def used_key(api_key: Secret | None) -> str:
         cfg = Config(agent=agent_config(model_entry(model_id, api_key=api_key)))
