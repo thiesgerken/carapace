@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { NextIntlClientProvider } from "next-intl";
+import { createTranslator, NextIntlClientProvider } from "next-intl";
 
+import german from "../../messages/de.json";
 import english from "../../messages/en.json";
 import { click, installDom, renderReact, runInAct, setInputValue } from "../../test/react-test-utils";
 
@@ -260,9 +261,18 @@ test("the search filters models across connections and hides connections without
 test("the ChatGPT connection says that users sign in on their own, and who did", async () => {
   await withPage(() => Response.json({ connections: [chatgpt] }), async (container) => {
     assert.match(container.querySelector("section")?.textContent ?? "", /Every user signs in with their own subscription/);
-    const badge = button(container, "Set up for 2/3 users");
+    const badge = button(container, "Set up for 2 of 3 users");
     assert.equal(container.querySelector(`[id="${badge.getAttribute("aria-describedby")}"]`)?.textContent, "ada, grace");
   });
+});
+
+test("the number of users who signed in follows the grammar of the language", () => {
+  const namespace = "platformSettings.connection";
+  const en = createTranslator({ locale: "en", messages: english, namespace });
+  const de = createTranslator({ locale: "de", messages: german, namespace });
+  const counts = [{ connected: 1, total: 1 }, { connected: 1, total: 2 }];
+  assert.deepEqual(counts.map((count) => en("users", count)), ["Set up for 1 of 1 user", "Set up for 1 of 2 users"]);
+  assert.deepEqual(counts.map((count) => de("users", count)), ["Eingerichtet für 1 von 1 Benutzer", "Eingerichtet für 1 von 2 Benutzern"]);
 });
 
 test("the panel saves one model and keeps a rejection open", async () => {
@@ -383,10 +393,10 @@ test("the list shows prices where they are known, explains them once, and names 
   const page = { connections: [{ ...listed, models }, chatgpt] };
   await withPage(() => Response.json(page), async (container) => {
     const price = (id: string) => row(container, id).textContent?.match(/(List price: )?input .* tokens(, estimated)?/)?.[0];
-    assert.equal(price(model.id), "input 2.00, output 10.00 dollars per million tokens");
-    assert.equal(price("proxy:estimated"), "input 0.08, output 0.30 dollars per million tokens, estimated");
+    assert.equal(price(model.id), "input $2.00, output $10.00 per million tokens");
+    assert.equal(price("proxy:estimated"), "input $0.08, output $0.30 per million tokens, estimated");
     assert.equal(price("proxy:unknown"), undefined);
-    assert.equal(price("openai-codex:gpt"), "List price: input 0.08, output 0.30 dollars per million tokens, estimated");
+    assert.equal(price("openai-codex:gpt"), "List price: input $0.08, output $0.30 per million tokens, estimated");
     assert.equal(container.textContent?.match(/~\sestimated/g)?.length, 1);
     const [litellm, subscription] = Array.from(container.querySelectorAll("section"));
     assert.doesNotMatch(litellm.textContent ?? "", / · List\sprices/);

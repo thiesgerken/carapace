@@ -10,7 +10,7 @@ import { compactTokens } from "@/components/model-row";
 import { matchesQuery, mayChat, type OfferedModel } from "@/lib/model-catalog";
 import { cn } from "@/lib/utils";
 
-const COLUMNS = "md:grid md:grid-cols-[minmax(0,1fr)_6rem_4.5rem_4.5rem_4.5rem_8.5rem] md:items-center md:gap-3";
+const COLUMNS = "md:grid md:grid-cols-[minmax(0,1fr)_5rem_4.5rem_4.5rem_4.5rem_9.5rem] md:items-center md:gap-3";
 
 const NO_MODELS: OfferedModel[] = [];
 

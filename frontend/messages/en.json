@@ -746,7 +746,7 @@
         "legend": "Price per 1M tokens: input / output",
         "estimated": "~ estimated, the provider reports no price",
         "listPrice": "List price",
-        "spoken": "{listPrice, select, true {List price: } other {}}input {input}{hasOutput, select, true {, output {output}} other {}} dollars per million tokens{estimated, select, true {, estimated} other {}}"
+        "spoken": "{listPrice, select, true {List price: } other {}}input {input}{hasOutput, select, true {, output {output}} other {}} per million tokens{estimated, select, true {, estimated} other {}}"
     },
     "modelPicker": {
         "subscriptionTitle": "ChatGPT subscription · needs your own account",
@@ -884,7 +884,7 @@
             "addModels": "Models",
             "noModels": "No models yet.",
             "keyStored": "Key stored",
-            "users": "Set up for {connected}/{total} users",
+            "users": "Set up for {connected} of {total, plural, one {# user} other {# users}}",
             "ownSubscription": "Every user signs in with their own subscription",
             "listPrices": "List prices",
             "noUsers": "Nobody has signed in yet.",

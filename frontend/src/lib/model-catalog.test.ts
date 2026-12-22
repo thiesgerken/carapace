@@ -23,6 +23,6 @@ test("thinkingChoices keeps a stored setting that the provider doesn't support",
 });
 
 test("a price has two decimals in the page's language, and only a free model costs 0.00", () => {
-  assert.deepEqual(["8", "0.1000000", "0.275", "0.004", "0"].map((amount) => formatPrice(amount, "en")), ["8.00", "0.10", "0.28", "<0.01", "0.00"]);
-  assert.deepEqual(["40", "0.004"].map((amount) => formatPrice(amount, "de")), ["40,00", "<0,01"]);
+  assert.deepEqual(["8", "0.1000000", "0.275", "0.004", "0"].map((amount) => formatPrice(amount, "en")), ["$8.00", "$0.10", "$0.28", "<$0.01", "$0.00"]);
+  assert.deepEqual(["40", "0.004"].map((amount) => formatPrice(amount, "de")), ["40,00\u00a0$", "<0,01\u00a0$"]);
 });
