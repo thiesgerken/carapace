@@ -6,7 +6,6 @@ import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "rea
 
 import { ModelLogo } from "@/components/brand-logos";
 import { Choices, hasOpenAIApi } from "@/components/connection-dialog";
-import { DEFAULT_CONTEXT_WINDOW } from "@/components/model-row";
 import { Field, inputClassName, numericLimit, TextInput, type Translate } from "@/components/platform-form";
 import { SwitchTrack } from "@/components/switch-row";
 import {
@@ -17,7 +16,7 @@ import {
   type PlatformModelEntryInfo,
   type PlatformModelSettings,
 } from "@/lib/api";
-import { type ThinkingChoice, thinkingChoices } from "@/lib/model-catalog";
+import { DEFAULT_CONTEXT_WINDOW, type ThinkingChoice, thinkingChoices } from "@/lib/model-catalog";
 import { MODEL_ROLE_LABELS, type ModelRole } from "@/lib/model-roles";
 import { cn } from "@/lib/utils";
 
@@ -217,7 +216,10 @@ export function ModelPanel({ server, token, connection, model, roles, onClose, o
             {catalog?.thinking_efforts ? <p className="text-xs text-muted-foreground">{t("model.supportedLevels")}</p> : null}
           </div>
           {hasOpenAIApi(connection.type) ? (
-            <TextInput label={t("fields.thinkingBudgetTokens")} value={budget} disabled={saving} onChange={setBudget} />
+            <div className="relative">
+              <TextInput label={t("fields.thinkingBudgetTokens")} value={budget} disabled={saving} onChange={setBudget} />
+              {origin(t("fields.thinkingBudgetTokens"), budget.trim() !== "", null, () => setBudget(""), "right-0 top-1")}
+            </div>
           ) : null}
           <div className="relative">
             <PanelSwitch label={t("fields.vision")} hint={t("fields.visionHint")} checked={vision ?? catalog?.vision ?? false} disabled={saving} onChange={setVision} />

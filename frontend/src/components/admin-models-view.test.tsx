@@ -323,6 +323,18 @@ test("a new connection with a catalog goes on with picking its models", async ()
   });
 });
 
+test("a row names the reported window only where it reads differently from the one that applies", async () => {
+  const limited = (max_input_tokens: number | null, context_window: number) => (
+    { ...model, id: `proxy:${max_input_tokens}`, max_input_tokens, catalog: { ...offered, context_window } }
+  );
+  const models = [limited(1_000_000, 1_048_576), limited(200_000, 1_048_576), limited(null, 1_048_576)];
+  await withPage(() => Response.json({ connections: [{ ...listed, models }] }), async (container) => {
+    assert.deepEqual(Array.from(container.querySelectorAll("li button")).map((item) => item.textContent), [
+      "proxy:1000000large1M tokens", "proxy:200000large200k of 1M tokens", "proxy:nulllarge1M tokens",
+    ]);
+  });
+});
+
 test("the picker says why there is no catalog", async () => {
   await withPage((_method, path) => path === "models"
     ? Response.json({ connections: [listed] })
@@ -347,6 +359,8 @@ test("the panel tells the provider's values from overridden ones and resets to t
     await click(item);
     assert.match(container.querySelector("dialog")?.textContent ?? "", /The provider reports 1,000,000 tokens\./);
     // It always thinks, and carapace has no "max".
+    await setInputValue(field(container, "Thinking budget tokens"), "128");
+    await click(button(container, "Reset Thinking budget tokens"));
     assert.deepEqual(Array.from(container.querySelectorAll<HTMLInputElement>("dialog input[type=radio]")).map((input) => input.value), ["default", "low", "high"]);
 
     await click(button(container, "Reset Max input tokens"));

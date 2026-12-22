@@ -75,7 +75,7 @@ test("picks survive a search, and the limit only lowers a context window", async
     assert.deepEqual(added, [[
       { name: flash.name, max_input_tokens: 200_000 },
       { name: small.name, max_input_tokens: null },
-      { name: unknown.name, max_input_tokens: 200_000 },
+      { name: unknown.name, max_input_tokens: null },
     ]]);
     assert.equal(dialog.closed(), 1);
   } finally {
@@ -103,6 +103,12 @@ test("added models can't be picked again, and a failed save keeps the dialog ope
 
 test("without a limit every model follows its provider", () => {
   assert.deepEqual(pickModel(flash, null), { name: flash.name, max_input_tokens: null });
+});
+
+test("a model of unknown size stores only a limit that changes something", () => {
+  const unknown = { ...flash, context_window: null };
+  assert.equal(pickModel(unknown, 200_000).max_input_tokens, null);
+  assert.equal(pickModel(unknown, 100_000).max_input_tokens, 100_000);
 });
 
 test("a query matches its words in any order", () => {
