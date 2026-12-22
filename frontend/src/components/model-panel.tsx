@@ -6,8 +6,7 @@ import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "rea
 
 import { ModelLogo } from "@/components/brand-logos";
 import { Choices, hasOpenAIApi, isSelfHosted } from "@/components/connection-dialog";
-import { Field, inputClassName, numericLimit, TextInput, type Translate } from "@/components/platform-form";
-import { SwitchTrack } from "@/components/switch-row";
+import { Field, inputClassName, numericLimit, SwitchField, TextInput, type Translate } from "@/components/platform-form";
 import {
   addPlatformModels,
   removePlatformModel,
@@ -233,10 +232,10 @@ export function ModelPanel({ server, token, connection, model, roles, onClose, o
             </div>
           ) : null}
           <div className="relative">
-            <PanelSwitch label={t("fields.vision")} hint={t("fields.visionHint")} checked={vision ?? catalog?.vision ?? false} disabled={saving} onChange={setVision} />
+            <SwitchField label={t("fields.vision")} hint={t("fields.visionHint")} checked={vision ?? catalog?.vision ?? false} disabled={saving} onChange={setVision} />
             {origin(t("fields.vision"), vision !== null, reported(catalog?.vision ?? null), () => setVision(null), "right-16 top-2.5")}
           </div>
-          <PanelSwitch
+          <SwitchField
             label={t("fields.enabled")}
             hint={lockedRoles.length ? t("model.lockedByRole", { roles: lockedRoles.map((role) => t(`fields.${MODEL_ROLE_LABELS[role]}`)).join(", ") }) : t("fields.enabledHint")}
             checked={enabled}
@@ -253,9 +252,11 @@ export function ModelPanel({ server, token, connection, model, roles, onClose, o
                 <button type="button" disabled={saving || lockedRoles.length > 0} onClick={() => remove(stored.id)} className={cn(secondaryButton, "text-destructive")}>
                   {t("model.remove")}
                 </button>
-                <button type="button" disabled={saving} onClick={startVariant} className={secondaryButton}>
-                  {t("model.addVariant")}
-                </button>
+                {connection.enabled ? (
+                  <button type="button" disabled={saving} onClick={startVariant} className={secondaryButton}>
+                    {t("model.addVariant")}
+                  </button>
+                ) : null}
               </>
             ) : null}
             <button type="submit" disabled={saving} className="ml-auto inline-flex min-h-10 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50">
@@ -266,30 +267,5 @@ export function ModelPanel({ server, token, connection, model, roles, onClose, o
         </div>
       </form>
     </dialog>
-  );
-}
-
-function PanelSwitch({ label, hint, checked, disabled, onChange }: {
-  label: string;
-  hint: string;
-  checked: boolean;
-  disabled: boolean;
-  onChange: (checked: boolean) => void;
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      disabled={disabled}
-      onClick={() => onChange(!checked)}
-      className="flex w-full items-center justify-between gap-4 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed"
-    >
-      <span className="min-w-0">
-        <span className="block text-sm font-medium">{label}</span>
-        <span className="block text-xs text-muted-foreground">{hint}</span>
-      </span>
-      <SwitchTrack checked={checked} className={disabled ? "opacity-50" : undefined} />
-    </button>
   );
 }

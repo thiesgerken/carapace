@@ -155,7 +155,7 @@ def resolve_available_model_entry(config: Config, model_name: str) -> AvailableM
     entry = entries.get(model_name)
     if entry is None:
         raise ValueError(f"Model {model_name!r} is not registered in agent.available_models")
-    if not entry.enabled:
+    if not entry.usable:
         raise DisabledModelError(f"Model {model_name!r} is disabled")
     return entry
 

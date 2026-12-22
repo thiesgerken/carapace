@@ -32,7 +32,7 @@ const BADGE_TONES = {
   warning: "bg-warning/10 text-warning",
 };
 
-function Badge({ icon: Icon, tone = "muted", title, children }: { icon?: LucideIcon; tone?: keyof typeof BADGE_TONES; title?: string; children: ReactNode }) {
+export function Badge({ icon: Icon, tone = "muted", title, children }: { icon?: LucideIcon; tone?: keyof typeof BADGE_TONES; title?: string; children: ReactNode }) {
   return (
     <span title={title} className={cn("inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs", BADGE_TONES[tone])}>
       {Icon ? <Icon aria-hidden="true" className="h-3 w-3" /> : null}
@@ -54,8 +54,9 @@ function ThinkingBadge({ thinking, thinking_budget_tokens: budget }: PlatformMod
 }
 
 /** One model in its connection's list, a button that opens the model's settings. Its parent has to be a `@container`. */
-export function ModelRow({ prefix, subscription, model, roles, onOpen }: {
+export function ModelRow({ prefix, connectionEnabled, subscription, model, roles, onOpen }: {
   prefix: string;
+  connectionEnabled: boolean;
   /** As in AddModelsDialog. */
   subscription: boolean;
   model: PlatformModelEntryInfo;
@@ -68,7 +69,7 @@ export function ModelRow({ prefix, subscription, model, roles, onOpen }: {
   // A migrated model can have an ID without its connection's prefix.
   const idPrefix = model.id.startsWith(`${prefix}:`) ? `${prefix}:` : "";
   const ownId = model.id.slice(idPrefix.length);
-  const selectable = model.enabled && !model.gone;
+  const selectable = connectionEnabled && model.enabled && !model.gone;
   const reportedWindow = model.catalog?.context_window ?? DEFAULT_CONTEXT_WINDOW;
   const tokens = compactTokens(model.max_input_tokens ?? reportedWindow);
   const reported = compactTokens(reportedWindow);

@@ -174,6 +174,8 @@ class ModelConnection(ConfigModel):
     other_provider: str | None = None
     # None leaves the credentials to the environment (ANTHROPIC_API_KEY and the like).
     api_key: Secret | None = Field(default=None, exclude=True, repr=False)
+    # Nothing contacts the provider of a disabled connection, and none of its models can be used.
+    enabled: bool = True
 
     @model_validator(mode="after")
     def _validate_fields_of_type(self) -> ModelConnection:
@@ -262,7 +264,7 @@ class AvailableModelEntry(ConfigModel):
     )
     enabled: bool = Field(
         default=True,
-        description="Disabled models are hidden from pickers and rejected by the LLM call.",
+        description="The model's own setting. Whether it can be used also depends on its connection, see ``usable``.",
     )
 
     @model_validator(mode="before")
@@ -290,6 +292,11 @@ class AvailableModelEntry(ConfigModel):
     @property
     def provider(self) -> str:
         return self.connection.provider
+
+    @property
+    def usable(self) -> bool:
+        """Unusable models are hidden from pickers and rejected by the LLM call."""
+        return self.enabled and self.connection.enabled
 
     @property
     def origin(self) -> ModelOrigin:
@@ -412,8 +419,9 @@ class AgentConfig(ConfigModel):
             entry = catalog.get(model_id)
             if entry is None:
                 broken.append(f"The {role} role uses {model_id!r}, which is not in the model catalog.")
-            elif not entry.enabled:
-                broken.append(f"The {role} role uses {model_id!r}, which is disabled.")
+            elif not entry.usable:
+                disabled = "whose connection is disabled" if entry.enabled else "which is disabled"
+                broken.append(f"The {role} role uses {model_id!r}, {disabled}.")
         if broken:
             raise ValueError(" ".join(broken))
         return self

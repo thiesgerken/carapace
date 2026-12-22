@@ -103,6 +103,7 @@ class PublicPlatformConnection(PlatformSettingsModel):
     # The pydantic-ai provider that serves the models, as in GET /api/models.
     provider: str
     api_key: PublicSecret
+    enabled: bool
     # None unless users sign in on their own.
     users: SubscriptionUsers | None
     # Whether the provider lists its models. New ones can only be picked from that list then.
@@ -167,6 +168,7 @@ class ConnectionSettingsInput(PlatformSettingsModel):
     api: OpenAIApi | None = None
     # None keeps the stored credential.
     api_key: PlatformSecretInput | None = None
+    enabled: bool = True
 
     @property
     def keeps_stored_key(self) -> bool:
@@ -261,9 +263,11 @@ def _catalog_response() -> PlatformCatalog:
     syncs = server._platform_store.load_syncs()
     role_models = set(agent.role_models.values())
     models_in_use = Counter(entry.connection.prefix for entry in entries if entry.model_id in role_models)
-    # What the instance runs on comes first. The total number of models doesn't count, or a connection would move while
-    # an admin adds models to it.
-    ordered = sorted(agent.connections, key=lambda c: (-models_in_use[c.prefix], c.name.casefold(), c.prefix))
+    # What the instance runs on comes first, and what is disabled last. The total number of models doesn't count, or a
+    # connection would move while an admin adds models to it.
+    ordered = sorted(
+        agent.connections, key=lambda c: (not c.enabled, -models_in_use[c.prefix], c.name.casefold(), c.prefix)
+    )
     return PlatformCatalog(
         connections=[
             PublicPlatformConnection(
@@ -274,6 +278,7 @@ def _catalog_response() -> PlatformCatalog:
                 api=connection.api,
                 provider=connection.provider,
                 api_key=_public_secret(connection.api_key),
+                enabled=connection.enabled,
                 users=_subscription_users() if connection.type is ConnectionType.chatgpt else None,
                 has_catalog=has_catalog(connection),
                 sync=syncs.get(connection.prefix),
@@ -344,6 +349,11 @@ def _stored_connection(prefix: str) -> ModelConnection:
         if connection.prefix == prefix:
             return connection
     raise HTTPException(status_code=404, detail=f"There is no connection with the prefix {prefix!r}.")
+
+
+def _check_is_enabled(connection: ModelConnection) -> None:
+    if not connection.enabled:
+        raise HTTPException(status_code=422, detail=f"{connection.name} is disabled. Enable it first.")
 
 
 def _check_prefix_is_free(prefix: str) -> None:
@@ -418,6 +428,7 @@ def _connection_from_input(
         api=body.api,
         other_provider=stored.other_provider if stored is not None else None,
         api_key=_secret_from_input(body.api_key, stored.api_key if stored is not None else None),
+        enabled=body.enabled,
     )
 
 
@@ -488,6 +499,7 @@ async def add_platform_models(
 ) -> PlatformCatalog:
     """Add models to a connection, all of them or none. If the provider lists its models, only those it offers."""
     connection = _stored_connection(body.connection)
+    _check_is_enabled(connection)
     listed_before = listed_names(server._config.agent.available_models, connection.prefix)
     # Knows nothing, so it changes nothing.
     listing = Listing([], complete=False)
@@ -565,7 +577,7 @@ async def add_platform_connection(
         _check_prefix_is_free(body.prefix)
         added = _connection_from_input(body, prefix=body.prefix, stored=None)
     # A ChatGPT connection has nothing to get wrong, and the first user may connect a subscription only later.
-    checked = has_catalog(added) and added.type is not ConnectionType.chatgpt
+    checked = has_catalog(added) and added.enabled and added.type is not ConnectionType.chatgpt
     offered = _offered_models(added, await _fetch_catalog(added)) if checked else None
     with _rejecting_invalid_settings():
         # Again, because another admin can have taken it while the provider answered.
@@ -595,6 +607,7 @@ async def sync_platform_connection(
     connection = _stored_connection(prefix)
     if not has_catalog(connection):
         raise HTTPException(status_code=422, detail=f"{connection.name} does not list its models.")
+    _check_is_enabled(connection)
     await sync_connection(connection)
     return _catalog_response()
 

@@ -5,7 +5,7 @@ import { useTranslations } from "next-intl";
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 
 import { ConnectionLogo } from "@/components/brand-logos";
-import { inputClassName, TextInput } from "@/components/platform-form";
+import { inputClassName, SwitchField, TextInput } from "@/components/platform-form";
 import {
   addPlatformConnection,
   CONNECTION_TYPES,
@@ -16,6 +16,7 @@ import {
   type PlatformConnectionInput,
 } from "@/lib/api";
 import type { OfferedModel } from "@/lib/model-catalog";
+import { MODEL_ROLE_LABELS, type ModelRole } from "@/lib/model-roles";
 import { cn } from "@/lib/utils";
 
 type SecretSource = "none" | "raw" | "env" | "file";
@@ -63,11 +64,12 @@ export function suggestedPrefix(type: ConnectionType, taken: string[]): string {
   return prefix;
 }
 
-/** Adds a connection, or edits *connection*. *onSaved* gets the new catalog, and what the provider of a new connection offers. */
+/** Adds a connection, or edits *connection*, which can't be disabled while its models have *roles*. *onSaved* gets the new catalog, and what the provider of a new connection offers. */
 export function ConnectionDialog({
   server,
   token,
   connection,
+  roles,
   takenPrefixes,
   onClose,
   onSaved,
@@ -75,11 +77,13 @@ export function ConnectionDialog({
   server: string;
   token: string;
   connection: PlatformConnectionInfo | null;
+  roles: ModelRole[];
   takenPrefixes: string[];
   onClose: () => void;
   onSaved: (catalog: PlatformConnectionInfo[], offered: OfferedModel[] | null) => void;
 }) {
   const t = useTranslations("platformSettings.connection");
+  const tFields = useTranslations("platformSettings.fields");
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const [type, setType] = useState<ConnectionType>(connection?.type ?? "litellm");
   // Null follows the type, until the admin types something.
@@ -90,6 +94,7 @@ export function ConnectionDialog({
   const storedSource = connection?.api_key.source ?? "none";
   const [source, setSource] = useState<SecretSource>(connection ? storedSource : "raw");
   const [secret, setSecret] = useState(connection?.api_key.value ?? "");
+  const [enabled, setEnabled] = useState(connection?.enabled ?? true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -121,6 +126,7 @@ export function ConnectionDialog({
       name,
       base_url: isSelfHosted(type) ? baseUrl : null,
       api: hasOpenAIApi(type) ? api : null,
+      enabled,
       ...(takesKey(type) && !keepsStoredKey ? { api_key: source === "none" ? { source: null } : { source, value: secret } } : {}),
     };
     try {
@@ -228,6 +234,16 @@ export function ConnectionDialog({
               <option value="responses">{t("apis.responses")}</option>
             </select>
           </label>
+        ) : null}
+
+        {connection ? (
+          <SwitchField
+            label={tFields("enabled")}
+            hint={roles.length ? t("lockedByRole", { roles: roles.map((role) => tFields(MODEL_ROLE_LABELS[role])).join(", ") }) : t("enabledHint")}
+            checked={enabled}
+            disabled={saving || roles.length > 0}
+            onChange={setEnabled}
+          />
         ) : null}
 
         {error ? <p role="alert" className="break-words text-sm text-destructive">{error}</p> : null}

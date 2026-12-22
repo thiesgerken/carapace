@@ -1307,6 +1307,8 @@ export interface PlatformConnectionInfo {
   /** The API behind it, as `provider` of the models that users see. */
   provider: string;
   api_key: PlatformSecretInfo;
+  /** While it is off, its provider isn't contacted and none of its models can be used, whatever their own setting is. */
+  enabled: boolean;
   /** Null unless users sign in on their own. `connected` has the IDs of those who did. */
   users: { connected: string[]; total: number } | null;
   /** Whether the provider lists its models. New ones can only be picked from that list then. */
@@ -1454,6 +1456,7 @@ export interface PlatformConnectionInput {
   base_url: string | null;
   api: OpenAIApi | null;
   api_key?: PlatformSecretInput;
+  enabled: boolean;
 }
 
 function readBoolean(
@@ -1694,6 +1697,7 @@ function decodePlatformConnection(raw: unknown): PlatformConnectionInfo {
     api: raw.api === "chat" || raw.api === "responses" ? raw.api : null,
     provider: requireString(raw, "provider"),
     api_key: decodePlatformSecret(raw.api_key),
+    enabled: readBoolean(raw, "enabled", true),
     users: raw.users === null ? null : decodeSubscriptionUsers(raw.users),
     has_catalog: readBoolean(raw, "has_catalog"),
     sync: isRecord(raw.sync) ? {
