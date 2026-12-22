@@ -6,7 +6,7 @@ import {
   deleteAdminUser,
   deleteNotificationSubscription,
   getPlatformDefaults,
-  getPlatformModels,
+  getPlatformCatalog,
   getUserSettings,
   getWebSocketTicket,
   getCurrentUser,
@@ -15,6 +15,7 @@ import {
   listAdminUsers,
   sendTestNotification,
   updateAdminUser,
+  removePlatformConnection,
   updatePlatformModels,
   updateUserSettings,
   wsUrl,
@@ -454,43 +455,40 @@ test("user settings helpers decode write-only status and patch payloads", async 
   });
 });
 
-test("platform models helpers parse model secrets and replace the catalog", async () => {
+test("platform catalog helpers parse connections and replace the models", async () => {
   const calls: Request[] = [];
   setFetch(async (input, init) => {
     calls.push(new Request(input, init));
     return Response.json({
-      models: [
+      connections: [
         {
-          id: "local:test",
-          provider: "openai",
-          name: "gpt-4o-mini",
+          prefix: "team/a b",
+          type: "openai-compatible",
+          name: "Local",
           base_url: "http://127.0.0.1:1234/v1",
-          thinking_budget_tokens: 128,
+          api: "chat",
+          provider: "openai-chat",
           api_key: { source: "env", value: "LOCAL_API_KEY", configured: true },
-        },
-        {
-          id: "anthropic:claude-haiku-4-5",
-          provider: "anthropic",
-          name: "claude-haiku-4-5",
-          api_key: { source: "raw", configured: true },
+          models: [{ id: "local:test", name: "gpt-4o-mini", thinking_budget_tokens: 128 }],
         },
       ],
     });
   });
+  const server = "https://carapace.example.test";
 
-  const models = await getPlatformModels("https://carapace.example.test", "");
-  const entry = {
-    provider: "openai",
-    name: "gpt-4o-mini",
-    id: "local:test",
-    api_key: { source: "env" as const, value: "LOCAL_API_KEY" },
-  };
-  await updatePlatformModels("https://carapace.example.test", "", [entry]);
+  const [connection] = await getPlatformCatalog(server, "");
+  const entry = { id: "local:test", connection: "team/a b", name: "gpt-4o-mini" };
+  await updatePlatformModels(server, "", [entry]);
+  await removePlatformConnection(server, "", "team/a b");
 
-  assert.equal(models[0]?.api_key.value, "LOCAL_API_KEY");
-  assert.equal(models[1]?.api_key.source, "raw");
-  assert.equal(calls[1]?.url, "https://carapace.example.test/api/admin/platform/models");
-  assert.equal(calls[1]?.method, "PUT");
+  assert.equal(connection?.api_key.value, "LOCAL_API_KEY");
+  assert.equal(connection?.models[0]?.thinking_budget_tokens, 128);
+  assert.equal(connection?.models[0]?.enabled, true);
+  assert.deepEqual(calls.map(({ method, url }) => `${method} ${url.replace(`${server}/api/admin/platform/`, "")}`), [
+    "GET models",
+    "PUT models",
+    "DELETE connections/team%2Fa%20b",
+  ]);
   assert.deepEqual(JSON.parse(await calls[1]!.text()), { models: [entry] });
 });
 

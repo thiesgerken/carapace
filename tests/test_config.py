@@ -12,8 +12,9 @@ from carapace.config import (
     resolve_user_knowledge_dir,
 )
 from carapace.llm import resolve_available_model_entry
-from carapace.models.config import AgentConfig, AuthConfig, AvailableModelEntry, Config
+from carapace.models.config import AuthConfig, Config
 from carapace.notifications.models import NotificationsConfig
+from tests.model_entries import agent_config, model_entry
 
 
 def test_build_config_defaults(tmp_path: Path):
@@ -103,20 +104,11 @@ def test_resolve_user_knowledge_dir_rejects_noncanonical_username(tmp_path: Path
 
 def test_disabled_model_is_rejected_by_the_llm_path(tmp_path: Path) -> None:
     cfg = build_config(tmp_path)
-    cfg.agent.available_models.append(
-        AvailableModelEntry.model_validate({"provider": "anthropic", "name": "claude-opus-4-1", "enabled": False})
-    )
+    cfg.agent.available_models.append(model_entry("anthropic:claude-opus-4-1", enabled=False))
     with pytest.raises(ValueError, match="is disabled"):
         resolve_available_model_entry(cfg, "anthropic:claude-opus-4-1")
 
 
 def test_platform_default_cannot_point_at_a_disabled_model() -> None:
     with pytest.raises(ValidationError, match=r"The agent role uses .*, which is disabled"):
-        AgentConfig.model_validate(
-            {
-                "model": "anthropic:claude-sonnet-4-6",
-                "sentinel_model": "anthropic:claude-sonnet-4-6",
-                "title_model": "anthropic:claude-sonnet-4-6",
-                "available_models": [{"provider": "anthropic", "name": "claude-sonnet-4-6", "enabled": False}],
-            }
-        )
+        agent_config(model_entry("anthropic:claude-sonnet-4-6", enabled=False))

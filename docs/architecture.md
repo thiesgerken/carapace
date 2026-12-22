@@ -167,7 +167,7 @@ The `$CARAPACE_DATA_DIR` environment variable (defaults to `./data`) points to t
 
 ## Configuration
 
-Platform configuration (model catalog, agent/sentinel/title defaults, session budget) is stored in the **database** (`models` + `platform_settings` tables) and edited from **Admin** -> **Models** (the catalog, `/api/admin/platform/models`) and **Admin** -> **Defaults** (everything else, `/api/admin/platform/defaults`). Each tab saves only its own part. A model that a role uses can be neither removed nor disabled until the role points to another one. The built-in default model shape:
+Platform configuration (model catalog, agent/sentinel/title defaults, session budget) is stored in the **database** (`model_connections`, `models` and `platform_settings` tables) and edited from **Admin** -> **Models** (the catalog, `/api/admin/platform/models`) and **Admin** -> **Defaults** (everything else, `/api/admin/platform/defaults`). Each tab saves only its own part. A model that a role uses can be neither removed nor disabled until the role points to another one. The built-in default model shape:
 
 ```yaml
 agent:
@@ -184,20 +184,31 @@ agent:
 
 `max_parallel_llm` sizes the pool of LLM slots that sessions share: agent model requests, sentinel reviews, title generation, and compaction summaries each take a slot for the duration of one request. Tool runs and waits for approvals and escalations hold no slot, so the number of concurrently running turns is not limited by it. The memory worker runs its tasks in a separate pool of the same size, so the server can have up to twice that many LLM requests in flight.
 
-Admins can update the model catalog, platform defaults, provider keys, and default session budget from the web UI. Users can override the default agent, sentinel, and title models plus their own default session budget from **Settings** -> **Account**. Those defaults apply to newly created web and non-persistent automation sessions; existing sessions keep their current model overrides and budget.
+Admins can update connections and their keys, the model catalog, platform defaults, and default session budget from the web UI. Users can override the default agent, sentinel, and title models plus their own default session budget from **Settings** -> **Account**. Those defaults apply to newly created web and non-persistent automation sessions; existing sessions keep their current model overrides and budget.
 
-OpenRouter is exposed as its own model provider. It uses Pydantic AI's `OpenRouterProvider`, including `OPENROUTER_API_KEY`, `OPENROUTER_APP_URL`, and `OPENROUTER_APP_TITLE` environment variable fallback. Example row:
+### Model connections
 
-```yaml
-agent:
-  available_models:
-    - provider: openrouter
-      name: anthropic/claude-sonnet-4.5
-      api_key:
-        env: OPENROUTER_API_KEY
-```
+A **connection** is one endpoint plus one credential. Every model belongs to exactly one and has no endpoint or key of its own, so a new key or URL applies to all its models at once, without a restart. **Admin** -> **Models** groups the models by connection.
 
-`openai-codex` rows run on each user's own ChatGPT subscription instead of a platform key; users connect it from **Settings** -> **Account**. See [chatgpt-subscription.md](chatgpt-subscription.md).
+| Type | Base URL | Without a key of its own |
+| --- | --- | --- |
+| LiteLLM, OpenAI-compatible | required | no key is sent, not even one from the environment |
+| OpenAI | | `OPENAI_API_KEY` |
+| Anthropic | | `ANTHROPIC_API_KEY` |
+| Google AI Studio | | `GOOGLE_API_KEY` |
+| Google Vertex | | Google Cloud credentials (`GOOGLE_APPLICATION_CREDENTIALS`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION`) |
+| OpenRouter | | `OPENROUTER_API_KEY` (`OPENROUTER_APP_URL` and `OPENROUTER_APP_TITLE` are read as well) |
+| ChatGPT subscription | | takes no key: every user connects their own account, see [chatgpt-subscription.md](chatgpt-subscription.md) |
+
+- **Key**: a value stored in the database, the name of an environment variable, or the path of a file on the server (see [Secrets](#secrets)). The API never returns a stored value, only that there is one.
+- **API**: OpenAI, LiteLLM and OpenAI-compatible connections use Chat Completions or the Responses API. The default is Responses for OpenAI and Chat Completions for the other two.
+- **Prefix**: identifies the connection and starts the ID of every new model, `<prefix>:<provider's name>`. It is unique and fixed.
+- **Fixed after creation**: a connection's prefix and type, and a model's ID, connection and provider's name. Roles, sessions, automations and stored usage refer to the ID. The one exception is switching between LiteLLM and OpenAI-compatible, which are priced the same way.
+- **Removing** a connection removes its models. That is refused while a role uses one of them.
+
+Routes: `GET` and `PUT /api/admin/platform/models` (the connections with their models, and replacing all models), `POST /api/admin/platform/connections`, `PUT` and `DELETE /api/admin/platform/connections/{prefix}`. Each answers with the new catalog. Users only see a model's ID, provider and settings, never its endpoint.
+
+Migration 0037 built the connections from the endpoints and keys that models had before: models with the same provider API, URL and key share one, and all model IDs stayed as they were. The prefix is the one that the IDs share, otherwise the host of the base URL, otherwise the provider. A LiteLLM proxy became an "OpenAI-compatible" connection, since the two look the same, and can be switched by hand. Models of any other provider, such as `groq`, are in connections of type "Other". Those take their credentials from the environment and can't be added in the UI.
 
 Operator/bootstrap configuration comes entirely from **environment variables** (no config file). Each section maps to a prefix; nested fields use `__`:
 
@@ -221,7 +232,7 @@ Session commit settings control how conversation histories are copied into the k
 - `sessions.commit.autosave_inactivity_hours`: inactivity threshold before a public session is auto-committed
 - `sessions.commit.delete_from_knowledge_on_session_delete`: whether deleting a public session attempts to remove its current snapshot from the knowledge repo (see [privacy model](sessions.md#privacy-model))
 
-LLM API keys are provided as standard environment variables (`ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`, `OPENROUTER_API_KEY`, etc.) or configured on model rows that support per-row keys.
+LLM API keys are provided as standard environment variables (`ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`, `OPENROUTER_API_KEY`, etc.) or configured on a [connection](#model-connections).
 
 Credential backends are configured per user under `config.credentials` (part of the user's database row). Sandbox credential requests resolve the session
 owner before listing or fetching credentials:
@@ -248,7 +259,7 @@ Here Alice has her own authenticated vault proxy. The [Compose sidecar](credenti
 
 ### Secrets
 
-Global config `Secret` fields, such as OpenAI-compatible and OpenRouter model API keys, support three sources:
+Global config `Secret` fields, such as the API key of a model connection, support three sources:
 
 ```yaml
 # Inline value (also accepts a plain string as shorthand)

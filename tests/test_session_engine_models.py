@@ -25,7 +25,6 @@ from pydantic_ai.usage import RunUsage
 import carapace.usage as usage_mod
 from carapace.agent.deps import Deps
 from carapace.llm import DisabledModelError, SlotLimitedModel
-from carapace.models.config import AgentConfig, AvailableModelEntry
 from carapace.models.session import SessionBudget
 from carapace.session.model_selection import ModelType
 from carapace.usage import (
@@ -37,7 +36,7 @@ from carapace.usage import (
     usage_budget_gauges,
 )
 from carapace.ws_models import TurnMessage
-from tests.model_entries import model_entry
+from tests.model_entries import agent_config, model_entry
 from tests.session_helpers import (
     _FakeSubscriber,
     _make_engine,
@@ -525,14 +524,12 @@ def test_apply_platform_model_config_refreshes_active_sentinel_factory(tmp_path:
         return TestModel()
 
     config = engine.config.model_copy(deep=True)
-    config.agent = AgentConfig(
+    config.agent = agent_config(
+        *engine.config.agent.available_models,
+        model_entry("openai:new-model", id="local:new-model"),
         model=engine.config.agent.model,
         sentinel_model=engine.config.agent.sentinel_model,
         title_model=engine.config.agent.title_model,
-        available_models=[
-            *engine.config.agent.available_models,
-            {"provider": "openai", "name": "new-model", "id": "local:new-model"},
-        ],
     )
     engine.apply_platform_model_config(config, model_factory=new_factory)
     updated = engine.update_session_model_overrides(
@@ -903,9 +900,7 @@ def test_disabled_model_override_errors_instead_of_falling_back(tmp_path: Path, 
 
     with _patch_sentinel():
         restarted = _make_engine(tmp_path, session_factory=db_factory)
-        restarted.config.agent.available_models.append(
-            AvailableModelEntry.model_validate({"provider": "openai", "name": "gpt-4o", "enabled": False})
-        )
+        restarted.config.agent.available_models.append(model_entry("openai:gpt-4o", enabled=False))
         restarted._resolve_model = MagicMock(
             side_effect=lambda name, _user: (_ for _ in ()).throw(DisabledModelError(f"Model {name!r} is disabled"))
         )

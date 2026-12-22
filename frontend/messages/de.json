@@ -727,18 +727,14 @@
             "wholeNumber": "{field} muss eine positive ganze Zahl sein.",
             "nonNegativeWholeNumber": "{field} muss eine nicht negative ganze Zahl sein.",
             "number": "{field} muss eine nicht negative Zahl sein.",
-            "providerRequired": "Provider ist für Modell {index} erforderlich.",
-            "nameRequired": "Name ist für Modell {index} erforderlich.",
+            "nameRequired": "Das neue Modell von {connection} braucht einen Namen.",
             "duplicateModel": "Modell-ID {id} wird mehrfach verwendet.",
-            "rawSecretRequired": "Füge einen API-Key für {id} ein oder wähle eine andere Secret-Quelle.",
-            "secretValueRequired": "Secret-Referenz ist für {id} erforderlich.",
             "defaultRequired": "{field}-Standardmodell ist erforderlich.",
             "minInt": "{field} muss eine ganze Zahl ≥ {min} sein."
         },
         "sections": {
             "defaultModels": "Standardmodelle",
             "defaultBudgets": "Standardbudgets",
-            "catalog": "Modellkatalog",
             "compaction": "Compaction"
         },
         "fields": {
@@ -752,33 +748,26 @@
             "equivalentCostUsdHint": "Listenpreis, inklusive Abo-Nutzung, die nicht pro Token abgerechnet wird.",
             "toolCalls": "Tool-Aufrufe",
             "autonomousToolCalls": "Autonomie-Limit (Tool-Aufrufe ohne dich)",
-            "provider": "Provider",
             "name": "Name",
-            "id": "ID",
             "maxInputTokens": "Max. Input-Tokens",
             "compactionThresholdTokens": "Compaction-Schwelle (Tokens)",
             "compactionThresholdTokensHint": "Kontextgröße, ab der die Konversation dieses Modells automatisch kompaktiert wird. Leer lassen für 60 % der max. Input-Tokens, höchstens 250k.",
             "thinking": "Thinking",
             "thinkingBudgetTokens": "Thinking-Budget-Tokens",
-            "baseUrl": "Base URL",
             "vision": "Vision",
             "visionHint": "Akzeptiert Bildeingaben",
             "enabled": "Aktiviert",
             "enabledHint": "Auswählbar und für Anfragen nutzbar",
             "disabled": "Deaktiviert",
-            "apiKeySource": "API-Key-Quelle",
-            "apiKey": "API-Key",
-            "secretReference": "Secret-Referenz",
             "compaction": "Compaction",
             "memoryLow": "Gedächtnis: Session-Extraktion",
-            "memoryHigh": "Gedächtnis: Zusammenfassungen"
+            "memoryHigh": "Gedächtnis: Zusammenfassungen",
+            "nameFixedHint": "Der Name lässt sich nicht ändern. Füge stattdessen ein neues Modell hinzu."
         },
         "placeholders": {
             "selectModel": "Modell auswählen",
             "unlimited": "Unbegrenzt",
-            "generatedId": "provider:name",
             "compactionThresholdDefault": "Standard: {tokens}",
-            "keepSecret": "Konfiguriertes Secret behalten",
             "memoryLowDefault": "Sentinel-Modell",
             "memoryHighDefault": "Agentenmodell"
         },
@@ -787,15 +776,8 @@
             "saving": "Speichert",
             "copySuffix": "(Kopie)",
             "copyModel": "Modell duplizieren",
-            "addModel": "Modell hinzufügen",
             "removeModel": "Modell entfernen",
             "confirmRemoveModel": "Modell \"{name}\" entfernen? Dies kann nicht rückgängig gemacht werden."
-        },
-        "secretSources": {
-            "none": "Keine",
-            "raw": "Direkter Wert",
-            "env": "Umgebungsvariable",
-            "file": "Datei"
         },
         "thinking": {
             "default": "Standard",
@@ -815,6 +797,59 @@
             "keepTurns": "Letzte Turns behalten",
             "verbatimTurns": "Tool-Turns wörtlich behalten",
             "toolFloor": "Tool-Ausgabe-Schwelle (Tokens)"
+        },
+        "connection": {
+            "addTitle": "Verbindung hinzufügen",
+            "editTitle": "Verbindung bearbeiten",
+            "edit": "Verbindung {name} bearbeiten",
+            "removeTitle": "Verbindung entfernen",
+            "remove": "Verbindung {name} entfernen",
+            "confirmRemove": "Verbindung \"{name}\"{count, plural, =0 {} one { und ihr Modell} other { und ihre # Modelle}} entfernen? Dies kann nicht rückgängig gemacht werden.",
+            "type": "Typ",
+            "types": {
+                "litellm": "LiteLLM",
+                "openai": "OpenAI",
+                "anthropic": "Anthropic",
+                "google": "Google AI Studio",
+                "google-vertex": "Google Vertex",
+                "openrouter": "OpenRouter",
+                "openai-compatible": "OpenAI-kompatibel",
+                "chatgpt": "ChatGPT-Abo",
+                "other": "Sonstige"
+            },
+            "baseUrl": "Base URL",
+            "name": "Name",
+            "prefix": "Präfix",
+            "prefixHint": "Mit dem Präfix beginnt die ID jedes neuen Modells, z. B. <code>{id}</code>. Er lässt sich später nicht ändern.",
+            "apiKey": "API-Key",
+            "sources": {
+                "none": "Keiner",
+                "raw": "Speichern",
+                "env": "Umgebungsvariable",
+                "file": "Datei"
+            },
+            "values": {
+                "raw": "API-Key",
+                "env": "Name der Variable",
+                "file": "Pfad der Datei auf dem Server"
+            },
+            "keepKey": "Gespeicherten Key behalten",
+            "noKeyVariable": "Nutzt {variable} aus der Umgebung des Servers.",
+            "noKeyVertex": "Nutzt die Google-Cloud-Zugangsdaten aus der Umgebung des Servers.",
+            "noKey": "Anfragen werden ohne Key gesendet.",
+            "chatgptHint": "Braucht keinen Key: Alle melden sich in den Einstellungen mit ihrem eigenen ChatGPT-Abo an.",
+            "api": "API",
+            "apis": {
+                "chat": "Chat Completions",
+                "responses": "Responses"
+            },
+            "cancel": "Abbrechen",
+            "save": "Speichern",
+            "add": "Hinzufügen",
+            "addModel": "Modell",
+            "noModels": "Noch keine Modelle.",
+            "keyStored": "Key gespeichert",
+            "perUser": "Alle melden sich selbst an"
         }
     },
     "home": {
