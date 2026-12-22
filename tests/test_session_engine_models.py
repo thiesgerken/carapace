@@ -24,7 +24,7 @@ from pydantic_ai.usage import RunUsage
 
 import carapace.usage as usage_mod
 from carapace.agent.deps import Deps
-from carapace.llm import DisabledModelError, SlotLimitedModel
+from carapace.llm import DisabledModelError, SlotLimitedModel, resolve_available_model_entry
 from carapace.models.session import SessionBudget
 from carapace.session.model_selection import ModelType
 from carapace.usage import (
@@ -487,6 +487,33 @@ def test_reset_user_models_only_drops_that_users_models(tmp_path: Path, db_facto
     assert thies.agent_model is None
     _sentinel_set_model_mock(thies).assert_called_with(engine.config.agent.sentinel_model)
     assert ada.agent_model is ada_model
+
+
+def test_reset_user_models_goes_on_after_a_session_with_a_disabled_sentinel_model(tmp_path: Path, db_factory) -> None:
+    disabled = "openai:gpt-4o"
+    engine = _make_engine(tmp_path, session_factory=db_factory)
+    engine.config.agent.available_models.append(model_entry(disabled, enabled=False))
+
+    def factory(name: str, *, user: str) -> TestModel:
+        resolve_available_model_entry(engine.config, name)
+        return TestModel()
+
+    engine._model_factory = factory
+    state = engine.session_mgr.create_session("user", user="thies")
+    state.sentinel_model_name = disabled
+    engine.session_mgr.save_state(state)
+    restored = engine.get_or_activate(state.session_id)
+    other = engine.get_or_activate(engine.session_mgr.create_session("user", user="thies").session_id)
+    engine._build_deps(other)
+    assert other.sentinel is not None and other.agent_model is not None
+    assert list(engine._active.values()) == [restored, other]
+    sentinel_agent = other.sentinel._agent
+
+    engine.reset_user_models("thies")
+
+    assert restored.sentinel_model_name == disabled
+    assert other.agent_model is None
+    assert other.sentinel._agent is not sentinel_agent
 
 
 def test_apply_platform_model_config_invalidates_cached_override_agent_model(tmp_path: Path, db_factory) -> None:
