@@ -26,6 +26,7 @@ from ..builder.skills_head import skills_flake_at_head
 from ..llm import (
     ProviderCompactionRejectionCapability,
     model_settings_for_entry,
+    model_supports_vision,
     resolve_available_model_entry,
     with_prompt_cache,
 )
@@ -526,6 +527,7 @@ def create_agent(
 ) -> Agent[Deps, str | TaskDone | TaskFailed | DeferredToolRequests | None]:
     """The agent for one turn; *stacked_prompts* are the user messages the turn starts with after its first."""
     system_prompt = build_system_prompt(deps)
+    supports_vision = model_supports_vision(deps.config, deps.agent_model_id)
 
     output_type: list[Any]
     if deps.session_state.attributes.unattended:
@@ -658,7 +660,7 @@ def create_agent(
 
     # --- Filesystem (sandboxed — runs inside the sandbox container) ---
 
-    @agent.tool(description=_READ_TOOL_DESCRIPTION_VISION if deps.accepts_images else _READ_TOOL_DESCRIPTION_TEXT)
+    @agent.tool(description=_READ_TOOL_DESCRIPTION_VISION if supports_vision else _READ_TOOL_DESCRIPTION_TEXT)
     async def read(
         ctx: RunContext[Deps],
         path: str,
@@ -673,7 +675,7 @@ def create_agent(
         session_id = ctx.deps.session_state.session_id
 
         media_type = _image_media_type(path)
-        if media_type is not None and not line_numbers_given and deps.accepts_images:
+        if media_type is not None and not line_numbers_given and supports_vision:
             try:
                 with span("file", "read", path=path):
                     data = await ctx.deps.sandbox.file_read_bytes(session_id, path)

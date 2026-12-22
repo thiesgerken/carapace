@@ -69,14 +69,6 @@ class SessionAttributes(BaseModel):
         return self
 
 
-class ImageSupport(BaseModel):
-    """Whether *model* takes images, frozen for a session: the read tool's description depends on it, and a catalog
-    sync that changed it would invalidate the whole cached conversation."""
-
-    model: str
-    accepted: bool
-
-
 class MemorySnapshot(BaseModel):
     """The memory block of the agent's system prompt, frozen for a session.
 
@@ -193,8 +185,6 @@ class SessionState(BaseModel):
     memory: MemorySnapshot | None = None
     # The skill catalog of the agent's prompt, frozen like the memory block and refreshed with it.
     skill_catalog: list[SkillInfo] | None = None
-    # For the model of the last turn: another model misses the cache anyway, so it takes its current value.
-    image_support: ImageSupport | None = None
     # The skills read_skill read in this session: only their commands are in the sandbox's skill profile.
     activated_skills: Annotated[list[str], Field(default_factory=list)]
     # Provider timestamp of the newest measured agent response when the history was last compacted:

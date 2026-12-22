@@ -30,12 +30,11 @@ from ..builder.skill_builds import SkillBuilds
 from ..credentials import SessionCredentialRegistry
 from ..git.store import GitStore
 from ..knowledge import KnowledgeRepoHandle, KnowledgeRepoResolver
-from ..llm import ModelFactory, SlotLimitedModel, model_supports_vision
+from ..llm import ModelFactory, SlotLimitedModel
 from ..models.compaction import CompactionReport, SessionCompaction, UncompactionReport
 from ..models.config import Config
 from ..models.credentials import CredentialRegistryProtocol
 from ..models.session import (
-    ImageSupport,
     MemorySnapshot,
     SessionAttributes,
     SessionFork,
@@ -580,7 +579,6 @@ class SessionEngine(
             security=active.security,
             git_store=self._git_store_for_session(session_id),
             skill_catalog=self._skill_catalog_for_session(session_id),
-            accepts_images=self._ensure_image_support(active, agent_model_id),
             allowed_skills=self._allowed_skills_for(active.state),
             skill_builds=self._skill_builds,
             agent_model=SlotLimitedModel(agent_model, self._llm_semaphore),
@@ -604,15 +602,6 @@ class SessionEngine(
             vended_credentials=active.vended_credentials,
             hand_over_messages=hand_over_messages,
         )
-
-    def _ensure_image_support(self, active: ActiveSession, model_id: str) -> bool:
-        """Whether the agent model takes images, decided when the session starts to use it and kept until compaction."""
-        support = active.state.image_support
-        if support is None or support.model != model_id:
-            support = ImageSupport(model=model_id, accepted=model_supports_vision(self._config, model_id))
-            active.state.image_support = support
-            self._session_mgr.save_state(active.state)
-        return support.accepted
 
     def _ensure_memory_snapshot(self, active: ActiveSession) -> None:
         if active.state.memory is not None:

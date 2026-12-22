@@ -33,7 +33,7 @@ from .builder.skill_updates import no_fetch_credentials
 from .credentials import CredentialRegistry
 from .credentials.redaction import VendedCredentials
 from .knowledge import KnowledgeRepoHandle
-from .llm import model_supports_vision, resolve_available_model_entry
+from .llm import resolve_available_model_entry
 from .memory.llm import structured_agent
 from .memory.models import DigestLevel, ModelRole, PeriodDigestOutput, SessionExtractionOutput
 from .memory.periods import month_key_for_week, period_dates, week_key
@@ -138,7 +138,6 @@ async def _agent(inputs: PreviewInputs) -> PromptPreview:
         security=SessionSecurity(state.session_id),
         git_store=inputs.repo.git_store,
         skill_catalog=inputs.skill_catalog,
-        accepts_images=model_supports_vision(inputs.config, model),
         # The preview records the first request and runs no tool.
         skill_builds=SkillBuilds(None, no_fetch_credentials),
         agent_model=_recording_model(),

@@ -30,7 +30,6 @@ class SessionState(BaseModel):
     forked_from: SessionFork | None
     memory: MemorySnapshot | None        # frozen memory block of the agent prompt
     skill_catalog: list[SkillInfo] | None  # frozen skill catalog of the agent prompt
-    image_support: ImageSupport | None     # whether the agent model takes images, frozen per model
     compacted_through: datetime | None
 ```
 
