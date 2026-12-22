@@ -2,6 +2,8 @@ import { JSDOM } from "jsdom";
 import type { ReactNode } from "react";
 import { act } from "react";
 
+import "./dom-assertions";
+
 type RenderHandle = {
   container: HTMLDivElement;
   rerender: (node: ReactNode) => Promise<void>;
