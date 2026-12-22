@@ -10,7 +10,7 @@ from loguru import logger
 from pydantic_ai.models import Model, infer_model
 from pydantic_ai.settings import ModelSettings
 
-from ..llm import DisabledModelError, ModelFactory, model_settings_for_config
+from ..llm import DisabledModelError, ModelFactory, model_settings_for_entry, resolve_available_model_entry
 from ..models.config import (
     DEFAULT_CONTEXT_WINDOW_TOKENS,
     AvailableModelEntry,
@@ -99,9 +99,13 @@ class SessionModelMixin(SessionModelHost):
         """Create a Model from a name for *user*, using the model_factory if available."""
         return self._model_factory(name, user=user) if self._model_factory else infer_model(name)
 
+    def _resolve_model_entry(self, name: str) -> AvailableModelEntry:
+        """The enabled catalog row of a model that is about to be used."""
+        return resolve_available_model_entry(self._config, name)
+
     def _resolve_model_settings(self, name: str) -> ModelSettings | None:
         """Build per-model request settings from the configured catalog."""
-        return model_settings_for_config(self._config, name, default_thinking=True)
+        return model_settings_for_entry(self._resolve_model_entry(name), default_thinking=True)
 
     def apply_platform_model_config(
         self,
@@ -119,7 +123,7 @@ class SessionModelMixin(SessionModelHost):
                     active.sentinel.set_model_runtime(
                         model=model_name,
                         model_factory=model_factory,
-                        model_settings_resolver=self._resolve_model_settings,
+                        model_entry_resolver=self._resolve_model_entry,
                     )
                 except Exception as exc:
                     if active.sentinel_model_name is None:
@@ -132,7 +136,7 @@ class SessionModelMixin(SessionModelHost):
                     active.sentinel.set_model_runtime(
                         model=config.agent.sentinel_model,
                         model_factory=model_factory,
-                        model_settings_resolver=self._resolve_model_settings,
+                        model_entry_resolver=self._resolve_model_entry,
                     )
                     active.sentinel_model_name = None
                     active.state.sentinel_model_name = None

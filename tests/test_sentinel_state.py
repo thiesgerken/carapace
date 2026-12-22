@@ -17,12 +17,14 @@ from carapace.database.models import SessionActionLogRow, SessionSentinelRow
 from carapace.security.context import RewindEntry, SessionSecurity, ToolCallEntry, UserMessageEntry
 from carapace.security.sentinel import Sentinel, _action_log_prompt
 from carapace.session.manager import SessionManager
+from tests.model_entries import model_entry
 from tests.session_helpers import _make_engine, _patch_sentinel
 
 
 def _sentinel(tmp_path: Path, *, timeout: timedelta = timedelta(seconds=30)) -> Sentinel:
     (tmp_path / "skills").mkdir(exist_ok=True)
     return Sentinel(
+        model_entry_resolver=model_entry,
         model="test:model",
         user="thies",
         knowledge_dir=tmp_path,

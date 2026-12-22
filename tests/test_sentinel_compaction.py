@@ -28,6 +28,7 @@ from carapace.session.compaction import is_fold_message, split_merged_requests, 
 from carapace.session.transcript import completed_model_turn_end_indexes
 from carapace.usage import UsageTracker
 from tests.fake_skill_builds import fake_skill_builds
+from tests.model_entries import model_entry
 from tests.session_helpers import _make_engine
 from tests.streaming_model import ReplayStreamModel
 
@@ -198,6 +199,7 @@ async def test_compaction_forgets_which_skill_files_were_provided(tmp_path: Path
         return messages[-1:]
 
     sentinel = Sentinel(
+        model_entry_resolver=model_entry,
         model="test:model",
         user="thies",
         knowledge_dir=tmp_path,

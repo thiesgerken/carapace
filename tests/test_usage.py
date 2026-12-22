@@ -5,32 +5,36 @@ from typing import Any
 
 import pytest
 from pydantic_ai.messages import ModelRequest, ModelResponse
-from pydantic_ai.usage import RunUsage
+from pydantic_ai.usage import RequestUsage, RunUsage
 
+from carapace.models.config import AvailableModelEntry
 from carapace.models.session import SessionBudget
 from carapace.usage import (
     CostSplit,
+    ModelUsage,
     SessionBudgetExceededError,
     UsageTracker,
     agent_request_limit,
     price_for_usage,
     provider_cost_usd_from_messages,
+    request_cost,
     usage_budget_exceeded_error,
     usage_budget_gauges,
     usage_limits_for_remaining_budget,
 )
+from tests.model_entries import model_entry
 
 
 def test_record_accumulates_tokens_across_events() -> None:
     t = UsageTracker()
     t.record(
-        "m",
+        model_entry("m"),
         "agent",
         RunUsage(input_tokens=100, output_tokens=50, requests=1),
     )
     assert t.categories["agent"].input_tokens == 100
     assert t.categories["agent"].output_tokens == 50
-    t.record("m", "agent", RunUsage(input_tokens=10, output_tokens=5, requests=1))
+    t.record(model_entry("m"), "agent", RunUsage(input_tokens=10, output_tokens=5, requests=1))
     assert t.categories["agent"].input_tokens == 110
     assert t.categories["agent"].output_tokens == 55
 
@@ -47,12 +51,12 @@ def test_record_tool_call_increments_counter() -> None:
 def test_category_by_model_splits_per_category() -> None:
     t = UsageTracker()
     t.record(
-        "anthropic:claude-haiku-4-5",
+        model_entry("anthropic:claude-haiku-4-5"),
         "agent",
         RunUsage(input_tokens=100, output_tokens=50, requests=2),
     )
     t.record(
-        "anthropic:claude-haiku-4-5",
+        model_entry("anthropic:claude-haiku-4-5"),
         "title",
         RunUsage(input_tokens=10, output_tokens=5, requests=1),
     )
@@ -76,7 +80,7 @@ def test_provider_cost_usd_from_messages_sums_response_costs() -> None:
 def test_estimated_cost_uses_provider_cost_when_available() -> None:
     t = UsageTracker()
     t.record(
-        "openrouter:openai/gpt-5.2",
+        model_entry("openrouter:openai/gpt-5.2"),
         "agent",
         RunUsage(input_tokens=100, output_tokens=50, requests=1),
         cost_usd=Decimal("0.0123"),
@@ -98,13 +102,13 @@ def test_estimated_cost_uses_token_price_when_provider_cost_is_partial(monkeypat
     monkeypatch.setattr("carapace.usage.calc_price", fake_calc_price)
     t = UsageTracker()
     t.record(
-        "openrouter:openai/gpt-5.2",
+        model_entry("openrouter:openai/gpt-5.2"),
         "agent",
         RunUsage(input_tokens=100, output_tokens=50, requests=1),
         cost_usd=Decimal("0.0123"),
     )
     t.record(
-        "openrouter:openai/gpt-5.2",
+        model_entry("openrouter:openai/gpt-5.2"),
         "agent",
         RunUsage(input_tokens=1000, output_tokens=500, requests=1),
     )
@@ -120,7 +124,7 @@ def test_estimated_cost_falls_back_to_provider_cost_when_pricing_is_unknown(monk
     monkeypatch.setattr("carapace.usage.calc_price", fake_calc_price)
     t = UsageTracker()
     t.record(
-        "openrouter:unknown-model",
+        model_entry("openrouter:unknown-model"),
         "agent",
         RunUsage(input_tokens=100, output_tokens=50, requests=1),
         cost_usd=Decimal("0.0123"),
@@ -134,12 +138,12 @@ def test_estimated_category_cost_sums_to_model_costs_when_disjoint() -> None:
     """Each model is only used in one category → per-category prices sum to total."""
     t = UsageTracker()
     t.record(
-        "google-gla:gemini-2.0-flash",
+        model_entry("google-gla:gemini-2.0-flash"),
         "sentinel",
         RunUsage(input_tokens=1000, output_tokens=100, requests=1),
     )
     t.record(
-        "anthropic:claude-haiku-4-5",
+        model_entry("anthropic:claude-haiku-4-5"),
         "agent",
         RunUsage(input_tokens=500, output_tokens=50, requests=1),
     )
@@ -151,7 +155,7 @@ def test_estimated_category_cost_sums_to_model_costs_when_disjoint() -> None:
 def test_usage_budget_gauges_include_tokens_and_cost() -> None:
     tracker = UsageTracker()
     tracker.record(
-        "anthropic:claude-haiku-4-5",
+        model_entry("anthropic:claude-haiku-4-5"),
         "agent",
         RunUsage(input_tokens=1_000, output_tokens=250, requests=1),
     )
@@ -195,7 +199,7 @@ def test_usage_budget_exceeded_error_includes_tool_calls() -> None:
 
 def test_usage_budget_exceeded_error_names_a_command_for_every_reached_limit() -> None:
     tracker = UsageTracker(tool_calls=2)
-    tracker.record("test:model", "agent", RunUsage(input_tokens=1_000))
+    tracker.record(model_entry("test:model"), "agent", RunUsage(input_tokens=1_000))
 
     error = usage_budget_exceeded_error(tracker, SessionBudget(input_tokens=1_000, output_tokens=500, tool_calls=2))
 
@@ -211,7 +215,7 @@ def test_session_budget_exceeded_error_requires_a_reached_gauge() -> None:
 def test_usage_budget_exceeded_error_treats_unknown_cost_pricing_as_zero() -> None:
     tracker = UsageTracker()
     tracker.record(
-        "local:unknown-model",
+        model_entry("local:unknown-model"),
         "agent",
         RunUsage(input_tokens=100, output_tokens=50, requests=1),
     )
@@ -228,7 +232,7 @@ def test_usage_budget_exceeded_error_treats_unknown_cost_pricing_as_zero() -> No
 def test_usage_limits_for_remaining_budget_uses_remaining_output_tokens() -> None:
     tracker = UsageTracker()
     tracker.record(
-        "anthropic:claude-haiku-4-5",
+        model_entry("anthropic:claude-haiku-4-5"),
         "agent",
         RunUsage(input_tokens=100, output_tokens=250, requests=1),
     )
@@ -251,7 +255,7 @@ def test_usage_limits_for_remaining_budget_can_include_request_limit() -> None:
 def test_usage_limits_for_remaining_budget_combines_output_and_request_limits() -> None:
     tracker = UsageTracker()
     tracker.record(
-        "anthropic:claude-haiku-4-5",
+        model_entry("anthropic:claude-haiku-4-5"),
         "agent",
         RunUsage(input_tokens=100, output_tokens=250, requests=1),
     )
@@ -277,6 +281,67 @@ def test_agent_request_limit_is_three_times_the_autonomy_limit() -> None:
 
 # --- actual vs. equivalent cost (subscription models) ---
 
+_MILLION_IN = RunUsage(input_tokens=1_000_000, output_tokens=100_000, requests=1)
+
+
+def _proxied(name: str, provider: str = "openai-chat") -> AvailableModelEntry:
+    return AvailableModelEntry(provider=provider, name=name, id=f"proxy:{name}")
+
+
+@pytest.mark.parametrize(
+    ("custom", "default_id"),
+    [
+        (_proxied("gemini-3.5-flash", "google-gla"), "google-gla:gemini-3.5-flash"),
+        (_proxied("gemini-3.5-flash"), "google-gla:gemini-3.5-flash"),
+        (_proxied("gemini/gemini-3.5-flash"), "google-gla:gemini-3.5-flash"),
+        (_proxied("vertex_ai/gemini-3.5-flash", "openai"), "google-gla:gemini-3.5-flash"),
+        (_proxied("anthropic/claude-haiku-4-5", "openai-responses"), "anthropic:claude-haiku-4-5"),
+        (_proxied("openai/gpt-5.4"), "openai:gpt-5.4"),
+    ],
+)
+def test_a_custom_id_costs_the_same_as_the_default_one(custom: AvailableModelEntry, default_id: str) -> None:
+    tracker = UsageTracker()
+    tracker.record(custom, "agent", _MILLION_IN)
+    default = UsageTracker()
+    default.record(model_entry(default_id), "agent", _MILLION_IN)
+
+    assert default.total_cost().actual > 0
+    assert tracker.total_cost() == default.total_cost()
+    assert tracker.cost_by_category() == default.cost_by_category()
+
+
+def test_a_cost_budget_stops_a_custom_id_after_it_left_the_catalog() -> None:
+    tracker = UsageTracker()
+    tracker.record(_proxied("gemini-3.5-flash"), "agent", _MILLION_IN)
+
+    # The stored usage alone: nothing here knows the catalog.
+    stored = UsageTracker.model_validate_json(tracker.model_dump_json())
+
+    assert stored.total_cost() == tracker.total_cost()
+    error = usage_budget_exceeded_error(stored, SessionBudget(cost_usd=Decimal("0.01")))
+    assert error is not None
+    assert [gauge.key for gauge in error.gauges if gauge.reached] == ["cost"]
+
+
+def test_a_subscription_model_with_a_custom_id_has_only_an_equivalent_cost() -> None:
+    tracker = UsageTracker()
+    tracker.record(_proxied("gpt-5.4", "openai-codex"), "agent", _MILLION_IN)
+
+    assert tracker.has_subscription_usage
+    assert tracker.total_cost().actual == 0
+    assert tracker.total_cost().equivalent == price_for_usage(
+        model_entry("openai:gpt-5.4").origin, tracker.models["proxy:gpt-5.4"]
+    )
+
+
+@pytest.mark.parametrize("name", ["my-own-model", "gemini/my-own-model", "hosted_vllm/my-own-model"])
+def test_a_model_without_a_known_price_is_unpriced_not_free(name: str) -> None:
+    entry = _proxied(name)
+    assert price_for_usage(entry.origin, ModelUsage(input_tokens=1_000)) is None
+    response = ModelResponse(parts=[], usage=RequestUsage(input_tokens=1_000))
+    assert request_cost(entry.origin, response).cost_usd is None
+
+
 _SUBSCRIPTION_MODEL = "openai-codex:gpt-5.4"
 _API_MODEL = "anthropic:claude-haiku-4-5"
 
@@ -284,10 +349,12 @@ _API_MODEL = "anthropic:claude-haiku-4-5"
 def _mixed_session() -> tuple[UsageTracker, Decimal, Decimal]:
     """Agent on a ChatGPT subscription, sentinel on a pay-per-token API; returns both model prices."""
     tracker = UsageTracker()
-    tracker.record(_SUBSCRIPTION_MODEL, "agent", RunUsage(input_tokens=100_000, output_tokens=10_000, requests=3))
-    tracker.record(_API_MODEL, "sentinel", RunUsage(input_tokens=20_000, output_tokens=1_000, requests=2))
-    subscription_price = price_for_usage(_SUBSCRIPTION_MODEL, tracker.models[_SUBSCRIPTION_MODEL])
-    api_price = price_for_usage(_API_MODEL, tracker.models[_API_MODEL])
+    tracker.record(
+        model_entry(_SUBSCRIPTION_MODEL), "agent", RunUsage(input_tokens=100_000, output_tokens=10_000, requests=3)
+    )
+    tracker.record(model_entry(_API_MODEL), "sentinel", RunUsage(input_tokens=20_000, output_tokens=1_000, requests=2))
+    subscription_price = price_for_usage(model_entry(_SUBSCRIPTION_MODEL).origin, tracker.models[_SUBSCRIPTION_MODEL])
+    api_price = price_for_usage(model_entry(_API_MODEL).origin, tracker.models[_API_MODEL])
     assert subscription_price and api_price
     return tracker, subscription_price, api_price
 
@@ -332,7 +399,7 @@ def test_mixed_session_enforces_each_cost_limit_on_its_own_total() -> None:
 def test_equivalent_cost_gauge_shows_with_subscription_usage_or_a_limit() -> None:
     mixed, subscription_price, api_price = _mixed_session()
     api_only = UsageTracker()
-    api_only.record(_API_MODEL, "agent", RunUsage(input_tokens=1_000, output_tokens=100, requests=1))
+    api_only.record(model_entry(_API_MODEL), "agent", RunUsage(input_tokens=1_000, output_tokens=100, requests=1))
 
     [unlimited] = usage_budget_gauges(mixed, SessionBudget())
     assert (unlimited.key, unlimited.limit_value, unlimited.reached) == ("equivalent_cost", None, False)

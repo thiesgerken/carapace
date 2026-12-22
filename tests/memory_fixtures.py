@@ -17,12 +17,14 @@ from carapace.memory.models import (
     Provenance,
     SessionExtraction,
 )
+from tests.model_entries import model_entry
 
 
 def provenance(task_id: int) -> Provenance:
     return Provenance(
         carapace_version="0.158.7",
         model="anthropic:claude-haiku-4-5",
+        origin=model_entry("anthropic:claude-haiku-4-5").origin,
         prompt_version="a1b2c3d4e5f6",
         input_format_version=1,
         input_hash="f" * 64,

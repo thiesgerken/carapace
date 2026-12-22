@@ -26,14 +26,28 @@ CODEX_PROVIDER = "openai-codex"
 SUBSCRIPTION_PROVIDERS = frozenset({CODEX_PROVIDER})
 
 
-def is_subscription_model(model_key: str) -> bool:
-    """Whether usage of *model_key* (``provider:name``) is covered by a subscription instead of billed per token."""
-    provider, _, _ = model_key.partition(":")
-    return provider in SUBSCRIPTION_PROVIDERS
-
-
 class ConfigModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+
+class ModelOrigin(BaseModel):
+    """The provider that serves a model and the model's name there, which decide what its usage costs.
+
+    A model ID can't tell: it is free-form. Usage is stored with its origin, so that it keeps its price after
+    the model left the catalog.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    # None only for usage from before origins were stored, of a model whose ID named no provider and that had
+    # already left the catalog (migration 0036).
+    provider: str | None
+    name: str
+
+    @property
+    def is_subscription(self) -> bool:
+        """Whether usage is covered by a subscription instead of billed per token."""
+        return self.provider in SUBSCRIPTION_PROVIDERS
 
 
 class Secret(ConfigModel):
@@ -182,6 +196,10 @@ class AvailableModelEntry(ConfigModel):
     @property
     def model_id(self) -> str:
         return self.id if self.id is not None else f"{self.provider}:{self.name}"
+
+    @property
+    def origin(self) -> ModelOrigin:
+        return ModelOrigin(provider=self.provider, name=self.name)
 
     @property
     def context_window(self) -> int:

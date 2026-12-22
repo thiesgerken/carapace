@@ -245,8 +245,8 @@ Its cost is priced when the response arrives and stored with the context as `cos
 `cost_usd` is the actual cost, `equivalent_cost_usd` the list price (see
 [Actual and equivalent cost](budgets-and-cost.md#actual-and-equivalent-cost)). Both are null
 when the model has no known pricing and the provider reported no cost. `provider_cost_usd` is the
-cost the provider reported itself, if it did. Pricing keys on the carapace model id
-(`provider:model`) that `model_name` holds, not on the provider's API model name.
+cost the provider reported itself, if it did. The price depends on the `provider` and `name` of the
+model's catalog entry, not on the model ID that `model_name` holds or the model name the API reports.
 
 Running, failed and interrupted requests have no response, so they show no usage and no cost.
 

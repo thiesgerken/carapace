@@ -37,6 +37,7 @@ from carapace.usage import (
     usage_budget_gauges,
 )
 from carapace.ws_models import TurnMessage
+from tests.model_entries import model_entry
 from tests.session_helpers import (
     _FakeSubscriber,
     _make_engine,
@@ -204,7 +205,7 @@ def test_generate_title_persists_usage_and_broadcasts_usage(tmp_path: Path, db_f
 
         async def _fake_generate_title(*_args: Any, usage_tracker, **_kwargs: Any) -> str:
             usage_tracker.record(
-                "anthropic:claude-haiku-4-5",
+                model_entry("anthropic:claude-haiku-4-5"),
                 "title",
                 RunUsage(input_tokens=10, output_tokens=5, requests=1),
             )

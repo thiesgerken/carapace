@@ -12,6 +12,7 @@ from pydantic_ai.settings import ModelSettings
 from pydantic_ai.usage import UsageLimits
 
 from ..llm import ModelFactory
+from ..models.config import AvailableModelEntry
 from ..usage import LlmRequestLogCapability, UsageTracker, provider_cost_usd_from_messages
 
 TITLE_INSTRUCTIONS = """\
@@ -28,14 +29,16 @@ MAX_MESSAGE_CHARS = 1500
 MAX_PROMPT_CHARS = 5000
 
 
-def title_agent(model: Model | None, *, model_id: str, model_settings: ModelSettings | None) -> Agent[None, str]:
+def title_agent(
+    model: Model | None, *, entry: AvailableModelEntry, model_settings: ModelSettings | None
+) -> Agent[None, str]:
     """*model* None leaves it to the run, as the prompt preview does."""
     return Agent(
         model,
         output_type=str,
         instructions=TITLE_INSTRUCTIONS,
         model_settings=model_settings,
-        capabilities=[LlmRequestLogCapability(source="titler", model_id=model_id)],
+        capabilities=[LlmRequestLogCapability(source="titler", model=entry)],
         retries={"tools": 1, "output": 2},
     )
 
@@ -44,7 +47,7 @@ async def generate_title(
     events: list[dict[str, Any]],
     *,
     previous_title: str | None = None,
-    model: str,
+    model: AvailableModelEntry,
     user: str,
     usage_tracker: UsageTracker | None = None,
     before_llm_call: Callable[[], None] | None = None,
@@ -82,8 +85,8 @@ async def generate_title(
     if previous_title:
         prompt += f"\n\nCurrent title: {previous_title}\nKeep it unless the topic is clearly different now."
 
-    resolved = model_factory(model, user=user) if model_factory is not None else infer_model(model)
-    agent = title_agent(resolved, model_id=model, model_settings=model_settings)
+    resolved = model_factory(model.model_id, user=user) if model_factory is not None else infer_model(model.model_id)
+    agent = title_agent(resolved, entry=model, model_settings=model_settings)
     try:
         if before_llm_call is not None:
             before_llm_call()

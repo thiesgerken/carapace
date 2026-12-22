@@ -30,6 +30,7 @@ from carapace.models.config import Config
 from carapace.models.session import SessionAutomationRunContext, SessionState
 from carapace.models.user import UserConfig
 from carapace.session import SessionManager
+from tests.model_entries import model_entry
 
 NOW = datetime(2026, 9, 21, 12, tzinfo=UTC)
 OVERRIDE = "anthropic:claude-sonnet-4-6"  # in the default catalog, but not the memory roles' default
@@ -44,7 +45,13 @@ class FakeHandler:
         if target == "broken":
             raise ValueError("cannot prepare the input")
         cost = Decimal("0.02") if model == OVERRIDE else Decimal("0.01")
-        return TaskEstimate(model=model, input_tokens=100, output_tokens_cap=10, equivalent_cost_usd=cost)
+        return TaskEstimate(
+            model=model,
+            origin=model_entry(model).origin,
+            input_tokens=100,
+            output_tokens_cap=10,
+            equivalent_cost_usd=cost,
+        )
 
     async def run(self, task: MemoryTask, model: str | None) -> TaskOutcome:
         raise AssertionError("not run in these tests")

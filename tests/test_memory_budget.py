@@ -8,6 +8,7 @@ from carapace.memory.budget import Spend, affordable_count, budget_windows, fits
 from carapace.memory.models import TaskEstimate
 from carapace.models.user import MemoryBudget
 from carapace.usage import CostSplit
+from tests.model_entries import model_entry
 
 SUBSCRIPTION_MODEL = "openai-codex:gpt-5.5"
 
@@ -18,7 +19,11 @@ def _usd(value: str) -> CostSplit:
 
 def _estimate(cost: str | None, tokens: int = 1000, model: str = "m") -> TaskEstimate:
     return TaskEstimate(
-        model=model, input_tokens=tokens, output_tokens_cap=100, equivalent_cost_usd=Decimal(cost) if cost else None
+        model=model,
+        origin=model_entry(model).origin,
+        input_tokens=tokens,
+        output_tokens_cap=100,
+        equivalent_cost_usd=Decimal(cost) if cost else None,
     )
 
 

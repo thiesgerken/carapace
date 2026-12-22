@@ -26,6 +26,7 @@ from carapace.models.config import AvailableModelEntry
 from carapace.security.context import SessionSecurity
 from carapace.security.sentinel import Sentinel
 from carapace.session.compaction import is_fold_message
+from tests.model_entries import model_entry
 from tests.session_helpers import _make_engine, _patch_sentinel
 from tests.streaming_model import ReplayStreamModel
 from tests.test_compaction_engine import _AgentAndSummarizer, _seed
@@ -332,6 +333,7 @@ async def test_a_sentinel_whose_provider_rejects_compaction_evaluates_without_it
         reports.append(reason)
 
     sentinel = Sentinel(
+        model_entry_resolver=model_entry,
         model=_ENTRY.model_id,
         user="thies",
         knowledge_dir=tmp_path,

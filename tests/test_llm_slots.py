@@ -15,6 +15,7 @@ from carapace.config import build_config
 from carapace.llm import SlotLimitedModel
 from carapace.security.sentinel import Sentinel, SentinelDeps
 from carapace.ws_models import TurnMessage
+from tests.model_entries import model_entry
 from tests.session_helpers import _FakeSubscriber, _make_engine, _patch_sentinel
 
 _PROMPT = [ModelRequest(parts=[UserPromptPart(content="hi")])]
@@ -102,6 +103,7 @@ def test_sentinel_requests_take_an_llm_slot(tmp_path: Path) -> None:
     async def _run() -> None:
         slots = asyncio.Semaphore(1)
         sentinel = Sentinel(
+            model_entry_resolver=model_entry,
             model="test:model",
             user="thies",
             knowledge_dir=tmp_path,

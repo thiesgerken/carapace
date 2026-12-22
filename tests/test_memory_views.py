@@ -39,6 +39,7 @@ from carapace.models.config import Config
 from carapace.models.session import SessionOrigin
 from carapace.models.user import MemoryBudget, UserConfig, UserMemoryConfig
 from carapace.session import SessionManager
+from tests.model_entries import model_entry
 
 NOW = datetime(2026, 9, 21, 12, tzinfo=UTC)
 CURRENT_PROMPT = SESSION_EXTRACT.version(SessionExtractionOutput)
@@ -51,7 +52,13 @@ class FakeHandler:
         self.model_role = role
 
     async def estimate(self, user: str, target: str, model: str) -> TaskEstimate:
-        return TaskEstimate(model=model, input_tokens=100, output_tokens_cap=10, equivalent_cost_usd=Decimal("0.01"))
+        return TaskEstimate(
+            model=model,
+            origin=model_entry(model).origin,
+            input_tokens=100,
+            output_tokens_cap=10,
+            equivalent_cost_usd=Decimal("0.01"),
+        )
 
     async def run(self, task: MemoryTask, model: str | None) -> TaskOutcome:
         raise AssertionError("not run in these tests")
@@ -117,6 +124,7 @@ def _provenance(task_id: int, *, model: str = LOW_MODEL, prompt: str = CURRENT_P
     return Provenance(
         carapace_version="0.0.0",
         model=model,
+        origin=model_entry(model).origin,
         prompt_version=prompt,
         input_format_version=INPUT_FORMAT_VERSION,
         input_hash=f"hash-{task_id}",
@@ -144,7 +152,9 @@ def _extract(
     prompt: str = CURRENT_PROMPT,
     model: str = LOW_MODEL,
 ) -> None:
-    estimate = TaskEstimate(model=model, input_tokens=1, output_tokens_cap=1, equivalent_cost_usd=None)
+    estimate = TaskEstimate(
+        model=model, origin=model_entry(model).origin, input_tokens=1, output_tokens_cap=1, equivalent_cost_usd=None
+    )
     task = _run(
         store,
         store.spawn(
@@ -188,7 +198,13 @@ def _digest(
     coverage_source: list,
 ) -> DigestRecord:
     kind = TaskKind.week_digest if level is DigestLevel.week else TaskKind.month_digest
-    estimate = TaskEstimate(model="test:high", input_tokens=1, output_tokens_cap=1, equivalent_cost_usd=None)
+    estimate = TaskEstimate(
+        model="test:high",
+        origin=model_entry("test:high").origin,
+        input_tokens=1,
+        output_tokens_cap=1,
+        equivalent_cost_usd=None,
+    )
     task = _run(store, store.spawn("alice", kind, key, spawned_by=SpawnedBy.auto, now=NOW, estimate=estimate))
     coverage = week_coverage(coverage_source) if level is DigestLevel.week else month_coverage(coverage_source)
     result = DigestResult(
@@ -229,7 +245,13 @@ def listed(setup):
         spawned_by=SpawnedBy.auto,
         now=NOW,
         session_week_key="2026-W38",
-        estimate=TaskEstimate(model=LOW_MODEL, input_tokens=1, output_tokens_cap=1, equivalent_cost_usd=None),
+        estimate=TaskEstimate(
+            model=LOW_MODEL,
+            origin=model_entry(LOW_MODEL).origin,
+            input_tokens=1,
+            output_tokens_cap=1,
+            equivalent_cost_usd=None,
+        ),
     )
     _session(sessions, "private", private=True)
     _session(sessions, "legacy", events=False)
@@ -373,7 +395,13 @@ async def test_outdated_records_get_manual_pending_tasks(listed):
     # Digests record "test:high", not the effective memory_high model, so both are outdated.
     week = _digest(store, DigestLevel.week, "2026-W37", store.current_extractions("alice", "2026-W37"))
     _digest(store, DigestLevel.month, "2026-09", [week])
-    estimate = TaskEstimate(model="test:high", input_tokens=1, output_tokens_cap=1, equivalent_cost_usd=None)
+    estimate = TaskEstimate(
+        model="test:high",
+        origin=model_entry("test:high").origin,
+        input_tokens=1,
+        output_tokens_cap=1,
+        equivalent_cost_usd=None,
+    )
     store.spawn("alice", TaskKind.month_digest, "2026-09", spawned_by=SpawnedBy.auto, now=NOW, estimate=estimate)
 
     expected = TaskKindCounts(session_extract=1, week_digest=1, month_digest=0)  # the month has an open task

@@ -12,6 +12,7 @@ from pydantic_ai.models.function import AgentInfo
 from carapace.agent.history_compaction import HistoryCompactionCapability
 from carapace.session.compaction import fold_summary_text, is_fold_message, make_fold_message
 from carapace.usage import RunUsageRecorder, UsageTracker
+from tests.model_entries import model_entry
 
 from .streaming_model import ReplayStreamModel
 
@@ -40,7 +41,7 @@ async def test_compacted_history_reaches_the_request_and_the_rest_of_the_run() -
         return f"worked {n}"
 
     tracker = UsageTracker()
-    result = await agent.run("start", capabilities=[RunUsageRecorder(tracker, "test:m", "agent")])
+    result = await agent.run("start", capabilities=[RunUsageRecorder(tracker, model_entry("test:m"), "agent")])
 
     assert result.output == "done"
     fourth_request = seen[3]

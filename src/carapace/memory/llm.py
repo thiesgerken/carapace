@@ -15,7 +15,7 @@ from pydantic_ai.settings import ModelSettings
 from pydantic_ai.usage import RunUsage, UsageLimits
 
 from ..llm import ModelFactory, model_settings_for_config, resolve_available_model_entry, with_prompt_cache
-from ..models.config import Config
+from ..models.config import AvailableModelEntry, Config
 from ..usage import (
     LlmRequestLogCapability,
     UsageTracker,
@@ -85,7 +85,7 @@ def structured_agent[OutputT: BaseModel](
     output_type: type[OutputT],
     model: Model | None,
     *,
-    model_id: str,
+    entry: AvailableModelEntry,
     model_settings: ModelSettings | None,
 ) -> Agent[None, OutputT]:
     """*model* None leaves it to the run, as the prompt preview does."""
@@ -94,7 +94,7 @@ def structured_agent[OutputT: BaseModel](
         output_type=output_type,
         instructions=system,
         model_settings=model_settings,
-        capabilities=[LlmRequestLogCapability(source="memory", model_id=model_id)],
+        capabilities=[LlmRequestLogCapability(source="memory", model=entry)],
         retries={"output": 0},
     )
 
@@ -104,7 +104,7 @@ async def run_structured[OutputT: BaseModel](
     output_type: type[OutputT],
     user_prompt: str,
     *,
-    model: str,
+    model: AvailableModelEntry,
     user: str,
     model_factory: ModelFactory,
     model_settings: ModelSettings,
@@ -116,7 +116,7 @@ async def run_structured[OutputT: BaseModel](
     goes through the budget gate again.
     """
     agent = structured_agent(
-        system, output_type, model_factory(model, user=user), model_id=model, model_settings=model_settings
+        system, output_type, model_factory(model.model_id, user=user), entry=model, model_settings=model_settings
     )
     usage = RunUsage()
     started = time.monotonic()
@@ -134,12 +134,12 @@ async def run_structured[OutputT: BaseModel](
     return StructuredCall(output=result.output, usage=_call_usage(model, usage, messages, started))
 
 
-def _call_usage(model: str, usage: RunUsage, messages: list[ModelMessage], started: float) -> CallUsage:
+def _call_usage(model: AvailableModelEntry, usage: RunUsage, messages: list[ModelMessage], started: float) -> CallUsage:
     tracker = UsageTracker()
     tracker.record(model, "memory", usage, cost_usd=provider_cost_usd_from_messages(messages))
     return CallUsage(
         input_tokens=usage.input_tokens or 0,
         output_tokens=usage.output_tokens or 0,
-        equivalent_cost_usd=price_for_usage(model, tracker.models[model]),
+        equivalent_cost_usd=price_for_usage(model.origin, tracker.models[model.model_id]),
         duration_ms=round((time.monotonic() - started) * 1000),
     )

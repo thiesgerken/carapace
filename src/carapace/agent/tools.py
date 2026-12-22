@@ -25,8 +25,9 @@ from ..builder.skill_updates import describe_source
 from ..builder.skills_head import skills_flake_at_head
 from ..llm import (
     ProviderCompactionRejectionCapability,
-    model_settings_for_config,
+    model_settings_for_entry,
     model_supports_vision,
+    resolve_available_model_entry,
     with_prompt_cache,
 )
 from ..models.tooling import CapturedStream, ExecStreams, SentFileInfo, ToolResult, normalize_tool_call_args
@@ -540,6 +541,7 @@ def create_agent(
         # instead of being re-prompted until it runs out of output retries.
         output_type = [str, None, DeferredToolRequests]
 
+    model_entry = resolve_available_model_entry(deps.config, deps.agent_model_id)
     agent: Agent[Deps, str | TaskDone | TaskFailed | DeferredToolRequests | None] = Agent(
         deps.agent_model,
         deps_type=Deps,
@@ -550,7 +552,7 @@ def create_agent(
         capabilities=[
             JoiningPrompts(list(stacked_prompts), deps.hand_over_messages),
             *_compaction_capabilities(deps),
-            LlmRequestLogCapability(source="agent", model_id=deps.agent_model_id),
+            LlmRequestLogCapability(source="agent", model=model_entry),
             # Before the autonomy limit, so a call it holds back still shows as a (deferred) tool span.
             ToolSpanCapability(),
             SecurityMessageCapability(),
@@ -562,7 +564,7 @@ def create_agent(
         ],
         model_settings=with_prompt_cache(
             {
-                **(model_settings_for_config(deps.config, deps.agent_model_id, default_thinking=True) or {}),
+                **(model_settings_for_entry(model_entry, default_thinking=True) or {}),
                 # Sentinel comments are mid-conversation system messages. Models without inline system
                 # messages get them as `<system>` text, plus a sentence about that tag at the start of the
                 # standing prompt. "always" keeps that sentence fixed instead of adding it with the first

@@ -24,6 +24,7 @@ from carapace.spans import Span, SpanNotice, ToolSpanCapability, TurnTrace, atta
 from carapace.usage import LlmRequestLogCapability, LlmRequestState
 from carapace.ws_models import ApprovalResponse, TurnMessage
 from tests.fake_skill_builds import fake_skill_builds
+from tests.model_entries import model_entry
 from tests.session_helpers import _FakeSubscriber, _make_engine, _patch_sentinel
 from tests.streaming_model import ReplayStreamModel
 
@@ -142,7 +143,8 @@ def test_turn_flushes_its_spans_and_joins_its_llm_requests(tmp_path: Path, db_fa
     async def _run() -> None:
         engine, sid, sub = _engine(tmp_path, db_factory)
         model = Agent(
-            ReplayStreamModel(_reply), capabilities=[LlmRequestLogCapability(source="agent", model_id="test:m")]
+            ReplayStreamModel(_reply),
+            capabilities=[LlmRequestLogCapability(source="agent", model=model_entry("test:m"))],
         )
 
         async def _fake_turn(user_input: str, _deps: Any, history: list[Any], **_kwargs: Any) -> Any:
@@ -287,6 +289,7 @@ async def test_sentinel_evaluation_parents_its_requests_and_skill_file_reads(tmp
         return ModelResponse(parts=[ToolCallPart(SENTINEL_VERDICT_TOOL, {"decision": "allow", "explanation": "fine"})])
 
     sentinel = Sentinel(
+        model_entry_resolver=model_entry,
         model="test:model",
         user="thies",
         knowledge_dir=tmp_path,
@@ -361,7 +364,7 @@ async def test_requests_leave_the_in_flight_set_however_they_end(tmp_path: Path,
     def _fail(_messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
         raise RuntimeError("boom")
 
-    capabilities = [LlmRequestLogCapability(source="agent", model_id="test:m")]
+    capabilities = [LlmRequestLogCapability(source="agent", model=model_entry("test:m"))]
     with engine.llm_request_recording(active):
         await Agent(ReplayStreamModel(_reply), capabilities=capabilities).run("ok")
         with pytest.raises(RuntimeError):
@@ -379,7 +382,7 @@ def test_a_stop_records_parallel_requests_as_interrupted_bars(tmp_path: Path, db
             await asyncio.sleep(999)
             raise AssertionError("unreachable")
 
-        logged = [LlmRequestLogCapability(source="sentinel", model_id="m")]
+        logged = [LlmRequestLogCapability(source="sentinel", model=model_entry("m"))]
         sentinel = Agent(ReplayStreamModel(_hang), capabilities=logged)
 
         async def _parallel_turn(*_args: Any, **_kwargs: Any) -> Any:
@@ -433,7 +436,7 @@ async def test_a_failed_request_is_an_error_bar(tmp_path: Path, db_factory, mode
     with _patch_sentinel():
         active = engine.get_or_activate(sid)
     trace, root, _ = _trace()
-    agent = Agent(model, capabilities=[LlmRequestLogCapability(source="agent", model_id="m")])
+    agent = Agent(model, capabilities=[LlmRequestLogCapability(source="agent", model=model_entry("m"))])
 
     with engine.llm_request_recording(active), attach(trace, root.span_id), pytest.raises(RuntimeError):
         await agent.run("go")

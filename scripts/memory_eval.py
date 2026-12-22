@@ -44,6 +44,7 @@ from carapace.memory.input import ExtractionInput, render_extraction_input
 from carapace.memory.llm import LlmCallError, prompt_tokens, run_structured
 from carapace.memory.models import SessionExtractionOutput
 from carapace.memory.prompts import SESSION_EXTRACT, system_prompt
+from carapace.models.config import AvailableModelEntry
 from carapace.prompt_prefix import shared_prompt_prefix
 
 DEFAULT_MODEL = "anthropic:claude-haiku-5-5"
@@ -94,19 +95,19 @@ def load_sessions(paths: list[Path]) -> list[Session]:
     return sorted(latest.values(), key=lambda s: s.created_at)
 
 
-def prepare(session: Session, model: str, system: str) -> Prepared:
+def prepare(session: Session, model: AvailableModelEntry, system: str) -> Prepared:
     rendered = render_extraction_input(session.events)
     # Archives carry no event timestamps, so the session's creation date stands in for the
     # first user message (the handler uses the latter, in the user's timezone).
     user_prompt = SESSION_EXTRACT.user_prompt(rendered.text, session_date=session.created_at.date().isoformat())
-    input_tokens = prompt_tokens(system, user_prompt, model)
+    input_tokens = prompt_tokens(system, user_prompt, model.model_id)
     return Prepared(
         session=session,
         rendered=rendered,
         user_prompt=user_prompt,
         input_tokens=input_tokens,
-        cost_usd=estimate_cost(model, input_tokens, SESSION_EXTRACT_OUTPUT_CAP),
-        input_cost_usd=estimate_cost(model, input_tokens, 0),
+        cost_usd=estimate_cost(model.origin, input_tokens, SESSION_EXTRACT_OUTPUT_CAP),
+        input_cost_usd=estimate_cost(model.origin, input_tokens, 0),
     )
 
 
@@ -143,7 +144,7 @@ def _percentile(values: list[Decimal], fraction: float) -> Decimal:
     return ordered[min(len(ordered) - 1, int(fraction * len(ordered)))]
 
 
-async def run_calls(prepared: list[Prepared], model: str, system: str, resolve: Model | None) -> int:
+async def run_calls(prepared: list[Prepared], model: AvailableModelEntry, system: str, resolve: Model | None) -> int:
     failures = 0
     for p in prepared:
         if not p.rendered.text:
@@ -189,12 +190,13 @@ def main() -> None:
         shared_prompt_prefix(args.knowledge_dir, []) if args.knowledge_dir else ""
     )
     system = system_prompt(SESSION_EXTRACT, prefix)
-    prepared = [prepare(session, args.model, system) for session in sessions]
+    model = AvailableModelEntry.model_validate(args.model)
+    prepared = [prepare(session, model, system) for session in sessions]
     print_estimates(prepared, args.model)
 
     if args.call or args.test_model:
         test_model = TestModel(custom_output_args=_TEST_OUTPUT.model_dump()) if args.test_model else None
-        sys.exit(1 if asyncio.run(run_calls(prepared, args.model, system, test_model)) else 0)
+        sys.exit(1 if asyncio.run(run_calls(prepared, model, system, test_model)) else 0)
 
 
 if __name__ == "__main__":

@@ -120,6 +120,7 @@ from carapace.ws_models import (
     TurnMessage,
 )
 from tests.fake_bitwarden import FakeBitwardenClient, FakeResponse
+from tests.model_entries import model_entry
 from tests.pushed_change import pushed_change
 from tests.session_helpers import _drain_background_tasks, _until
 from tests.skills_flake import write_skills_flake
@@ -944,7 +945,7 @@ def test_session_usage_matches_usage_command(auth_headers, admin_auth_headers):
     active = srv._engine.get_or_activate(sid)
     active.usage_tracker.record_tool_call()
     active.usage_tracker.record(
-        "anthropic:claude-sonnet-4-6", "agent", RunUsage(input_tokens=1_000, output_tokens=100, requests=1)
+        model_entry("anthropic:claude-sonnet-4-6"), "agent", RunUsage(input_tokens=1_000, output_tokens=100, requests=1)
     )
 
     resp = TestClient(app).get(f"/api/sessions/{sid}/usage", headers=auth_headers)

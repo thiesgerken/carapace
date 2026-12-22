@@ -31,6 +31,7 @@ from carapace.security.sentinel import Sentinel
 from carapace.session.compaction_summarizer import summary_agent
 from carapace.session.titler import title_agent
 from carapace.usage import LlmRequestLogCapability
+from tests.model_entries import model_entry
 
 from .streaming_model import ReplayStreamModel
 
@@ -96,7 +97,7 @@ def _history() -> list[ModelMessage]:
 
 
 async def _titler(model: Model, _tmp_path: Path) -> None:
-    agent = title_agent(model, model_id="test:model", model_settings=None)
+    agent = title_agent(model, entry=model_entry("test:model"), model_settings=None)
     await agent.run("User: hi", message_history=_history())
 
 
@@ -105,7 +106,7 @@ async def _compaction(model: Model, _tmp_path: Path) -> None:
         "Summarize.",
         prompt_prefix="Shared prefix.",
         model=model,
-        model_id="test:model",
+        entry=model_entry("test:model"),
         model_settings=None,
         compaction_target="agent",
     )
@@ -115,6 +116,7 @@ async def _compaction(model: Model, _tmp_path: Path) -> None:
 async def _sentinel(model: Model, tmp_path: Path) -> None:
     (tmp_path / "skills").mkdir(parents=True)
     sentinel = Sentinel(
+        model_entry_resolver=model_entry,
         model="test:model",
         user="thies",
         knowledge_dir=tmp_path,
