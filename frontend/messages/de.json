@@ -727,8 +727,6 @@
             "wholeNumber": "{field} muss eine positive ganze Zahl sein.",
             "nonNegativeWholeNumber": "{field} muss eine nicht negative ganze Zahl sein.",
             "number": "{field} muss eine nicht negative Zahl sein.",
-            "nameRequired": "Das neue Modell von {connection} braucht einen Namen.",
-            "duplicateModel": "Modell-ID {id} wird mehrfach verwendet.",
             "defaultRequired": "{field}-Standardmodell ist erforderlich.",
             "minInt": "{field} muss eine ganze Zahl ≥ {min} sein."
         },
@@ -748,7 +746,6 @@
             "equivalentCostUsdHint": "Listenpreis, inklusive Abo-Nutzung, die nicht pro Token abgerechnet wird.",
             "toolCalls": "Tool-Aufrufe",
             "autonomousToolCalls": "Autonomie-Limit (Tool-Aufrufe ohne dich)",
-            "name": "Name",
             "maxInputTokens": "Max. Input-Tokens",
             "compactionThresholdTokens": "Compaction-Schwelle (Tokens)",
             "compactionThresholdTokensHint": "Kontextgröße, ab der die Konversation dieses Modells automatisch kompaktiert wird. Leer lassen für 60 % der max. Input-Tokens, höchstens 250k.",
@@ -761,8 +758,7 @@
             "disabled": "Deaktiviert",
             "compaction": "Compaction",
             "memoryLow": "Gedächtnis: Session-Extraktion",
-            "memoryHigh": "Gedächtnis: Zusammenfassungen",
-            "nameFixedHint": "Der Name lässt sich nicht ändern. Füge stattdessen ein neues Modell hinzu."
+            "memoryHigh": "Gedächtnis: Zusammenfassungen"
         },
         "placeholders": {
             "selectModel": "Modell auswählen",
@@ -774,23 +770,17 @@
         "actions": {
             "save": "Speichern",
             "saving": "Speichert",
-            "copySuffix": "(Kopie)",
-            "copyModel": "Modell duplizieren",
-            "removeModel": "Modell entfernen",
             "confirmRemoveModel": "Modell \"{name}\" entfernen? Dies kann nicht rückgängig gemacht werden."
         },
         "thinking": {
             "default": "Standard",
-            "true": "Aktiviert",
-            "false": "Deaktiviert",
+            "true": "An",
+            "false": "Aus",
             "minimal": "Minimal",
             "low": "Niedrig",
             "medium": "Mittel",
             "high": "Hoch",
             "xhigh": "Extra hoch"
-        },
-        "units": {
-            "tokens": "Tokens"
         },
         "compaction": {
             "modelDefault": "Standard (Titelmodell)",
@@ -849,7 +839,26 @@
             "addModel": "Modell",
             "noModels": "Noch keine Modelle.",
             "keyStored": "Key gespeichert",
-            "perUser": "Alle melden sich selbst an"
+            "users": "Eingerichtet für {connected}/{total} Benutzer",
+            "ownSubscription": "Alle melden sich mit ihrem eigenen Abo an",
+            "noUsers": "Noch hat sich niemand angemeldet."
+        },
+        "model": {
+            "connection": "Verbindung",
+            "providerName": "Name beim Anbieter",
+            "search": "Modelle suchen",
+            "noMatches": "Kein Modell passt.",
+            "addTitle": "Modell hinzufügen",
+            "variantTitle": "Variante hinzufügen",
+            "addVariant": "Variante hinzufügen",
+            "remove": "Entfernen",
+            "close": "Schließen",
+            "suffix": "ID-Zusatz",
+            "idHint": "Die ID des Modells wird <code>{id}</code>. Sie lässt sich später nicht ändern.",
+            "lockedByRole": "Verwendet für: {roles}. Wähle unter „Standardwerte“ ein anderes Modell, um dieses zu deaktivieren oder zu entfernen.",
+            "tokens": "{tokens} Tokens",
+            "thinkingOff": "Thinking aus",
+            "thinkingBadge": "Thinking: {level}"
         }
     },
     "home": {

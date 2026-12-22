@@ -24,8 +24,6 @@ interface PlatformFormState<Draft> {
   error: string | null;
   notice: string | null;
   updateDraft: (patch: Partial<Draft>) => void;
-  /** Takes over a change that is already stored, without touching the other edits. */
-  applyStored: (change: (draft: Draft) => Draft) => void;
   submit: () => Promise<void>;
 }
 
@@ -78,12 +76,6 @@ export function usePlatformForm<Draft extends object>(
     setDraft((current) => current ? { ...current, ...patch } : current);
   }
 
-  function applyStored(change: (draft: Draft) => Draft): void {
-    setError(null);
-    setStored((current) => current && change(current));
-    setDraft((current) => current && change(current));
-  }
-
   async function submit(): Promise<void> {
     if (!draft || !changed) return;
     setSaving(true);
@@ -99,7 +91,7 @@ export function usePlatformForm<Draft extends object>(
     }
   }
 
-  return { draft, loading, saving, changed, error, notice, updateDraft, applyStored, submit };
+  return { draft, loading, saving, changed, error, notice, updateDraft, submit };
 }
 
 export function PlatformForm<Draft>({ form, children }: { form: PlatformFormState<Draft>; children: (draft: Draft) => ReactNode }) {

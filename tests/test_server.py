@@ -16,7 +16,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Literal, cast
 from unittest.mock import AsyncMock, MagicMock
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
 import httpx
 import pytest
@@ -1634,22 +1634,27 @@ def _use_local_model() -> None:
     )
 
 
-def _model_inputs(client, headers) -> list[dict[str, Any]]:
-    """The stored catalog, as the page sends it back."""
-    catalog = client.get("/api/admin/platform/models", headers=headers).json()
-    return [m | {"connection": c["prefix"]} for c in catalog["connections"] for m in c["models"]]
+_MODELS_URL = "/api/admin/platform/models"
+
+
+def _add_model(client, headers, connection: str, **model: Any):
+    return client.post(_MODELS_URL, headers=headers, json={"connection": connection, "models": [model]})
 
 
 def _connection(resp, prefix: str) -> dict[str, Any]:
     return next(c for c in resp.json()["connections"] if c["prefix"] == prefix)
 
 
-@pytest.mark.parametrize("path", ["/api/admin/platform/defaults", "/api/admin/platform/models"])
-def test_admin_platform_settings_require_admin_role(client, auth_headers, admin_auth_headers, path: str):
-    assert client.get(path).status_code == 401
-    assert client.get(path, headers=auth_headers).status_code == 403
-    assert client.put(path, headers=auth_headers, json={}).status_code == 403
-    assert client.get(path, headers=admin_auth_headers).status_code == 200
+def test_admin_platform_settings_require_admin_role(client, auth_headers, admin_auth_headers):
+    defaults = "/api/admin/platform/defaults"
+    for path in (defaults, _MODELS_URL):
+        assert client.get(path).status_code == 401
+        assert client.get(path, headers=auth_headers).status_code == 403
+        assert client.get(path, headers=admin_auth_headers).status_code == 200
+    assert client.put(defaults, headers=auth_headers, json={}).status_code == 403
+    assert _add_model(client, auth_headers, "anthropic", name="claude-opus-4-6").status_code == 403
+    assert client.put(f"{_MODELS_URL}/{SONNET}", headers=auth_headers, json={}).status_code == 403
+    assert client.delete(f"{_MODELS_URL}/{SONNET}", headers=auth_headers).status_code == 403
 
 
 def test_admin_platform_defaults_leave_the_catalog_untouched(client, admin_auth_headers):
@@ -1681,28 +1686,15 @@ def test_admin_platform_models_leave_the_defaults_untouched(client, admin_auth_h
     client.put("/api/admin/platform/defaults", headers=admin_auth_headers, json=changed)
     defaults = client.get("/api/admin/platform/defaults", headers=admin_auth_headers).json()
 
-    resp = client.put(
-        "/api/admin/platform/models",
-        headers=admin_auth_headers,
-        json={
-            "models": [
-                {"connection": "anthropic", "id": SONNET, "name": "claude-sonnet-4-6", "vision": True},
-                {
-                    "connection": "anthropic",
-                    "id": HAIKU,
-                    "name": "claude-haiku-5-5",
-                    "compaction_threshold_tokens": 90_000,
-                },
-                {"connection": "anthropic", "name": " claude-opus-4-6 "},
-            ]
-        },
-    )
+    _add_model(client, admin_auth_headers, "anthropic", name=" claude-opus-4-6 ")
+    settings = {"vision": True, "compaction_threshold_tokens": 90_000}
+    resp = client.put(f"{_MODELS_URL}/{SONNET}", headers=admin_auth_headers, json=settings)
 
     assert resp.status_code == 200
     models = {m["id"]: m for m in _connection(resp, "anthropic")["models"]}
     assert models[SONNET]["vision"] is True
+    assert models[SONNET]["compaction_threshold_tokens"] == 90_000
     assert models[HAIKU]["vision"] is False
-    assert models[HAIKU]["compaction_threshold_tokens"] == 90_000
     assert client.get("/api/admin/platform/defaults", headers=admin_auth_headers).json() == defaults
     assert "anthropic:claude-opus-4-6" in {e.model_id for e in srv._engine.config.agent.available_models}
     stored = srv._platform_store.assemble_agent_config(AgentConfig())
@@ -1728,68 +1720,87 @@ def test_admin_platform_defaults_reject_a_model_outside_the_catalog(client, admi
 def test_admin_platform_models_cannot_remove_or_disable_a_role_model(client, admin_auth_headers):
     _use_agent_config(model_entry(SONNET), model_entry(HAIKU), sentinel_model=HAIKU, title_model=HAIKU)
 
-    resp = client.put(
-        "/api/admin/platform/models",
-        headers=admin_auth_headers,
-        json={"models": [{"connection": "anthropic", "id": HAIKU, "name": "claude-haiku-5-5", "enabled": False}]},
-    )
+    disabled = client.put(f"{_MODELS_URL}/{HAIKU}", headers=admin_auth_headers, json={"enabled": False})
+    removed = client.delete(f"{_MODELS_URL}/{SONNET}", headers=admin_auth_headers)
 
-    assert resp.status_code == 422
-    assert resp.json()["detail"] == (
-        f"The agent role uses '{SONNET}', which is not in the model catalog. "
+    assert disabled.status_code == removed.status_code == 422
+    assert disabled.json()["detail"] == (
         f"The sentinel role uses '{HAIKU}', which is disabled. The title role uses '{HAIKU}', which is disabled."
     )
-    assert {e.model_id for e in srv._config.agent.available_models} == {SONNET, HAIKU}
+    assert removed.json()["detail"] == f"The agent role uses '{SONNET}', which is not in the model catalog."
+    assert {e.model_id: e.enabled for e in srv._config.agent.available_models} == {SONNET: True, HAIKU: True}
 
 
 @pytest.mark.parametrize(
-    ("change", "problem"),
+    ("model", "problem"),
     [
-        ({"compaction_threshold_tokens": 999_999}, "compaction_threshold_tokens must be below"),
-        ({"thinking_budget_tokens": 1}, "thinking_budget_tokens is only supported"),
-        ({"connection": "nope"}, "There is no connection with the prefix 'nope'."),
-        ({"connection": "local"}, "This ID belongs to 'claude-sonnet-4-6'."),
-        ({"name": "claude-opus-4-6"}, "This ID belongs to 'claude-sonnet-4-6'."),
-        # A second model on the same name, which would get the same ID.
-        ({"id": None}, "It is in the catalog twice."),
+        ({"name": "new", "compaction_threshold_tokens": 999_999}, "'anthropic:new': compaction_threshold_tokens must"),
+        ({"name": "new", "thinking_budget_tokens": 1}, "'anthropic:new': thinking_budget_tokens is only supported"),
+        ({"name": "claude-sonnet-4-6"}, f"'{SONNET}': This ID already belongs to 'claude-sonnet-4-6'."),
+        ({"name": "first"}, "'anthropic:first': This ID already belongs to 'first'."),
     ],
 )
-def test_admin_platform_models_name_the_invalid_model(client, admin_auth_headers, change: dict, problem: str):
-    _use_local_model()
-    models = _model_inputs(client, admin_auth_headers)
-    sonnet = next(m for m in models if m["id"] == SONNET)
-    changed = [*models, sonnet | change] if "id" in change else [m | change if m is sonnet else m for m in models]
+def test_adding_models_is_all_or_nothing(client, admin_auth_headers, model: dict, problem: str):
+    before = client.get(_MODELS_URL, headers=admin_auth_headers).json()
+    body = {"connection": "anthropic", "models": [{"name": "first"}, model]}
 
-    resp = client.put("/api/admin/platform/models", headers=admin_auth_headers, json={"models": changed})
+    resp = client.post(_MODELS_URL, headers=admin_auth_headers, json=body)
 
     assert resp.status_code == 422
-    assert resp.json()["detail"].startswith(f"model '{SONNET}': {problem}")
+    assert resp.json()["detail"].startswith(f"model {problem}")
+    assert client.get(_MODELS_URL, headers=admin_auth_headers).json() == before
+
+
+def test_a_variant_has_the_same_provider_model_and_settings_of_its_own(client, admin_auth_headers):
+    _use_local_model()
+
+    resp = _add_model(client, admin_auth_headers, "local", name="qwen/qwen3-32b", id_suffix="none", thinking=False)
+
+    assert resp.status_code == 201
+    models = {m["id"]: (m["name"], m["thinking"]) for m in _connection(resp, "local")["models"]}
+    assert models == {"local:qwen": ("qwen/qwen3-32b", None), "local:qwen/qwen3-32b-none": ("qwen/qwen3-32b", False)}
+    assert _add_model(client, admin_auth_headers, "local", name="qwen", id_suffix="a:b").status_code == 422
 
 
 def test_a_new_model_cannot_take_over_the_id_of_a_stored_one(client, admin_auth_headers):
     _use_local_model()
-    others = [m for m in _model_inputs(client, admin_auth_headers) if m["id"] != "local:qwen"]
-
-    def replace_with(name: str) -> httpx.Response:
-        body = {"models": [*others, {"connection": "local", "name": name}]}
-        return client.put("/api/admin/platform/models", headers=admin_auth_headers, json=body)
 
     # The stored model has this ID, but the name "qwen/qwen3-32b".
-    taken = replace_with("qwen")
+    taken = _add_model(client, admin_auth_headers, "local", name="qwen")
 
     assert taken.status_code == 422
-    assert taken.json()["detail"].startswith("model 'local:qwen': This ID belongs to 'qwen/qwen3-32b'.")
-    assert replace_with("another").status_code == 200
+    assert taken.json()["detail"] == "model 'local:qwen': This ID already belongs to 'qwen/qwen3-32b'."
+    assert _add_model(client, admin_auth_headers, "local", name="another").status_code == 201
 
 
-def test_admin_platform_models_do_not_bring_back_a_removed_model(client, admin_auth_headers):
-    removed = {"connection": "anthropic", "id": "anthropic:removed", "name": "removed"}
-    models = [*_model_inputs(client, admin_auth_headers), removed]
+def test_admin_changes_and_removes_a_model_with_a_slash_in_its_id(client, admin_auth_headers):
+    _use_local_model()
+    _add_model(client, admin_auth_headers, "local", name="gemini/gemini-3.5-flash")
+    url = f"{_MODELS_URL}/{quote('local:gemini/gemini-3.5-flash', safe='')}"
 
-    resp = client.put("/api/admin/platform/models", headers=admin_auth_headers, json={"models": models})
+    changed = client.put(url, headers=admin_auth_headers, json={"max_input_tokens": 50_000})
+    limits = {m["id"]: m["max_input_tokens"] for m in _connection(changed, "local")["models"]}
+    assert limits == {"local:gemini/gemini-3.5-flash": 50_000, "local:qwen": None}
+    removed = client.delete(url, headers=admin_auth_headers)
 
-    assert resp.status_code == 422
-    assert resp.json()["detail"] == "model 'anthropic:removed': It is no longer in the catalog. Reload the page."
+    assert [m["id"] for m in _connection(removed, "local")["models"]] == ["local:qwen"]
+    assert client.put(url, headers=admin_auth_headers, json={}).status_code == 404
+    assert client.delete(url, headers=admin_auth_headers).status_code == 404
+
+
+def test_the_chatgpt_connection_counts_the_users_who_signed_in(client, admin_auth_headers):
+    connection = {"prefix": "openai-codex", "type": "chatgpt", "name": "ChatGPT"}
+    credentials = OpenAICodexCredentials(access_token="a", refresh_token="r", account_id="1")
+    store = srv._codex_accounts._store
+    store.connect("admin", credentials, email=None)
+    store.connect("thies", credentials, email=None)
+    srv._auth_store.update_user("thies", {"enabled": False})
+
+    resp = client.post("/api/admin/platform/connections", headers=admin_auth_headers, json=connection)
+
+    enabled = sum(user.enabled for user in srv._auth_store.load_users().users.values())
+    assert _connection(resp, "openai-codex")["users"] == {"connected": ["admin"], "total": enabled}
+    assert _connection(resp, "anthropic")["users"] is None
 
 
 def test_admin_adds_a_connection_and_models_to_it(client, admin_auth_headers):
@@ -1804,10 +1815,10 @@ def test_admin_adds_a_connection_and_models_to_it(client, admin_auth_headers):
         "type": "litellm",
         "provider": "openai-chat",
         "api_key": {"source": "raw", "value": None, "configured": True},
+        "users": None,
         "models": [],
     }
-    models = [*_model_inputs(client, admin_auth_headers), {"connection": "proxy", "name": "gemini/gemini-3.5-flash"}]
-    resp = client.put("/api/admin/platform/models", headers=admin_auth_headers, json={"models": models})
+    resp = _add_model(client, admin_auth_headers, "proxy", name="gemini/gemini-3.5-flash")
     assert [m["id"] for m in _connection(resp, "proxy")["models"]] == ["proxy:gemini/gemini-3.5-flash"]
     stored = srv._platform_store.assemble_agent_config(AgentConfig())
     entry = next(e for e in stored.available_models if e.connection.prefix == "proxy")
@@ -1839,8 +1850,7 @@ def test_admin_cannot_add_an_invalid_connection(client, admin_auth_headers, chan
 
 def test_a_new_key_applies_to_all_models_of_the_connection_at_once(client, admin_auth_headers):
     _use_local_model()
-    models = [*_model_inputs(client, admin_auth_headers), {"connection": "local", "name": "gemma"}]
-    client.put("/api/admin/platform/models", headers=admin_auth_headers, json={"models": models})
+    _add_model(client, admin_auth_headers, "local", name="gemma")
 
     def used_keys() -> set[str]:
         built = (srv._model_factory(model_id, user="admin") for model_id in ("local:qwen", "local:gemma"))
