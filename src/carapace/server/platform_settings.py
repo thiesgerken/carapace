@@ -196,8 +196,7 @@ def _public_model_entry(entry: AvailableModelEntry) -> PublicPlatformModelEntry:
 
 
 def _subscription_users() -> SubscriptionUsers:
-    enabled = set(server._enabled_usernames())
-    return SubscriptionUsers(connected=sorted(server._codex_accounts.connected_users() & enabled), total=len(enabled))
+    return SubscriptionUsers(connected=server._codex_accounts.connected_users(), total=len(server._enabled_usernames()))
 
 
 def _defaults_response() -> PlatformDefaults:

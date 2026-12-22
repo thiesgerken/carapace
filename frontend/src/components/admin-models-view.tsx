@@ -114,7 +114,7 @@ export function AdminModelsView({ server, token }: { server: string; token: stri
             onAddModel={() => setEditing({ kind: "model", connection, model: null })}
           >
             {models.map((model) => (
-              <li key={model.id}>
+              <li key={model.id} className="last:*:rounded-b-2xl">
                 <ModelRow
                   prefix={connection.prefix}
                   model={model}
@@ -166,20 +166,23 @@ function ConnectionSection({ connection, disabled, error, onEdit, onRemove, onAd
   const details = [typeLabel === name ? null : typeLabel, baseUrl ? baseUrlHost(baseUrl) : null].filter((detail) => detail && detail !== name);
   const iconButton = "inline-flex h-10 w-10 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50";
   return (
-    <section aria-label={name} className="overflow-hidden rounded-2xl bg-surface">
+    <section aria-label={name} className="rounded-2xl bg-surface">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 p-4 sm:px-5">
         <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-muted">
           <ConnectionLogo type={type} className="h-5 w-5" />
         </span>
-        <div className="min-w-0 flex-1 basis-40">
+        <div className="min-w-0 flex-1">
           <h2 className="break-words text-sm font-semibold text-foreground">{name}</h2>
           {details.length ? <p className="break-all text-xs text-muted-foreground">{details.join(" · ")}</p> : null}
         </div>
-        {connection.users ? <SubscriptionUsers {...connection.users} /> : <ConnectionKey connection={connection} />}
+        {/* On a phone below the name and the buttons, in a row of its own. */}
+        <div className="order-last flex min-w-0 basis-full empty:hidden sm:order-none sm:basis-auto">
+          {connection.users ? <SubscriptionUsers {...connection.users} /> : <ConnectionKey connection={connection} />}
+        </div>
         <div className="flex items-center gap-1">
-          <SecondaryButton disabled={disabled} onClick={onAddModel}>
+          <SecondaryButton label={t("addModel")} disabled={disabled} onClick={onAddModel}>
             <Plus className="h-4 w-4" />
-            {t("addModel")}
+            <span className="hidden sm:inline">{t("addModel")}</span>
           </SecondaryButton>
           <button type="button" disabled={disabled} onClick={onEdit} title={t("editTitle")} aria-label={t("edit", { name })} className={cn(iconButton, "hover:text-foreground")}>
             <Pencil className="h-4 w-4" />
@@ -238,9 +241,9 @@ function SubscriptionUsers({ connected, total }: NonNullable<PlatformConnectionI
   );
 }
 
-function SecondaryButton({ children, disabled, onClick }: { children: React.ReactNode; disabled?: boolean; onClick: () => void }) {
+function SecondaryButton({ label, children, disabled, onClick }: { label?: string; children: React.ReactNode; disabled?: boolean; onClick: () => void }) {
   return (
-    <button type="button" disabled={disabled} onClick={onClick} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-border bg-background px-3 py-2 text-sm font-medium transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50">
+    <button type="button" aria-label={label} disabled={disabled} onClick={onClick} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-border bg-background px-3 py-2 text-sm font-medium transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50">
       {children}
     </button>
   );

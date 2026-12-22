@@ -19,7 +19,7 @@ from pydantic_ai.providers.openai_codex import (
 from sqlalchemy import delete, select, update
 
 from .database.engine import SessionFactory, affected_rows
-from .database.models import UserCodexCredentialsRow
+from .database.models import User, UserCodexCredentialsRow
 from .llm import retry_http_client
 from .models.config import CODEX_PROVIDER
 
@@ -71,10 +71,6 @@ class CodexCredentialStore:
             row = db.get(UserCodexCredentialsRow, user)
             return None if row is None else CodexConnection(email=row.email, updated_at=row.updated_at)
 
-    def connected_users(self) -> set[str]:
-        with self._session_factory() as db:
-            return set(db.scalars(select(UserCodexCredentialsRow.user)))
-
     def load(self, user: str) -> OpenAICodexCredentials:
         with self._session_factory() as db:
             row = db.get(UserCodexCredentialsRow, user)
@@ -83,6 +79,12 @@ class CodexCredentialStore:
             return OpenAICodexCredentials(
                 access_token=row.access_token, refresh_token=row.refresh_token, account_id=row.account_id
             )
+
+    def connected_users(self) -> list[str]:
+        """The enabled users with a connected subscription."""
+        with self._session_factory() as db:
+            connected = select(UserCodexCredentialsRow.user).join(User, User.username == UserCodexCredentialsRow.user)
+            return list(db.scalars(connected.where(User.enabled).order_by(User.username)))
 
     def connect(self, user: str, credentials: OpenAICodexCredentials, *, email: str | None) -> CodexConnection:
         now = datetime.now(tz=UTC)
@@ -171,7 +173,7 @@ class CodexAccounts:
     def connection(self, user: str) -> CodexConnection | None:
         return self._store.connection(user)
 
-    def connected_users(self) -> set[str]:
+    def connected_users(self) -> list[str]:
         return self._store.connected_users()
 
     def start_login(self, user: str) -> str:

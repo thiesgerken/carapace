@@ -21,7 +21,7 @@ const ROLE_ICONS: Record<ModelRole, LucideIcon> = {
   memory_high: Database,
 };
 
-const compactNumber = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
+const compactNumber = new Intl.NumberFormat("en", { notation: "compact", maximumSignificantDigits: 3 });
 
 /** "200k", "1M": the same in every language, like the model names around it. */
 export function compactTokens(tokens: number): string {

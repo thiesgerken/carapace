@@ -4,6 +4,7 @@ import { Loader2 } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 
+import { ConnectionLogo } from "@/components/brand-logos";
 import { inputClassName, TextInput } from "@/components/platform-form";
 import {
   addPlatformConnection,
@@ -140,12 +141,15 @@ export function ConnectionDialog({
           <Choices
             label={t("type")}
             name="connection-type"
-            options={typeOptions.map((value) => ({ value, label: t(`types.${value}`) }))}
+            options={typeOptions.map((value) => ({
+              value,
+              label: <span className="flex flex-col items-center gap-1.5"><ConnectionLogo type={value} className="h-5 w-5" />{t(`types.${value}`)}</span>,
+            }))}
             value={type}
             disabled={saving}
             onChange={setType}
             className="grid grid-cols-2 gap-2 sm:grid-cols-4"
-            optionClassName="min-h-14 bg-surface px-2 has-checked:bg-primary/15 has-checked:text-primary"
+            optionClassName="bg-surface px-2 py-3 has-checked:bg-primary/15 has-checked:text-primary"
           />
         ) : null}
 

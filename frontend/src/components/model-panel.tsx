@@ -77,7 +77,7 @@ export function ModelPanel({ server, token, connection, model, roles, onClose, o
   const variant = suffix !== null;
   const stored = variant ? null : model;
   const lockedRoles = stored ? roles : [];
-  const newId = `${connection.prefix}:${name.trim()}${suffix ? `-${suffix.trim()}` : ""}`;
+  const newId = `${connection.prefix}:${name.trim()}${suffix === null ? "" : `-${suffix.trim()}`}`;
 
   function settings(): PlatformModelSettings {
     return {
@@ -154,14 +154,13 @@ export function ModelPanel({ server, token, connection, model, roles, onClose, o
 
           {stored ? null : (
             <div className="space-y-1.5">
-              {/* Keyed, so that the field for the suffix gets the focus when it replaces the buttons below. */}
               {variant ? (
                 <Field label={t("model.suffix")}>
-                  <input key="suffix" autoFocus required type="text" value={suffix} disabled={saving} spellCheck={false} onChange={(event) => setSuffix(event.target.value)} className={cn(inputClassName, "font-mono")} />
+                  <input autoFocus required type="text" value={suffix} disabled={saving} spellCheck={false} onChange={(event) => setSuffix(event.target.value)} className={cn(inputClassName, "font-mono")} />
                 </Field>
               ) : (
                 <Field label={t("model.providerName")}>
-                  <input key="name" required type="text" value={name} disabled={saving} spellCheck={false} onChange={(event) => setName(event.target.value)} className={cn(inputClassName, "font-mono")} />
+                  <input required type="text" value={name} disabled={saving} spellCheck={false} onChange={(event) => setName(event.target.value)} className={cn(inputClassName, "font-mono")} />
                 </Field>
               )}
               <p className="text-xs text-muted-foreground">
