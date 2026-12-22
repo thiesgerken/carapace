@@ -116,6 +116,8 @@ def test_every_provider_keeps_the_api_it_used(
         (["proxy:a", "b"], "llm-example-com-4000"),
         # The default IDs of the old provider: a proxy must not look like OpenAI.
         (["openai:a", "openai:b"], "llm-example-com-4000"),
+        # The IDs are from before the models were switched to another OpenAI provider.
+        (["openai-chat:a"], "llm-example-com-4000"),
     ],
 )
 def test_the_prefix_of_a_connection_with_an_endpoint(tmp_path: Path, ids: list[str], prefix: str) -> None:

@@ -148,6 +148,10 @@ class PlatformModelEntryInput(PlatformSettingsModel):
     vision: bool = False
     enabled: bool = True
 
+    @property
+    def model_id(self) -> str:
+        return self.id or f"{self.connection}:{self.name}"
+
 
 class PlatformModelsInput(PlatformSettingsModel):
     models: list[PlatformModelEntryInput]
@@ -238,13 +242,13 @@ def _entry_from_input(
     connection = connections.get(model.connection)
     if connection is None:
         raise ValueError(f"There is no connection with the prefix {model.connection!r}.")
-    if model.id is not None:
-        existing = stored.get(model.id)
-        if existing is None:
-            raise ValueError("It is no longer in the catalog. Reload the page.")
-        # Usage is stored per model ID and priced by the model behind it.
-        if (existing.connection.prefix, existing.name) != (model.connection, model.name):
-            raise ValueError("The connection and the provider's name of a model cannot be changed. Add a new model.")
+    existing = stored.get(model.model_id)
+    if existing is None and model.id is not None:
+        raise ValueError("It is no longer in the catalog. Reload the page.")
+    # Usage is stored per model ID and priced by the model behind it. A new model must not take over an ID either: that
+    # of a migrated model can differ from its name.
+    if existing is not None and (existing.connection.prefix, existing.name) != (model.connection, model.name):
+        raise ValueError(f"This ID belongs to {existing.name!r}. A model's connection and name cannot be changed.")
     settings = model.model_dump(exclude={"id", "connection", "name"})
     return AvailableModelEntry(id=model.id, connection=connection, name=model.name, **settings)
 
@@ -269,7 +273,7 @@ def _catalog_from_input(models: list[PlatformModelEntryInput], agent: AgentConfi
     stored = {entry.model_id: entry for entry in agent_available_model_entries(agent)}
     entries: dict[str, AvailableModelEntry] = {}
     for model in models:
-        model_id = model.id or f"{model.connection}:{model.name}"
+        model_id = model.model_id
         try:
             if model_id in entries:
                 raise ValueError("It is in the catalog twice.")

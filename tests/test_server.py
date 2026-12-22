@@ -1748,8 +1748,8 @@ def test_admin_platform_models_cannot_remove_or_disable_a_role_model(client, adm
         ({"compaction_threshold_tokens": 999_999}, "compaction_threshold_tokens must be below"),
         ({"thinking_budget_tokens": 1}, "thinking_budget_tokens is only supported"),
         ({"connection": "nope"}, "There is no connection with the prefix 'nope'."),
-        ({"connection": "local"}, "The connection and the provider's name of a model cannot be changed."),
-        ({"name": "claude-opus-4-6"}, "The connection and the provider's name of a model cannot be changed."),
+        ({"connection": "local"}, "This ID belongs to 'claude-sonnet-4-6'."),
+        ({"name": "claude-opus-4-6"}, "This ID belongs to 'claude-sonnet-4-6'."),
         # A second model on the same name, which would get the same ID.
         ({"id": None}, "It is in the catalog twice."),
     ],
@@ -1764,6 +1764,22 @@ def test_admin_platform_models_name_the_invalid_model(client, admin_auth_headers
 
     assert resp.status_code == 422
     assert resp.json()["detail"].startswith(f"model '{SONNET}': {problem}")
+
+
+def test_a_new_model_cannot_take_over_the_id_of_a_stored_one(client, admin_auth_headers):
+    _use_local_model()
+    others = [m for m in _model_inputs(client, admin_auth_headers) if m["id"] != "local:qwen"]
+
+    def replace_with(name: str) -> httpx.Response:
+        body = {"models": [*others, {"connection": "local", "name": name}]}
+        return client.put("/api/admin/platform/models", headers=admin_auth_headers, json=body)
+
+    # The stored model has this ID, but the name "qwen/qwen3-32b".
+    taken = replace_with("qwen")
+
+    assert taken.status_code == 422
+    assert taken.json()["detail"].startswith("model 'local:qwen': This ID belongs to 'qwen/qwen3-32b'.")
+    assert replace_with("another").status_code == 200
 
 
 def test_admin_platform_models_do_not_bring_back_a_removed_model(client, admin_auth_headers):
