@@ -2,24 +2,37 @@ from __future__ import annotations
 
 import asyncio
 import io
+import json
 import logging
 import socket
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
+import httpx2
 import pytest
 import uvicorn
 import websockets
 from loguru import logger
+from pydantic_ai.providers.openai_codex import CredentialsRefreshError, OpenAICodexCredentials
+from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 from starlette.applications import Starlette
 from starlette.routing import WebSocketRoute
 from starlette.websockets import WebSocket
+from tenacity import wait_none
 
+from carapace import codex_auth
 from carapace.api_keys import Access, ApiKeyGrant, ApiKeyStore, Scope
 from carapace.auth import AuthStore
-from carapace.models.config import AuthConfig
+from carapace.codex_auth import CODEX_RECONNECT_MESSAGE, CODEX_UNAVAILABLE_MESSAGE, CodexAccounts, CodexCredentialStore
+from carapace.database.engine import SecretNotSavedError
+from carapace.llm import make_model_factory, retry_http_client
+from carapace.models.config import AuthConfig, AvailableModelEntry, Config, Secret
+from carapace.platform_store import PlatformSettingsStore
 from carapace.server import _setup_logging
+from carapace.ws_models import TurnMessage
+from tests.session_helpers import _drain_background_tasks, _FakeSubscriber, _make_engine, _patch_sentinel
 
 
 @pytest.fixture
@@ -112,3 +125,158 @@ async def test_credentials_in_a_traceback_do_not_reach_the_log(log: io.StringIO,
     output = log.getvalue()
     assert "database is locked" in output
     _assert_absent(credentials, output)
+
+
+_REFRESH_TOKEN = "rt-demo-refresh-token"
+_CODEX_MODEL = "openai-codex:gpt-5.5"
+
+
+def _connection_refused(request: httpx2.Request) -> httpx2.Response:
+    raise httpx2.ConnectError("connection refused", request=request)
+
+
+def _timeout(request: httpx2.Request) -> httpx2.Response:
+    raise httpx2.ReadTimeout("no answer", request=request)
+
+
+def _answers(status: int, error: str) -> Callable[[httpx2.Request], httpx2.Response]:
+    return lambda request: httpx2.Response(status, json={"error": error}, request=request)
+
+
+async def _turn_with_a_refresh(
+    db_factory,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    token_endpoint: Callable[[httpx2.Request], httpx2.Response],
+) -> tuple[_FakeSubscriber, str]:
+    """Run a chat turn whose ChatGPT login has to be refreshed. Returns what the chat gets and the stored events."""
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return token_endpoint(request) if request.url.host == "auth.openai.com" else httpx2.Response(401)
+
+    def http_client() -> httpx2.AsyncClient:
+        """The real client with its retries, but without the waits between them."""
+        client = retry_http_client()
+        client._transport.wrapped = httpx2.MockTransport(handler)
+        client._transport.config["wait"] = wait_none()
+        return client
+
+    monkeypatch.setattr(codex_auth, "retry_http_client", http_client)
+    roles = dict.fromkeys(("model", "sentinel_model", "title_model"), _CODEX_MODEL)
+    config = Config.model_validate({"agent": {**roles, "available_models": [_CODEX_MODEL]}})
+    subscriber = _FakeSubscriber()
+    with _patch_sentinel():
+        engine = _make_engine(tmp_path, session_factory=db_factory, config=config)
+        engine._model_factory = make_model_factory(config, CodexAccounts(CodexCredentialStore(db_factory)).provider_for)
+        session_id = engine.session_mgr.create_session("user", user="thies").session_id
+        engine.subscribe(session_id, subscriber)
+        await engine.send_message(session_id, TurnMessage(content="hello"))
+        active = engine.get_active(session_id)
+        assert active is not None
+        await _drain_background_tasks(active)
+    return subscriber, json.dumps(engine.session_mgr.load_events(session_id))
+
+
+@pytest.fixture
+def codex_login(db_factory, tmp_path: Path) -> OpenAICodexCredentials:
+    """The stored ChatGPT login of thies, which the backend doesn't accept any more."""
+    AuthStore(db_factory, AuthConfig(), tmp_path).create_user(username="thies", password="secret")
+    login = OpenAICodexCredentials(access_token="expired", refresh_token=_REFRESH_TOKEN, account_id="acct-1")
+    CodexCredentialStore(db_factory).connect("thies", login, email=None)
+    return login
+
+
+@pytest.mark.parametrize(
+    ("token_endpoint", "shown"),
+    [
+        pytest.param(_answers(429, "slow_down"), CODEX_UNAVAILABLE_MESSAGE, id="429"),
+        pytest.param(_answers(500, "server_error"), CODEX_UNAVAILABLE_MESSAGE, id="500"),
+        pytest.param(_answers(503, "server_error"), CODEX_UNAVAILABLE_MESSAGE, id="503"),
+        pytest.param(_connection_refused, CODEX_UNAVAILABLE_MESSAGE, id="refused"),
+        pytest.param(_timeout, CODEX_UNAVAILABLE_MESSAGE, id="timeout"),
+        pytest.param(_answers(400, "invalid_grant"), CODEX_RECONNECT_MESSAGE, id="rejected"),
+    ],
+)
+async def test_failed_refresh_in_a_chat_turn_keeps_the_refresh_token_out_of_the_log(
+    log: io.StringIO,
+    db_factory,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    codex_login: OpenAICodexCredentials,
+    token_endpoint: Callable[[httpx2.Request], httpx2.Response],
+    shown: str,
+) -> None:
+    subscriber, _events = await _turn_with_a_refresh(db_factory, tmp_path, monkeypatch, token_endpoint)
+
+    assert _REFRESH_TOKEN[:12] not in log.getvalue()
+    # The frame that holds the form: whether loguru shows its variables depends on pydantic-ai's line breaks.
+    assert "post_token_request" not in log.getvalue()
+    assert "ChatGPT subscription refresh failed" in log.getvalue()
+    assert subscriber.errors == [shown]
+    assert CodexCredentialStore(db_factory).load("thies") == codex_login
+
+
+async def test_rejected_refresh_carries_no_request_for_callers_that_log_it(
+    log: io.StringIO, db_factory, monkeypatch: pytest.MonkeyPatch, codex_login: OpenAICodexCredentials
+) -> None:
+    # Titles and memory log every error with its traceback.
+    transport = httpx2.MockTransport(_answers(400, "invalid_grant"))
+    monkeypatch.setattr(codex_auth, "retry_http_client", lambda: httpx2.AsyncClient(transport=transport))
+    provider = CodexAccounts(CodexCredentialStore(db_factory)).provider_for("thies")
+
+    try:
+        await provider._refresh_grant(codex_login, provider._http_client)
+    except CredentialsRefreshError:
+        logger.exception("Title generation failed")
+
+    assert "invalid_grant" in log.getvalue()
+    assert "post_token_request" not in log.getvalue()
+
+
+async def test_refreshed_login_that_cannot_be_saved_stays_out_of_log_events_and_chat(
+    log: io.StringIO,
+    db_factory,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    codex_login: OpenAICodexCredentials,
+) -> None:
+    # Rejects the refreshed login, because ada has the account already.
+    AuthStore(db_factory, AuthConfig(), tmp_path).create_user(username="ada", password="secret")
+    taken = OpenAICodexCredentials(access_token="other", refresh_token="other", account_id="acct-2")
+    CodexCredentialStore(db_factory).connect("ada", taken, email=None)
+    with db_factory.begin() as db:
+        db.execute(text("CREATE UNIQUE INDEX one_user_per_account ON user_codex_credentials (account_id)"))
+    refreshed = {"access_token": "at-demo-new-access", "refresh_token": "rt-demo-new-refresh", "account_id": "acct-2"}
+
+    subscriber, events = await _turn_with_a_refresh(
+        db_factory, tmp_path, monkeypatch, lambda request: httpx2.Response(200, json=refreshed, request=request)
+    )
+
+    assert "The database rejected the change" in log.getvalue()
+    for output in (log.getvalue(), events, *subscriber.errors, *map(str, subscriber.tracebacks)):
+        assert "at-demo-new" not in output
+        assert "rt-demo-new" not in output
+
+
+def test_model_keys_that_cannot_be_saved_stay_out_of_the_log(log: io.StringIO, db_factory) -> None:
+    with db_factory.begin() as db:
+        db.execute(text("CREATE UNIQUE INDEX one_model_per_provider ON models (provider)"))
+    key = Secret(raw="sk-demo-model-key")
+    entries = [AvailableModelEntry(provider="openai", name=name, api_key=key) for name in ("large", "small")]
+
+    try:
+        PlatformSettingsStore(db_factory).replace_models(entries)
+    except SecretNotSavedError:
+        logger.exception("Saving the models failed")
+
+    assert "Saving the models failed" in log.getvalue()
+    assert "sk-demo-mod" not in log.getvalue()
+
+
+@pytest.mark.parametrize("rows", [1, 2])
+def test_database_errors_do_not_quote_the_values(db_factory, rows: int) -> None:
+    with pytest.raises(DBAPIError) as failed, db_factory.begin() as db:
+        db.execute(text("INSERT INTO missing VALUES (:value)"), [{"value": "demo-value"}] * rows)
+
+    assert "missing" in str(failed.value)
+    assert "demo-value" not in str(failed.value)

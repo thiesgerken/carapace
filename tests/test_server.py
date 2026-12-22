@@ -19,6 +19,7 @@ from unittest.mock import AsyncMock, MagicMock
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
+import httpx2
 import pytest
 from fastapi import HTTPException, WebSocketDisconnect
 from fastapi.testclient import TestClient
@@ -55,7 +56,7 @@ from carapace.builder.skill_builds import RetryRefusedError, SkillBuild, SkillBu
 from carapace.builder.skill_catalogs import CARAPACE_CATALOG, SkillCatalogs
 from carapace.builder.skill_installs import SkillInstalls
 from carapace.builder.skill_updates import PendingUpdate, SkillUpdates, UpdateRefusedError, no_fetch_credentials
-from carapace.codex_auth import CodexAccounts, CodexCredentialStore
+from carapace.codex_auth import CODEX_UNAVAILABLE_MESSAGE, CodexAccounts, CodexCredentialStore
 from carapace.config import build_config, resolve_user_knowledge_dir
 from carapace.credentials import BitwardenBackend, CredentialBackendError, CredentialRegistry, UnknownBackendError
 from carapace.credentials.protocol import HiddenCredentialError, UnsupportedCredentialValueKindError
@@ -1979,6 +1980,22 @@ def test_codex_login_connects_and_disconnects_chatgpt_subscription(client, auth_
     assert client.delete("/api/user/codex", headers=auth_headers).status_code == 204
     assert client.get("/api/user/codex", headers=auth_headers).json()["connected"] is False
     assert client.delete("/api/user/codex", headers=auth_headers).status_code == 404
+
+
+def test_codex_login_reports_an_unreachable_token_endpoint(client, auth_headers, monkeypatch):
+    # Unhandled, the error would end up in the log together with the login code.
+    monkeypatch.setattr(httpx2.AsyncClient, "post", AsyncMock(side_effect=httpx2.ConnectError("connection refused")))
+    started = client.post("/api/user/codex/login", headers=auth_headers)
+    state = parse_qs(urlsplit(started.json()["authorize_url"]).query)["state"][0]
+
+    resp = client.post(
+        "/api/user/codex/login/complete",
+        headers=auth_headers,
+        json={"redirect_url": f"http://localhost:1455/auth/callback?code=auth-code&state={state}"},
+    )
+
+    assert resp.status_code == 400
+    assert resp.json()["detail"] == CODEX_UNAVAILABLE_MESSAGE
 
 
 def test_codex_login_complete_rejects_foreign_state(client, auth_headers, admin_auth_headers):

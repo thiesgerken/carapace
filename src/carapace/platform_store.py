@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from sqlalchemy import delete, select
 
-from .database.engine import SessionFactory
+from .database.engine import SessionFactory, saving_secrets
 from .database.models import ModelRow, PlatformSettingRow
 from .models.config import (
     AgentConfig,
@@ -74,13 +74,13 @@ class PlatformSettingsStore:
 
     def replace_models(self, entries: list[AvailableModelEntry]) -> None:
         """Wholesale replace the catalog (delete-all + insert) in one transaction."""
-        with self._session_factory.begin() as db:
+        with saving_secrets(), self._session_factory.begin() as db:
             db.execute(delete(ModelRow))
             db.add_all(_model_to_row(entry) for entry in _dedup_models(entries))
 
     def save_agent_config(self, agent: AgentConfig) -> None:
         """Persist the full agent config: replace the model catalog + scalar 'agent' row in one txn."""
-        with self._session_factory.begin() as db:
+        with saving_secrets(), self._session_factory.begin() as db:
             db.execute(delete(ModelRow))
             db.add_all(_model_to_row(entry) for entry in _dedup_models(agent.available_models))
             db.merge(PlatformSettingRow(key="agent", data=_agent_scalars(agent)))
