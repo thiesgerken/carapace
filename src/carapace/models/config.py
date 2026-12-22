@@ -75,7 +75,7 @@ class Secret(ConfigModel):
         """Return the resolved secret value.
 
         Raises ``ValueError`` when no source is configured or the
-        configured source (env var / file) does not exist.
+        configured source (env var / file) does not exist or can't be read.
         """
         if self.raw is not None:
             return SecretStr(self.raw)
@@ -88,7 +88,10 @@ class Secret(ConfigModel):
             path = Path(self.file)
             if not path.exists():
                 raise ValueError(f"Secret file {self.file!r} does not exist")
-            return SecretStr(path.read_text().strip())
+            try:
+                return SecretStr(path.read_text().strip())
+            except OSError as exc:
+                raise ValueError(f"Secret file {self.file!r} can't be read: {exc.strerror}") from exc
         raise ValueError("Secret has no source configured (set raw, env, or file)")
 
 

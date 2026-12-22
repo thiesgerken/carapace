@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import traceback
 
 from loguru import logger
 
@@ -17,10 +18,17 @@ server = server_module()
 _INTERVAL_SECONDS = 24 * 3600
 
 
+def _log_unexpected(connection: ModelConnection, error: Exception) -> None:
+    """Without the message and loguru's variables, both of which can hold the connection's key."""
+    where = "".join(traceback.format_tb(error.__traceback__))
+    logger.error(f"Catalog sync of the connection {connection.prefix!r} failed: {type(error).__name__}\n{where}")
+
+
 async def sync_connection(connection: ModelConnection) -> None:
     """Update the models of *connection* from its provider. Adds and removes none, and a failure changes none."""
     if connection.type is ConnectionType.chatgpt and not server._codex_accounts.connected_users():
-        # Nothing is wrong with the connection. Its list needs a user's login, and nobody has one yet.
+        # Nothing is wrong with the connection. Its list needs a user's login, and nobody has one now.
+        server._platform_store.clear_sync_failure(connection.prefix)
         return
     listing, error = None, None
     try:
@@ -28,6 +36,9 @@ async def sync_connection(connection: ModelConnection) -> None:
     except CatalogError as exc:
         error = str(exc)
         logger.warning(f"Catalog sync of the connection {connection.prefix!r} failed: {error}")
+    except Exception as exc:
+        error = "Unexpected error, see the server's log"
+        _log_unexpected(connection, exc)
     agent = server._config.agent
     if connection not in agent.connections:
         # Changed or removed while the provider answered.
@@ -41,9 +52,12 @@ async def sync_connection(connection: ModelConnection) -> None:
 
 
 async def sync_catalogs() -> None:
-    """Sync all connections at once, so that a slow one does not delay the others."""
+    """Sync all connections at once, so that a slow or failing one does not hold up the others."""
     connections = [connection for connection in server._config.agent.connections if has_catalog(connection)]
-    await asyncio.gather(*(sync_connection(connection) for connection in connections))
+    results = await asyncio.gather(*map(sync_connection, connections), return_exceptions=True)
+    for connection, result in zip(connections, results, strict=True):
+        if isinstance(result, Exception):
+            _log_unexpected(connection, result)
 
 
 async def catalog_sync_loop() -> None:

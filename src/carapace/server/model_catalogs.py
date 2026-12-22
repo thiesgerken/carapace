@@ -107,6 +107,8 @@ async def _fetch_from_endpoint(connection: ModelConnection) -> list[CatalogModel
 def with_catalog(entries: Iterable[AvailableModelEntry], prefix: str, listing: Listing) -> list[AvailableModelEntry]:
     """*entries* with what the *listing* of the connection *prefix* says. A model that isn't listed keeps its record."""
     listed = {model.name: model for model in listing.models}
+    # A proxy can answer with an empty list before it has loaded its models.
+    complete = listing.complete and bool(listed)
 
     def updated(entry: AvailableModelEntry) -> AvailableModelEntry:
         if entry.connection.prefix != prefix:
@@ -115,6 +117,6 @@ def with_catalog(entries: Iterable[AvailableModelEntry], prefix: str, listing: L
             return entry.model_copy(update={"catalog": listed[entry.name], "gone": False})
         # Providers also accept names that they never list, such as aliases or what a proxy's wildcard route matches.
         was_listed = entry.catalog is not None
-        return entry.model_copy(update={"gone": True}) if listing.complete and was_listed else entry
+        return entry.model_copy(update={"gone": True}) if complete and was_listed else entry
 
     return [updated(entry) for entry in entries]

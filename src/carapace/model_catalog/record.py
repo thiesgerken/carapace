@@ -9,6 +9,10 @@ class CatalogError(Exception):
     """A catalog could not be read. The message is meant for the admin who set up the connection."""
 
 
+class CatalogUnavailableError(CatalogError):
+    """The server did not answer or had a problem of its own, which says nothing about what it offers."""
+
+
 class ModelKind(StrEnum):
     chat = "chat"
     embedding = "embedding"

@@ -233,7 +233,7 @@ Several models can use the same provider model with different settings, e.g. one
 - A model that the provider listed before but no longer does is **gone**: users can't select it any more, but roles, sessions and automations that use it keep it, and requests still go out. It comes back as soon as a sync lists it again.
 - A model that was never listed is left alone. Providers accept names that they don't list, such as aliases or what a proxy's wildcard route matches.
 - A failed sync changes no model. The connection keeps the time of its last successful sync and records since when it is unreachable and why.
-- For ChatGPT, a model is only gone if the list could be read for every connected user, because [each plan has its own](chatgpt-subscription.md#model-catalog).
+- An empty list marks nothing as gone: a proxy can answer before it has loaded its models. For ChatGPT, a model is only gone if the list could be read for every connected user, because [each plan has its own](chatgpt-subscription.md#model-catalog).
 - Running sessions keep their prompt cache: nothing in the system prompt or the tool definitions depends on what a provider reports.
 
 Routes under `/api/admin/platform`: `GET /models` (the connections with their models), `POST /models` (adds models to a connection, all or none), `PUT` and `DELETE /models/{id}`, `POST /connections`, `PUT` and `DELETE /connections/{prefix}`. Each answers with the new catalog, and a `PUT` replaces all settings it covers. `GET /connections/{prefix}/catalog` reads the provider's model list, and `POST /connections/{prefix}/sync` syncs the connection. Slashes in an ID or prefix need no encoding in the path, other special characters do. Users only see a model's ID, provider and settings, never its endpoint.

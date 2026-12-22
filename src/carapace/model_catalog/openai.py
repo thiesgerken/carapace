@@ -6,7 +6,7 @@ import httpx
 from pydantic import BaseModel
 
 from .http import fetch_listing
-from .record import CatalogError, CatalogModel, ModelKind
+from .record import CatalogError, CatalogModel, CatalogUnavailableError, ModelKind
 
 
 class _Architecture(BaseModel):
@@ -129,6 +129,9 @@ async def _lm_studio_models(
         listing = await fetch_listing(
             _LmStudioModels, f"{root}/api/v1/models", headers=_authorization(api_key), transport=transport
         )
+    except CatalogUnavailableError:
+        # It can still be LM Studio, and a list without its metadata would erase what is known about the models.
+        raise
     except CatalogError:
         return {}
     by_name = {model.key: model for model in listing.models}

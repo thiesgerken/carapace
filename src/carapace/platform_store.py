@@ -129,6 +129,12 @@ class PlatformSettingsStore:
             elif row.unreachable_since is None:
                 row.unreachable_since = now
 
+    def clear_sync_failure(self, prefix: str) -> None:
+        with self._session_factory.begin() as db:
+            row = db.get(ModelConnectionSyncRow, prefix)
+            if row is not None:
+                row.unreachable_since, row.error = None, None
+
     # --- platform_settings table ---
 
     def load_section(self, key: str) -> dict[str, object] | None:

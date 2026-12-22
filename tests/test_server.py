@@ -2070,8 +2070,8 @@ def test_a_connection_without_a_list_cannot_be_synced(client, admin_auth_headers
 def test_a_chatgpt_model_is_only_gone_if_every_login_could_be_asked(client, admin_auth_headers, monkeypatch):
     answers = [
         ChatGPTCatalog(models=[CatalogModel(name="gpt-5.5")], failed_users=()),
-        ChatGPTCatalog(models=[], failed_users=("thies",)),
-        ChatGPTCatalog(models=[], failed_users=()),
+        ChatGPTCatalog(models=[CatalogModel(name="other")], failed_users=("thies",)),
+        ChatGPTCatalog(models=[CatalogModel(name="other")], failed_users=()),
     ]
 
     async def fetch(_providers: Mapping[str, OpenAICodexProvider]) -> ChatGPTCatalog:
@@ -2091,6 +2091,135 @@ def test_a_chatgpt_model_is_only_gone_if_every_login_could_be_asked(client, admi
 
     assert (incomplete["models"][0]["gone"], incomplete["sync"]["error"]) == (False, None)
     assert complete["models"][0]["gone"] is True
+
+
+def test_the_failure_of_a_chatgpt_connection_goes_with_its_last_user(client, admin_auth_headers, monkeypatch):
+    async def fetch(_providers: Mapping[str, OpenAICodexProvider]) -> ChatGPTCatalog:
+        raise CatalogError("no login works")
+
+    monkeypatch.setattr(model_catalogs, "fetch_chatgpt_catalog", fetch)
+    chatgpt = {"prefix": "openai-codex", "type": "chatgpt", "name": "ChatGPT"}
+    client.post("/api/admin/platform/connections", headers=admin_auth_headers, json=chatgpt)
+    credentials = OpenAICodexCredentials(access_token="access", refresh_token="refresh", account_id="account")
+    srv._codex_accounts._store.connect("admin", credentials, email=None)
+    assert _sync(client, admin_auth_headers, "openai-codex")["sync"]["error"] == "no login works"
+
+    srv._codex_accounts.disconnect("admin")
+
+    sync = _sync(client, admin_auth_headers, "openai-codex")["sync"]
+    assert (sync["unreachable_since"], sync["error"]) == (None, None)
+
+
+def test_an_empty_list_marks_nothing_as_gone(client, admin_auth_headers, litellm_offers):
+    _add_proxy(client, admin_auth_headers)
+    _add_model(client, admin_auth_headers, "proxy", name=_FLASH.name)
+    litellm_offers.clear()
+
+    synced = _sync(client, admin_auth_headers)
+
+    assert ([m["gone"] for m in synced["models"]], synced["sync"]["error"]) == ([False], None)
+
+
+def test_a_variant_of_a_model_that_is_gone_is_gone_as_well(client, auth_headers, admin_auth_headers, litellm_offers):
+    _add_proxy(client, admin_auth_headers)
+    _add_model(client, admin_auth_headers, "proxy", name=_FLASH.name)
+    litellm_offers[:] = [CatalogModel(name="other")]
+    _sync(client, admin_auth_headers)
+
+    added = _add_model(client, admin_auth_headers, "proxy", name=_FLASH.name, id_suffix="off", thinking=False)
+
+    assert [m["gone"] for m in _connection(added, "proxy")["models"]] == [True, True]
+    assert not [m for m in client.get("/api/models", headers=auth_headers).json() if m["id"].startswith("proxy:")]
+
+
+def test_models_are_not_added_to_a_connection_that_changed_meanwhile(client, admin_auth_headers, monkeypatch):
+    async def fetch(_base_url: str, _api_key: str | None) -> list[CatalogModel]:
+        agent = srv._config.agent
+        moved = [c.model_copy(update={"base_url": "http://other.example.com/v1"}) for c in agent.connections]
+        changed = [c if c.prefix == "proxy" else old for c, old in zip(moved, agent.connections, strict=True)]
+        srv.__dict__["_config"] = srv._config.model_copy(
+            update={"agent": agent.model_copy(update={"connections": changed})}
+        )
+        return [_FLASH]
+
+    proxy = ModelConnection.model_validate(_LOCAL | _PROXY)
+    _use_agent_config(model_entry(SONNET))
+    agent = srv._config.agent
+    srv.__dict__["_config"] = srv._config.model_copy(
+        update={"agent": agent.model_copy(update={"connections": [*agent.connections, proxy]})}
+    )
+    monkeypatch.setattr(model_catalogs, "fetch_litellm_catalog", fetch)
+
+    resp = _add_model(client, admin_auth_headers, "proxy", name=_FLASH.name)
+
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == "Local was changed meanwhile. Try again."
+
+
+async def test_no_error_ends_the_daily_sync(client, admin_auth_headers, litellm_offers, monkeypatch, tmp_path):
+    _add_proxy(client, admin_auth_headers)
+    # A folder exists, but can't be read as a file.
+    unreadable = {
+        "prefix": "unreadable",
+        "type": "litellm",
+        "name": "Unreadable",
+        "api_key": Secret(file=str(tmp_path)),
+    }
+    buggy = {"prefix": "buggy", "type": "litellm", "base_url": "http://buggy.example.com/v1", "api_key": "top-secret"}
+    agent = srv._config.agent
+    added = [ModelConnection.model_validate(_LOCAL | fields) for fields in (unreadable, buggy)]
+    srv.__dict__["_config"] = srv._config.model_copy(
+        update={"agent": agent.model_copy(update={"connections": [*agent.connections, *added]})}
+    )
+
+    async def fetch(base_url: str, api_key: str | None) -> list[CatalogModel]:
+        if "buggy" in base_url:
+            raise RuntimeError(f"quotes the key {api_key}")
+        return [_FLASH]
+
+    monkeypatch.setattr(model_catalogs, "fetch_litellm_catalog", fetch)
+    rounds: list[float] = []
+
+    async def next_day(seconds: float) -> None:
+        rounds.append(seconds)
+        if len(rounds) == 2:
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(catalog_sync.asyncio, "sleep", next_day)
+    logged: list[str] = []
+    handler = logger.add(logged.append)
+    with pytest.raises(asyncio.CancelledError):
+        await catalog_sync.catalog_sync_loop()
+    logger.remove(handler)
+
+    assert rounds == [86_400, 86_400]
+    syncs = srv._platform_store.load_syncs()
+    assert syncs["proxy"].error is None
+    assert syncs["unreadable"].error == f"Secret file {str(tmp_path)!r} can't be read: Is a directory"
+    assert syncs["buggy"].error == "Unexpected error, see the server's log"
+    text = "".join(logged)
+    assert "'buggy' failed: RuntimeError" in text and "test_server.py" in text
+    assert "top-secret" not in text
+
+
+async def test_a_database_error_ends_neither_the_other_syncs_nor_the_loop(
+    client, admin_auth_headers, litellm_offers, monkeypatch
+):
+    _add_proxy(client, admin_auth_headers)
+    record = srv._platform_store.record_sync
+    recorded: list[str] = []
+
+    def record_sync(prefix: str, *, error: str | None) -> None:
+        if prefix == "anthropic":
+            raise OSError("database is locked")
+        record(prefix, error=error)
+        recorded.append(prefix)
+
+    monkeypatch.setattr(srv._platform_store, "record_sync", record_sync)
+
+    await catalog_sync.sync_catalogs()
+
+    assert recorded == ["proxy"]
 
 
 async def test_a_slow_connection_does_not_delay_the_others(client, admin_auth_headers, litellm_offers, monkeypatch):
