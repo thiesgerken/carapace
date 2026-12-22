@@ -6,16 +6,6 @@ from pydantic import BaseModel
 from .http import fetch_listing
 from .record import CatalogModel, ModelKind
 
-_KINDS = {
-    "embeddings": ModelKind.embedding,
-    "image": ModelKind.image,
-    "audio": ModelKind.audio,
-    "speech": ModelKind.audio,
-    "transcription": ModelKind.audio,
-    "video": ModelKind.video,
-    "rerank": ModelKind.rerank,
-}
-
 
 class _Architecture(BaseModel):
     input_modalities: list[str]
@@ -32,6 +22,7 @@ class _Model(BaseModel):
     context_length: int | None = None
     architecture: _Architecture
     supported_parameters: list[str]
+    endpoints: list[str] | None = None
     reasoning: _Reasoning | None = None
 
 
@@ -39,23 +30,26 @@ class _Models(BaseModel):
     data: list[_Model]
 
 
-def _kind(outputs: list[str]) -> ModelKind:
-    if "text" in outputs:
-        return ModelKind.chat
-    return next((_KINDS[output] for output in outputs if output in _KINDS), ModelKind.other)
+def _may_chat(model: _Model) -> bool:
+    # Batch variants have text output too, but take no chat requests.
+    if model.endpoints is not None:
+        return any(endpoint.endswith("/chat/completions") for endpoint in model.endpoints)
+    return "text" in model.architecture.output_modalities
 
 
 def _catalog_model(model: _Model) -> CatalogModel:
     reasoning = model.reasoning or _Reasoning()
     # Listed from the highest to the lowest.
+    # An empty list says nothing about the model.
+    parameters = model.supported_parameters or None
     efforts = tuple(effort for effort in reversed(reasoning.supported_efforts or []) if effort != "none")
     return CatalogModel(
         name=model.id,
-        kind=_kind(model.architecture.output_modalities),
+        kind=ModelKind.chat if _may_chat(model) else ModelKind.other,
         context_window=model.context_length or None,
         vision="image" in model.architecture.input_modalities,
-        tools="tools" in model.supported_parameters,
-        thinking=model.reasoning is not None or "reasoning" in model.supported_parameters,
+        tools="tools" in parameters if parameters else None,
+        thinking=True if model.reasoning is not None else "reasoning" in parameters if parameters else None,
         thinking_optional=not reasoning.mandatory if reasoning.mandatory is not None else None,
         thinking_efforts=efforts or None,
     )
