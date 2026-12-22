@@ -57,9 +57,14 @@ class SessionModelMixin(SessionModelHost):
 
     @property
     def enabled_model_entries(self) -> list[AvailableModelEntry]:
-        """Catalog rows offered for selection. Disabled rows stay in ``available_model_entries``
+        """Catalog rows that can be used. Disabled rows stay in ``available_model_entries``
         so lookups (context window, vision) keep working for sessions that still reference them."""
         return [e for e in self.available_model_entries if e.enabled]
+
+    @property
+    def offered_model_entries(self) -> list[AvailableModelEntry]:
+        """The models to choose from. One that is gone still works, so whoever has it selected can keep it."""
+        return [e for e in self.enabled_model_entries if not e.gone]
 
     def _model_entry(self, model_id: str) -> AvailableModelEntry | None:
         return next((e for e in self.available_model_entries if e.model_id == model_id), None)

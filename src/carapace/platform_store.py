@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 from sqlalchemy import delete, select
 
 from .database.engine import SessionFactory
-from .database.models import ModelConnectionRow, ModelRow, PlatformSettingRow
-from .models.config import AgentConfig, AvailableModelEntry, Config, ModelConnection, SessionsConfig
+from .database.models import ModelConnectionRow, ModelConnectionSyncRow, ModelRow, PlatformSettingRow
+from .models.config import AgentConfig, AvailableModelEntry, Config, ConnectionSync, ModelConnection, SessionsConfig
 
 # Scalar agent fields persisted under the platform_settings 'agent' row (everything except
 # connections and available_models, which live in their own tables).
@@ -35,6 +37,7 @@ def _model_to_row(entry: AvailableModelEntry) -> ModelRow:
         connection=entry.connection.prefix,
         name=entry.name,
         catalog=entry.catalog,
+        gone=entry.gone,
         data=entry.model_dump(mode="json", exclude={"id", "name", "provider"}, exclude_defaults=True),
     )
 
@@ -78,7 +81,12 @@ class PlatformSettingsStore:
         }
         models = [
             AvailableModelEntry(
-                id=row.id, connection=connections[row.connection], name=row.name, catalog=row.catalog, **row.data
+                id=row.id,
+                connection=connections[row.connection],
+                name=row.name,
+                catalog=row.catalog,
+                gone=row.gone,
+                **row.data,
             )
             for row in model_rows
         ]
@@ -93,6 +101,39 @@ class PlatformSettingsStore:
             db.flush()
             db.add_all(_model_to_row(entry) for entry in _dedup_models(agent.available_models))
             db.merge(PlatformSettingRow(key="agent", data=_agent_scalars(agent)))
+            prefixes = [connection.prefix for connection in agent.connections]
+            db.execute(delete(ModelConnectionSyncRow).where(ModelConnectionSyncRow.prefix.not_in(prefixes)))
+
+    # --- model_connection_syncs table ---
+
+    def load_syncs(self) -> dict[str, ConnectionSync]:
+        with self._session_factory() as db:
+            return {
+                row.prefix: ConnectionSync(
+                    synced_at=row.synced_at, unreachable_since=row.unreachable_since, error=row.error
+                )
+                for row in db.scalars(select(ModelConnectionSyncRow))
+            }
+
+    def record_sync(self, prefix: str, *, error: str | None) -> None:
+        """Note that a sync of the connection just succeeded, or failed with *error*."""
+        now = datetime.now(tz=UTC)
+        with self._session_factory.begin() as db:
+            row = db.get(ModelConnectionSyncRow, prefix)
+            if row is None:
+                row = ModelConnectionSyncRow(prefix=prefix)
+                db.add(row)
+            row.error = error
+            if error is None:
+                row.synced_at, row.unreachable_since = now, None
+            elif row.unreachable_since is None:
+                row.unreachable_since = now
+
+    def clear_sync_failure(self, prefix: str) -> None:
+        with self._session_factory.begin() as db:
+            row = db.get(ModelConnectionSyncRow, prefix)
+            if row is not None:
+                row.unreachable_since, row.error = None, None
 
     # --- platform_settings table ---
 

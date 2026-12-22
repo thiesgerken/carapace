@@ -879,7 +879,13 @@
             "keyStored": "Key stored",
             "users": "Set up for {connected}/{total} users",
             "ownSubscription": "Every user signs in with their own subscription",
-            "noUsers": "Nobody has signed in yet."
+            "noUsers": "Nobody has signed in yet.",
+            "synced": "Synced {time}",
+            "justNow": "just now",
+            "notSynced": "Not synced yet",
+            "syncTitle": "Sync now",
+            "sync": "Sync {name} now",
+            "syncFailingSince": "Sync failing since {time}"
         },
         "model": {
             "connection": "Connection",
@@ -905,7 +911,9 @@
             "reset": "Reset",
             "resetField": "Reset {field}",
             "reportedWindow": "The provider reports {tokens} tokens.",
-            "supportedLevels": "Only levels that this model supports."
+            "supportedLevels": "Only levels that this model supports.",
+            "gone": "No longer available",
+            "goneHint": "The provider no longer lists this model, so it can't be chosen any more. Roles, sessions and automations that use it keep it. It may still work: a proxy can stop listing a model that it still serves."
         }
     },
     "home": {

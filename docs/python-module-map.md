@@ -197,6 +197,8 @@ This map describes the Python modules under `src/carapace/`. It is meant as a na
 | `server/meta.py`          | Server version, enabled models, and the VAPID public key.                                                                             |
 | `server/notifications.py` | Notification subscription, test, and presence routes.                                                                                 |
 | `server/platform_settings.py` | Admin routes for model connections with their keys, the model catalog and the platform defaults.                                      |
+| `server/platform_config.py` | Puts a changed agent config into effect: saves it and hands it to the running server and its sessions. |
+| `server/catalog_sync.py` | Daily and on-demand sync of the models with what their providers list. |
 | `server/prompts.py`       | Prompt preview route (`/api/prompts/preview`).                                                                                        |
 | `server/runtime.py`       | Per-user knowledge Git runtime.                                                                                                       |
 | `server/sandbox_api.py`   | `sandbox_app`, the API sandboxes call: knowledge repo git, credentials, `cgate` requests, OAuth access tokens.                         |

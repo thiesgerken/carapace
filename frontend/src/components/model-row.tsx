@@ -26,9 +26,15 @@ export function compactTokens(tokens: number): string {
   return compactNumber.format(tokens).replace("K", "k");
 }
 
-function Badge({ icon: Icon, accent = false, children }: { icon?: LucideIcon; accent?: boolean; children: ReactNode }) {
+const BADGE_TONES = {
+  muted: "bg-muted text-muted-foreground",
+  accent: "bg-primary/15 text-primary",
+  warning: "bg-warning/10 text-warning",
+};
+
+function Badge({ icon: Icon, tone = "muted", title, children }: { icon?: LucideIcon; tone?: keyof typeof BADGE_TONES; title?: string; children: ReactNode }) {
   return (
-    <span className={cn("inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs", accent ? "bg-primary/15 text-primary" : "bg-muted text-muted-foreground")}>
+    <span title={title} className={cn("inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs", BADGE_TONES[tone])}>
       {Icon ? <Icon aria-hidden="true" className="h-3 w-3" /> : null}
       {children}
     </span>
@@ -58,6 +64,7 @@ export function ModelRow({ prefix, model, roles, onOpen }: {
   // A migrated model can have an ID without its connection's prefix.
   const idPrefix = model.id.startsWith(`${prefix}:`) ? `${prefix}:` : "";
   const ownId = model.id.slice(idPrefix.length);
+  const selectable = model.enabled && !model.gone;
   const reportedWindow = model.catalog?.context_window ?? DEFAULT_CONTEXT_WINDOW;
   const tokens = compactTokens(model.max_input_tokens ?? reportedWindow);
   const reported = compactTokens(reportedWindow);
@@ -67,15 +74,17 @@ export function ModelRow({ prefix, model, roles, onOpen }: {
       onClick={onOpen}
       className="flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:items-center sm:px-5"
     >
-      <ModelLogo name={model.name} className={cn("mt-0.5 h-5 w-5 shrink-0 sm:mt-0", !model.enabled && "opacity-50")} />
+      <ModelLogo name={model.name} className={cn("mt-0.5 h-5 w-5 shrink-0 sm:mt-0", !selectable && "opacity-50")} />
       <span className="flex min-w-0 flex-1 flex-col gap-x-4 gap-y-1.5 sm:flex-row sm:items-center">
         <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1.5">
           <span className="break-all font-mono text-sm text-muted-foreground">
-            {idPrefix}<span className={model.enabled ? "text-foreground" : undefined}>{ownId}</span>
+            {idPrefix}<span className={selectable ? "text-foreground" : undefined}>{ownId}</span>
           </span>
           {model.name === ownId ? null : <span className="break-all font-mono text-xs text-muted-foreground">{model.name}</span>}
-          {roles.map((role) => <Badge key={role} icon={ROLE_ICONS[role]} accent>{t(`fields.${MODEL_ROLE_LABELS[role]}`)}</Badge>)}
+          {roles.map((role) => <Badge key={role} icon={ROLE_ICONS[role]} tone="accent">{t(`fields.${MODEL_ROLE_LABELS[role]}`)}</Badge>)}
           <ThinkingBadge {...model} />
+          {/* The panel says the same in full, for the keyboard and for touch. */}
+          {model.gone ? <Badge tone="warning" title={t("model.goneHint")}>{t("model.gone")}</Badge> : null}
           {model.enabled ? null : <Badge>{t("fields.disabled")}</Badge>}
         </span>
         <span className="flex shrink-0 items-center gap-3 text-xs text-muted-foreground sm:w-44 sm:text-sm">

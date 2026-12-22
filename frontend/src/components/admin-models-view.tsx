@@ -1,7 +1,7 @@
 "use client";
 
-import { FileText, KeyRound, Loader2, Pencil, Plus, Search, Terminal, Trash2, User } from "lucide-react";
-import { useTranslations } from "next-intl";
+import { FileText, KeyRound, Loader2, Pencil, Plus, RefreshCw, Search, Terminal, Trash2, User } from "lucide-react";
+import { useLocale, useTranslations } from "next-intl";
 import { useEffect, useId, useMemo, useState } from "react";
 
 import { ConnectionLogo } from "@/components/brand-logos";
@@ -16,10 +16,12 @@ import {
   getPlatformCatalog,
   getPlatformDefaults,
   removePlatformConnection,
+  syncPlatformConnection,
   type PlatformConnectionInfo,
   type PlatformDefaultsInfo,
   type PlatformModelEntryInfo,
 } from "@/lib/api";
+import { formatAbsoluteTime, formatRelativeTime } from "@/lib/format-time";
 import type { CatalogModel } from "@/lib/model-catalog";
 import { rolesOfModel } from "@/lib/model-roles";
 import { cn } from "@/lib/utils";
@@ -50,7 +52,8 @@ export function AdminModelsView({ server, token }: { server: string; token: stri
   // What is open in a dialog; null adds a new connection or model.
   const [editing, setEditing] = useState<Editing | null>(null);
   const [removing, setRemoving] = useState(false);
-  const [removeError, setRemoveError] = useState<{ prefix: string; message: string } | null>(null);
+  const [syncing, setSyncing] = useState<ReadonlySet<string>>(new Set());
+  const [actionError, setActionError] = useState<{ prefix: string; message: string } | null>(null);
 
   useEffect(() => {
     let current = true;
@@ -76,14 +79,27 @@ export function AdminModelsView({ server, token }: { server: string; token: stri
 
   async function removeConnection({ prefix, name, models }: PlatformConnectionInfo): Promise<void> {
     if (!window.confirm(t("connection.confirmRemove", { name, count: models.length }))) return;
-    setRemoveError(null);
+    setActionError(null);
     setRemoving(true);
     try {
       setConnections(await removePlatformConnection(server, token, prefix));
     } catch (error) {
-      setRemoveError({ prefix, message: error instanceof Error ? error.message : String(error) });
+      setActionError({ prefix, message: error instanceof Error ? error.message : String(error) });
     } finally {
       setRemoving(false);
+    }
+  }
+
+  // Other connections stay usable meanwhile: a server that doesn't answer takes about 20 seconds.
+  async function syncConnection(prefix: string): Promise<void> {
+    setActionError(null);
+    setSyncing((current) => new Set(current).add(prefix));
+    try {
+      setConnections(await syncPlatformConnection(server, token, prefix));
+    } catch (error) {
+      setActionError({ prefix, message: error instanceof Error ? error.message : String(error) });
+    } finally {
+      setSyncing((current) => new Set([...current].filter((other) => other !== prefix)));
     }
   }
 
@@ -119,7 +135,9 @@ export function AdminModelsView({ server, token }: { server: string; token: stri
             key={connection.prefix}
             connection={connection}
             disabled={removing}
-            error={removeError?.prefix === connection.prefix ? removeError.message : null}
+            syncing={syncing.has(connection.prefix)}
+            error={actionError?.prefix === connection.prefix ? actionError.message : null}
+            onSync={() => void syncConnection(connection.prefix)}
             onEdit={() => setEditing({ kind: "connection", connection })}
             onRemove={() => void removeConnection(connection)}
             onAddModel={() => setEditing({ kind: "model", connection, model: null })}
@@ -199,10 +217,12 @@ function CatalogDialog({ server, token, connection, onClose, onSaved }: {
   );
 }
 
-function ConnectionSection({ connection, disabled, error, onEdit, onRemove, onAddModel, children }: {
+function ConnectionSection({ connection, disabled, syncing, error, onSync, onEdit, onRemove, onAddModel, children }: {
   connection: PlatformConnectionInfo;
   disabled: boolean;
+  syncing: boolean;
   error: string | null;
+  onSync: () => void;
   onEdit: () => void;
   onRemove: () => void;
   onAddModel: () => void;
@@ -225,8 +245,9 @@ function ConnectionSection({ connection, disabled, error, onEdit, onRemove, onAd
           {details.length ? <p className="break-words text-xs text-muted-foreground">{details.join(" · ")}</p> : null}
         </div>
         {/* On a phone below the name and the buttons, in a row of its own. */}
-        <div className="order-last flex min-w-0 basis-full empty:hidden sm:order-none sm:basis-auto">
+        <div className="order-last flex min-w-0 basis-full flex-wrap items-center gap-x-4 gap-y-1 empty:hidden sm:order-none sm:basis-auto">
           {connection.users ? <SubscriptionUsers {...connection.users} /> : <ConnectionKey connection={connection} />}
+          {connection.has_catalog ? <SyncState connection={connection} syncing={syncing} onSync={onSync} /> : null}
         </div>
         <div className="flex items-center gap-1">
           <SecondaryButton label={addLabel} disabled={disabled} onClick={onAddModel}>
@@ -241,6 +262,9 @@ function ConnectionSection({ connection, disabled, error, onEdit, onRemove, onAd
           </button>
         </div>
       </div>
+      {connection.sync?.error ? (
+        <p className="-mt-2 break-words px-4 pb-4 text-xs text-warning sm:px-5">{connection.sync.error}</p>
+      ) : null}
       {error ? <p role="alert" className="px-4 pb-4 text-sm text-destructive sm:px-5">{error}</p> : null}
       {children.length ? <ul className="divide-y divide-border border-t border-border">{children}</ul> : <p className="px-4 pb-4 text-sm text-muted-foreground sm:px-5">{t("noModels")}</p>}
     </section>
@@ -258,6 +282,42 @@ function ConnectionKey({ connection: { api_key: key } }: { connection: PlatformC
     <span className={cn("inline-flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground", key.source !== "raw" && "break-all font-mono")}>
       <Icon className="h-3.5 w-3.5 shrink-0" />
       {key.source === "raw" ? t("keyStored") : key.value}
+    </span>
+  );
+}
+
+/** Without the year, which the tooltip has: the header of a connection is narrow. */
+function shortTime(iso: string, locale: string): string {
+  return new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(Date.parse(iso));
+}
+
+function LastSync({ at }: { at: string }) {
+  const t = useTranslations("platformSettings.connection");
+  const locale = useLocale();
+  const [now] = useState(() => Date.now());
+  return <span title={formatAbsoluteTime(at, locale)}>{t("synced", { time: formatRelativeTime(at, locale, now, t("justNow")) })}</span>;
+}
+
+/** When the provider's list was last read, or since when that fails, and a button to read it now. */
+function SyncState({ connection: { name, sync }, syncing, onSync }: { connection: PlatformConnectionInfo; syncing: boolean; onSync: () => void }) {
+  const t = useTranslations("platformSettings.connection");
+  const locale = useLocale();
+  const { synced_at: syncedAt = null, unreachable_since: unreachableSince = null } = sync ?? {};
+  return (
+    <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+      <span role="status">
+        {unreachableSince ? (
+          <span title={formatAbsoluteTime(unreachableSince, locale)} className="text-warning">
+            {t("syncFailingSince", { time: shortTime(unreachableSince, locale) })}
+          </span>
+        ) : syncedAt ? (
+          // Keyed, so that its idea of "now" is never older than the sync.
+          <LastSync key={syncedAt} at={syncedAt} />
+        ) : t("notSynced")}
+      </span>
+      <button type="button" disabled={syncing} onClick={onSync} title={t("syncTitle")} aria-label={t("sync", { name })} className="inline-flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-muted hover:text-foreground disabled:cursor-progress">
+        <RefreshCw className={cn("h-3.5 w-3.5", syncing && "animate-spin")} />
+      </button>
     </span>
   );
 }

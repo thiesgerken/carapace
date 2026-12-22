@@ -45,4 +45,4 @@ async def list_models(
     _user: Annotated[UserIdentity, Depends(require(Scope.sessions, Access.read))],
 ) -> list[AvailableModelEntry]:
     """The models offered for selection; ``api_key`` never leaves the server."""
-    return [entry.with_applied_values() for entry in server._engine.enabled_model_entries]
+    return [entry.with_applied_values() for entry in server._engine.offered_model_entries]

@@ -125,7 +125,11 @@ export function AdminDefaultsView({ server, token }: { server: string; token: st
 
   const load = useCallback(async () => {
     const [defaults, connections] = await Promise.all([getPlatformDefaults(server, token), getPlatformCatalog(server, token)]);
-    setModelOptions(connections.flatMap(({ provider, models }) => models.filter(({ enabled }) => enabled).map((model) => ({ ...model, provider }))));
+    setModelOptions(connections.flatMap(({ provider, models }) => (
+      models.filter(({ enabled, gone }) => enabled && !gone).map(({ id, name, max_input_tokens: limit, catalog }) => (
+        { id, provider, name, max_input_tokens: limit ?? catalog?.context_window ?? null }
+      ))
+    )));
     return draftFromDefaults(defaults);
   }, [server, token]);
   const form = usePlatformForm<DefaultsDraft>(load, async (draft) => (

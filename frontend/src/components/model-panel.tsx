@@ -173,6 +173,13 @@ export function ModelPanel({ server, token, connection, model, roles, onClose, o
             ) : null}
           </dl>
 
+          {stored?.gone ? (
+            <div className="space-y-1 rounded-xl bg-warning/10 p-4 text-sm">
+              <p className="font-medium text-warning">{t("model.gone")}</p>
+              <p className="text-xs text-muted-foreground">{t("model.goneHint")}</p>
+            </div>
+          ) : null}
+
           {stored ? null : (
             <div className="space-y-1.5">
               {variant ? (

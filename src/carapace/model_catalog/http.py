@@ -6,11 +6,12 @@ from collections.abc import Callable, Mapping
 import httpx
 from pydantic import BaseModel, ValidationError
 
-from .record import CatalogError
+from .record import CatalogError, CatalogUnavailableError
 
 _TIMEOUT_SECONDS = 20.0
 # Far beyond any provider's catalog. Ends a listing whose cursor never does.
 _MAX_PAGES = 50
+_TEMPORARY_STATUS_CODES = {408, 429, 500, 502, 503, 504}
 
 
 class _ErrorDetail(BaseModel):
@@ -54,18 +55,17 @@ async def fetch_listing[T: BaseModel](
         async with httpx.AsyncClient(timeout=_TIMEOUT_SECONDS, transport=transport) as client:
             response = await client.get(url, headers=headers, params=params)
     except httpx.TimeoutException as exc:
-        raise CatalogError(f"{_shown(url)} did not answer within {_TIMEOUT_SECONDS:.0f} seconds") from exc
+        raise CatalogUnavailableError(f"{_shown(url)} did not answer within {_TIMEOUT_SECONDS:.0f} seconds") from exc
     except httpx.InvalidURL as exc:
         # Its message can quote a part of the password.
         raise CatalogError(f"{_shown(url)} is not a valid URL") from exc
     except httpx.HTTPError as exc:
-        raise CatalogError(f"{_shown(url)} is not reachable: {exc}") from exc
+        raise CatalogUnavailableError(f"{_shown(url)} is not reachable: {exc}") from exc
     if response.status_code in (httpx.codes.UNAUTHORIZED, httpx.codes.FORBIDDEN):
         raise CatalogError(f"{_shown(url)} rejected the API key (HTTP {response.status_code})")
     if response.status_code != httpx.codes.OK:
-        raise CatalogError(
-            f"{_shown(url)} answered with HTTP {response.status_code}{_provider_message(response, headers)}"
-        )
+        error = CatalogUnavailableError if response.status_code in _TEMPORARY_STATUS_CODES else CatalogError
+        raise error(f"{_shown(url)} answered with HTTP {response.status_code}{_provider_message(response, headers)}")
     try:
         return response_type.model_validate_json(response.content)
     except ValidationError as exc:

@@ -82,3 +82,39 @@ test("a rejected save shows the server's reason and keeps the edit", async () =>
     cleanup();
   }
 });
+
+test("a model that is gone is offered only to the role that has it", async () => {
+  const cleanup = installDom();
+  const originalFetch = globalThis.fetch;
+  const entry = { vision: null, max_input_tokens: null, compaction_threshold_tokens: null, thinking: null, thinking_budget_tokens: null, enabled: true };
+  const models = [
+    { ...entry, id: "proxy:large", name: "large", gone: true },
+    { ...entry, id: "proxy:small", name: "small", gone: false },
+    { ...entry, id: "proxy:off", name: "off", gone: false, enabled: false },
+  ];
+  const connection = { prefix: "proxy", type: "litellm", name: "Proxy", base_url: null, api: "chat", provider: "openai-chat", api_key: {}, users: null, has_catalog: true, sync: null, models };
+  globalThis.fetch = async (input) => Response.json(String(input).endsWith("/models") ? { connections: [connection] } : defaults);
+  try {
+    const view = await renderReact(
+      <NextIntlClientProvider locale="en" messages={english} timeZone="UTC">
+        <AdminDefaultsView server="https://carapace.example.test" token="" />
+      </NextIntlClientProvider>,
+    );
+    try {
+      await runInAct(() => new Promise((resolve) => setTimeout(resolve, 20)));
+      const offered: string[][] = [];
+      for (const index of [0, 1]) {
+        const trigger = view.container.querySelectorAll("button[aria-haspopup=listbox]")[index]!;
+        await click(trigger);
+        offered.push(Array.from(view.container.querySelectorAll("[role=option]")).map((option) => option.textContent ?? "").filter((text) => text.startsWith("proxy:")));
+        await click(trigger);
+      }
+      assert.deepEqual(offered.map((texts) => texts.map((text) => text.match(/^proxy:(small|large|off)/)?.[1]).sort()), [["large", "small"], ["small"]]);
+    } finally {
+      await view.unmount();
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    cleanup();
+  }
+});
