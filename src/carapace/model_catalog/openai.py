@@ -25,14 +25,14 @@ class _Model(BaseModel):
     id: str
     architecture: _Architecture | None = None
     meta: _Meta | None = None
-    # Only from llama.cpp's router.
+    # Only from llama.cpp's router. Some versions report the window the model was trained with here.
     context_length: int | None = None
     # Only from vLLM.
     max_model_len: int | None = None
 
     @property
     def context_window(self) -> int | None:
-        return self.context_length or (self.meta.n_ctx if self.meta else None) or self.max_model_len or None
+        return (self.meta.n_ctx if self.meta else None) or self.context_length or self.max_model_len or None
 
     @property
     def described(self) -> bool:

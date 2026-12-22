@@ -233,6 +233,16 @@ async def test_llama_cpp_reports_the_usable_context_and_vision() -> None:
 
 
 @pytest.mark.asyncio
+async def test_llama_cpp_router_reports_the_usable_context_next_to_the_trained_one() -> None:
+    entry = _llama_entry("local", ["text"], ["text"], context_length=262_144, meta={"n_ctx": 32_000})
+    server = _Server(**{"/v1/models": [{"data": [entry]}]})
+
+    [model] = await fetch_openai_compatible_catalog(LOCAL_URL, None, transport=server.transport)
+
+    assert model.context_window == 32_000
+
+
+@pytest.mark.asyncio
 async def test_llama_cpp_router_claims_nothing_about_models_it_has_not_loaded() -> None:
     text = ["text"]
     server = _Server(
