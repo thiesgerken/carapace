@@ -203,7 +203,7 @@ the DB-backed platform settings (the `agent` scalar row), not a config file:
 | Keep recent turns | Compaction | 8 | Completed turns kept verbatim; the `K` that `/compact` keeps |
 | Verbatim tool turns | Compaction | 4 | Newest turns whose tool outputs are never summarized (`0` disables) |
 | Tool-output floor (tokens) | Compaction | 4000 | Tool outputs smaller than this are left alone |
-| Compaction threshold (tokens) | Each model row | `min(60 % × max input tokens, 250k)` | Context size at which a conversation on this model is compacted automatically. Max input tokens counts as 200k when unset. Must stay below that window |
+| Compaction threshold (tokens) | Each model row | `min(60 % × context window, 250k)` | Context size at which a conversation on this model is compacted automatically. Must stay below the context window, which is the model's max input tokens if set, otherwise what the provider reports, otherwise 200k |
 
 The threshold belongs to the model, not the role: the sentinel compacts at the threshold of the
 sentinel model. 60 % leaves room for the system prompt, the next request and the answer; the 250k
