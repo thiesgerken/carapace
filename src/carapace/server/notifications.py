@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Response
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 from ..api_keys import Access, Scope
 from ..auth import UserIdentity
@@ -33,9 +33,9 @@ class NotificationPreferencesPatch(BaseModel):
 
 
 class NotificationSubscriptionCreateRequest(BaseModel):
-    endpoint: str
-    p256dh: str
-    auth: str
+    endpoint: str = Field(repr=False)
+    p256dh: str = Field(repr=False)
+    auth: str = Field(repr=False)
     device_name: str = ""
     preferences: NotificationPreferencesPatch | None = None
 
