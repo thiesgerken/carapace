@@ -1,6 +1,16 @@
 # CHANGELOG
 
 
+## v0.244.0 (2026-12-22)
+
+### ✨ Introduce new features
+
+- feat: Give the model picker and the default models a new look
+
+### 🐛 Fix a bug
+
+- fix: Group models by the prefix of their connection
+
 ## v0.243.0 (2026-12-22)
 
 ### ✨ Introduce new features
