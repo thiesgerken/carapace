@@ -381,6 +381,19 @@ class AgentConfig(ConfigModel):
     # read_skill's SKILL.md is exempt: a cut one loses the commands and files its end names.
     tool_output_max_chars: int = 16_000
 
+    @property
+    def role_models(self) -> dict[str, str]:
+        """Model ID by role, without the roles that fall back to another role's model."""
+        roles = {
+            "agent": self.model,
+            "sentinel": self.sentinel_model,
+            "title": self.title_model,
+            "compaction": self.compaction_model,
+            "memory extraction": self.memory_low_model,
+            "memory digests": self.memory_high_model,
+        }
+        return {role: model_id for role, model_id in roles.items() if model_id is not None}
+
     @model_validator(mode="after")
     def _defaults_listed_in_available_models(self) -> AgentConfig:
         if self.max_sentinel_calls_per_exec < 0:
@@ -395,16 +408,7 @@ class AgentConfig(ConfigModel):
                 raise ValueError(f"The connection of {entry.model_id!r} is not in the model catalog.")
         catalog = {e.model_id: e for e in self.available_models}
         broken = []
-        for role, model_id in {
-            "agent": self.model,
-            "sentinel": self.sentinel_model,
-            "title": self.title_model,
-            "compaction": self.compaction_model,
-            "memory extraction": self.memory_low_model,
-            "memory digests": self.memory_high_model,
-        }.items():
-            if model_id is None:
-                continue
+        for role, model_id in self.role_models.items():
             entry = catalog.get(model_id)
             if entry is None:
                 broken.append(f"The {role} role uses {model_id!r}, which is not in the model catalog.")

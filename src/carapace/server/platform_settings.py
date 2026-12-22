@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Generator
 from contextlib import contextmanager
 from typing import Annotated, Literal
@@ -258,6 +259,11 @@ def _catalog_response() -> PlatformCatalog:
     agent = server._config.agent
     entries = agent_available_model_entries(agent)
     syncs = server._platform_store.load_syncs()
+    role_models = set(agent.role_models.values())
+    models_in_use = Counter(entry.connection.prefix for entry in entries if entry.model_id in role_models)
+    # What the instance runs on comes first. The total number of models doesn't count, or a connection would move while
+    # an admin adds models to it.
+    ordered = sorted(agent.connections, key=lambda c: (-models_in_use[c.prefix], c.name.casefold(), c.prefix))
     return PlatformCatalog(
         connections=[
             PublicPlatformConnection(
@@ -273,7 +279,7 @@ def _catalog_response() -> PlatformCatalog:
                 sync=syncs.get(connection.prefix),
                 models=[_public_model_entry(e) for e in entries if e.connection.prefix == connection.prefix],
             )
-            for connection in sorted(agent.connections, key=lambda c: (c.name.casefold(), c.prefix))
+            for connection in ordered
         ]
     )
 

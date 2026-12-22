@@ -1722,6 +1722,37 @@ def test_admin_platform_models_leave_the_defaults_untouched(client, admin_auth_h
     assert {m.model_id for m in stored.available_models} == {SONNET, HAIKU, "anthropic:claude-opus-4-6"}
 
 
+def test_connections_are_ordered_by_how_many_of_their_models_the_roles_use(client, admin_auth_headers):
+    def entry(prefix: str, name: str, model: str) -> AvailableModelEntry:
+        connection = ModelConnection.model_validate(_LOCAL | {"prefix": prefix, "name": name})
+        return AvailableModelEntry(connection=connection, name=model, id=f"{prefix}:{model}")
+
+    _use_agent_config(
+        entry("one", "alpha", "a"),
+        *(entry("many", "Beta", str(number)) for number in range(3)),
+        entry("two", "Zeta", "a"),
+        entry("two", "Zeta", "b"),
+        entry("unused", "Aardvark", "a"),
+    )
+
+    def order_with(**roles: str | None) -> list[str]:
+        defaults = client.put(
+            "/api/admin/platform/defaults", headers=admin_auth_headers, json=_platform_defaults(**roles)
+        )
+        assert defaults.status_code == 200
+        catalog = client.get("/api/admin/platform/models", headers=admin_auth_headers).json()
+        return [connection["prefix"] for connection in catalog["connections"]]
+
+    # Three roles share one model of "one", so "two" is ahead with its two.
+    assert order_with(agent="one:a", sentinel="one:a", title="one:a", memory_low="two:a", memory_high="two:b") == [
+        "two",
+        "one",
+        "unused",
+        "many",
+    ]
+    assert order_with(agent="many:0", sentinel="many:0", title="many:0") == ["many", "unused", "one", "two"]
+
+
 def test_admin_platform_defaults_reject_a_model_outside_the_catalog(client, admin_auth_headers):
     resp = client.put(
         "/api/admin/platform/defaults",

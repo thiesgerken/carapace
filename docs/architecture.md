@@ -207,6 +207,8 @@ A **connection** is one endpoint plus one credential. Every model belongs to exa
 - **Fixed after creation**: a connection's prefix and type, and a model's ID, connection and provider's name. Roles, sessions, automations and stored usage refer to the ID. The one exception is switching between LiteLLM and OpenAI-compatible, which are priced the same way.
 - **Removing** a connection removes its models. That is refused while a role uses one of them.
 
+The page lists the connection first whose models are used most by the [default roles](#configuration), and the unused ones last by name. A model counts once, however many roles use it.
+
 **What the provider reports.** For a connection with a model list, new models are picked from that list, and nothing is ever added automatically. A model stores only the settings that an admin changed. Everything else follows the provider: context window, vision and the thinking levels on offer. The provider's record is stored with the model and is updated by every sync and whenever models are added to the connection. Anything it doesn't report counts as unknown, not as unsupported: the context window is then taken as 200k tokens, and image input is off until an admin turns it on.
 
 | Type | Model list | Reported |
