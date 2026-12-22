@@ -180,24 +180,27 @@ export function AddModelsDialog({ connectionName, catalog, addedNames, onAdd, on
           </div>
         </div>
 
-        {/* Each row names its values for screen readers, so the visual header is hidden from them. */}
-        <div aria-hidden="true" className="hidden border-b border-border pb-2 pl-[3.25rem] pr-8 text-xs text-muted-foreground sm:block">
-          <div className={COLUMNS}>
-            {(["name", "kind", "context", ...FACTS] as const).map((column) => <span key={column}>{t(`columns.${column}`)}</span>)}
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          {/* Each row names its values for screen readers, so the visual header is hidden from them. It scrolls with the
+              rows (sticky), so that a scrollbar can't shift the columns against it. */}
+          <div aria-hidden="true" className="sticky top-0 z-10 hidden border-b border-border bg-surface pb-2 pl-12 pr-5 text-xs text-muted-foreground sm:block">
+            <div className={COLUMNS}>
+              {(["name", "kind", "context", ...FACTS] as const).map((column) => <span key={column}>{t(`columns.${column}`)}</span>)}
+            </div>
           </div>
+          <ul className="px-2 py-1">
+            {shown.map((model) => (
+              <CatalogRow
+                key={model.name}
+                model={model}
+                picked={picked.has(model.name)}
+                added={addedNames.has(model.name)}
+                onToggle={toggle}
+              />
+            ))}
+            {shown.length === 0 ? <li className="px-3 py-6 text-center text-sm text-muted-foreground">{t("noMatches")}</li> : null}
+          </ul>
         </div>
-        <ul className="min-h-0 flex-1 overflow-y-auto px-2 py-1 [scrollbar-gutter:stable]">
-          {shown.map((model) => (
-            <CatalogRow
-              key={model.name}
-              model={model}
-              picked={picked.has(model.name)}
-              added={addedNames.has(model.name)}
-              onToggle={toggle}
-            />
-          ))}
-          {shown.length === 0 ? <li className="px-3 py-6 text-center text-sm text-muted-foreground">{t("noMatches")}</li> : null}
-        </ul>
 
         <div className="border-t border-border px-5 py-3">
           {error ? <p role="alert" className="mb-2 text-sm text-destructive">{error}</p> : null}
