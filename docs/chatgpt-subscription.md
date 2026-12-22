@@ -4,15 +4,7 @@ carapace can run models on a user's own ChatGPT subscription instead of a platfo
 
 ## Admin setup
 
-Register Codex models in the catalog under **Admin** -> **Models** like any other provider, with provider `openai-codex`:
-
-```yaml
-agent:
-  available_models:
-    - "openai-codex:gpt-5.5"
-```
-
-`openai-codex` rows take no `api_key` or `base_url`. They may be used as platform defaults (agent, sentinel, title, compaction). Saving the platform settings does not need a connected subscription: building a Codex model loads no credentials, they are read on the first request.
+Under **Admin** -> **Models**, add a connection of type **ChatGPT subscription** and add the Codex models to it, e.g. `gpt-5.5`. The connection has no key and no base URL. Its models may be used as platform defaults (agent, sentinel, title, compaction). Saving the platform settings does not need a connected subscription: building a Codex model loads no credentials, they are read on the first request.
 
 Users without a connected subscription see these models locked in every model picker, with a link to the connect setting. The pickers unlock as soon as they connect one. If a session's agent or sentinel model is locked, chosen or inherited, a notice above the message input says so. **Admin** -> **Defaults** never locks them, because a platform default applies to every user and not just to the admin who sets it.
 
@@ -39,7 +31,7 @@ Connect through the settings flow instead of copying the Codex CLI's `~/.codex/a
 
 ## Storage and token refresh
 
-Credentials live in the database table `user_codex_credentials` (one row per user, deleted together with the user): access token, refresh token, ChatGPT account id, the account email for display, and the last update time. Like model API keys configured on catalog rows, the tokens are stored unencrypted, so protect database access and backups accordingly.
+Credentials live in the database table `user_codex_credentials` (one row per user, deleted together with the user): access token, refresh token, ChatGPT account id, the account email for display, and the last update time. Like the API keys stored with [model connections](architecture.md#model-connections), the tokens are stored unencrypted, so protect database access and backups accordingly.
 
 The table is separate from the user settings on purpose: settings saves rewrite the whole user config, which could overwrite a refresh token that rotated in the meantime.
 

@@ -77,12 +77,12 @@ dropping it saves. The report still says how many thinking parts were dropped.
 Where the model's provider compacts server-side, that is the default, for the agent and the sentinel
 independently (each by its own model): no extra model, no extra round trip.
 
-| Model provider | Compaction |
+| [Connection](architecture.md#model-connections) | Compaction |
 | --- | --- |
-| `anthropic` | Server-side (`context_management`) at the model's compaction threshold, raised to Anthropic's minimum of 50,000 tokens. The provider summarizes with carapace's own instructions: the fold instructions for the agent, the sentinel fold instructions for the sentinel. |
-| `openai-responses` (OpenAI itself, no custom `base_url`) | Server-side (`context_management`) at the model's compaction threshold. OpenAI takes no instructions. |
-| `openai-codex` | Server-side (`context_management`) at the model's compaction threshold, like `openai-responses`. The Codex CLI never uses this (it sends a `compaction_trigger` input item instead), but the Codex backend honours it (verified live on 2026-11-12, #485). `/responses/compact` answers 404 there. |
-| everything else (`openai`, `openai-chat`, `openrouter`, custom `base_url`s, …) | Local, see [Automatic compaction](#automatic-compaction). |
+| Anthropic | Server-side (`context_management`) at the model's compaction threshold, raised to Anthropic's minimum of 50,000 tokens. The provider summarizes with carapace's own instructions: the fold instructions for the agent, the sentinel fold instructions for the sentinel. |
+| OpenAI connections with the Responses API | Server-side (`context_management`) at the model's compaction threshold. OpenAI takes no instructions. |
+| ChatGPT subscription | Server-side (`context_management`) at the model's compaction threshold, like OpenAI. The Codex CLI never uses this (it sends a `compaction_trigger` input item instead), but the Codex backend honours it (verified live on 2026-11-12, #485). `/responses/compact` answers 404 there. |
+| everything else (OpenAI with Chat Completions, LiteLLM, OpenAI-compatible, OpenRouter, Google, …) | Local, see [Automatic compaction](#automatic-compaction). |
 
 For a model that compacts server-side, carapace's own automatic compaction inside the run only watches
 the provider (see *Provider failures* below). The provider returns a `CompactionPart` (Anthropic: a readable summary; OpenAI: encrypted) as part of a
