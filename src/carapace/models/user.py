@@ -30,7 +30,7 @@ class UserGitConfig(UserConfigModel):
     remote: str = ""
     branch: str = DEFAULT_GIT_BRANCH
     author: str = DEFAULT_GIT_AUTHOR
-    token: str | None = None
+    token: str | None = Field(default=None, repr=False)
 
     @model_validator(mode="after")
     def _normalize(self) -> UserGitConfig:

@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import delete, select
 
-from ..database.engine import SessionFactory, affected_rows
+from ..database.engine import SessionFactory, affected_rows, saving_secrets
 from ..database.models import NotificationSubscriptionRow
 from .models import NotificationPreferences, NotificationSubscription
 
@@ -57,7 +57,7 @@ class NotificationStore:
         return _to_model(row) if row is not None else None
 
     def save_subscription(self, subscription: NotificationSubscription) -> NotificationSubscription:
-        with self._session_factory.begin() as db:
+        with saving_secrets(), self._session_factory.begin() as db:
             db.merge(_to_row(subscription))
         return subscription
 

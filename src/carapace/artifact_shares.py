@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from pydantic import BaseModel
 from sqlalchemy import select
 
-from .database.engine import SessionFactory
+from .database.engine import SessionFactory, saving_secrets
 from .database.models import ArtifactRow
 
 
@@ -27,7 +27,7 @@ class ArtifactShareStore:
             return ArtifactShare.model_validate(row, from_attributes=True) if row is not None else None
 
     def enable(self, owner: str, slug: str) -> ArtifactShare:
-        with self._session_factory.begin() as db:
+        with saving_secrets(), self._session_factory.begin() as db:
             row = db.get(ArtifactRow, (owner, slug))
             if row is None:
                 row = ArtifactRow(owner=owner, slug=slug)

@@ -26,9 +26,10 @@ class NotificationSubscription(BaseModel):
     id: str
     user: str
     device_name: str = ""
-    endpoint: str
-    p256dh: str
-    auth: str
+    # Whoever has these can send push messages to the browser, and loguru prints the variables of a traceback.
+    endpoint: str = Field(repr=False)
+    p256dh: str = Field(repr=False)
+    auth: str = Field(repr=False)
     notification_prefs: Annotated[NotificationPreferences, Field(default_factory=NotificationPreferences)]
     subscribed_at: datetime
     last_heartbeat: datetime | None = None

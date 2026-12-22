@@ -257,7 +257,9 @@ class CodexAccounts:
         del self._pending[user]
         with _token_request():
             credentials = await pending.flow.exchange_code(code)
-        connection = self._store.connect(user, credentials, email=_email_from_access_token(credentials.access_token))
+        email = _email_from_access_token(credentials.access_token)
+        # The token must not be in this line: loguru prints the values of the lines in a traceback.
+        connection = self._store.connect(user, credentials, email=email)
         # The cached provider holds the previous login in memory and would keep using it.
         self._providers.pop(user, None)
         return connection

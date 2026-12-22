@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
+from types import TracebackType
 from typing import Any
 
 from sqlalchemy import Connection, CursorResult, Engine, Result, create_engine, event
@@ -30,18 +31,29 @@ class SecretNotSavedError(RuntimeError):
     """The database rejected a write that has a secret in its values."""
 
 
-@contextmanager
-def saving_secrets() -> Generator[None]:
+class saving_secrets:  # noqa: N801 - reads like contextlib.suppress
     """Put around a transaction that writes secrets: reports a database error without the values.
 
     ``hide_parameters`` keeps them out of SQLAlchemy's message only. loguru also prints the variables of SQLAlchemy's
-    frames, and PostgreSQL quotes the failing row, so the new error has neither the original's frames nor its text.
+    frames, and PostgreSQL quotes the failing row, so nothing of the original error is left in the new one. That is also
+    why this is no ``@contextmanager``: contextlib's frame has the original error in a variable.
     """
-    try:
-        yield
-    except SQLAlchemyError as exc:
+
+    def __enter__(self) -> None:
+        pass
+
+    def __exit__(
+        self, _type: type[BaseException] | None, exc: BaseException | None, _traceback: TracebackType | None
+    ) -> None:
+        if not isinstance(exc, SQLAlchemyError):
+            return
         reason = exc.orig if isinstance(exc, DBAPIError) else exc
-        raise SecretNotSavedError(f"The database rejected the change ({type(reason).__name__})") from None
+        error = SecretNotSavedError(f"The database rejected the change ({type(reason).__name__})")
+        try:
+            raise error
+        finally:
+            # "from None" only hides it, and Starlette's middleware raises errors again "from" their context.
+            error.__context__ = None
 
 
 def _is_sqlite(url: str) -> bool:

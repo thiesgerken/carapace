@@ -18,7 +18,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from .config import resolve_knowledge_repos_dir
-from .database.engine import SessionFactory, affected_rows
+from .database.engine import SessionFactory, affected_rows, saving_secrets
 from .database.models import AuthSessionRow, DeletedUsername, User
 from .models.config import AuthConfig
 from .models.user import UserConfig
@@ -43,7 +43,7 @@ class UserIdentity(BaseModel):
 
 
 class AuthUser(BaseModel):
-    password_hash: str
+    password_hash: str = Field(repr=False)
     enabled: bool = True
     token_version: int = 1
     display_name: str = ""
@@ -214,7 +214,7 @@ class AuthStore:
 
     def rollback_user_change(self, username: str, changed: AuthUser, previous: AuthUser) -> None:
         """Undo only the write whose Git setup failed, never a later edit or deletion."""
-        with self._session_factory.begin() as db:
+        with saving_secrets(), self._session_factory.begin() as db:
             row = db.get(User, normalize_username(username), with_for_update=True)
             if row is None or row.created_at != changed.created_at:
                 return
@@ -262,7 +262,7 @@ class AuthStore:
 
     def ensure_bootstrap_admin(self) -> AuthUser | None:
         now = datetime.now(tz=UTC)
-        with self._lock, self._session_factory.begin() as db:
+        with self._lock, saving_secrets(), self._session_factory.begin() as db:
             rows = db.scalars(select(User)).all()
             if any(row.enabled and has_admin_role(list(row.roles)) for row in rows):
                 return None
@@ -320,14 +320,14 @@ class AuthStore:
             password_changed_at=now,
             config=config or UserConfig(),
         )
-        with self._session_factory.begin() as db:
+        with saving_secrets(), self._session_factory.begin() as db:
             self._check_new_username(db, key, provisioned_repo)
             db.add(_user_to_row(key, user))
         return user
 
     def update_user(self, username: str, updates: dict[str, Any]) -> AuthUser:
         key = normalize_username(username)
-        with self._session_factory.begin() as db:
+        with saving_secrets(), self._session_factory.begin() as db:
             existing = db.get(User, key)
             if existing is None:
                 raise KeyError(key)
@@ -352,7 +352,7 @@ class AuthStore:
         key = normalize_username(username)
         password_hash = hash_password(password)
         now = datetime.now(tz=UTC)
-        with self._session_factory.begin() as db:
+        with saving_secrets(), self._session_factory.begin() as db:
             existing = db.get(User, key)
             if existing is None:
                 raise KeyError(key)
