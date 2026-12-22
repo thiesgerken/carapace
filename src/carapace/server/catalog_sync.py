@@ -52,7 +52,14 @@ async def sync_connection(connection: ModelConnection) -> None:
 
 
 async def sync_catalogs() -> None:
-    """Sync all connections at once, so that a slow or failing one does not hold up the others."""
+    """Sync all connections at once, so that a slow or failing one does not hold up the others.
+
+    Only once an admin has saved a catalog: a sync stores the whole agent config, and an instance that runs on the
+    built-in models would then miss the newer ones of later releases.
+    """
+    _, stored_models = server._platform_store.load_catalog()
+    if not stored_models:
+        return
     connections = [connection for connection in server._config.agent.connections if has_catalog(connection)]
     results = await asyncio.gather(*map(sync_connection, connections), return_exceptions=True)
     for connection, result in zip(connections, results, strict=True):

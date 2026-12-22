@@ -2160,6 +2160,31 @@ def test_models_are_not_added_to_a_connection_that_changed_meanwhile(client, adm
     assert resp.json()["detail"] == "Local was changed meanwhile. Try again."
 
 
+async def test_the_daily_sync_leaves_the_built_in_models_out_of_a_fresh_database(
+    client, admin_auth_headers, monkeypatch
+):
+    asked: list[str] = []
+
+    async def fetch(base_url: str, _api_key: str | None) -> list[CatalogModel]:
+        asked.append(base_url)
+        return [CatalogModel(name="claude-sonnet-4-6", context_window=1_000_000)]
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "works")
+    monkeypatch.setattr(model_catalogs, "fetch_anthropic_catalog", fetch)
+
+    await catalog_sync.sync_catalogs()
+
+    store = srv._platform_store
+    assert (asked, store.load_catalog(), store.load_section("agent"), store.load_syncs()) == ([], ([], []), None, {})
+
+    # An admin's own sync stores it, and from then on the daily one keeps it up to date.
+    [sonnet] = [m for m in _sync(client, admin_auth_headers, "anthropic")["models"] if m["name"] == "claude-sonnet-4-6"]
+    assert sonnet["catalog"]["context_window"] == 1_000_000
+    assert len(store.load_catalog()[1]) == len(srv._config.agent.available_models)
+    await catalog_sync.sync_catalogs()
+    assert len(asked) == 2
+
+
 async def test_no_error_ends_the_daily_sync(client, admin_auth_headers, litellm_offers, monkeypatch, tmp_path):
     _add_proxy(client, admin_auth_headers)
     # A folder exists, but can't be read as a file.
