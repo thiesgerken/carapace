@@ -1786,7 +1786,7 @@ def test_admin_adds_a_connection_and_models_to_it(client, admin_auth_headers):
     assert _connection(resp, "proxy") == _LOCAL | {
         "prefix": "proxy",
         "type": "litellm",
-        "other_provider": None,
+        "provider": "openai-chat",
         "api_key": {"source": "raw", "value": None, "configured": True},
         "models": [],
     }

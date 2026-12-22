@@ -5,7 +5,7 @@ import { useCallback, useState } from "react";
 
 import {
   getPlatformDefaults,
-  getPlatformModels,
+  getPlatformCatalog,
   updatePlatformDefaults,
   type AvailableModelInfo,
   type PlatformDefaultModelsSettings,
@@ -124,8 +124,8 @@ export function AdminDefaultsView({ server, token }: { server: string; token: st
   const [modelOptions, setModelOptions] = useState<AvailableModelInfo[]>([]);
 
   const load = useCallback(async () => {
-    const [defaults, models] = await Promise.all([getPlatformDefaults(server, token), getPlatformModels(server, token)]);
-    setModelOptions(models.filter((model) => model.enabled));
+    const [defaults, connections] = await Promise.all([getPlatformDefaults(server, token), getPlatformCatalog(server, token)]);
+    setModelOptions(connections.flatMap(({ provider, models }) => models.filter(({ enabled }) => enabled).map((model) => ({ ...model, provider }))));
     return draftFromDefaults(defaults);
   }, [server, token]);
   const form = usePlatformForm<DefaultsDraft>(load, async (draft) => (

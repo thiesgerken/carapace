@@ -1,41 +1,41 @@
 "use client";
 
-import { Ban, Brain, BrainCircuit, ChevronDown, Cloud, Copy, Eye, KeyRound, Plus, StretchHorizontal, Trash2 } from "lucide-react";
+import { Ban, Brain, BrainCircuit, ChevronDown, Copy, Eye, FileText, KeyRound, Pencil, Plus, StretchHorizontal, Terminal, Trash2 } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { type ComponentType, useCallback, useId, useRef, useState } from "react";
+import { type ComponentType, useCallback, useState } from "react";
 
 import {
-  getPlatformModels,
+  getPlatformCatalog,
+  removePlatformConnection,
   updatePlatformModels,
+  type PlatformConnectionInfo,
   type PlatformModelEntryInfo,
   type PlatformModelEntryInput,
 } from "@/lib/api";
-import { Field, inputClassName, numericLimit, PlatformForm, Section, TextInput, usePlatformForm, type Translate } from "@/components/platform-form";
+import { ConnectionDialog, hasOpenAIApi } from "@/components/connection-dialog";
+import { Field, inputClassName, numericLimit, PlatformForm, TextInput, usePlatformForm, type Translate } from "@/components/platform-form";
 import { SwitchTrack } from "@/components/switch-row";
 import { cn } from "@/lib/utils";
 
-type SecretSource = "none" | "raw" | "env" | "file";
 type ThinkingDraft = "" | "true" | "false" | "minimal" | "low" | "medium" | "high" | "xhigh";
 
 export interface ModelDraft {
   rowId: string;
-  provider: string;
+  /** Null until the model is stored: only then its name can still change. */
+  id: string | null;
+  /** The connection's prefix. */
+  connection: string;
   name: string;
-  id: string;
   maxInputTokens: string;
   compactionThresholdTokens: string;
   thinking: ThinkingDraft;
   thinkingBudgetTokens: string;
-  baseUrl: string;
   vision: boolean;
   enabled: boolean;
-  apiKeySource: SecretSource;
-  apiKeyValue: string;
-  apiKeyConfigured: boolean;
-  apiKeyConfiguredSource: SecretSource;
 }
 
 interface CatalogDraft {
+  connections: PlatformConnectionInfo[];
   models: ModelDraft[];
 }
 
@@ -47,7 +47,6 @@ interface SummaryBadge {
   icon?: BadgeIcon;
 }
 
-const providerPresets = ["anthropic", "google-gla", "google-vertex", "openai", "openai-chat", "openai-codex", "openrouter"];
 const thinkingOptions: ThinkingDraft[] = ["", "true", "false", "minimal", "low", "medium", "high", "xhigh"];
 
 const disabledBadgeClassName = "rounded-md bg-warning/10 px-2 py-0.5 text-xs text-warning";
@@ -61,23 +60,7 @@ function nextModelDraftId(): string {
 }
 
 function baseUrlHost(baseUrl: string): string {
-  const trimmed = baseUrl.trim();
-  if (!trimmed) return "";
-  try {
-    return new URL(trimmed).hostname;
-  } catch {
-    try {
-      return new URL(`http://${trimmed}`).hostname;
-    } catch {
-      return "";
-    }
-  }
-}
-
-function providerBadgeLabel(provider: string, baseUrl: string): string {
-  const providerName = provider.trim();
-  const host = baseUrlHost(baseUrl);
-  return host ? `${providerName} @ ${host}` : providerName;
+  return URL.canParse(baseUrl) ? new URL(baseUrl).host : baseUrl;
 }
 
 function compactTokenCount(value: string): string {
@@ -101,85 +84,36 @@ function thinkingBadgeLabel(thinking: ThinkingDraft, thinkingBudgetTokens: strin
   return budget ? `${label}: ${tokenLabel(budget, t)}` : label;
 }
 
-function modelId(model: Pick<ModelDraft, "provider" | "name" | "id">): string {
-  return model.id.trim() || `${model.provider.trim()}:${model.name.trim()}`;
+function modelId(model: Pick<ModelDraft, "connection" | "name" | "id">): string {
+  return model.id ?? `${model.connection}:${model.name.trim()}`;
 }
 
-function compareModelText(left: string, right: string): number {
-  return left.localeCompare(right, undefined, { sensitivity: "base" });
-}
-
-function isIncompleteModelDraft(model: Pick<ModelDraft, "provider" | "name">): boolean {
-  return !model.provider.trim() || !model.name.trim();
-}
-
+/** New models first, in the order they were added, then the stored ones by ID. */
 export function sortModelDrafts(models: ModelDraft[]): ModelDraft[] {
   return [...models].sort((left, right) => {
-    const leftIncomplete = isIncompleteModelDraft(left);
-    const rightIncomplete = isIncompleteModelDraft(right);
-    if (leftIncomplete !== rightIncomplete) {
-      return leftIncomplete ? -1 : 1;
-    }
-    if (leftIncomplete && rightIncomplete) {
-      return 0;
-    }
-
-    const providerOrder = compareModelText(left.provider.trim(), right.provider.trim());
-    if (providerOrder !== 0) return providerOrder;
-
-    const nameOrder = compareModelText(left.name.trim(), right.name.trim());
-    if (nameOrder !== 0) return nameOrder;
-
-    return compareModelText(modelId(left), modelId(right));
+    if (left.id === null || right.id === null) return Number(left.id !== null) - Number(right.id !== null);
+    return left.id.localeCompare(right.id, undefined, { sensitivity: "base" });
   });
 }
 
-function isOpenAICompatibleProvider(provider: string): boolean {
-  const normalized = provider.trim().toLowerCase();
-  return normalized === "openai" || normalized === "openai-chat";
-}
-
-function supportsModelApiKey(provider: string): boolean {
-  const normalized = provider.trim().toLowerCase();
-  return isOpenAICompatibleProvider(normalized) || normalized === "openrouter";
-}
-
-function hasReusableRawSecret(model: Pick<ModelDraft, "apiKeyConfigured" | "apiKeyConfiguredSource">): boolean {
-  return model.apiKeyConfigured && model.apiKeyConfiguredSource === "raw";
-}
-
-function apiKeySourceChangePatch(model: ModelDraft, apiKeySource: SecretSource): Partial<ModelDraft> {
-  return {
-    apiKeySource,
-    apiKeyValue: "",
-    apiKeyConfigured: model.apiKeyConfigured,
-    apiKeyConfiguredSource: model.apiKeyConfiguredSource,
-  };
-}
-
-function modelDraftFromSettings(model: PlatformModelEntryInfo): ModelDraft {
-  const apiKeySource = model.api_key.source ?? "none";
+function modelDraftFromSettings(connection: string, model: PlatformModelEntryInfo): ModelDraft {
   return {
     rowId: nextModelDraftId(),
-    provider: model.provider,
+    id: model.id,
+    connection,
     name: model.name,
-    id: model.id === `${model.provider}:${model.name}` ? "" : model.id,
     maxInputTokens: model.max_input_tokens?.toString() ?? "",
     compactionThresholdTokens: model.compaction_threshold_tokens?.toString() ?? "",
     thinking: model.thinking === true ? "true" : model.thinking === false ? "false" : model.thinking ?? "",
     thinkingBudgetTokens: model.thinking_budget_tokens?.toString() ?? "",
-    baseUrl: model.base_url ?? "",
-    vision: model.vision ?? false,
+    vision: model.vision,
     enabled: model.enabled,
-    apiKeySource,
-    apiKeyValue: apiKeySource === "raw" ? "" : model.api_key.value ?? "",
-    apiKeyConfigured: model.api_key.configured,
-    apiKeyConfiguredSource: model.api_key.configured ? apiKeySource : "none",
   };
 }
 
-function draftFromCatalog(models: PlatformModelEntryInfo[]): CatalogDraft {
-  return { models: sortModelDrafts(models.map(modelDraftFromSettings)) };
+function draftFromCatalog(connections: PlatformConnectionInfo[]): CatalogDraft {
+  const models = connections.flatMap(({ prefix, models: entries }) => entries.map((model) => modelDraftFromSettings(prefix, model)));
+  return { connections, models: sortModelDrafts(models) };
 }
 
 // Mirrors default_compaction_threshold in src/carapace/models/config.py.
@@ -204,129 +138,194 @@ function thinkingFromDraft(value: ThinkingDraft): PlatformModelEntryInput["think
   return value;
 }
 
-export function modelsFromDraft(models: ModelDraft[], t: Translate): PlatformModelEntryInput[] {
+export function modelsFromDraft({ connections, models }: CatalogDraft, t: Translate): PlatformModelEntryInput[] {
   const ids = new Set<string>();
-  return models.map((model, index) => {
-    const provider = model.provider.trim();
+  return models.map((model) => {
+    const connection = connections.find(({ prefix }) => prefix === model.connection);
+    if (!connection) throw new Error(`Model ${modelId(model)} has no connection`);
     const name = model.name.trim();
-    const id = model.id.trim() || null;
-    if (!provider) throw new Error(t("errors.providerRequired", { index: index + 1 }));
-    if (!name) throw new Error(t("errors.nameRequired", { index: index + 1 }));
-    const effectiveId = id ?? `${provider}:${name}`;
-    if (ids.has(effectiveId)) throw new Error(t("errors.duplicateModel", { id: effectiveId }));
-    ids.add(effectiveId);
-    const openAICompatible = isOpenAICompatibleProvider(provider);
-    const modelApiKeySupported = supportsModelApiKey(provider);
-    if (modelApiKeySupported && model.apiKeySource === "raw" && !model.apiKeyValue.trim() && !hasReusableRawSecret(model)) {
-      throw new Error(t("errors.rawSecretRequired", { id: effectiveId }));
-    }
-    if (modelApiKeySupported && (model.apiKeySource === "env" || model.apiKeySource === "file") && !model.apiKeyValue.trim()) {
-      throw new Error(t("errors.secretValueRequired", { id: effectiveId }));
-    }
-
-    const entry: PlatformModelEntryInput = {
-      provider,
+    if (!name) throw new Error(t("errors.nameRequired", { connection: connection.name }));
+    const id = modelId(model);
+    if (ids.has(id)) throw new Error(t("errors.duplicateModel", { id }));
+    ids.add(id);
+    return {
+      id: model.id,
+      connection: model.connection,
       name,
-      id,
       max_input_tokens: numericLimit(model.maxInputTokens, t("fields.maxInputTokens"), t),
       compaction_threshold_tokens: numericLimit(model.compactionThresholdTokens, t("fields.compactionThresholdTokens"), t),
       thinking: thinkingFromDraft(model.thinking),
+      thinking_budget_tokens: hasOpenAIApi(connection.type)
+        ? nonNegativeLimit(model.thinkingBudgetTokens, t("fields.thinkingBudgetTokens"), t)
+        : null,
       vision: model.vision,
       enabled: model.enabled,
     };
-    if (openAICompatible) {
-      entry.thinking_budget_tokens = nonNegativeLimit(model.thinkingBudgetTokens, t("fields.thinkingBudgetTokens"), t);
-      entry.base_url = model.baseUrl.trim() || null;
-    }
-    if (modelApiKeySupported) {
-      entry.api_key = model.apiKeySource === "none"
-        ? { source: null }
-        : {
-            source: model.apiKeySource,
-            ...(model.apiKeyValue.trim() ? { value: model.apiKeyValue.trim() } : {}),
-          };
-    }
-    return entry;
   });
 }
 
-function newModelDraft(): ModelDraft {
+function newModelDraft(connection: string): ModelDraft {
   return {
     rowId: nextModelDraftId(),
-    provider: "openai",
+    id: null,
+    connection,
     name: "",
-    id: "",
     maxInputTokens: "",
     compactionThresholdTokens: "",
     thinking: "",
     thinkingBudgetTokens: "",
-    baseUrl: "",
     vision: false,
     enabled: true,
-    apiKeySource: "none",
-    apiKeyValue: "",
-    apiKeyConfigured: false,
-    apiKeyConfiguredSource: "none",
   };
 }
 
-// ponytail: everything but the stored secret is copied; the suffixed name/id keep the duplicate from colliding.
+/** A new model with the settings of *model*; the suffixed name keeps the two IDs apart. */
 function copyModelDraft(model: ModelDraft, t: Translate): ModelDraft {
-  const suffix = t("actions.copySuffix");
-  return {
-    ...model,
-    rowId: nextModelDraftId(),
-    name: `${model.name} ${suffix}`,
-    id: model.id.trim() ? `${model.id} ${suffix}` : "",
-    apiKeyValue: "",
-    apiKeyConfigured: false,
-    apiKeyConfiguredSource: "none",
-  };
+  return { ...model, rowId: nextModelDraftId(), id: null, name: `${model.name} ${t("actions.copySuffix")}` };
+}
+
+/** Takes over a changed set of connections. Unsaved edits of the models that are left stay. */
+function withConnections(draft: CatalogDraft, connections: PlatformConnectionInfo[]): CatalogDraft {
+  const prefixes = new Set(connections.map(({ prefix }) => prefix));
+  return { connections, models: draft.models.filter((model) => prefixes.has(model.connection)) };
 }
 
 export function AdminModelsView({ server, token }: { server: string; token: string }) {
   const t = useTranslations("platformSettings");
   const [copiedRowIds, setCopiedRowIds] = useState<Set<string>>(new Set());
+  // The connection being edited, or "new".
+  const [editing, setEditing] = useState<PlatformConnectionInfo | "new" | null>(null);
+  const [removeError, setRemoveError] = useState<{ prefix: string; message: string } | null>(null);
 
-  const load = useCallback(async () => draftFromCatalog(await getPlatformModels(server, token)), [server, token]);
+  const load = useCallback(async () => draftFromCatalog(await getPlatformCatalog(server, token)), [server, token]);
   const form = usePlatformForm<CatalogDraft>(load, async (draft) => (
-    draftFromCatalog(await updatePlatformModels(server, token, modelsFromDraft(draft.models, t)))
+    draftFromCatalog(await updatePlatformModels(server, token, modelsFromDraft(draft, t)))
   ));
-  const { saving, updateDraft } = form;
+  const { draft, saving, updateDraft, applyStored } = form;
+
+  async function removeConnection({ prefix, name, models }: PlatformConnectionInfo): Promise<void> {
+    if (!window.confirm(t("connection.confirmRemove", { name, count: models.length }))) return;
+    setRemoveError(null);
+    try {
+      const connections = await removePlatformConnection(server, token, prefix);
+      applyStored((draft) => withConnections(draft, connections));
+    } catch (error) {
+      setRemoveError({ prefix, message: error instanceof Error ? error.message : String(error) });
+    }
+  }
 
   return (
-    <PlatformForm form={form}>
-      {({ models }) => (
-        <Section
-          title={t("sections.catalog")}
-          action={(
-            <SecondaryButton disabled={saving} onClick={() => updateDraft({ models: [newModelDraft(), ...models] })}>
-              <Plus className="h-4 w-4" />
-              {t("actions.addModel")}
-            </SecondaryButton>
-          )}
-        >
-          <div className="space-y-3">
-            {models.map((model) => (
-              <ModelRow
-                key={model.rowId}
-                model={model}
+    <>
+      <PlatformForm form={form}>
+        {({ connections, models }) => (
+          <>
+            <div className="flex justify-end">
+              <SecondaryButton disabled={saving} onClick={() => setEditing("new")}>
+                <Plus className="h-4 w-4" />
+                {t("connection.addTitle")}
+              </SecondaryButton>
+            </div>
+            {connections.map((connection) => (
+              <ConnectionSection
+                key={connection.prefix}
+                connection={connection}
                 disabled={saving}
-                defaultOpen={copiedRowIds.has(model.rowId)}
-                onChange={(patch) => updateDraft({ models: models.map((item) => item.rowId === model.rowId ? { ...item, ...patch } : item) })}
-                onRemove={() => updateDraft({ models: models.filter((item) => item.rowId !== model.rowId) })}
-                onCopy={() => {
-                  const copy = copyModelDraft(model, t);
-                  setCopiedRowIds((previous) => new Set(previous).add(copy.rowId));
-                  updateDraft({ models: [copy, ...models] });
-                }}
-                t={t}
-              />
+                error={removeError?.prefix === connection.prefix ? removeError.message : null}
+                onEdit={() => setEditing(connection)}
+                onRemove={() => void removeConnection(connection)}
+                onAddModel={() => updateDraft({ models: [newModelDraft(connection.prefix), ...models] })}
+              >
+                {models.filter((model) => model.connection === connection.prefix).map((model) => (
+                  <ModelRow
+                    key={model.rowId}
+                    model={model}
+                    hasThinkingBudget={hasOpenAIApi(connection.type)}
+                    disabled={saving}
+                    defaultOpen={copiedRowIds.has(model.rowId)}
+                    onChange={(patch) => updateDraft({ models: models.map((item) => item.rowId === model.rowId ? { ...item, ...patch } : item) })}
+                    onRemove={() => updateDraft({ models: models.filter((item) => item.rowId !== model.rowId) })}
+                    onCopy={() => {
+                      const copy = copyModelDraft(model, t);
+                      setCopiedRowIds((previous) => new Set(previous).add(copy.rowId));
+                      updateDraft({ models: [copy, ...models] });
+                    }}
+                    t={t}
+                  />
+                ))}
+              </ConnectionSection>
             ))}
-          </div>
-        </Section>
-      )}
-    </PlatformForm>
+          </>
+        )}
+      </PlatformForm>
+      {/* Outside the page's form: the dialog has one of its own. */}
+      {editing && draft ? (
+        <ConnectionDialog
+          server={server}
+          token={token}
+          connection={editing === "new" ? null : editing}
+          takenPrefixes={draft.connections.map(({ prefix }) => prefix)}
+          onClose={() => setEditing(null)}
+          onSaved={(changed) => applyStored((current) => withConnections(current, changed))}
+        />
+      ) : null}
+    </>
+  );
+}
+
+function ConnectionSection({ connection, disabled, error, onEdit, onRemove, onAddModel, children }: {
+  connection: PlatformConnectionInfo;
+  disabled: boolean;
+  error: string | null;
+  onEdit: () => void;
+  onRemove: () => void;
+  onAddModel: () => void;
+  children: React.ReactNode[];
+}) {
+  const t = useTranslations("platformSettings.connection");
+  const { type, name, base_url: baseUrl, provider } = connection;
+  const typeLabel = type === "other" ? provider : t(`types.${type}`);
+  const details = [typeLabel === name ? null : typeLabel, baseUrl ? baseUrlHost(baseUrl) : null].filter((detail) => detail && detail !== name);
+  const iconButton = "inline-flex h-10 w-10 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50";
+  return (
+    <section aria-label={name} className="rounded-2xl bg-surface p-4 sm:p-5">
+      <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2">
+        <div className="min-w-0 flex-1 basis-48">
+          <h2 className="break-words text-sm font-semibold text-foreground">{name}</h2>
+          {details.length ? <p className="break-all text-xs text-muted-foreground">{details.join(" · ")}</p> : null}
+        </div>
+        <ConnectionKey connection={connection} />
+        <div className="flex items-center gap-1">
+          <SecondaryButton disabled={disabled} onClick={onAddModel}>
+            <Plus className="h-4 w-4" />
+            {t("addModel")}
+          </SecondaryButton>
+          <button type="button" disabled={disabled} onClick={onEdit} title={t("editTitle")} aria-label={t("edit", { name })} className={cn(iconButton, "hover:text-foreground")}>
+            <Pencil className="h-4 w-4" />
+          </button>
+          <button type="button" disabled={disabled} onClick={onRemove} title={t("removeTitle")} aria-label={t("remove", { name })} className={cn(iconButton, "hover:text-destructive")}>
+            <Trash2 className="h-4 w-4" />
+          </button>
+        </div>
+      </div>
+      {error ? <p role="alert" className="mb-3 text-sm text-destructive">{error}</p> : null}
+      {children.length ? <div className="space-y-3">{children}</div> : <p className="text-sm text-muted-foreground">{t("noModels")}</p>}
+    </section>
+  );
+}
+
+const KEY_ICONS = { raw: KeyRound, env: Terminal, file: FileText };
+
+/** Where the key comes from. Nothing without a key of its own: that is the provider's default from the environment. */
+function ConnectionKey({ connection: { type, api_key: key } }: { connection: PlatformConnectionInfo }) {
+  const t = useTranslations("platformSettings.connection");
+  if (type === "chatgpt") return <span className="text-xs text-muted-foreground">{t("perUser")}</span>;
+  if (!key.source) return null;
+  const Icon = KEY_ICONS[key.source];
+  return (
+    <span className={cn("inline-flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground", key.source !== "raw" && "break-all font-mono")}>
+      <Icon className="h-3.5 w-3.5 shrink-0" />
+      {key.source === "raw" ? t("keyStored") : key.value}
+    </span>
   );
 }
 
@@ -338,103 +337,17 @@ function SecondaryButton({ children, disabled, onClick }: { children: React.Reac
   );
 }
 
-function ProviderInput({ value, disabled, onChange }: { value: string; disabled: boolean; onChange: (value: string) => void }) {
-  const [open, setOpen] = useState(false);
-  const listId = useId();
-  const inputRef = useRef<HTMLInputElement>(null);
-  const wrapperRef = useRef<HTMLDivElement>(null);
-
-  function closeWhenFocusLeaves(event: React.FocusEvent<HTMLDivElement>): void {
-    const nextTarget = event.relatedTarget;
-    if (nextTarget instanceof Node && wrapperRef.current?.contains(nextTarget)) return;
-    setOpen(false);
-  }
-
-  function toggleDropdown(): void {
-    if (disabled) return;
-    setOpen((current) => !current);
-    window.setTimeout(() => inputRef.current?.focus(), 0);
-  }
-
-  return (
-    <div ref={wrapperRef} className="relative" onBlur={closeWhenFocusLeaves}>
-      <input
-        ref={inputRef}
-        type="text"
-        value={value}
-        disabled={disabled}
-        role="combobox"
-        aria-expanded={open}
-        aria-controls={listId}
-        aria-haspopup="listbox"
-        aria-autocomplete="list"
-        onFocus={() => setOpen(true)}
-        onKeyDown={(event) => {
-          if (event.key === "ArrowDown") setOpen(true);
-          if (event.key === "Escape") setOpen(false);
-        }}
-        onChange={(event) => onChange(event.target.value)}
-        className={cn(inputClassName, "pr-10")}
-      />
-      <button
-        type="button"
-        disabled={disabled}
-        aria-label="Provider presets"
-        aria-expanded={open}
-        onMouseDown={(event) => event.preventDefault()}
-        onClick={toggleDropdown}
-        className="absolute right-1 top-1/2 inline-flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
-      >
-        <ChevronDown className={cn("h-4 w-4 transition-transform", open ? "rotate-180" : null)} />
-      </button>
-      {open ? (
-        <div id={listId} role="listbox" className="absolute z-30 mt-2 max-h-56 w-full overflow-y-auto rounded-xl border border-border bg-background p-1 shadow-xl">
-          {providerPresets.map((provider) => (
-            <button
-              key={provider}
-              type="button"
-              role="option"
-              aria-selected={provider === value}
-              className={cn(
-                "block w-full rounded-lg px-2.5 py-2 text-left font-mono text-sm transition-colors focus:outline-none",
-                provider === value ? "bg-accent text-accent-foreground" : "hover:bg-accent/50 focus:bg-accent/50",
-              )}
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => {
-                onChange(provider);
-                setOpen(false);
-                inputRef.current?.focus();
-              }}
-            >
-              {provider}
-            </button>
-          ))}
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-export function ModelRow({ model, disabled, defaultOpen = false, onChange, onRemove, onCopy, t }: { model: ModelDraft; disabled: boolean; defaultOpen?: boolean; onChange: (patch: Partial<ModelDraft>) => void; onRemove: () => void; onCopy: () => void; t: Translate }) {
-  const incomplete = isIncompleteModelDraft(model);
+export function ModelRow({ model, hasThinkingBudget, disabled, defaultOpen = false, onChange, onRemove, onCopy, t }: { model: ModelDraft; hasThinkingBudget: boolean; disabled: boolean; defaultOpen?: boolean; onChange: (patch: Partial<ModelDraft>) => void; onRemove: () => void; onCopy: () => void; t: Translate }) {
+  const incomplete = !model.name.trim();
   const [expanded, setExpanded] = useState(incomplete || defaultOpen);
   const open = expanded || incomplete;
-  const effectiveId = modelId(model);
-  const summaryId = model.name.trim() ? effectiveId : t("placeholders.generatedId");
-  const provider = model.provider.trim();
-  const openAICompatible = isOpenAICompatibleProvider(provider);
-  const modelApiKeySupported = supportsModelApiKey(provider);
-  const openAIFieldsDisabled = disabled || !openAICompatible;
-  const apiKeyFieldsDisabled = disabled || !modelApiKeySupported;
-  const providerLabel = providerBadgeLabel(provider, openAICompatible ? model.baseUrl : "");
   const summaryBadges: SummaryBadge[] = [];
-  if (provider) summaryBadges.push({ label: providerLabel, className: neutralBadgeClassName, icon: Cloud });
-  if (model.name.trim()) summaryBadges.push({ label: model.name.trim(), className: neutralBadgeClassName, icon: BrainCircuit });
+  // The provider's name of the model, where the ID doesn't show it.
+  if (model.id && !model.id.endsWith(`:${model.name}`)) summaryBadges.push({ label: model.name, className: neutralBadgeClassName, icon: BrainCircuit });
   if (model.maxInputTokens.trim()) summaryBadges.push({ label: tokenLabel(compactTokenCount(model.maxInputTokens), t), className: neutralBadgeClassName, icon: StretchHorizontal });
-  if (model.thinking || (openAICompatible && model.thinkingBudgetTokens.trim())) summaryBadges.push({ label: thinkingBadgeLabel(model.thinking, openAICompatible ? model.thinkingBudgetTokens : "", t), className: neutralBadgeClassName, icon: Brain });
+  if (model.thinking || (hasThinkingBudget && model.thinkingBudgetTokens.trim())) summaryBadges.push({ label: thinkingBadgeLabel(model.thinking, hasThinkingBudget ? model.thinkingBudgetTokens : "", t), className: neutralBadgeClassName, icon: Brain });
   if (model.vision) summaryBadges.push({ label: t("fields.vision"), className: neutralBadgeClassName, icon: Eye });
   if (!model.enabled) summaryBadges.push({ label: t("fields.disabled"), className: disabledBadgeClassName, icon: Ban });
-  const rawSecretConfigured = model.apiKeySource === "raw" && hasReusableRawSecret(model);
   return (
     <details
       className="group rounded-lg border border-border bg-background"
@@ -451,7 +364,7 @@ export function ModelRow({ model, disabled, defaultOpen = false, onChange, onRem
     >
       <summary className="flex cursor-pointer list-none items-center justify-between gap-3 p-4 outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/30 [&::-webkit-details-marker]:hidden">
         <div className="min-w-0 space-y-2">
-          <div className="break-all font-mono text-sm font-medium">{summaryId}</div>
+          <div className="break-all font-mono text-sm font-medium">{modelId(model)}</div>
           {summaryBadges.length ? (
             <div className="flex flex-wrap gap-1.5">
               {summaryBadges.map((badge) => {
@@ -477,11 +390,7 @@ export function ModelRow({ model, disabled, defaultOpen = false, onChange, onRem
         </div>
       </summary>
       <div className="grid gap-4 border-t border-border p-4 md:grid-cols-2 lg:grid-cols-3">
-        <Field label={t("fields.provider")}>
-          <ProviderInput value={model.provider} disabled={disabled} onChange={(provider) => onChange({ provider })} />
-        </Field>
-        <TextInput label={t("fields.name")} value={model.name} disabled={disabled} onChange={(name) => onChange({ name })} />
-        <TextInput label={t("fields.id")} value={model.id} disabled={disabled} placeholder={t("placeholders.generatedId")} onChange={(id) => onChange({ id })} />
+        <TextInput label={t("fields.name")} title={model.id ? t("fields.nameFixedHint") : undefined} value={model.name} disabled={disabled || model.id !== null} onChange={(name) => onChange({ name })} />
         <TextInput label={t("fields.maxInputTokens")} value={model.maxInputTokens} disabled={disabled} onChange={(maxInputTokens) => onChange({ maxInputTokens })} />
         <TextInput label={t("fields.compactionThresholdTokens")} title={t("fields.compactionThresholdTokensHint")} value={model.compactionThresholdTokens} disabled={disabled} placeholder={t("placeholders.compactionThresholdDefault", { tokens: defaultCompactionThreshold(model.maxInputTokens).toLocaleString() })} onChange={(compactionThresholdTokens) => onChange({ compactionThresholdTokens })} />
         <Field label={t("fields.thinking")}>
@@ -489,8 +398,9 @@ export function ModelRow({ model, disabled, defaultOpen = false, onChange, onRem
             {thinkingOptions.map((value) => <option key={value || "default"} value={value}>{value ? t(`thinking.${value}`) : t("thinking.default")}</option>)}
           </select>
         </Field>
-        <TextInput label={t("fields.thinkingBudgetTokens")} value={model.thinkingBudgetTokens} disabled={openAIFieldsDisabled} onChange={(thinkingBudgetTokens) => onChange({ thinkingBudgetTokens })} />
-        <TextInput label={t("fields.baseUrl")} value={model.baseUrl} disabled={openAIFieldsDisabled} onChange={(baseUrl) => onChange({ baseUrl })} />
+        {hasThinkingBudget ? (
+          <TextInput label={t("fields.thinkingBudgetTokens")} value={model.thinkingBudgetTokens} disabled={disabled} onChange={(thinkingBudgetTokens) => onChange({ thinkingBudgetTokens })} />
+        ) : null}
         <div className="block space-y-1.5">
           <span className="text-xs font-medium text-muted-foreground">{t("fields.vision")}</span>
           <button
@@ -519,30 +429,6 @@ export function ModelRow({ model, disabled, defaultOpen = false, onChange, onRem
             <span className="text-muted-foreground">{t("fields.enabledHint")}</span>
           </button>
         </div>
-        <Field label={t("fields.apiKeySource")}>
-          <select value={model.apiKeySource} disabled={apiKeyFieldsDisabled} onChange={(event) => onChange(apiKeySourceChangePatch(model, event.target.value as SecretSource))} className={inputClassName}>
-            <option value="none">{t("secretSources.none")}</option>
-            <option value="raw">{t("secretSources.raw")}</option>
-            <option value="env">{t("secretSources.env")}</option>
-            <option value="file">{t("secretSources.file")}</option>
-          </select>
-        </Field>
-        {modelApiKeySupported && model.apiKeySource !== "none" ? (
-          <Field label={model.apiKeySource === "raw" ? t("fields.apiKey") : t("fields.secretReference")}>
-            <div className="relative">
-              <KeyRound className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-              <input
-                type={model.apiKeySource === "raw" ? "password" : "text"}
-                value={model.apiKeyValue}
-                disabled={disabled}
-                placeholder={rawSecretConfigured ? t("placeholders.keepSecret") : undefined}
-                autoComplete="new-password"
-                onChange={(event) => onChange({ apiKeyValue: event.target.value })}
-                className={cn(inputClassName, "pl-9")}
-              />
-            </div>
-          </Field>
-        ) : null}
       </div>
     </details>
   );

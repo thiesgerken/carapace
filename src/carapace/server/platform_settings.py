@@ -76,7 +76,8 @@ class PublicPlatformConnection(PlatformSettingsModel):
     name: str
     base_url: str | None
     api: OpenAIApi | None
-    other_provider: str | None
+    # The pydantic-ai provider that serves the models, as in GET /api/models.
+    provider: str
     api_key: PublicSecret
     models: list[PublicPlatformModelEntry]
 
@@ -204,7 +205,7 @@ def _catalog_response() -> PlatformCatalog:
                 name=connection.name,
                 base_url=connection.base_url,
                 api=connection.api,
-                other_provider=connection.other_provider,
+                provider=connection.provider,
                 api_key=_public_secret(connection.api_key),
                 models=[_public_model_entry(e) for e in entries if e.connection.prefix == connection.prefix],
             )
