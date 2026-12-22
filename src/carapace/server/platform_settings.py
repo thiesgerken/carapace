@@ -162,7 +162,7 @@ Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 class PlatformSecretInput(PlatformSettingsModel):
     source: Literal["raw", "env", "file"] | None = None
-    value: OptionalText = None
+    value: OptionalText = Field(default=None, repr=False)
 
 
 class ConnectionSettingsInput(PlatformSettingsModel):
