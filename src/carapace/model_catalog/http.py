@@ -20,12 +20,16 @@ class _ErrorBody(BaseModel):
     error: _ErrorDetail
 
 
-def _provider_message(response: httpx.Response) -> str:
+def _provider_message(response: httpx.Response, headers: Mapping[str, str]) -> str:
     """The reason in the error format that OpenAI, Anthropic, Google and most compatible servers share."""
     try:
-        return f": {_ErrorBody.model_validate_json(response.content).error.message[:300]}"
+        message = _ErrorBody.model_validate_json(response.content).error.message
     except ValidationError:
         return ""
+    for value in headers.values():
+        # A server can quote the key it got.
+        message = message.replace(value.removeprefix("Bearer "), "…")
+    return f": {message[:300]}"
 
 
 async def fetch_listing[T: BaseModel](
@@ -48,9 +52,9 @@ async def fetch_listing[T: BaseModel](
     except (httpx.HTTPError, httpx.InvalidURL) as exc:
         raise CatalogError(f"{url} is not reachable: {exc}") from exc
     if response.status_code in (httpx.codes.UNAUTHORIZED, httpx.codes.FORBIDDEN):
-        raise CatalogError(f"{url} rejected the API key (HTTP {response.status_code}){_provider_message(response)}")
+        raise CatalogError(f"{url} rejected the API key (HTTP {response.status_code})")
     if response.status_code != httpx.codes.OK:
-        raise CatalogError(f"{url} answered with HTTP {response.status_code}{_provider_message(response)}")
+        raise CatalogError(f"{url} answered with HTTP {response.status_code}{_provider_message(response, headers)}")
     try:
         return response_type.model_validate_json(response.content)
     except ValidationError as exc:

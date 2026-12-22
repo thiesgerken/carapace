@@ -1637,6 +1637,19 @@ def _use_local_model() -> None:
 
 
 _MODELS_URL = "/api/admin/platform/models"
+_OFFERED = ["claude-opus-4-6", "new", "first", "x" * 300, "qwen", "another", "gemma", "gemini/gemini-3.5-flash"]
+
+
+@pytest.fixture(autouse=True)
+def _no_real_provider(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Anthropic and OpenAI-compatible servers offer a fixed list, and no test asks a real one."""
+
+    async def fetch(_base_url: str, _api_key: str | None) -> list[CatalogModel]:
+        return [CatalogModel(name=name) for name in _OFFERED]
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
+    monkeypatch.setattr(model_catalogs, "fetch_anthropic_catalog", fetch)
+    monkeypatch.setattr(model_catalogs, "fetch_openai_compatible_catalog", fetch)
 
 
 def _add_model(client, headers, connection: str, **model: Any):
@@ -1893,6 +1906,35 @@ def test_overrides_survive_a_new_listing_and_variants_need_no_listing(client, ad
     assert models[f"proxy:{_FLASH.name}"]["compaction_threshold_tokens"] == 300_000
     assert models[f"proxy:{_FLASH.name}"]["catalog"]["context_window"] == 250_000
     assert models[f"proxy:{_FLASH.name}-off"]["catalog"]["context_window"] == 250_000
+
+
+def test_only_adding_needs_a_server_that_is_reachable(client, admin_auth_headers, monkeypatch: pytest.MonkeyPatch):
+    _use_local_model()
+
+    async def unreachable(_base_url: str, _api_key: str | None) -> list[CatalogModel]:
+        raise CatalogError("http://127.0.0.1:1234/v1/models is not reachable")
+
+    monkeypatch.setattr(model_catalogs, "fetch_openai_compatible_catalog", unreachable)
+    connection_url, model_url = "/api/admin/platform/connections/local", f"{_MODELS_URL}/local:qwen"
+    moved = {"name": "Laptop", "base_url": "http://127.0.0.1:4321/v1", "api_key": {"source": "raw", "value": "new"}}
+
+    new_connection = _LOCAL | {"prefix": "second"}
+    rejected = [
+        client.post("/api/admin/platform/connections", headers=admin_auth_headers, json=new_connection),
+        _add_model(client, admin_auth_headers, "local", name="another"),
+    ]
+    edited = client.put(connection_url, headers=admin_auth_headers, json=_LOCAL | moved)
+    changed = client.put(model_url, headers=admin_auth_headers, json={"max_input_tokens": 50_000})
+    removed = client.delete(model_url, headers=admin_auth_headers)
+
+    assert [(r.status_code, r.json()["detail"]) for r in rejected] == [
+        (422, "http://127.0.0.1:1234/v1/models is not reachable")
+    ] * 2
+    assert [r.status_code for r in (edited, changed, removed)] == [200, 200, 200]
+    assert _connection(changed, "local")["base_url"] == moved["base_url"]
+    assert _connection(changed, "local")["models"][0]["max_input_tokens"] == 50_000
+    assert _connection(removed, "local")["models"] == []
+    assert client.delete(connection_url, headers=admin_auth_headers).status_code == 200
 
 
 def test_a_change_by_another_admin_while_the_provider_answers_is_kept(

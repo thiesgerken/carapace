@@ -6,9 +6,6 @@ from pydantic import BaseModel
 from .http import fetch_listing
 from .record import CatalogModel, ModelKind
 
-# The models this key may use. The public list at /models answers without a key, so a wrong one would go unnoticed.
-_URL = "https://openrouter.ai/api/v1/models/user"
-
 _KINDS = {
     "embeddings": ModelKind.embedding,
     "image": ModelKind.image,
@@ -65,7 +62,13 @@ def _catalog_model(model: _Model) -> CatalogModel:
 
 
 async def fetch_openrouter_catalog(
-    api_key: str, *, transport: httpx.AsyncBaseTransport | None = None
+    base_url: str, api_key: str | None, *, transport: httpx.AsyncBaseTransport | None = None
 ) -> list[CatalogModel]:
-    listing = await fetch_listing(_Models, _URL, headers={"Authorization": f"Bearer {api_key}"}, transport=transport)
+    # What this key may use. The public list at /models answers without a key, so a wrong one would go unnoticed.
+    listing = await fetch_listing(
+        _Models,
+        f"{base_url.rstrip('/')}/models/user",
+        headers={"Authorization": f"Bearer {api_key}"} if api_key else {},
+        transport=transport,
+    )
     return sorted((_catalog_model(model) for model in listing.data), key=lambda model: model.name)
