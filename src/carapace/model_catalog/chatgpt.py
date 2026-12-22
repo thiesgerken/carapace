@@ -99,7 +99,9 @@ async def fetch_chatgpt_catalog(providers: Mapping[str, OpenAICodexProvider]) ->
     spend the same single-use refresh token and log the user out.
     """
     if not providers:
-        raise CatalogError("No user has connected a ChatGPT subscription yet. The model list needs a user's login")
+        raise CatalogError(
+            "No user has connected a ChatGPT subscription yet. Connect yours under Settings > Account first."
+        )
     users = sorted(providers)
     listings = await asyncio.gather(*(_fetch_for_user(user, providers[user]) for user in users))
     failed = tuple(user for user, listing in zip(users, listings, strict=True) if listing is None)

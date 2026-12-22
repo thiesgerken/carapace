@@ -206,16 +206,36 @@ A **connection** is one endpoint plus one credential. Every model belongs to exa
 - **Fixed after creation**: a connection's prefix and type, and a model's ID, connection and provider's name. Roles, sessions, automations and stored usage refer to the ID. The one exception is switching between LiteLLM and OpenAI-compatible, which are priced the same way.
 - **Removing** a connection removes its models. That is refused while a role uses one of them.
 
+**What the provider reports.** For a connection with a model list, new models are picked from that list, and nothing is ever added automatically. A model stores only the settings that an admin changed. Everything else follows the provider: context window, vision and the thinking levels on offer. The provider's record is stored with the model and is updated by every sync and whenever models are added to the connection. Anything it doesn't report counts as unknown, not as unsupported: the context window is then taken as 200k tokens, and image input is off until an admin turns it on.
+
+| Type | Model list | Reported |
+| --- | --- | --- |
+| LiteLLM | `GET /model_group/info` next to `/v1`, only the models that the key may use | kind, context window, vision, tools, thinking levels. Usually nothing for self-hosted models |
+| OpenAI | `GET /v1/models` | names only. Embedding, image and speech models are listed with the chat models, as unknown |
+| Anthropic | `GET /v1/models` | context window, vision, thinking levels, whether thinking can be turned off |
+| Google AI Studio | `GET /v1beta/models` | kind, context window, thinking. Some image and speech models look like chat models |
+| OpenRouter | `GET /api/v1/models/user`, the models that the key may use | kind, context window, vision, tools, thinking levels, whether thinking can be turned off |
+| OpenAI-compatible | `GET /v1/models` | names only, except for the two below |
+| llama.cpp (as OpenAI-compatible) | the same | the context window that the server allows, vision of a loaded model |
+| LM Studio (as OpenAI-compatible) | also `GET /api/v1/models` | kind, context window (of the loaded instance if there is one), vision, tools, thinking levels |
+| ChatGPT subscription | `GET /models` of the Codex backend, with the logins of the connected users, see [chatgpt-subscription.md](chatgpt-subscription.md#model-catalog) | context window, vision, thinking levels |
+| Google Vertex, other providers | none, the provider's name of a model is typed in | |
+
+The list is read from where the requests go. `OPENAI_BASE_URL`, `ANTHROPIC_BASE_URL` and `GOOGLE_GEMINI_BASE_URL` in the server's environment redirect both.
+
+Adding a connection with a model list fails if the list can't be read, e.g. because of a wrong URL or key. ChatGPT is the exception: it can be added before any user has connected.
+
 Several models can use the same provider model with different settings, e.g. one with thinking off. The ID of such a **variant** gets a suffix: `<prefix>:<provider's name>-<suffix>`. A model can't be disabled or removed while a role uses it.
 
-**Catalog sync**: carapace reads the model lists of all connections that have one at startup, then once a day, when a connection is saved, and on demand (`POST /connections/{prefix}/sync`). A sync updates what the provider says about each model, which applies to every setting that an admin left empty. It never adds or removes a model.
+**Catalog sync**: carapace reads the model lists of all connections that have one at startup, then once a day, when a connection is saved, and on demand. A sync updates what the provider says about each model, which applies to every setting that an admin left empty. It never adds or removes a model.
 
-- A model that the provider no longer lists is **gone**: users can't select it any more, but roles, sessions and automations that use it keep it. It comes back as soon as a sync lists it again.
+- A model that the provider listed before but no longer does is **gone**: users can't select it any more, but roles, sessions and automations that use it keep it, and requests still go out. It comes back as soon as a sync lists it again.
+- A model that was never listed is left alone. Providers accept names that they don't list, such as aliases or what a proxy's wildcard route matches.
 - A failed sync changes no model. The connection keeps the time of its last successful sync and records since when it is unreachable and why.
 - For ChatGPT, a model is only gone if the list could be read for every connected user, because [each plan has its own](chatgpt-subscription.md#model-catalog).
-- Running sessions keep their prompt cache, see [persistent-context.md](persistent-context.md#known-breaks).
+- Running sessions keep their prompt cache: nothing in the system prompt or the tool definitions depends on what a provider reports.
 
-Routes under `/api/admin/platform`: `GET /models` (the connections with their models), `POST /models` (adds models to a connection, all or none), `PUT` and `DELETE /models/{id}`, `POST /connections`, `PUT` and `DELETE /connections/{prefix}`. Each answers with the new catalog, and a `PUT` replaces all settings it covers. Users only see a model's ID, provider and settings, never its endpoint.
+Routes under `/api/admin/platform`: `GET /models` (the connections with their models), `POST /models` (adds models to a connection, all or none), `PUT` and `DELETE /models/{id}`, `POST /connections`, `PUT` and `DELETE /connections/{prefix}`. Each answers with the new catalog, and a `PUT` replaces all settings it covers. `GET /connections/{prefix}/catalog` reads the provider's model list, and `POST /connections/{prefix}/sync` syncs the connection. Slashes in an ID or prefix need no encoding in the path, other special characters do. Users only see a model's ID, provider and settings, never its endpoint.
 
 Migration 0037 built the connections from the endpoints and keys that models had before: models with the same provider API, URL and key share one, and all model IDs stayed as they were. The prefix is the one that the IDs share, otherwise the host of the base URL, otherwise the provider. A LiteLLM proxy became an "OpenAI-compatible" connection, since the two look the same, and can be switched by hand. Models of any other provider, such as `groq`, are in connections of type "Other". Those take their credentials from the environment and can't be added in the UI.
 

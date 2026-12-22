@@ -8,8 +8,6 @@ from pydantic import BaseModel
 from .http import fetch_listing
 from .record import CatalogError, CatalogModel, ModelKind
 
-_OPENAI_URL = "https://api.openai.com/v1"
-
 
 class _Architecture(BaseModel):
     input_modalities: list[str]
@@ -132,10 +130,10 @@ async def _lm_studio_models(
 
 
 async def fetch_openai_catalog(
-    api_key: str, *, transport: httpx.AsyncBaseTransport | None = None
+    base_url: str, api_key: str | None, *, transport: httpx.AsyncBaseTransport | None = None
 ) -> list[CatalogModel]:
     listing = await fetch_listing(
-        _Models, f"{_OPENAI_URL}/models", headers=_authorization(api_key), transport=transport
+        _Models, f"{base_url.rstrip('/')}/models", headers=_authorization(api_key), transport=transport
     )
     return sorted((CatalogModel(name=model.id) for model in listing.data), key=lambda model: model.name)
 

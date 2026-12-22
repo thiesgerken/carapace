@@ -6,8 +6,6 @@ from pydantic import BaseModel, Field
 from .http import fetch_paged_listing
 from .record import CatalogModel, ModelKind
 
-_URL = "https://generativelanguage.googleapis.com/v1beta/models"
-
 
 class _Model(BaseModel):
     name: str
@@ -41,13 +39,13 @@ def _catalog_model(model: _Model) -> CatalogModel:
 
 
 async def fetch_google_catalog(
-    api_key: str, *, transport: httpx.AsyncBaseTransport | None = None
+    base_url: str, api_key: str | None, *, transport: httpx.AsyncBaseTransport | None = None
 ) -> list[CatalogModel]:
     """The models of Google AI Studio."""
     pages = await fetch_paged_listing(
         _Models,
-        _URL,
-        headers={"x-goog-api-key": api_key},
+        f"{base_url.rstrip('/')}/v1beta/models",
+        headers={"x-goog-api-key": api_key} if api_key else {},
         params={"pageSize": "1000"},
         next_page=lambda page: {"pageToken": page.next_page_token} if page.next_page_token else None,
         transport=transport,

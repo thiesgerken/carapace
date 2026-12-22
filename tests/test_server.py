@@ -1200,6 +1200,7 @@ def _patch_lifespan_dependencies(tmp_path, monkeypatch, *, stub_model_factory: b
     monkeypatch.setattr(srv, "AutomationsStore", lambda _data_dir: MagicMock())
     monkeypatch.setattr(srv, "AutomationsScheduler", lambda _store: MagicMock())
     monkeypatch.setattr(srv, "_automations_scheduler_loop", AsyncMock())
+    monkeypatch.setattr(srv, "catalog_sync_loop", AsyncMock())
 
     return sandbox_mgr
 
@@ -1638,6 +1639,19 @@ def _use_local_model() -> None:
 
 
 _MODELS_URL = "/api/admin/platform/models"
+_OFFERED = ["claude-opus-4-6", "new", "first", "x" * 300, "qwen", "another", "gemma", "gemini/gemini-3.5-flash"]
+
+
+@pytest.fixture(autouse=True)
+def _no_real_provider(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Anthropic and OpenAI-compatible servers offer a fixed list, and no test asks a real one."""
+
+    async def fetch(_base_url: str, _api_key: str | None) -> list[CatalogModel]:
+        return [CatalogModel(name=name) for name in _OFFERED]
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
+    monkeypatch.setattr(model_catalogs, "fetch_anthropic_catalog", fetch)
+    monkeypatch.setattr(model_catalogs, "fetch_openai_compatible_catalog", fetch)
 
 
 def _add_model(client, headers, connection: str, **model: Any):
@@ -1813,6 +1827,17 @@ def test_the_chatgpt_connection_counts_the_users_who_signed_in(client, admin_aut
 _FLASH = CatalogModel(name="gemini/gemini-3.5-flash", kind=ModelKind.chat, context_window=1_000_000, vision=True)
 
 
+@pytest.fixture(autouse=True)
+def _no_provider_answers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Saving or syncing a connection asks its provider, and a developer's environment can have real keys."""
+
+    async def unreachable(_base_url: str, _api_key: str | None) -> list[CatalogModel]:
+        raise CatalogError("no provider in tests")
+
+    for provider in ("litellm", "openai", "openai_compatible", "anthropic", "google", "openrouter"):
+        monkeypatch.setattr(model_catalogs, f"fetch_{provider}_catalog", unreachable)
+
+
 @pytest.fixture()
 def litellm_offers(monkeypatch: pytest.MonkeyPatch) -> list[CatalogModel | CatalogError]:
     """What every LiteLLM proxy answers: these models, or the error."""
@@ -1896,6 +1921,35 @@ def test_overrides_survive_a_new_listing_and_variants_need_no_listing(client, ad
     assert models[f"proxy:{_FLASH.name}-off"]["catalog"]["context_window"] == 250_000
 
 
+def test_only_adding_needs_a_server_that_is_reachable(client, admin_auth_headers, monkeypatch: pytest.MonkeyPatch):
+    _use_local_model()
+
+    async def unreachable(_base_url: str, _api_key: str | None) -> list[CatalogModel]:
+        raise CatalogError("http://127.0.0.1:1234/v1/models is not reachable")
+
+    monkeypatch.setattr(model_catalogs, "fetch_openai_compatible_catalog", unreachable)
+    connection_url, model_url = "/api/admin/platform/connections/local", f"{_MODELS_URL}/local:qwen"
+    moved = {"name": "Laptop", "base_url": "http://127.0.0.1:4321/v1", "api_key": {"source": "raw", "value": "new"}}
+
+    new_connection = _LOCAL | {"prefix": "second"}
+    rejected = [
+        client.post("/api/admin/platform/connections", headers=admin_auth_headers, json=new_connection),
+        _add_model(client, admin_auth_headers, "local", name="another"),
+    ]
+    edited = client.put(connection_url, headers=admin_auth_headers, json=_LOCAL | moved)
+    changed = client.put(model_url, headers=admin_auth_headers, json={"max_input_tokens": 50_000})
+    removed = client.delete(model_url, headers=admin_auth_headers)
+
+    assert [(r.status_code, r.json()["detail"]) for r in rejected] == [
+        (422, "http://127.0.0.1:1234/v1/models is not reachable")
+    ] * 2
+    assert [r.status_code for r in (edited, changed, removed)] == [200, 200, 200]
+    assert _connection(changed, "local")["base_url"] == moved["base_url"]
+    assert _connection(changed, "local")["models"][0]["max_input_tokens"] == 50_000
+    assert _connection(removed, "local")["models"] == []
+    assert client.delete(connection_url, headers=admin_auth_headers).status_code == 200
+
+
 def test_a_change_by_another_admin_while_the_provider_answers_is_kept(
     client, admin_auth_headers, litellm_offers, monkeypatch: pytest.MonkeyPatch
 ):
@@ -1964,6 +2018,17 @@ def test_a_sync_updates_the_models_and_flags_the_ones_that_are_gone(
     assert f"proxy:{_FLASH.name}" in offered()
 
 
+def test_a_model_that_was_never_listed_is_not_gone(client, admin_auth_headers, litellm_offers):
+    alias = AvailableModelEntry(
+        connection=ModelConnection.model_validate(_LOCAL | _PROXY), name="alias-of-the-proxy", vision=True
+    )
+    _use_agent_config(model_entry(SONNET), alias)
+
+    [model] = _sync(client, admin_auth_headers)["models"]
+
+    assert (model["name"], model["gone"], model["catalog"]) == ("alias-of-the-proxy", False, None)
+
+
 def test_a_failed_sync_changes_no_model_and_says_since_when_and_why(client, admin_auth_headers, litellm_offers):
     _add_proxy(client, admin_auth_headers)
     before = _connection(_add_model(client, admin_auth_headers, "proxy", name=_FLASH.name), "proxy")
@@ -1981,15 +2046,9 @@ def test_a_failed_sync_changes_no_model_and_says_since_when_and_why(client, admi
 
     # Saving the connection syncs it as well.
     litellm_offers[:] = [_FLASH]
-
-    def save(connection_type: str) -> dict[str, Any]:
-        body = {key: value for key, value in _LOCAL.items() if key != "prefix"} | {"type": connection_type}
-        resp = client.put("/api/admin/platform/connections/proxy", headers=admin_auth_headers, json=body)
-        return _connection(resp, "proxy")
-
-    # This type has no list, so the failure of the old one says nothing about it.
-    assert save("openai-compatible")["sync"] is None
-    sync = save("litellm")["sync"]
+    body = _LOCAL | {"type": "litellm"}
+    saved = client.put("/api/admin/platform/connections/proxy", headers=admin_auth_headers, json=body)
+    sync = _connection(saved, "proxy")["sync"]
     assert (sync["unreachable_since"], sync["error"]) == (None, None)
     assert sync["synced_at"] > before["sync"]["synced_at"]
 
@@ -1999,10 +2058,13 @@ def test_a_failed_sync_changes_no_model_and_says_since_when_and_why(client, admi
 
 
 def test_a_connection_without_a_list_cannot_be_synced(client, admin_auth_headers):
-    resp = client.post("/api/admin/platform/connections/anthropic/sync", headers=admin_auth_headers)
+    vertex = {"prefix": "vertex", "type": "google-vertex", "name": "Vertex"}
+    client.post("/api/admin/platform/connections", headers=admin_auth_headers, json=vertex)
+
+    resp = client.post("/api/admin/platform/connections/vertex/sync", headers=admin_auth_headers)
 
     assert resp.status_code == 422
-    assert resp.json()["detail"] == "Anthropic does not list its models."
+    assert resp.json()["detail"] == "Vertex does not list its models."
 
 
 def test_a_chatgpt_model_is_only_gone_if_every_login_could_be_asked(client, admin_auth_headers, monkeypatch):
@@ -2058,7 +2120,7 @@ async def test_a_slow_connection_does_not_delay_the_others(client, admin_auth_he
     answered.set()
     await sync
 
-    assert srv._platform_store.load_syncs().keys() == {"proxy"}
+    assert srv._platform_store.load_syncs().keys() == {"anthropic", "proxy"}
 
 
 def test_an_unchanged_catalog_leaves_the_active_sessions_alone(client, admin_auth_headers, litellm_offers, monkeypatch):

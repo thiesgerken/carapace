@@ -253,7 +253,7 @@ def _catalog_response() -> PlatformCatalog:
                 api_key=_public_secret(connection.api_key),
                 users=_subscription_users() if connection.type is ConnectionType.chatgpt else None,
                 has_catalog=has_catalog(connection),
-                sync=syncs.get(connection.prefix) if has_catalog(connection) else None,
+                sync=syncs.get(connection.prefix),
                 models=[_public_model_entry(e) for e in entries if e.connection.prefix == connection.prefix],
             )
             for connection in sorted(agent.connections, key=lambda c: (c.name.casefold(), c.prefix))

@@ -2,18 +2,73 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Iterable
 from dataclasses import dataclass
 
 from ..codex_auth import CodexAccounts
-from ..model_catalog import CatalogError, CatalogModel, fetch_chatgpt_catalog, fetch_litellm_catalog
+from ..model_catalog import (
+    CatalogError,
+    CatalogModel,
+    fetch_anthropic_catalog,
+    fetch_chatgpt_catalog,
+    fetch_google_catalog,
+    fetch_litellm_catalog,
+    fetch_openai_catalog,
+    fetch_openai_compatible_catalog,
+    fetch_openrouter_catalog,
+)
 from ..models.config import AvailableModelEntry, ConnectionType, ModelConnection
 
-_CATALOG_TYPES = frozenset({ConnectionType.litellm, ConnectionType.chatgpt})
+
+@dataclass(frozen=True)
+class _ProviderEndpoint:
+    """Where the provider's own API is, and the variables that its SDK reads."""
+
+    base_url: str
+    key_variables: tuple[str, ...]
+    base_url_variable: str | None = None
+
+
+# Requests to these types go wherever the SDK's variable points, with the key from the environment. The listing has to
+# follow, or a proxy's key would be sent to the provider.
+_PROVIDER_ENDPOINTS = {
+    ConnectionType.openai: _ProviderEndpoint("https://api.openai.com/v1", ("OPENAI_API_KEY",), "OPENAI_BASE_URL"),
+    ConnectionType.anthropic: _ProviderEndpoint(
+        "https://api.anthropic.com", ("ANTHROPIC_API_KEY",), "ANTHROPIC_BASE_URL"
+    ),
+    ConnectionType.google: _ProviderEndpoint(
+        "https://generativelanguage.googleapis.com", ("GOOGLE_API_KEY", "GEMINI_API_KEY"), "GOOGLE_GEMINI_BASE_URL"
+    ),
+    ConnectionType.openrouter: _ProviderEndpoint("https://openrouter.ai/api/v1", ("OPENROUTER_API_KEY",)),
+}
+_CATALOG_TYPES = _PROVIDER_ENDPOINTS.keys() | {
+    ConnectionType.litellm,
+    ConnectionType.openai_compatible,
+    ConnectionType.chatgpt,
+}
 
 
 def has_catalog(connection: ModelConnection) -> bool:
     return connection.type in _CATALOG_TYPES
+
+
+def _endpoint(connection: ModelConnection) -> tuple[str, str | None]:
+    """Base URL and key that requests to *connection* use."""
+    try:
+        api_key = connection.api_key.resolve().get_secret_value() if connection.api_key is not None else None
+    except ValueError as exc:
+        raise CatalogError(str(exc)) from exc
+    if connection.base_url is not None:
+        return connection.base_url, api_key
+    provider = _PROVIDER_ENDPOINTS[connection.type]
+    redirect = os.environ.get(provider.base_url_variable) if provider.base_url_variable is not None else None
+    api_key = api_key or next(filter(None, map(os.environ.get, provider.key_variables)), None)
+    # Only an endpoint of the operator's own may do without a key.
+    if api_key is None and not redirect:
+        variables = " or ".join(provider.key_variables)
+        raise CatalogError(f"{connection.name} has no API key. Add one to the connection or set {variables}.")
+    return redirect or provider.base_url, api_key
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,18 +79,29 @@ class Listing:
 
 
 async def fetch_connection_catalog(connection: ModelConnection, accounts: CodexAccounts) -> Listing:
-    try:
-        api_key = connection.api_key.resolve().get_secret_value() if connection.api_key is not None else None
-    except ValueError as exc:
-        raise CatalogError(str(exc)) from exc
+    if not has_catalog(connection):
+        raise CatalogError(f"Connections of type {connection.type.value!r} have no model list.")
+    if connection.type is ConnectionType.chatgpt:
+        catalog = await fetch_chatgpt_catalog(accounts.connected_providers())
+        return Listing(catalog.models, complete=not catalog.failed_users)
+    return Listing(await _fetch_from_endpoint(connection))
+
+
+async def _fetch_from_endpoint(connection: ModelConnection) -> list[CatalogModel]:
+    base_url, api_key = _endpoint(connection)
     match connection.type:
-        case ConnectionType.litellm if connection.base_url is not None:
-            return Listing(await fetch_litellm_catalog(connection.base_url, api_key))
-        case ConnectionType.chatgpt:
-            catalog = await fetch_chatgpt_catalog(accounts.connected_providers())
-            return Listing(catalog.models, complete=not catalog.failed_users)
+        case ConnectionType.litellm:
+            return await fetch_litellm_catalog(base_url, api_key)
+        case ConnectionType.openai:
+            return await fetch_openai_catalog(base_url, api_key)
+        case ConnectionType.anthropic:
+            return await fetch_anthropic_catalog(base_url, api_key)
+        case ConnectionType.google:
+            return await fetch_google_catalog(base_url, api_key)
+        case ConnectionType.openrouter:
+            return await fetch_openrouter_catalog(base_url, api_key)
         case _:
-            raise CatalogError(f"Connections of type {connection.type.value!r} have no model list.")
+            return await fetch_openai_compatible_catalog(base_url, api_key)
 
 
 def with_catalog(entries: Iterable[AvailableModelEntry], prefix: str, listing: Listing) -> list[AvailableModelEntry]:
@@ -47,6 +113,8 @@ def with_catalog(entries: Iterable[AvailableModelEntry], prefix: str, listing: L
             return entry
         if entry.name in listed:
             return entry.model_copy(update={"catalog": listed[entry.name], "gone": False})
-        return entry.model_copy(update={"gone": True}) if listing.complete else entry
+        # Providers also accept names that they never list, such as aliases or what a proxy's wildcard route matches.
+        was_listed = entry.catalog is not None
+        return entry.model_copy(update={"gone": True}) if listing.complete and was_listed else entry
 
     return [updated(entry) for entry in entries]

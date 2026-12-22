@@ -7,14 +7,14 @@ import pytest
 from pydantic_ai import RunContext
 from pydantic_ai.messages import BinaryContent, ToolReturn
 from pydantic_ai.models import Model
+from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.usage import RunUsage
 
 from carapace.agent.autonomy import AutonomyStreak
 from carapace.agent.deps import Deps
 from carapace.agent.tools import (
-    _READ_TOOL_DESCRIPTION_TEXT,
-    _READ_TOOL_DESCRIPTION_VISION,
     _image_media_type,
+    build_system_prompt,
     create_agent,
 )
 from carapace.builder.skill_builds import SkillBuilds
@@ -23,11 +23,13 @@ from carapace.credentials import CredentialRegistry
 from carapace.credentials.redaction import VendedCredentials
 from carapace.git.store import GitStore
 from carapace.llm import model_supports_vision
+from carapace.model_catalog import CatalogModel
 from carapace.models.config import Config
 from carapace.models.session import SessionState
 from carapace.models.tooling import ToolResult
 from carapace.sandbox.manager import SandboxManager
 from carapace.security.context import SessionSecurity
+from carapace.server.model_catalogs import Listing, with_catalog
 from carapace.usage import UsageTracker
 from tests.model_entries import agent_config, model_entry
 
@@ -109,22 +111,35 @@ def test_model_supports_vision() -> None:
     assert model_supports_vision(cfg, "anthropic:unknown") is False
 
 
-def test_descriptions_differ() -> None:
-    assert "Images" in _READ_TOOL_DESCRIPTION_VISION
-    assert "Images" not in _READ_TOOL_DESCRIPTION_TEXT
+def test_vision_does_not_change_the_tool_definition(tmp_path: Path) -> None:
+    """It is part of the cached prompt prefix, and vision can change while a session runs."""
+    with_vision, without = (
+        _read_tool(_deps(tmp_path, model_id=VISION_MODEL, vision=vision, results=[])) for vision in (True, False)
+    )
+    assert with_vision.tool_def == without.tool_def
 
 
-# --- tool description switches on capability ---
+def test_a_catalog_sync_changes_nothing_that_the_provider_caches(tmp_path: Path) -> None:
+    """The system prompt and all tools, not just the one for images."""
+    before = _deps(tmp_path, model_id="anthropic:claude-haiku-5-5", vision=False, results=[])
+    listed = CatalogModel(
+        name="claude-haiku-5-5",
+        context_window=1_000_000,
+        vision=True,
+        tools=True,
+        thinking=True,
+        thinking_efforts=("low",),
+    )
+    entries = with_catalog(before.config.agent.available_models, "anthropic", Listing([listed]))
+    agent = before.config.agent.model_copy(update={"available_models": entries})
+    after = before.model_copy(update={"config": before.config.model_copy(update={"agent": agent})})
+    assert model_supports_vision(after.config, after.agent_model_id)
 
+    def cached(deps: Deps) -> tuple[str, dict[str, ToolDefinition]]:
+        tools = create_agent(deps)._function_toolset.tools
+        return build_system_prompt(deps), {name: tool.tool_def for name, tool in tools.items()}
 
-def test_read_description_vision(tmp_path: Path) -> None:
-    deps = _deps(tmp_path, model_id=VISION_MODEL, vision=True, results=[])
-    assert _read_tool(deps).description == _READ_TOOL_DESCRIPTION_VISION
-
-
-def test_read_description_text(tmp_path: Path) -> None:
-    deps = _deps(tmp_path, model_id=VISION_MODEL, vision=False, results=[])
-    assert _read_tool(deps).description == _READ_TOOL_DESCRIPTION_TEXT
+    assert cached(after) == cached(before)
 
 
 # --- branch behavior ---
@@ -165,7 +180,8 @@ async def test_svg_always_text(tmp_path: Path) -> None:
 async def test_no_vision_reads_text(tmp_path: Path) -> None:
     deps = _deps(tmp_path, model_id=VISION_MODEL, vision=False, results=[])
     out = await _read_tool(deps).function(_ctx(deps), "logo.png")
-    assert out == "TEXT-STUB"
+    assert out == "TEXT-STUB\n\nNote: your model takes no image input, so you can't see this image."
+    assert await _read_tool(deps).function(_ctx(deps), "logo.png", limit=5) == "TEXT-STUB"
     deps.sandbox.file_read_bytes.assert_not_awaited()
 
 
