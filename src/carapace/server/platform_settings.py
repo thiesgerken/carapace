@@ -389,8 +389,9 @@ async def add_platform_models(
         for model in body.models:
             suffix = f"-{model.id_suffix}" if model.id_suffix else ""
             model_id = f"{connection.prefix}:{model.name}{suffix}"
+            # The ID of a migrated model can differ from its name, so this can be the ID of another provider model.
             if model_id in catalog:
-                raise ValueError(f"model {model_id!r}: It is already in the catalog.")
+                raise ValueError(f"model {model_id!r}: This ID already belongs to {catalog[model_id].name!r}.")
             catalog[model_id] = _entry_from_input(model_id, model.name, model, connection)
     _change_agent_config({"available_models": list(catalog.values())}, user=admin.username)
     return _catalog_response()

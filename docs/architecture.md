@@ -192,7 +192,7 @@ A **connection** is one endpoint plus one credential. Every model belongs to exa
 
 | Type | Base URL | Without a key of its own |
 | --- | --- | --- |
-| LiteLLM, OpenAI-compatible | required | `OPENAI_API_KEY` if set, otherwise no key |
+| LiteLLM, OpenAI-compatible | required | no key is sent, not even one from the environment |
 | OpenAI | | `OPENAI_API_KEY` |
 | Anthropic | | `ANTHROPIC_API_KEY` |
 | Google AI Studio | | `GOOGLE_API_KEY` |

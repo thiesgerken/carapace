@@ -1736,8 +1736,8 @@ def test_admin_platform_models_cannot_remove_or_disable_a_role_model(client, adm
     [
         ({"name": "new", "compaction_threshold_tokens": 999_999}, "'anthropic:new': compaction_threshold_tokens must"),
         ({"name": "new", "thinking_budget_tokens": 1}, "'anthropic:new': thinking_budget_tokens is only supported"),
-        ({"name": "claude-sonnet-4-6"}, f"'{SONNET}': It is already in the catalog."),
-        ({"name": "first"}, "'anthropic:first': It is already in the catalog."),
+        ({"name": "claude-sonnet-4-6"}, f"'{SONNET}': This ID already belongs to 'claude-sonnet-4-6'."),
+        ({"name": "first"}, "'anthropic:first': This ID already belongs to 'first'."),
     ],
 )
 def test_adding_models_is_all_or_nothing(client, admin_auth_headers, model: dict, problem: str):
@@ -1760,6 +1760,17 @@ def test_a_variant_has_the_same_provider_model_and_settings_of_its_own(client, a
     models = {m["id"]: (m["name"], m["thinking"]) for m in _connection(resp, "local")["models"]}
     assert models == {"local:qwen": ("qwen/qwen3-32b", None), "local:qwen/qwen3-32b-none": ("qwen/qwen3-32b", False)}
     assert _add_model(client, admin_auth_headers, "local", name="qwen", id_suffix="a:b").status_code == 422
+
+
+def test_a_new_model_cannot_take_over_the_id_of_a_stored_one(client, admin_auth_headers):
+    _use_local_model()
+
+    # The stored model has this ID, but the name "qwen/qwen3-32b".
+    taken = _add_model(client, admin_auth_headers, "local", name="qwen")
+
+    assert taken.status_code == 422
+    assert taken.json()["detail"] == "model 'local:qwen': This ID already belongs to 'qwen/qwen3-32b'."
+    assert _add_model(client, admin_auth_headers, "local", name="another").status_code == 201
 
 
 def test_admin_changes_and_removes_a_model_with_a_slash_in_its_id(client, admin_auth_headers):

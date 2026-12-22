@@ -4,8 +4,11 @@ from decimal import Decimal
 from typing import Any
 from unittest.mock import MagicMock
 
+import httpx2
 import pytest
 from pydantic import ValidationError
+from pydantic_ai import Agent
+from pydantic_ai.exceptions import ModelHTTPError
 from pydantic_ai.models.openai import OpenAIChatModel, OpenAIResponsesModel
 from pydantic_ai.models.openrouter import OpenRouterModel
 from pydantic_ai.providers.openai_codex import OpenAICodexProvider
@@ -441,6 +444,30 @@ def test_a_connection_uses_its_own_key_instead_of_the_environments(monkeypatch: 
 
     assert used_key(Secret(raw="its-own")) == "its-own"
     assert used_key(None) == "from-the-environment"
+
+
+@pytest.mark.parametrize("provider", ["openai-chat", "openai-responses"])
+async def test_the_openai_key_from_the_environment_never_reaches_another_host(
+    monkeypatch: pytest.MonkeyPatch, provider: str
+):
+    monkeypatch.setenv("OPENAI_API_KEY", "from-the-environment")
+    requests: list[httpx2.Request] = []
+
+    def respond(request: httpx2.Request) -> httpx2.Response:
+        requests.append(request)
+        return httpx2.Response(401)
+
+    monkeypatch.setattr(
+        "carapace.llm.retry_http_client", lambda: httpx2.AsyncClient(transport=httpx2.MockTransport(respond))
+    )
+    cfg = Config(agent=agent_config(model_entry(f"{provider}:custom", base_url="https://llm.example.com/v1")))
+    model = make_model_factory(cfg, _no_codex_provider)(f"{provider}:custom", user="thies")
+
+    with pytest.raises(ModelHTTPError):
+        await Agent(model).run("hi")
+
+    assert [request.url.host for request in requests] == ["llm.example.com"]
+    assert not any("from-the-environment" in value for value in requests[0].headers.values())
 
 
 def test_make_model_factory_rejects_unregistered_model():
