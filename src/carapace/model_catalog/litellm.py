@@ -39,14 +39,16 @@ def _catalog_model(group: _ModelGroup) -> CatalogModel:
         # For a model it has no metadata for, LiteLLM reports a null mode and every flag as false.
         return None if group.mode is None and not value else value
 
+    # An empty list adds nothing to the reasoning flag, and a model with levels thinks, whatever the flag says.
+    efforts = group.supported_reasoning_efforts or None
     return CatalogModel(
         name=group.model_group,
         kind=None if group.mode is None else _KINDS.get(group.mode, ModelKind.other),
         context_window=int(group.max_input_tokens) if group.max_input_tokens else None,
         vision=flag(group.supports_vision),
         tools=flag(group.supports_function_calling),
-        thinking=flag(group.supports_reasoning),
-        thinking_efforts=group.supported_reasoning_efforts,
+        thinking=True if efforts else flag(group.supports_reasoning),
+        thinking_efforts=efforts,
     )
 
 

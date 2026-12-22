@@ -53,7 +53,7 @@ async def test_litellm_metadata_is_taken_over() -> None:
             "max_input_tokens": 1048576.0,
             "supports_vision": True,
             "supports_function_calling": True,
-            "supports_reasoning": False,
+            "supports_reasoning": True,
             "supported_reasoning_efforts": ["low", "high"],
         }
     )
@@ -65,7 +65,7 @@ async def test_litellm_metadata_is_taken_over() -> None:
             context_window=1_048_576,
             vision=True,
             tools=True,
-            thinking=False,
+            thinking=True,
             thinking_efforts=("low", "high"),
         )
     ]
@@ -80,6 +80,21 @@ async def test_litellm_model_without_metadata_is_unknown_not_unsupported() -> No
     )
 
     assert models == [CatalogModel(name="self-hosted"), CatalogModel(name="self-hosted-vision", vision=True)]
+
+
+@pytest.mark.asyncio
+async def test_litellm_efforts_decide_over_the_reasoning_flag() -> None:
+    models = await _litellm_models(
+        {"model_group": "a", "mode": "chat", "supports_reasoning": False, "supported_reasoning_efforts": ["low"]},
+        {"model_group": "b", "mode": "chat", "supports_reasoning": True, "supported_reasoning_efforts": []},
+        {"model_group": "c", "mode": "chat", "supports_reasoning": False, "supported_reasoning_efforts": []},
+    )
+
+    assert [(model.thinking, model.thinking_efforts) for model in models] == [
+        (True, ("low",)),
+        (True, None),
+        (False, None),
+    ]
 
 
 @pytest.mark.asyncio
