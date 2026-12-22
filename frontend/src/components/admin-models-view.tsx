@@ -2,14 +2,17 @@
 
 import { FileText, KeyRound, Loader2, Pencil, Plus, Search, Terminal, Trash2, User } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 
 import { ConnectionLogo } from "@/components/brand-logos";
+import { AddModelsDialog } from "@/components/add-models-dialog";
 import { ConnectionDialog } from "@/components/connection-dialog";
 import { ModelPanel } from "@/components/model-panel";
 import { ModelRow } from "@/components/model-row";
 import { inputClassName } from "@/components/platform-form";
 import {
+  addPlatformModels,
+  getConnectionCatalog,
   getPlatformCatalog,
   getPlatformDefaults,
   removePlatformConnection,
@@ -17,6 +20,7 @@ import {
   type PlatformDefaultsInfo,
   type PlatformModelEntryInfo,
 } from "@/lib/api";
+import type { CatalogModel } from "@/lib/model-catalog";
 import { rolesOfModel } from "@/lib/model-roles";
 import { cn } from "@/lib/utils";
 
@@ -83,6 +87,13 @@ export function AdminModelsView({ server, token }: { server: string; token: stri
     }
   }
 
+  function saveConnection(next: PlatformConnectionInfo[]): void {
+    const known = new Set(connections?.map(({ prefix }) => prefix));
+    const added = next.find(({ prefix }) => !known.has(prefix));
+    setConnections(next);
+    if (added?.has_catalog) setEditing({ kind: "model", connection: added, model: null });
+  }
+
   const searching = query.trim() !== "";
   const shown = connections
     .map((connection) => ({ connection, models: searching ? matchingModels(connection.models, query.trim()) : connection.models }))
@@ -132,11 +143,14 @@ export function AdminModelsView({ server, token }: { server: string; token: stri
           token={token}
           connection={editing.connection}
           takenPrefixes={connections.map(({ prefix }) => prefix)}
-          onClose={() => setEditing(null)}
-          onSaved={setConnections}
+          // Adding a connection goes on with its models, so there is another dialog open by the time this one closes.
+          onClose={() => setEditing((current) => current?.kind === "connection" ? null : current)}
+          onSaved={saveConnection}
         />
       ) : null}
-      {editing?.kind === "model" ? (
+      {editing?.kind === "model" && !editing.model && editing.connection.has_catalog ? (
+        <CatalogDialog server={server} token={token} connection={editing.connection} onClose={() => setEditing(null)} onSaved={setConnections} />
+      ) : editing?.kind === "model" ? (
         <ModelPanel
           server={server}
           token={token}
@@ -148,6 +162,40 @@ export function AdminModelsView({ server, token }: { server: string; token: stri
         />
       ) : null}
     </div>
+  );
+}
+
+/** Picks models from what the provider offers right now. */
+function CatalogDialog({ server, token, connection, onClose, onSaved }: {
+  server: string;
+  token: string;
+  connection: PlatformConnectionInfo;
+  onClose: () => void;
+  onSaved: (catalog: PlatformConnectionInfo[]) => void;
+}) {
+  const { prefix, name, models } = connection;
+  const [catalog, setCatalog] = useState<CatalogModel[] | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const addedNames = useMemo(() => new Set(models.map((model) => model.name)), [models]);
+
+  useEffect(() => {
+    let current = true;
+    getConnectionCatalog(server, token, prefix).then(
+      (offered) => { if (current) setCatalog(offered); },
+      (error: unknown) => { if (current) setLoadError(error instanceof Error ? error.message : String(error)); },
+    );
+    return () => { current = false; };
+  }, [server, token, prefix]);
+
+  return (
+    <AddModelsDialog
+      connectionName={name}
+      catalog={catalog}
+      loadError={loadError}
+      addedNames={addedNames}
+      onAdd={async (picked) => onSaved(await addPlatformModels(server, token, prefix, picked))}
+      onClose={onClose}
+    />
   );
 }
 

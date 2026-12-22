@@ -4,6 +4,7 @@ import { Loader2, Search, X } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 
+import { ModelLogo } from "@/components/brand-logos";
 import { numericLimit } from "@/components/platform-form";
 import { formatTokens } from "@/lib/memory";
 import { matchesQuery, mayChat, pickModel, type CatalogModel, type PickedModel } from "@/lib/model-catalog";
@@ -13,6 +14,8 @@ import { cn } from "@/lib/utils";
 const DEFAULT_CONTEXT_LIMIT = "200000";
 
 const COLUMNS = "sm:grid sm:grid-cols-[minmax(0,1fr)_6rem_4.5rem_4.5rem_4.5rem_4.5rem] sm:items-center sm:gap-3";
+
+const NO_MODELS: CatalogModel[] = [];
 
 const FACTS = ["vision", "tools", "thinking"] as const;
 
@@ -46,7 +49,8 @@ const CatalogRow = memo(function CatalogRow({ model, picked, added, onToggle }: 
           className="mt-0.5 h-4 w-4 shrink-0 accent-primary outline-none"
         />
         <span className={cn("min-w-0 flex-1", COLUMNS)}>
-          <span className="flex min-w-0 items-baseline gap-2">
+          <span className="flex min-w-0 items-center gap-2">
+            <ModelLogo name={model.name} className={cn("h-4 w-4 shrink-0", added && "opacity-50")} />
             <span className="min-w-0 font-mono text-[13px] max-sm:break-all sm:truncate" title={model.name}>{model.name}</span>
             {added ? <span className="shrink-0 text-xs text-muted-foreground">{t("alreadyAdded")}</span> : null}
           </span>
@@ -64,9 +68,11 @@ const CatalogRow = memo(function CatalogRow({ model, picked, added, onToggle }: 
   );
 });
 
-export function AddModelsDialog({ connectionName, catalog, addedNames, onAdd, onClose }: {
+export function AddModelsDialog({ connectionName, catalog, loadError, addedNames, onAdd, onClose }: {
   connectionName: string;
-  catalog: CatalogModel[];
+  /** Null while it loads, or if it could not be loaded. */
+  catalog: CatalogModel[] | null;
+  loadError: string | null;
   /** Provider's names of the models that the connection already has. */
   addedNames: ReadonlySet<string>;
   /** Stores the picked models. What it throws is shown, and the dialog stays open. */
@@ -89,10 +95,11 @@ export function AddModelsDialog({ connectionName, catalog, addedNames, onAdd, on
 
   // Typing stays responsive while a long list catches up.
   const deferredQuery = useDeferredValue(query);
-  const chatModels = useMemo(() => catalog.filter(mayChat), [catalog]);
+  const models = catalog ?? NO_MODELS;
+  const chatModels = useMemo(() => models.filter(mayChat), [models]);
   const shown = useMemo(
-    () => (showAll ? catalog : chatModels).filter((model) => matchesQuery(model, deferredQuery)),
-    [catalog, chatModels, deferredQuery, showAll],
+    () => (showAll ? models : chatModels).filter((model) => matchesQuery(model, deferredQuery)),
+    [models, chatModels, deferredQuery, showAll],
   );
 
   const toggle = useCallback((name: string) => {
@@ -108,7 +115,7 @@ export function AddModelsDialog({ connectionName, catalog, addedNames, onAdd, on
     setError(null);
     try {
       const limit = numericLimit(contextLimit, t("contextLimit"), tFields);
-      await onAdd(catalog.filter((model) => picked.has(model.name)).map((model) => pickModel(model, limit)));
+      await onAdd(models.filter((model) => picked.has(model.name)).map((model) => pickModel(model, limit)));
       dialogRef.current?.close();
     } catch (addError) {
       setError(addError instanceof Error ? addError.message : String(addError));
@@ -133,7 +140,9 @@ export function AddModelsDialog({ connectionName, catalog, addedNames, onAdd, on
         <div className="flex items-start justify-between gap-3 px-5 pt-5">
           <div className="min-w-0">
             <h2 id="add-models-title" className="text-lg font-semibold tracking-tight">{t("title")}</h2>
-            <p className="truncate text-sm text-muted-foreground">{connectionName}</p>
+            <p className="truncate text-sm text-muted-foreground">
+              {catalog ? t("offered", { connection: connectionName, count: catalog.length }) : connectionName}
+            </p>
           </div>
           <button
             type="button"
@@ -174,7 +183,7 @@ export function AddModelsDialog({ connectionName, catalog, addedNames, onAdd, on
                   showAll === all ? "bg-muted font-medium" : "text-muted-foreground hover:text-foreground",
                 )}
               >
-                {all ? t("all", { count: catalog.length }) : t("chatAndUnknown", { count: chatModels.length })}
+                {all ? t("all", { count: models.length }) : t("chatAndUnknown", { count: chatModels.length })}
               </button>
             ))}
           </div>
@@ -198,8 +207,12 @@ export function AddModelsDialog({ connectionName, catalog, addedNames, onAdd, on
                 onToggle={toggle}
               />
             ))}
-            {shown.length === 0 ? <li className="px-3 py-6 text-center text-sm text-muted-foreground">{t("noMatches")}</li> : null}
+            {catalog && shown.length === 0 ? <li className="px-3 py-6 text-center text-sm text-muted-foreground">{t("noMatches")}</li> : null}
           </ul>
+          {loadError ? <p role="alert" className="px-5 py-6 text-center text-sm text-destructive">{loadError}</p> : null}
+          {!catalog && !loadError ? (
+            <p role="status" className="flex items-center justify-center gap-2 py-6 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />{t("loading")}</p>
+          ) : null}
         </div>
 
         <div className="border-t border-border px-5 py-3">

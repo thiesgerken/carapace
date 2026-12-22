@@ -60,6 +60,9 @@ export function ModelRow({ prefix, model, roles, onOpen }: {
   // A migrated model can have an ID without its connection's prefix.
   const idPrefix = model.id.startsWith(`${prefix}:`) ? `${prefix}:` : "";
   const ownId = model.id.slice(idPrefix.length);
+  const reported = model.catalog?.context_window ?? null;
+  const window = model.max_input_tokens ?? reported ?? DEFAULT_CONTEXT_WINDOW;
+  const limited = reported !== null && window !== reported;
   return (
     <button
       type="button"
@@ -77,9 +80,13 @@ export function ModelRow({ prefix, model, roles, onOpen }: {
           <ThinkingBadge {...model} />
           {model.enabled ? null : <Badge>{t("fields.disabled")}</Badge>}
         </span>
-        <span className="flex shrink-0 items-center gap-3 text-xs text-muted-foreground sm:w-36 sm:text-sm">
-          <span className="sm:flex-1">{t("model.tokens", { tokens: compactTokens(model.max_input_tokens ?? DEFAULT_CONTEXT_WINDOW) })}</span>
-          {model.vision ? <Eye role="img" aria-label={t("fields.visionHint")} className="h-4 w-4" /> : null}
+        <span className="flex shrink-0 items-center gap-3 text-xs text-muted-foreground sm:w-44 sm:text-sm">
+          <span className="sm:flex-1">
+            {limited
+              ? t("model.tokensOf", { tokens: compactTokens(window), reported: compactTokens(reported) })
+              : t("model.tokens", { tokens: compactTokens(window) })}
+          </span>
+          {model.vision ?? model.catalog?.vision ? <Eye role="img" aria-label={t("fields.visionHint")} className="h-4 w-4" /> : null}
         </span>
       </span>
     </button>

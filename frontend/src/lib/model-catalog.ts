@@ -1,4 +1,5 @@
-export type ModelKind = "chat" | "embedding" | "image" | "audio" | "video" | "rerank" | "other";
+export const MODEL_KINDS = ["chat", "embedding", "image", "audio", "video", "rerank", "other"] as const;
+export type ModelKind = (typeof MODEL_KINDS)[number];
 
 /** One model as its provider describes it. Null always means that the provider does not say, never "no". */
 export interface CatalogModel {
@@ -35,4 +36,22 @@ export function pickModel(model: CatalogModel, limit: number | null): PickedMode
 export function matchesQuery(model: CatalogModel, query: string): boolean {
   const name = model.name.toLowerCase();
   return query.toLowerCase().split(/\s+/).every((word) => name.includes(word));
+}
+
+const THINKING_LEVELS = ["minimal", "low", "medium", "high", "xhigh"] as const;
+/** "default" leaves it to the provider, "true" thinks at the provider's default level. */
+export type ThinkingChoice = "default" | "true" | "false" | (typeof THINKING_LEVELS)[number];
+
+/** The thinking settings to offer for a model, *current* among them even if the provider doesn't support it. */
+export function thinkingChoices(catalog: CatalogModel | null, current: ThinkingChoice): ThinkingChoice[] {
+  const all: ThinkingChoice[] = ["default", "true", "false", ...THINKING_LEVELS];
+  function supported(choice: ThinkingChoice): boolean {
+    if (choice === "default" || !catalog) return true;
+    if (catalog.thinking === false) return false;
+    if (choice === "false") return catalog.thinking_optional !== false;
+    const efforts = catalog.thinking_efforts;
+    // With levels to choose from, a plain "on" only repeats the default.
+    return !efforts || efforts.includes(choice);
+  }
+  return all.filter((choice) => choice === current || supported(choice));
 }

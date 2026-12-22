@@ -24,7 +24,7 @@ async function renderDialog(onAdd: (models: PickedModel[]) => Promise<void>, cat
   let closed = 0;
   const view = await renderReact(
     <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
-      <AddModelsDialog connectionName="LiteLLM proxy" catalog={catalog} addedNames={added} onAdd={onAdd} onClose={() => { closed += 1; }} />
+      <AddModelsDialog loadError={null} connectionName="LiteLLM proxy" catalog={catalog} addedNames={added} onAdd={onAdd} onClose={() => { closed += 1; }} />
     </NextIntlClientProvider>,
   );
   const rows = () => Array.from(view.container.querySelectorAll("li"));

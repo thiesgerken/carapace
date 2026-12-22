@@ -2,7 +2,7 @@
 
 import { Loader2, X } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 
 import { ModelLogo } from "@/components/brand-logos";
 import { Choices, hasOpenAIApi } from "@/components/connection-dialog";
@@ -17,15 +17,12 @@ import {
   type PlatformModelEntryInfo,
   type PlatformModelSettings,
 } from "@/lib/api";
+import { type ThinkingChoice, thinkingChoices } from "@/lib/model-catalog";
 import { MODEL_ROLE_LABELS, type ModelRole } from "@/lib/model-roles";
 import { cn } from "@/lib/utils";
 
-const THINKING_CHOICES = ["default", "true", "false", "minimal", "low", "medium", "high", "xhigh"] as const;
-type ThinkingChoice = (typeof THINKING_CHOICES)[number];
-
 // Mirrors default_compaction_threshold in src/carapace/models/config.py.
-function defaultCompactionThreshold(maxInputTokens: string): number {
-  const window = Number(maxInputTokens.trim()) || DEFAULT_CONTEXT_WINDOW;
+function defaultCompactionThreshold(window: number): number {
   return Math.min(Math.floor(window * 0.6), 250_000);
 }
 
@@ -65,7 +62,7 @@ export function ModelPanel({ server, token, connection, model, roles, onClose, o
   const [compactAt, setCompactAt] = useState(model?.compaction_threshold_tokens?.toString() ?? "");
   const [thinking, setThinking] = useState<ThinkingChoice>(model?.thinking == null ? "default" : `${model.thinking}`);
   const [budget, setBudget] = useState(model?.thinking_budget_tokens?.toString() ?? "");
-  const [vision, setVision] = useState(model?.vision ?? false);
+  const [vision, setVision] = useState(model?.vision ?? null);
   const [enabled, setEnabled] = useState(model?.enabled ?? true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -76,6 +73,10 @@ export function ModelPanel({ server, token, connection, model, roles, onClose, o
 
   const variant = suffix !== null;
   const stored = variant ? null : model;
+  const catalog = model?.catalog ?? null;
+  const reportedWindow = catalog?.context_window ?? null;
+  const defaultWindow = reportedWindow ?? DEFAULT_CONTEXT_WINDOW;
+  const [initialThinking] = useState(thinking);
   const lockedRoles = stored ? roles : [];
   const newId = `${connection.prefix}:${name.trim()}${suffix === null ? "" : `-${suffix.trim()}`}`;
 
@@ -119,6 +120,27 @@ export function ModelPanel({ server, token, connection, model, roles, onClose, o
     setSuffix("");
     setEnabled(true);
     setError(null);
+  }
+
+  function reported(value: number | boolean | null): string | null {
+    return catalog && t(value === null ? "model.notReported" : "model.fromProvider");
+  }
+
+  /** Where the value of *field* comes from, with a way back to *inherited*. Only for providers that list their models. */
+  function origin(field: string, overridden: boolean, inherited: string | null, reset: () => void, position = "right-0 top-0"): ReactNode {
+    if (!connection.has_catalog) return null;
+    return (
+      <span className={cn("absolute flex gap-2 text-xs text-muted-foreground", position)}>
+        {overridden ? (
+          <>
+            <span className="text-primary">{t("model.overridden")}</span>
+            <button type="button" disabled={saving} onClick={reset} aria-label={t("model.resetField", { field })} className="rounded underline underline-offset-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+              {t("model.reset")}
+            </button>
+          </>
+        ) : inherited}
+      </span>
+    );
   }
 
   const secondaryButton = "min-h-10 rounded-lg px-3 text-sm font-medium transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50";
@@ -169,22 +191,38 @@ export function ModelPanel({ server, token, connection, model, roles, onClose, o
             </div>
           )}
 
-          <TextInput label={t("fields.maxInputTokens")} value={maxInputTokens} disabled={saving} placeholder={t("placeholders.compactionThresholdDefault", { tokens: DEFAULT_CONTEXT_WINDOW.toLocaleString() })} onChange={setMaxInputTokens} />
-          <TextInput label={t("fields.compactionThresholdTokens")} title={t("fields.compactionThresholdTokensHint")} value={compactAt} disabled={saving} placeholder={t("placeholders.compactionThresholdDefault", { tokens: defaultCompactionThreshold(maxInputTokens).toLocaleString() })} onChange={setCompactAt} />
-          <Choices
-            label={t("fields.thinking")}
-            name="model-thinking"
-            options={THINKING_CHOICES.map((value) => ({ value, label: t(`thinking.${value}`) }))}
-            value={thinking}
-            disabled={saving}
-            onChange={setThinking}
-            className="grid grid-cols-4 gap-1 rounded-xl bg-inset p-1"
-            optionClassName="min-h-9 px-1 text-muted-foreground has-checked:bg-background has-checked:text-foreground"
-          />
+          <div className="relative space-y-1.5">
+            <TextInput label={t("fields.maxInputTokens")} value={maxInputTokens} disabled={saving} placeholder={t("placeholders.compactionThresholdDefault", { tokens: defaultWindow.toLocaleString() })} onChange={setMaxInputTokens} />
+            {origin(t("fields.maxInputTokens"), maxInputTokens.trim() !== "", reported(reportedWindow), () => setMaxInputTokens(""))}
+            {reportedWindow !== null && maxInputTokens.trim() ? (
+              <p className="text-xs text-muted-foreground">{t("model.reportedWindow", { tokens: reportedWindow.toLocaleString() })}</p>
+            ) : null}
+          </div>
+          <div className="relative">
+            <TextInput label={t("fields.compactionThresholdTokens")} title={t("fields.compactionThresholdTokensHint")} value={compactAt} disabled={saving} placeholder={t("placeholders.compactionThresholdDefault", { tokens: defaultCompactionThreshold(Number(maxInputTokens.trim()) || defaultWindow).toLocaleString() })} onChange={setCompactAt} />
+            {origin(t("fields.compactionThresholdTokens"), compactAt.trim() !== "", t("model.automatic"), () => setCompactAt(""))}
+          </div>
+          <div className="relative space-y-1.5">
+            <Choices
+              label={t("fields.thinking")}
+              name="model-thinking"
+              options={thinkingChoices(catalog, initialThinking).map((value) => ({ value, label: t(`thinking.${value}`) }))}
+              value={thinking}
+              disabled={saving}
+              onChange={setThinking}
+              className="grid grid-cols-4 gap-1 rounded-xl bg-inset p-1"
+              optionClassName="min-h-9 px-1 text-muted-foreground has-checked:bg-background has-checked:text-foreground"
+            />
+            {origin(t("fields.thinking"), thinking !== "default", t("model.fromProvider"), () => setThinking("default"))}
+            {catalog?.thinking_efforts ? <p className="text-xs text-muted-foreground">{t("model.supportedLevels")}</p> : null}
+          </div>
           {hasOpenAIApi(connection.type) ? (
             <TextInput label={t("fields.thinkingBudgetTokens")} value={budget} disabled={saving} onChange={setBudget} />
           ) : null}
-          <PanelSwitch label={t("fields.vision")} hint={t("fields.visionHint")} checked={vision} disabled={saving} onChange={setVision} />
+          <div className="relative">
+            <PanelSwitch label={t("fields.vision")} hint={t("fields.visionHint")} checked={vision ?? catalog?.vision ?? false} disabled={saving} onChange={setVision} />
+            {origin(t("fields.vision"), vision !== null, reported(catalog?.vision ?? null), () => setVision(null), "right-16 top-2.5")}
+          </div>
           <PanelSwitch
             label={t("fields.enabled")}
             hint={lockedRoles.length ? t("model.lockedByRole", { roles: lockedRoles.map((role) => t(`fields.${MODEL_ROLE_LABELS[role]}`)).join(", ") }) : t("fields.enabledHint")}
