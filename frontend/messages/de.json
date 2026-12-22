@@ -900,13 +900,13 @@
             "tokensOf": "{tokens} von {reported} Tokens",
             "fromProvider": "vom Anbieter",
             "notReported": "vom Anbieter nicht gemeldet",
+            "claudeBehindProxy": "Claude hinter LiteLLM kann beim Denken an Tool-Aufrufen scheitern. Dafür braucht LiteLLM modify_params: true.",
             "automatic": "automatisch",
             "overridden": "Überschrieben",
             "reset": "Zurücksetzen",
             "resetField": "{field} zurücksetzen",
             "reportedWindow": "Der Anbieter meldet {tokens} Tokens.",
-            "supportedLevels": "Nur Stufen, die dieses Modell unterstützt.",
-            "claudeBehindProxy": "Claude hinter LiteLLM kann beim Denken an Tool-Aufrufen scheitern. Dafür braucht LiteLLM modify_params: true."
+            "supportedLevels": "Nur Stufen, die dieses Modell unterstützt."
         }
     },
     "home": {

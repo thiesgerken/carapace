@@ -900,13 +900,13 @@
             "tokensOf": "{tokens} of {reported} tokens",
             "fromProvider": "from provider",
             "notReported": "not reported by the provider",
+            "claudeBehindProxy": "Claude behind LiteLLM can fail at tool calls while it thinks. That needs modify_params: true in LiteLLM.",
             "automatic": "automatic",
             "overridden": "Overridden",
             "reset": "Reset",
             "resetField": "Reset {field}",
             "reportedWindow": "The provider reports {tokens} tokens.",
-            "supportedLevels": "Only levels that this model supports.",
-            "claudeBehindProxy": "Claude behind LiteLLM can fail at tool calls while it thinks. That needs modify_params: true in LiteLLM."
+            "supportedLevels": "Only levels that this model supports."
         }
     },
     "home": {
