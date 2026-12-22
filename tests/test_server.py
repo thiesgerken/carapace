@@ -1765,6 +1765,46 @@ def test_connections_are_ordered_by_how_many_of_their_models_the_roles_use(clien
     assert order_with(agent="many:0", sentinel="many:0", title="many:0") == ["many", "unused", "one", "two"]
 
 
+def test_the_models_of_a_connection_go_from_cheap_to_expensive(client, admin_auth_headers):
+    connection = ModelConnection.model_validate(_LOCAL | {"prefix": "local"})
+    estimated = "anthropic/claude-haiku-4-5"
+    estimate = list_token_price(ModelOrigin(provider=connection.provider, name=estimated))
+    assert estimate is not None and estimate.output is not None
+
+    def entry(name: str, *price: Decimal | int | None, suffix: str = "") -> AvailableModelEntry:
+        reported = TokenPrice(input=price[0], output=price[1]) if price else None
+        catalog = CatalogModel(name=name, price=reported)
+        return AvailableModelEntry(connection=connection, name=name, id=f"local:{name}{suffix}", catalog=catalog)
+
+    _use_agent_config(
+        entry("unknown-b"),
+        entry("Unknown-a"),
+        entry("dear", estimate.input * 2, 0),
+        entry("tie-b", estimate.input, estimate.output + 1),
+        entry("tie-a", estimate.input, estimate.output + 1, suffix="-off"),
+        entry("tie-a", estimate.input, estimate.output + 1),
+        entry(estimated),
+        entry("cheaper-output", estimate.input, estimate.output - 1),
+        entry("only-input", estimate.input, None),
+        entry("free", 0, 0),
+    )
+
+    catalog = client.get("/api/admin/platform/models", headers=admin_auth_headers).json()
+
+    assert [model["id"].removeprefix("local:") for model in catalog["connections"][0]["models"]] == [
+        "free",
+        "only-input",
+        "cheaper-output",
+        estimated,
+        "tie-a",
+        "tie-a-off",
+        "tie-b",
+        "dear",
+        "Unknown-a",
+        "unknown-b",
+    ]
+
+
 def test_admin_platform_defaults_reject_a_model_outside_the_catalog(client, admin_auth_headers):
     resp = client.put(
         "/api/admin/platform/defaults",
