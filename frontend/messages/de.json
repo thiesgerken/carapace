@@ -879,7 +879,13 @@
             "keyStored": "Key gespeichert",
             "users": "Eingerichtet für {connected}/{total} Benutzer",
             "ownSubscription": "Alle melden sich mit ihrem eigenen Abo an",
-            "noUsers": "Noch hat sich niemand angemeldet."
+            "noUsers": "Noch hat sich niemand angemeldet.",
+            "synced": "Abgeglichen {time}",
+            "justNow": "gerade eben",
+            "notSynced": "Noch nicht abgeglichen",
+            "syncTitle": "Jetzt abgleichen",
+            "sync": "{name} jetzt abgleichen",
+            "syncFailingSince": "Abgleich schlägt fehl seit {time}"
         },
         "model": {
             "connection": "Verbindung",
@@ -906,7 +912,9 @@
             "reset": "Zurücksetzen",
             "resetField": "{field} zurücksetzen",
             "reportedWindow": "Der Anbieter meldet {tokens} Tokens.",
-            "supportedLevels": "Nur Stufen, die dieses Modell unterstützt."
+            "supportedLevels": "Nur Stufen, die dieses Modell unterstützt.",
+            "gone": "Nicht mehr verfügbar",
+            "goneHint": "Der Anbieter listet dieses Modell nicht mehr, daher lässt es sich nicht mehr auswählen. Rollen, Sessions und Automationen, die es verwenden, behalten es. Es kann weiterhin funktionieren: Ein Proxy kann ein Modell noch bedienen, das er nicht mehr listet."
         }
     },
     "home": {

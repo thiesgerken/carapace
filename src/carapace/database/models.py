@@ -14,6 +14,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    false,
     text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
@@ -395,6 +396,21 @@ class ModelRow(Base):
     data: Mapped[dict[str, Any]] = mapped_column(JsonType)
     # What the provider said about the model when it was last listed.
     catalog: Mapped[CatalogModel | None] = mapped_column(PydanticJson(CatalogModel), nullable=True)
+    gone: Mapped[bool] = mapped_column(server_default=false())
+
+
+class ModelConnectionSyncRow(Base):
+    """A ConnectionSync; the columns are its fields.
+
+    No foreign key: saving the agent config deletes and inserts all connections, which must not touch this.
+    """
+
+    __tablename__ = "model_connection_syncs"
+
+    prefix: Mapped[str] = mapped_column(String(256), primary_key=True)
+    synced_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
+    unreachable_since: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class PlatformSettingRow(Base):

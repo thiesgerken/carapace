@@ -314,6 +314,40 @@ async def test_lm_studio_adds_metadata_from_its_own_api() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("answer", "is_lm_studio"),
+    [
+        (httpx.Response(404), False),
+        (httpx.Response(405), False),
+        (httpx.Response(200, text="<html></html>"), False),
+        (httpx.Response(501), False),
+        # These say nothing about the server, so its models can't be listed without their metadata.
+        (httpx.Response(503), None),
+        (httpx.Response(429), None),
+        (httpx.ReadTimeout("slow"), None),
+        (httpx.ConnectError("refused"), None),
+    ],
+)
+async def test_a_server_that_may_be_lm_studio_is_never_listed_without_its_metadata(
+    answer: httpx.Response | httpx.TransportError, is_lm_studio: bool | None
+) -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/models":
+            return httpx.Response(200, json={"object": "list", "data": [{"id": "a", "object": "model"}]})
+        if isinstance(answer, httpx.TransportError):
+            raise answer
+        return answer
+
+    listing = fetch_openai_compatible_catalog(LOCAL_URL, None, transport=httpx.MockTransport(respond))
+
+    if is_lm_studio is None:
+        with pytest.raises(CatalogError):
+            await listing
+    else:
+        assert await listing == [CatalogModel(name="a")]
+
+
+@pytest.mark.asyncio
 async def test_vllm_reports_the_context_window() -> None:
     entry = {"id": "org/model", "object": "model", "owned_by": "vllm", "root": "org/model", "max_model_len": 32_768}
     server = _Server(**{"/v1/models": [{"data": [entry]}]})
