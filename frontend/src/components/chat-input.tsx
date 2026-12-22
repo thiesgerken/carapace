@@ -359,7 +359,7 @@ export function ChatInput({
   );
   // A locked model is not suggested, but its complete ID still counts as one: Enter has to send it as typed.
   const suggestedModelIds = useMemo(
-    () => availableModelEntries.filter((e) => !isModelLocked(e)).map((e) => e.id),
+    () => availableModelEntries.filter((e) => !isModelLocked(e.id)).map((e) => e.id),
     [availableModelEntries, isModelLocked],
   );
 

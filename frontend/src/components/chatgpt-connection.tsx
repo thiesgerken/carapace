@@ -2,7 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 
-import { getCodexStatus, getUserSettings, type AvailableModelInfo, type CodexStatusInfo } from "@/lib/api";
+import { getCodexStatus, getUserSettings, type CodexStatusInfo } from "@/lib/api";
 import { useKeyedFetch } from "@/hooks/use-keyed-fetch";
 import type { SessionInfo } from "@/lib/types";
 
@@ -58,10 +58,9 @@ export function useChatGptConnection(): ChatGptConnection {
 }
 
 /** Tells which models the user can't use because they run on a ChatGPT subscription the user has not connected. */
-export function useModelLock(): (entry: AvailableModelInfo) => boolean {
+export function useModelLock(): (modelId: string) => boolean {
   const { status } = useChatGptConnection();
-  const disconnected = status?.connected === false;
-  return useCallback((entry) => disconnected && entry.provider === "openai-codex", [disconnected]);
+  return useCallback((modelId) => status?.connected === false && status.models.includes(modelId), [status]);
 }
 
 export interface LockedRole {
@@ -80,12 +79,12 @@ export function useLockedRoles(session: SessionInfo | null | undefined): LockedR
   const outcome = useKeyedFetch(status?.connected === false ? server : null, load);
 
   if (session === null || outcome === null || !("value" in outcome)) return [];
-  const { available_models: models, server_defaults: platform, settings } = outcome.value;
+  const { server_defaults: platform, settings } = outcome.value;
   // The user's own defaults are copied into a session when it starts, so an existing one inherits only the platform's.
   const chosen = session === undefined
     ? settings.default_models
     : { agent: session.agent_model_name, sentinel: session.sentinel_model_name };
   return (["agent", "sentinel"] as const)
     .map((role) => ({ role, model: chosen[role] ?? platform.models[role] }))
-    .filter(({ model }) => models.some((entry) => entry.id === model && isLocked(entry)));
+    .filter(({ model }) => isLocked(model));
 }

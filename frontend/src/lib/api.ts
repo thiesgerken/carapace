@@ -1801,6 +1801,8 @@ export interface CodexStatusInfo {
   connected: boolean;
   email: string | null;
   updated_at: string | null;
+  /** IDs of the models that need a connected subscription, also of those that are no longer offered. */
+  models: string[];
 }
 
 export async function getCodexStatus(

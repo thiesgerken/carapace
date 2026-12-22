@@ -2095,6 +2095,10 @@ def test_a_chatgpt_model_is_only_gone_if_every_login_could_be_asked(client, admi
 
     assert (incomplete["models"][0]["gone"], incomplete["sync"]["error"]) == (False, None)
     assert complete["models"][0]["gone"] is True
+    # Roles and sessions keep the model, so users without a login still have to learn that it needs one.
+    offered = client.get("/api/user/settings", headers=admin_auth_headers).json()["available_models"]
+    assert "openai-codex:gpt-5.5" not in [model["id"] for model in offered]
+    assert client.get("/api/user/codex", headers=admin_auth_headers).json()["models"] == ["openai-codex:gpt-5.5"]
 
 
 def test_the_failure_of_a_chatgpt_connection_goes_with_its_last_user(client, admin_auth_headers, monkeypatch):
@@ -2563,6 +2567,7 @@ def test_codex_login_connects_and_disconnects_chatgpt_subscription(client, auth_
         "connected": False,
         "email": None,
         "updated_at": None,
+        "models": [],
     }
     started = client.post("/api/user/codex/login", headers=auth_headers)
     assert started.status_code == 200
