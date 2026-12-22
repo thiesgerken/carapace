@@ -73,7 +73,7 @@ With `ANTHROPIC_API_KEY` set, leave the [built-in models](architecture.md#config
 
 Compose can start without an Anthropic key. If you use another provider, remove the example `ANTHROPIC_API_KEY` line from `.env`. For Gemini set `GOOGLE_API_KEY`, for OpenRouter `OPENROUTER_API_KEY`. If you change `.env` after startup, run `docker compose up -d carapace`.
 
-A key alone does not switch models. As `admin`, add the models to the [catalog under **Admin** -> **Models**](architecture.md#configuration) and select defaults for **agent**, **sentinel** and **title** under **Admin** -> **Defaults** before chatting. For an OpenAI-compatible server, set its base URL on the model. For [ChatGPT subscription models](chatgpt-subscription.md#admin-setup), each user must also [connect their subscription](chatgpt-subscription.md#connecting-a-subscription).
+A key alone does not switch models. As `admin`, add the models to the [catalog under **Admin** -> **Models**](architecture.md#configuration) and select defaults for **agent**, **sentinel** and **title** under **Admin** -> **Defaults** before chatting. An OpenAI-compatible server is added as a [connection](architecture.md#model-connections) with its base URL first. For [ChatGPT subscription models](chatgpt-subscription.md#admin-setup), each user must also [connect their subscription](chatgpt-subscription.md#connecting-a-subscription).
 
 ## 4. Your first chat
 

@@ -195,7 +195,7 @@ A **connection** is one endpoint plus one credential. Every model belongs to exa
 | LiteLLM, OpenAI-compatible | required | no key is sent, not even one from the environment |
 | OpenAI | | `OPENAI_API_KEY` |
 | Anthropic | | `ANTHROPIC_API_KEY` |
-| Google AI Studio | | `GOOGLE_API_KEY` |
+| Google AI Studio | | `GOOGLE_API_KEY` or `GEMINI_API_KEY` |
 | Google Vertex | | Google Cloud credentials (`GOOGLE_APPLICATION_CREDENTIALS`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION`) |
 | OpenRouter | | `OPENROUTER_API_KEY` (`OPENROUTER_APP_URL` and `OPENROUTER_APP_TITLE` are read as well) |
 | ChatGPT subscription | | takes no key: every user connects their own account, see [chatgpt-subscription.md](chatgpt-subscription.md) |
