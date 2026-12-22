@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Generator
 from contextlib import contextmanager
+from decimal import Decimal
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
@@ -239,6 +240,15 @@ def _public_model_entry(entry: AvailableModelEntry) -> PublicPlatformModelEntry:
     )
 
 
+def _by_price(model: PublicPlatformModelEntry) -> tuple[bool, Decimal, Decimal, str, str]:
+    """Sorts the cheapest model first and those without a known price last. Variants of a model stay together."""
+    price = (model.catalog.price if model.catalog is not None else None) or model.estimated_price
+    name = model.name.casefold()
+    if price is None:
+        return True, Decimal(0), Decimal(0), name, model.id
+    return False, price.input, price.output or Decimal(0), name, model.id
+
+
 def _subscription_users() -> SubscriptionUsers:
     return SubscriptionUsers(connected=server._codex_accounts.connected_users(), total=len(server._enabled_usernames()))
 
@@ -284,7 +294,9 @@ def _catalog_response() -> PlatformCatalog:
                 users=_subscription_users() if connection.type is ConnectionType.chatgpt else None,
                 has_catalog=has_catalog(connection),
                 sync=syncs.get(connection.prefix),
-                models=[_public_model_entry(e) for e in entries if e.connection.prefix == connection.prefix],
+                models=sorted(
+                    (_public_model_entry(e) for e in entries if e.connection.prefix == connection.prefix), key=_by_price
+                ),
             )
             for connection in ordered
         ]
