@@ -214,6 +214,8 @@ class ActiveSession:
     agent_model: Model | None = None
     agent_model_name: str | None = None
     sentinel_model_name: str | None = None
+    # The sentinel still runs on another model than the session's. The next turn tries again, and reports why it can't.
+    sentinel_outdated: bool = False
     title_model_name: str | None = None
     compaction_model_name: str | None = None
     # Models whose switch to local compaction (their provider rejected it) this transcript already shows.

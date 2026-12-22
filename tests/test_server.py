@@ -121,6 +121,7 @@ from carapace.security.context import (
 )
 from carapace.server import app, internal_app, sandbox_app
 from carapace.server.internal_api import _flake_input_changes
+from carapace.server.platform_config import store_agent_config
 from carapace.server.runtime import KnowledgeGitRuntime
 from carapace.server.session_events import hub as session_events_hub
 from carapace.server.session_events import publish_run_change, publish_session_change
@@ -3259,6 +3260,27 @@ def test_own_default_models_apply_to_every_session_without_a_selection(client, a
     state = srv._engine.session_mgr.load_state(created["session_id"])
     assert state is not None
     assert (state.budget.tool_calls, state.budget.cost_usd) == (3, Decimal("1.50"))
+
+
+def test_an_own_sentinel_default_without_its_key_blocks_neither_the_session_nor_an_admin(
+    client, auth_headers, admin_auth_headers
+):
+    _use_local_model()
+    store_agent_config(srv._config.agent)
+    default = {"default_models": {"sentinel": "local:qwen"}}
+    assert client.patch("/api/user/settings", headers=auth_headers, json=default).status_code == 200
+    active = srv._engine.get_or_activate(client.post("/api/sessions", headers=auth_headers).json()["session_id"])
+    connection = _LOCAL | {"api_key": {"source": "env", "value": "CARAPACE_TEST_UNSET_KEY"}}
+
+    saved = client.put("/api/admin/platform/connections/local", headers=admin_auth_headers, json=connection)
+
+    assert saved.status_code == 200
+    assert client.patch("/api/user/settings", headers=auth_headers, json={"default_models": {}}).status_code == 200
+    assert client.patch("/api/user/settings", headers=auth_headers, json=default).status_code == 200
+    srv._engine.deactivate(active.state.session_id)
+    reopened = srv._engine.get_or_activate(active.state.session_id)
+    with pytest.raises(ValueError, match="'CARAPACE_TEST_UNSET_KEY' is not set"):
+        srv._engine._build_deps(reopened)
 
 
 def test_an_admin_changes_the_defaults_of_active_sessions(client, auth_headers, admin_auth_headers):

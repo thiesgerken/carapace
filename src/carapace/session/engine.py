@@ -558,6 +558,8 @@ class SessionEngine(
     ) -> Deps:
         assert active.security is not None and active.sentinel is not None
         self.assert_models_enabled(active)
+        if active.sentinel_outdated:
+            self.set_sentinel_model(active)
         session_id = active.state.session_id
         agent_model_id = self.model_id(active, "agent")
         agent_model = active.agent_model

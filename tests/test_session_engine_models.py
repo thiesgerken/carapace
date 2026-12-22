@@ -573,6 +573,37 @@ def test_an_own_default_that_is_disabled_is_reported_and_a_removed_one_does_not_
     assert active.sentinel is not None and active.sentinel._model == platform.sentinel_model
 
 
+def test_an_own_sentinel_default_without_its_key_is_reported_by_the_next_turn(tmp_path: Path, db_factory) -> None:
+    own = "openai:gpt-4o"
+    config = UserConfig(default_models=UserDefaultModelsConfig(sentinel=own))
+    engine = _make_engine(tmp_path, session_factory=db_factory, user_config_for=lambda _user: config)
+    engine.config.agent.available_models.append(model_entry(own))
+    key_is_set = False
+
+    def factory(name: str, *, user: str) -> TestModel:
+        if name == own and not key_is_set:
+            raise ValueError("Environment variable 'PROXY_KEY' is not set")
+        return TestModel()
+
+    engine._model_factory = factory
+    first, second = (
+        engine.get_or_activate(engine.session_mgr.create_session("user", user="thies").session_id) for _ in range(2)
+    )
+    # Saving the user's or the platform's settings reaches every session.
+    engine.reset_user_models("thies")
+    engine.apply_platform_model_config(engine.config, model_factory=factory)
+    for active in (first, second):
+        with pytest.raises(ValueError, match="'PROXY_KEY' is not set"):
+            engine._build_deps(active)
+
+    key_is_set = True
+    sentinel = first.sentinel
+    assert sentinel is not None
+    old_agent = sentinel.agent
+    engine._build_deps(first)
+    assert (sentinel._model, sentinel.agent is old_agent) == (own, False)
+
+
 def test_apply_platform_model_config_invalidates_cached_override_agent_model(tmp_path: Path, db_factory) -> None:
     with _patch_sentinel():
         engine = _make_engine(tmp_path, session_factory=db_factory)
@@ -657,9 +688,8 @@ def test_apply_platform_model_config_clears_stale_active_sentinel_override(tmp_p
     assert persisted is not None
     assert persisted.sentinel_model_name is None
 
-    assert sentinel.set_model_runtime.call_count == 2
-    assert sentinel.set_model_runtime.call_args_list[0].kwargs["model"] == "openai:missing-sentinel"
-    assert sentinel.set_model_runtime.call_args_list[1].kwargs["model"] == engine.config.agent.sentinel_model
+    assert sentinel.set_model_runtime.call_args.kwargs["model"] == "openai:missing-sentinel"
+    assert sentinel.set_model.call_args.args == (engine.config.agent.sentinel_model,)
     warning_mock.assert_called_once()
 
 
