@@ -334,7 +334,7 @@ def _models_of(connection: ModelConnection) -> dict[str, AvailableModelEntry]:
 
 async def _fetch_catalog(connection: ModelConnection) -> list[CatalogModel]:
     try:
-        return await fetch_connection_catalog(connection)
+        return await fetch_connection_catalog(connection, server._codex_accounts)
     except CatalogError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -497,7 +497,8 @@ async def add_platform_connection(
             raise ValueError("Connections of this type cannot be added.")
         _check_prefix_is_free(body.prefix)
         added = _connection_from_input(body, prefix=body.prefix, stored=None)
-    if has_catalog(added):
+    # A ChatGPT connection has nothing to get wrong, and the first user may connect a subscription only later.
+    if has_catalog(added) and added.type is not ConnectionType.chatgpt:
         await _fetch_catalog(added)
     with _rejecting_invalid_settings():
         # Again, because another admin can have taken it while the provider answered.
