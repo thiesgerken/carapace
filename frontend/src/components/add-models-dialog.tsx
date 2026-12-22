@@ -47,7 +47,7 @@ const CatalogRow = memo(function CatalogRow({ model, picked, added, onToggle }: 
           <span className="flex min-w-0 items-center gap-2">
             <ModelLogo name={model.name} className={cn("h-4 w-4 shrink-0", added && "opacity-50")} />
             <span className="min-w-0 font-mono text-[13px] max-sm:break-all sm:truncate" title={model.name}>{model.name}</span>
-            {model.tools === false ? <span className="shrink-0 text-xs text-warning">{t("noTools")}</span> : null}
+            {model.tools === false && mayChat(model) ? <span className="shrink-0 text-xs text-warning">{t("noTools")}</span> : null}
           </span>
           <span className="mt-1 flex flex-wrap gap-x-3 text-xs sm:contents sm:text-sm">
             {facts.map(({ key, value }) => (

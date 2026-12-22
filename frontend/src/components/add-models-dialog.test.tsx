@@ -112,13 +112,14 @@ test("added models can't be picked again, and a failed save keeps the dialog ope
   }
 });
 
-test("only a model that is known to lack tools says so, and it can still be picked", async () => {
+test("only a chat model that is known to lack tools says so, and it can still be picked", async () => {
   const [without, withTools] = [{ ...flash, name: "without", tools: false }, { ...flash, name: "with" }];
-  const dialog = await renderDialog(async () => {}, [without, withTools, unknown]);
+  const dialog = await renderDialog(async () => {}, [without, withTools, unknown, { ...embedding, tools: false }]);
   try {
+    await click(dialog.button("All"));
     assert.match(dialog.row(without.name).textContent ?? "", /no tools/);
     assert.equal(dialog.checkbox(without.name).disabled, false);
-    for (const { name } of [withTools, unknown]) assert.doesNotMatch(dialog.row(name).textContent ?? "", /tools/i);
+    for (const { name } of [withTools, unknown, embedding]) assert.doesNotMatch(dialog.row(name).textContent ?? "", /tools/i);
   } finally {
     await dialog.cleanup();
   }
