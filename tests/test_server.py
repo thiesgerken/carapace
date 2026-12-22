@@ -3011,10 +3011,12 @@ def test_codex_login_reports_an_unreachable_token_endpoint(client, auth_headers,
 
 
 @pytest.fixture
-def server_log() -> Iterator[list[str]]:
+def server_log(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
     """What the server logs, with the variables of tracebacks."""
     logged: list[str] = []
     handler = logger.add(logged.append, backtrace=True, diagnose=True)
+    # Or a secret behind the first 128 characters of a value would go unnoticed.
+    monkeypatch.setattr(logger._core.handlers[handler]._exception_formatter, "_max_length", None)
     yield logged
     logger.remove(handler)
 
@@ -3032,8 +3034,6 @@ def _assert_logged_without_secrets(log: list[str]) -> None:
     text = "".join(log)
     assert "SecretNotSavedError: The database rejected the change (IntegrityError)" in text
     assert "demo-secret" not in text
-    # A long row is cut off in the log, so a secret at its end would go unnoticed.
-    assert "Failing row" not in text
 
 
 _VAULT = {"type": "bitwarden", "basic_auth": {"username": "vault", "password": "demo-secret"}}

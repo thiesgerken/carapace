@@ -60,7 +60,7 @@ class Secret(ConfigModel):
     Resolution priority: raw > env > file.
     """
 
-    raw: str | None = None
+    raw: str | None = Field(default=None, repr=False)
     env: str | None = None
     file: str | None = None
 
