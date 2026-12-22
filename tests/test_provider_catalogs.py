@@ -44,7 +44,7 @@ async def test_openai_reports_only_names() -> None:
     entry = {"object": "model", "created": 1, "owned_by": "openai", "shutdown_date": None}
     server = _Server(**{"/v1/models": [{"object": "list", "data": [{"id": "b", **entry}, {"id": "a", **entry}]}]})
 
-    models = await fetch_openai_catalog("sk-test", transport=server.transport)
+    models = await fetch_openai_catalog("https://api.openai.com/v1", "sk-test", transport=server.transport)
 
     assert models == [CatalogModel(name="a"), CatalogModel(name="b")]
     assert str(server.requests[0].url) == "https://api.openai.com/v1/models"
@@ -82,7 +82,7 @@ async def test_anthropic_reads_capabilities_and_all_pages() -> None:
         }
     )
 
-    models = await fetch_anthropic_catalog("sk-test", transport=server.transport)
+    models = await fetch_anthropic_catalog("https://api.anthropic.com", "sk-test", transport=server.transport)
 
     chat = ModelKind.chat
     assert models == [
@@ -141,7 +141,7 @@ async def test_google_reads_methods_and_all_pages() -> None:
         }
     )
 
-    models = await fetch_google_catalog("key", transport=server.transport)
+    models = await fetch_google_catalog("https://generativelanguage.googleapis.com", "key", transport=server.transport)
 
     assert models == [
         CatalogModel(name="answers", kind=ModelKind.other),
@@ -158,7 +158,7 @@ async def test_a_listing_that_never_ends_is_an_error() -> None:
     server = _Server(**{"/v1beta/models": [{"models": [], "nextPageToken": "same"} for _ in range(100)]})
 
     with pytest.raises(CatalogError, match="did not come to an end after 50 pages"):
-        await fetch_google_catalog("key", transport=server.transport)
+        await fetch_google_catalog("https://generativelanguage.googleapis.com", "key", transport=server.transport)
 
 
 @pytest.mark.asyncio
@@ -193,7 +193,7 @@ async def test_openrouter_reads_modalities_parameters_and_reasoning() -> None:
         }
     )
 
-    models = await fetch_openrouter_catalog("sk-test", transport=server.transport)
+    models = await fetch_openrouter_catalog("https://openrouter.ai/api/v1", "sk-test", transport=server.transport)
 
     known = {"context_window": 128_000, "vision": True}
     assert models == [
@@ -326,4 +326,4 @@ async def test_the_providers_reason_is_part_of_the_error() -> None:
     transport = httpx.MockTransport(lambda _request: httpx.Response(400, json=body))
 
     with pytest.raises(CatalogError, match="HTTP 400: API key not valid"):
-        await fetch_google_catalog("wrong", transport=transport)
+        await fetch_google_catalog("https://generativelanguage.googleapis.com", "wrong", transport=transport)

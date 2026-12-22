@@ -6,8 +6,6 @@ from pydantic import BaseModel
 from .http import fetch_paged_listing
 from .record import CatalogModel, ModelKind
 
-_URL = "https://api.anthropic.com/v1/models"
-
 
 class _Support(BaseModel):
     supported: bool
@@ -71,12 +69,12 @@ def _catalog_model(model: _Model) -> CatalogModel:
 
 
 async def fetch_anthropic_catalog(
-    api_key: str, *, transport: httpx.AsyncBaseTransport | None = None
+    base_url: str, api_key: str | None, *, transport: httpx.AsyncBaseTransport | None = None
 ) -> list[CatalogModel]:
     pages = await fetch_paged_listing(
         _Models,
-        _URL,
-        headers={"x-api-key": api_key, "anthropic-version": "2023-06-01"},
+        f"{base_url.rstrip('/')}/v1/models",
+        headers={"anthropic-version": "2023-06-01"} | ({"x-api-key": api_key} if api_key else {}),
         params={"limit": "1000"},
         next_page=lambda page: {"after_id": page.last_id} if page.has_more and page.last_id else None,
         transport=transport,

@@ -211,7 +211,16 @@ A **connection** is one endpoint plus one credential. Every model belongs to exa
 | Type | Model list | Reported |
 | --- | --- | --- |
 | LiteLLM | `GET /model_group/info` next to `/v1`, only the models that the key may use | kind, context window, vision, tools, thinking levels. Usually nothing for self-hosted models |
-| All others | none, the provider's name of a model is typed in | |
+| OpenAI | `GET /v1/models` | names only. Embedding, image and speech models are listed with the chat models, as unknown |
+| Anthropic | `GET /v1/models` | context window, vision, thinking levels, whether thinking can be turned off |
+| Google AI Studio | `GET /v1beta/models` | kind, context window, thinking. Some image and speech models look like chat models |
+| OpenRouter | `GET /api/v1/models/user`, the models that the key may use | kind, context window, vision, tools, thinking levels, whether thinking can be turned off |
+| OpenAI-compatible | `GET /v1/models` | names only, except for the two below |
+| llama.cpp (as OpenAI-compatible) | the same | the context window that the server allows, vision of a loaded model |
+| LM Studio (as OpenAI-compatible) | also `GET /api/v1/models` | kind, context window (of the loaded instance if there is one), vision, tools, thinking levels |
+| Google Vertex, other providers | none, the provider's name of a model is typed in | |
+
+The list is read from where the requests go. `OPENAI_BASE_URL`, `ANTHROPIC_BASE_URL` and `GOOGLE_GEMINI_BASE_URL` in the server's environment redirect both.
 
 Adding a connection with a model list fails if the list can't be read, e.g. because of a wrong URL or key.
 

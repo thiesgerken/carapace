@@ -1637,6 +1637,19 @@ def _use_local_model() -> None:
 
 
 _MODELS_URL = "/api/admin/platform/models"
+_OFFERED = ["claude-opus-4-6", "new", "first", "x" * 300, "qwen", "another", "gemma", "gemini/gemini-3.5-flash"]
+
+
+@pytest.fixture(autouse=True)
+def _no_real_provider(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Anthropic and OpenAI-compatible servers offer a fixed list, and no test asks a real one."""
+
+    async def fetch(_base_url: str, _api_key: str | None) -> list[CatalogModel]:
+        return [CatalogModel(name=name) for name in _OFFERED]
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
+    monkeypatch.setattr(model_catalogs, "fetch_anthropic_catalog", fetch)
+    monkeypatch.setattr(model_catalogs, "fetch_openai_compatible_catalog", fetch)
 
 
 def _add_model(client, headers, connection: str, **model: Any):
