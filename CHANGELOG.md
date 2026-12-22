@@ -1,6 +1,13 @@
 # CHANGELOG
 
 
+## v0.240.7 (2026-12-22)
+
+### 🐛 Fix a bug
+
+- fix(database): keep tokens and model keys out of database errors
+- fix(codex): keep failed ChatGPT token requests out of the log
+
 ## v0.240.6 (2026-12-22)
 
 ### 🐛 Fix a bug
