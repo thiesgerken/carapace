@@ -720,8 +720,8 @@
             "context": "Context",
             "vision": "Vision",
             "thinking": "Thinking",
-            "price": "Price per 1M",
-            "listPrice": "List price per 1M"
+            "price": "Price in $ per 1M",
+            "listPrice": "List price in $ per 1M"
         },
         "kinds": {
             "chat": "Chat",
@@ -736,12 +736,17 @@
         "no": "no",
         "unknown": "unknown",
         "noTools": "no tools",
-        "estimatedPrice": "~ estimated, the provider reports no price",
         "noMatches": "No matching models.",
         "cancel": "Cancel",
         "add": "{count, plural, =0 {Add models} one {Add # model} other {Add # models}}",
         "offered": "{connection} · {count, plural, =0 {no models} one {# model} other {# models}} offered",
         "loading": "Loading the provider's models"
+    },
+    "modelPrice": {
+        "legend": "Price in $ per 1M tokens: input / output",
+        "estimated": "~ estimated, the provider reports no price",
+        "listPrice": "List price",
+        "spoken": "{listPrice, select, true {List price: } other {}}input {input}{hasOutput, select, true {, output {output}} other {}} dollars per million tokens{estimated, select, true {, estimated} other {}}"
     },
     "modelPicker": {
         "subscriptionTitle": "ChatGPT subscription · needs your own account",
@@ -907,7 +912,6 @@
             "thinkingOff": "Thinking off",
             "thinkingBadge": "Thinking: {level}",
             "tokensOf": "{tokens} of {reported} tokens",
-            "priceLegend": "Price per 1M tokens: input / output",
             "fromProvider": "from provider",
             "notReported": "not reported by the provider",
             "claudeBehindProxy": "Older Claude models behind a proxy fail with a level: always as sentinel and for memory, and as agent unless LiteLLM has modify_params: true.",

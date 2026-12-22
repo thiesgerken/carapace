@@ -29,10 +29,16 @@ from ..models.config import (
     agent_available_model_entries,
 )
 from ..models.session import SessionBudget
-from ..usage import list_token_price
 from .auth import require
 from .catalog_sync import sync_connection
-from .model_catalogs import Listing, fetch_connection_catalog, has_catalog, listed_names, with_catalog
+from .model_catalogs import (
+    Listing,
+    estimated_price,
+    fetch_connection_catalog,
+    has_catalog,
+    listed_names,
+    with_catalog,
+)
 from .platform_config import store_agent_config
 from .state import server_module
 
@@ -81,7 +87,7 @@ class PublicPlatformModelEntry(PlatformSettingsModel):
     enabled: bool = True
     # What the provider says, which applies to the settings above that are None.
     catalog: CatalogModel | None
-    # carapace's own list price, only if the provider reports none. None if that isn't known either.
+    # See estimated_price().
     estimated_price: TokenPrice | None
     # The provider no longer lists it, so users can't select it any more.
     gone: bool
@@ -128,7 +134,7 @@ class PlatformDefaults(PlatformSettingsModel):
 
 
 class OfferedModel(CatalogModel):
-    # As in PublicPlatformModelEntry.
+    # See estimated_price().
     estimated_price: TokenPrice | None
 
 
@@ -217,10 +223,6 @@ def _public_secret(secret: Secret | None) -> PublicSecret:
     return PublicSecret()
 
 
-def _estimated_price(origin: ModelOrigin, catalog: CatalogModel | None) -> TokenPrice | None:
-    return None if catalog is not None and catalog.price is not None else list_token_price(origin)
-
-
 def _public_model_entry(entry: AvailableModelEntry) -> PublicPlatformModelEntry:
     return PublicPlatformModelEntry(
         id=entry.model_id,
@@ -232,7 +234,7 @@ def _public_model_entry(entry: AvailableModelEntry) -> PublicPlatformModelEntry:
         vision=entry.vision,
         enabled=entry.enabled,
         catalog=entry.catalog,
-        estimated_price=_estimated_price(entry.origin, entry.catalog),
+        estimated_price=estimated_price(entry.origin, entry.catalog),
         gone=entry.gone,
     )
 
@@ -386,7 +388,7 @@ def _offered_models(connection: ModelConnection, listing: Listing) -> list[Offer
     return [
         OfferedModel(
             **dict(model),
-            estimated_price=_estimated_price(ModelOrigin(provider=connection.provider, name=model.name), model),
+            estimated_price=estimated_price(ModelOrigin(provider=connection.provider, name=model.name), model),
         )
         for model in listing.models
     ]

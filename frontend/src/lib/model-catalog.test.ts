@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { type CatalogModel, thinkingChoices } from "./model-catalog";
+import { formatPrice, type CatalogModel, thinkingChoices } from "./model-catalog";
 
 const unknown: CatalogModel = {
   name: "m", kind: null, context_window: null, vision: null, tools: null, thinking: null, thinking_optional: null, thinking_efforts: null, price: null,
@@ -20,4 +20,10 @@ test("thinkingChoices offers what the provider supports, and everything if it do
 
 test("thinkingChoices keeps a stored setting that the provider doesn't support", () => {
   assert.deepEqual(thinkingChoices({ ...unknown, thinking: false }, "medium"), ["default", "medium"]);
+});
+
+test("a price has two decimals in the page's language, and only a free model costs 0.00", () => {
+  assert.deepEqual(["8", "0.1000000", "0.275", "0.004", "0"].map((amount) => formatPrice(amount, "en")), ["8.00", "0.10", "0.28", "<0.01", "0.00"]);
+  assert.deepEqual(["40", "0.004"].map((amount) => formatPrice(amount, "de")), ["40,00", "<0,01"]);
+  assert.equal(formatPrice("8", "en", "currency"), "$8.00");
 });

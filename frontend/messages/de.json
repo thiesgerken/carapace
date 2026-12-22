@@ -720,8 +720,8 @@
             "context": "Kontext",
             "vision": "Vision",
             "thinking": "Thinking",
-            "price": "Preis pro 1 Mio.",
-            "listPrice": "Listenpreis pro 1 Mio."
+            "price": "Preis in $ / 1 Mio.",
+            "listPrice": "Listenpreis in $ / 1 Mio."
         },
         "kinds": {
             "chat": "Chat",
@@ -736,12 +736,17 @@
         "no": "nein",
         "unknown": "unbekannt",
         "noTools": "ohne Tools",
-        "estimatedPrice": "~ geschätzt, der Anbieter meldet keinen Preis",
         "noMatches": "Keine passenden Modelle.",
         "cancel": "Abbrechen",
         "add": "{count, plural, =0 {Modelle hinzufügen} one {# Modell hinzufügen} other {# Modelle hinzufügen}}",
         "offered": "{connection} · {count, plural, =0 {keine Modelle} one {# Modell} other {# Modelle}} im Angebot",
         "loading": "Modelle des Anbieters werden geladen"
+    },
+    "modelPrice": {
+        "legend": "Preis in $ pro 1 Mio. Tokens: Eingabe / Ausgabe",
+        "estimated": "~ geschätzt, der Anbieter meldet keinen Preis",
+        "listPrice": "Listenpreis",
+        "spoken": "{listPrice, select, true {Listenpreis: } other {}}Eingabe {input}{hasOutput, select, true {, Ausgabe {output}} other {}} Dollar pro Million Tokens{estimated, select, true {, geschätzt} other {}}"
     },
     "modelPicker": {
         "subscriptionTitle": "ChatGPT-Abo · braucht dein eigenes Konto",
@@ -907,7 +912,6 @@
             "thinkingOff": "Thinking aus",
             "thinkingBadge": "Thinking: {level}",
             "tokensOf": "{tokens} von {reported} Tokens",
-            "priceLegend": "Preis pro 1 Mio. Tokens: Eingabe / Ausgabe",
             "fromProvider": "vom Anbieter",
             "notReported": "vom Anbieter nicht gemeldet",
             "claudeBehindProxy": "Ältere Claude-Modelle hinter einem Proxy scheitern mit einer Stufe: als Sentinel und für Memory immer, als Agent, wenn LiteLLM nicht modify_params: true hat.",

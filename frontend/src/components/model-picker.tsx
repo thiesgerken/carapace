@@ -3,13 +3,15 @@
 import { useEffect, useId, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { ArrowRight, Check, ChevronDown, Lock, User } from "lucide-react";
 import Link from "next/link";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { useModelLock } from "@/components/chatgpt-connection";
+import { ModelPrice, PriceLegend } from "@/components/model-price";
 import type { AvailableModelInfo } from "@/lib/api";
+import { SUBSCRIPTION_PROVIDER } from "@/lib/model-catalog";
 import { cn } from "@/lib/utils";
 
-function formatContextWindow(value: number): string {
-  return `${new Intl.NumberFormat().format(value)} ctx`;
+function formatContextWindow(value: number, locale: string): string {
+  return `${new Intl.NumberFormat(locale).format(value)} ctx`;
 }
 
 function formatModelSecondaryLabel(entry: AvailableModelInfo): string | null {
@@ -21,8 +23,23 @@ function formatModelSecondaryLabel(entry: AvailableModelInfo): string | null {
   return entry.id !== fallbackId ? fallbackId : null;
 }
 
-function formatModelContextLabel(entry: AvailableModelInfo): string | null {
-  return typeof entry.max_input_tokens === "number" ? formatContextWindow(entry.max_input_tokens) : null;
+function formatModelContextLabel(entry: AvailableModelInfo, locale: string): string | null {
+  return typeof entry.max_input_tokens === "number" ? formatContextWindow(entry.max_input_tokens, locale) : null;
+}
+
+function hasPrice(entry: AvailableModelInfo): boolean {
+  return Boolean(entry.price ?? entry.estimated_price);
+}
+
+function EntryPrice({ entry, compact }: { entry: AvailableModelInfo; compact?: boolean }) {
+  const t = useTranslations("modelPrice");
+  const subscription = entry.provider === SUBSCRIPTION_PROVIDER;
+  return (
+    <>
+      {subscription ? <span aria-hidden="true">{t("listPrice")} </span> : null}
+      <ModelPrice reported={entry.price ?? null} estimated={entry.estimated_price ?? null} subscription={subscription} compact={compact} />
+    </>
+  );
 }
 
 export function withSelectedModelOption(
@@ -58,7 +75,7 @@ function ModelOption({ entry, selected, onSelect, lockedHintId }: {
   lockedHintId?: string;
 }) {
   const secondaryLabel = formatModelSecondaryLabel(entry);
-  const contextLabel = formatModelContextLabel(entry);
+  const contextLabel = formatModelContextLabel(entry, useLocale());
   const locked = lockedHintId !== undefined;
   return (
     <button
@@ -70,22 +87,28 @@ function ModelOption({ entry, selected, onSelect, lockedHintId }: {
       aria-describedby={lockedHintId}
       onClick={locked ? undefined : onSelect}
       className={cn(
-        "mt-1 flex w-full items-start justify-between gap-3 rounded-xl px-3 py-2.5 text-left transition-colors",
+        "mt-1 block w-full rounded-xl px-3 py-2.5 text-left transition-colors",
         locked && "cursor-not-allowed text-muted-foreground",
         selected ? "bg-accent text-accent-foreground" : !locked && "hover:bg-accent/50",
       )}
     >
-      <span className="min-w-0 flex-1">
-        <span className="block break-all font-mono text-xs font-medium leading-tight">{entry.id}</span>
-        {secondaryLabel && (
-          <span className="mt-0.5 block break-all text-xs text-muted-foreground">{secondaryLabel}</span>
-        )}
-        {contextLabel && (
-          <span className="mt-0.5 block text-[11px] text-muted-foreground">{contextLabel}</span>
-        )}
+      <span className="flex items-start justify-between gap-3">
+        <span className="min-w-0 flex-1">
+          <span className="block break-all font-mono text-xs font-medium leading-tight">{entry.id}</span>
+          {secondaryLabel && (
+            <span className="mt-0.5 block break-all text-xs text-muted-foreground">{secondaryLabel}</span>
+          )}
+        </span>
+        {selected && <Check aria-hidden="true" className="h-4 w-4 shrink-0" />}
+        {locked && <Lock aria-hidden="true" className="h-4 w-4 shrink-0" />}
       </span>
-      {selected && <Check aria-hidden="true" className="h-4 w-4 shrink-0" />}
-      {locked && <Lock aria-hidden="true" className="h-4 w-4 shrink-0" />}
+      {/* Below the icon and not beside it, so that the prices of all options line up. */}
+      {contextLabel || hasPrice(entry) ? (
+        <span className="mt-0.5 flex flex-wrap items-baseline justify-between gap-x-3 text-[11px] text-muted-foreground">
+          <span>{contextLabel}</span>
+          {hasPrice(entry) ? <span className="ml-auto"><EntryPrice entry={entry} /></span> : null}
+        </span>
+      ) : null}
     </button>
   );
 }
@@ -189,7 +212,7 @@ export function ModelPicker({ value, entries, onChange, disabled, defaultLabel, 
   }, [disabled, open]);
 
   // Forms wrap the picker in a <label>, where a click on plain text would press the trigger and close the list.
-  function keepOpen(event: ReactMouseEvent<HTMLDivElement>): void {
+  function keepOpen(event: ReactMouseEvent<HTMLElement>): void {
     if (!(event.target as Element).closest("a")) event.preventDefault();
   }
 
@@ -216,7 +239,11 @@ export function ModelPicker({ value, entries, onChange, disabled, defaultLabel, 
         aria-expanded={open}
       >
         {selected ? (
-          <span className="min-w-0 break-all font-mono text-xs leading-tight">{triggerLabel}</span>
+          // The price wraps below the name before it takes any room from it.
+          <span className="flex min-w-0 flex-1 flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 leading-tight">
+            <span className="min-w-0 break-all font-mono text-xs">{triggerLabel}</span>
+            {hasPrice(selected) ? <span className="text-[11px] text-muted-foreground"><EntryPrice entry={selected} compact /></span> : null}
+          </span>
         ) : (
           <span className="min-w-0 break-all text-sm font-medium leading-tight text-muted-foreground">{defaultLabel}</span>
         )}
@@ -311,6 +338,11 @@ export function ModelPicker({ value, entries, onChange, disabled, defaultLabel, 
               </>
             ) : null}
           </div>
+          {filteredEntries.some(hasPrice) ? (
+            <p className="border-t border-border/70 px-5 py-2 text-[11px] text-muted-foreground" onClick={keepOpen}>
+              <PriceLegend hasEstimates={filteredEntries.some((entry) => Boolean(entry.estimated_price))} />
+            </p>
+          ) : null}
         </div>
       )}
     </div>

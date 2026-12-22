@@ -1,12 +1,13 @@
 "use client";
 
 import { Loader2, Search, X } from "lucide-react";
-import { useLocale, useTranslations } from "next-intl";
+import { useTranslations } from "next-intl";
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 
 import { ModelLogo } from "@/components/brand-logos";
+import { ModelPrice } from "@/components/model-price";
 import { compactTokens } from "@/components/model-row";
-import { formatModelPrice, matchesQuery, mayChat, type OfferedModel } from "@/lib/model-catalog";
+import { matchesQuery, mayChat, type OfferedModel } from "@/lib/model-catalog";
 import { cn } from "@/lib/utils";
 
 const COLUMNS = "md:grid md:grid-cols-[minmax(0,1fr)_6rem_4.5rem_4.5rem_4.5rem_8.5rem] md:items-center md:gap-3";
@@ -16,21 +17,20 @@ const NO_MODELS: OfferedModel[] = [];
 const FACTS = ["vision", "thinking"] as const;
 
 // Memoized: a proxy can offer hundreds of models, and a click changes only one row.
-const CatalogRow = memo(function CatalogRow({ model, priceColumn, picked, added, onToggle }: {
+const CatalogRow = memo(function CatalogRow({ model, subscription, picked, added, onToggle }: {
   model: OfferedModel;
-  priceColumn: "price" | "listPrice";
+  subscription: boolean;
   picked: boolean;
   added: boolean;
   onToggle: (name: string) => void;
 }) {
   const t = useTranslations("addModels");
-  const locale = useLocale();
   const facts = [
     { key: "kind", value: model.kind && t(`kinds.${model.kind}`) },
     { key: "context", value: model.context_window && compactTokens(model.context_window) },
     ...FACTS.map((key) => ({ key, value: model[key] === null ? null : t(model[key] ? "yes" : "no") })),
-    { key: priceColumn, value: formatModelPrice(model.price, model.estimated_price, locale), muted: model.price === null },
   ];
+  const priceLabel = t(subscription ? "columns.listPrice" : "columns.price");
   return (
     <li className="[contain-intrinsic-size:auto_2.75rem] [content-visibility:auto]">
       <label
@@ -53,12 +53,21 @@ const CatalogRow = memo(function CatalogRow({ model, priceColumn, picked, added,
             {model.tools === false && mayChat(model) ? <span className="shrink-0 text-xs text-warning">{t("noTools")}</span> : null}
           </span>
           <span className="mt-1 flex flex-wrap gap-x-3 text-xs md:contents md:text-sm">
-            {facts.map(({ key, value, muted }) => (
-              <span key={key} className={cn("whitespace-nowrap", (value === null || muted) && "text-muted-foreground")}>
+            {facts.map(({ key, value }) => (
+              <span key={key} className={cn("whitespace-nowrap", value === null && "text-muted-foreground")}>
                 <span className="text-muted-foreground md:sr-only">{t(`columns.${key}`)}{" "}</span>
                 {value ?? t("unknown")}
               </span>
             ))}
+            {/* On a phone in a line of its own, so that the prices of all models line up there too. */}
+            <span className={cn("max-md:basis-full md:justify-self-end", model.price === null && "text-muted-foreground")}>
+              {model.price ?? model.estimated_price ? (
+                <>
+                  <span aria-hidden="true" className="mr-1.5 text-muted-foreground md:hidden">{priceLabel}</span>
+                  <ModelPrice reported={model.price} estimated={model.estimated_price} subscription={subscription} />
+                </>
+              ) : <><span className="text-muted-foreground md:sr-only">{priceLabel}{" "}</span>{t("unknown")}</>}
+            </span>
           </span>
         </span>
       </label>
@@ -80,6 +89,7 @@ export function AddModelsDialog({ connectionName, subscription, catalog, loadErr
   onClose: () => void;
 }) {
   const t = useTranslations("addModels");
+  const tPrice = useTranslations("modelPrice");
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const [query, setQuery] = useState("");
   const [showAll, setShowAll] = useState(false);
@@ -98,7 +108,6 @@ export function AddModelsDialog({ connectionName, subscription, catalog, loadErr
   const listed = showAll ? models : chatModels;
   const shown = useMemo(() => listed.filter((model) => matchesQuery(model, deferredQuery)), [listed, deferredQuery]);
   const hasEstimates = listed.some((model) => model.estimated_price !== null);
-  const priceColumn = subscription ? "listPrice" : "price";
 
   const toggle = useCallback((name: string) => {
     setPicked((current) => {
@@ -193,7 +202,8 @@ export function AddModelsDialog({ connectionName, subscription, catalog, loadErr
               rows (sticky), so that a scrollbar can't shift the columns against it. */}
           <div aria-hidden="true" className="sticky top-0 z-10 hidden border-b border-border bg-surface pb-2 pl-12 pr-5 text-xs text-muted-foreground md:block">
             <div className={COLUMNS}>
-              {(["name", "kind", "context", ...FACTS, priceColumn] as const).map((column) => <span key={column}>{t(`columns.${column}`)}</span>)}
+              {(["name", "kind", "context", ...FACTS] as const).map((column) => <span key={column}>{t(`columns.${column}`)}</span>)}
+              <span className="text-right">{t(subscription ? "columns.listPrice" : "columns.price")}</span>
             </div>
           </div>
           <ul className="px-2 py-1">
@@ -201,7 +211,7 @@ export function AddModelsDialog({ connectionName, subscription, catalog, loadErr
               <CatalogRow
                 key={model.name}
                 model={model}
-                priceColumn={priceColumn}
+                subscription={subscription}
                 picked={picked.has(model.name)}
                 added={addedNames.has(model.name)}
                 onToggle={toggle}
@@ -218,7 +228,7 @@ export function AddModelsDialog({ connectionName, subscription, catalog, loadErr
         <div className="border-t border-border px-5 py-3">
           {error ? <p role="alert" className="mb-2 text-sm text-destructive">{error}</p> : null}
           <div className="flex flex-wrap items-center justify-end gap-2">
-            {hasEstimates ? <p className="mr-auto text-xs text-muted-foreground max-sm:basis-full">{t("estimatedPrice")}</p> : null}
+            {hasEstimates ? <p className="mr-auto text-xs text-muted-foreground max-sm:basis-full">{tPrice("estimated")}</p> : null}
             <button
               type="button"
               onClick={() => dialogRef.current?.close()}

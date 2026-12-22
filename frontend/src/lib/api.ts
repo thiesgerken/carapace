@@ -1248,6 +1248,10 @@ export interface AvailableModelInfo {
   provider: string;
   name: string;
   max_input_tokens?: number | null;
+  /** What the provider reports. */
+  price?: TokenPrice | null;
+  /** carapace's own list price, only if the provider reports none. */
+  estimated_price?: TokenPrice | null;
 }
 
 export interface PlatformSecretInfo {
@@ -1765,6 +1769,8 @@ export function decodeAvailableModel(raw: unknown): AvailableModelInfo | null {
     provider: readString(raw, "provider") ?? "",
     name: readString(raw, "name") ?? "",
     max_input_tokens: readNumber(raw, "max_input_tokens") ?? null,
+    price: decodeTokenPrice(raw.price),
+    estimated_price: decodeTokenPrice(raw.estimated_price),
   };
 }
 

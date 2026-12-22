@@ -8,6 +8,7 @@ import { ConnectionLogo } from "@/components/brand-logos";
 import { AddModelsDialog } from "@/components/add-models-dialog";
 import { ConnectionDialog } from "@/components/connection-dialog";
 import { ModelPanel } from "@/components/model-panel";
+import { PriceLegend } from "@/components/model-price";
 import { Badge, ModelRow } from "@/components/model-row";
 import { inputClassName } from "@/components/platform-form";
 import {
@@ -50,7 +51,6 @@ type Editing =
 
 export function AdminModelsView({ server, token }: { server: string; token: string }) {
   const t = useTranslations("platformSettings");
-  const tAdd = useTranslations("addModels");
   const [connections, setConnections] = useState<PlatformConnectionInfo[] | null>(null);
   const [roleModels, setRoleModels] = useState<PlatformDefaultsInfo["default_models"] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -139,8 +139,7 @@ export function AdminModelsView({ server, token }: { server: string; token: stri
         {searching && !shown.length ? <p role="status" className="text-sm text-muted-foreground">{t("model.noMatches")}</p> : null}
         {shownModels.some(hasPrice) ? (
           <p className="text-xs text-muted-foreground">
-            {t("model.priceLegend")}
-            {shownModels.some((model) => model.estimated_price !== null) ? ` · ${tAdd("estimatedPrice")}` : null}
+            <PriceLegend hasEstimates={shownModels.some((model) => model.estimated_price !== null)} />
           </p>
         ) : null}
         {shown.map(({ connection, models }) => (
@@ -260,7 +259,7 @@ function ConnectionSection({ connection, disabled, syncing, error, onSync, onEdi
         <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-muted">
           <ConnectionLogo type={type} className={cn("h-5 w-5", !enabled && "opacity-50")} />
         </span>
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 sm:basis-48">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <h2 className={cn("break-words text-sm font-semibold", enabled ? "text-foreground" : "text-muted-foreground")}>{name}</h2>
             {enabled ? null : <Badge>{tFields("disabled")}</Badge>}
