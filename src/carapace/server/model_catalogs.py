@@ -6,10 +6,12 @@ import os
 from collections.abc import Iterable
 from dataclasses import dataclass
 
+from ..codex_auth import CodexAccounts
 from ..model_catalog import (
     CatalogError,
     CatalogModel,
     fetch_anthropic_catalog,
+    fetch_chatgpt_catalog,
     fetch_google_catalog,
     fetch_litellm_catalog,
     fetch_openai_catalog,
@@ -40,7 +42,11 @@ _PROVIDER_ENDPOINTS = {
     ),
     ConnectionType.openrouter: _ProviderEndpoint("https://openrouter.ai/api/v1", ("OPENROUTER_API_KEY",)),
 }
-_CATALOG_TYPES = _PROVIDER_ENDPOINTS.keys() | {ConnectionType.litellm, ConnectionType.openai_compatible}
+_CATALOG_TYPES = _PROVIDER_ENDPOINTS.keys() | {
+    ConnectionType.litellm,
+    ConnectionType.openai_compatible,
+    ConnectionType.chatgpt,
+}
 
 
 def has_catalog(connection: ModelConnection) -> bool:
@@ -65,9 +71,11 @@ def _endpoint(connection: ModelConnection) -> tuple[str, str | None]:
     return redirect or provider.base_url, api_key
 
 
-async def fetch_connection_catalog(connection: ModelConnection) -> list[CatalogModel]:
+async def fetch_connection_catalog(connection: ModelConnection, accounts: CodexAccounts) -> list[CatalogModel]:
     if not has_catalog(connection):
         raise CatalogError(f"Connections of type {connection.type.value!r} have no model list.")
+    if connection.type is ConnectionType.chatgpt:
+        return (await fetch_chatgpt_catalog(accounts.connected_providers())).models
     base_url, api_key = _endpoint(connection)
     match connection.type:
         case ConnectionType.litellm:
