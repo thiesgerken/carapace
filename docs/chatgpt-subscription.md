@@ -14,7 +14,9 @@ agent:
 
 `openai-codex` rows take no `api_key` or `base_url`. They may be used as platform defaults (agent, sentinel, title, compaction). Saving the platform settings does not need a connected subscription: building a Codex model loads no credentials, they are read on the first request.
 
-A user who selects a Codex model (or inherits it as a default) without having connected a subscription gets an error on the first request telling them to connect ChatGPT in Settings.
+Users without a connected subscription see these models locked in every model picker, with a link to the connect setting. The pickers unlock as soon as they connect one. If a session's agent or sentinel model is locked, chosen or inherited, a notice above the message input says so. **Admin** -> **Defaults** never locks them, because a platform default applies to every user and not just to the admin who sets it.
+
+The lock is a hint in the web UI, not a check on the server: a request that uses a Codex model anyway (for example after `/model`, or from an automation) fails with an error that tells the user to connect ChatGPT in Settings.
 
 ## Connecting a subscription
 
