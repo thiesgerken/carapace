@@ -223,7 +223,7 @@ export function ConnectionDialog({
   );
 }
 
-function Choices<Value extends string>({ label, name, options, value, disabled, onChange, className, optionClassName }: {
+export function Choices<Value extends string>({ label, name, options, value, disabled, onChange, className, optionClassName }: {
   label: string;
   name: string;
   options: { value: Value; label: ReactNode }[];

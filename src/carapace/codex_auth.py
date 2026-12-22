@@ -16,7 +16,7 @@ from pydantic_ai.providers.openai_codex import (
     OpenAICodexOAuthFlow,
     OpenAICodexProvider,
 )
-from sqlalchemy import delete, update
+from sqlalchemy import delete, select, update
 
 from .database.engine import SessionFactory, affected_rows
 from .database.models import UserCodexCredentialsRow
@@ -70,6 +70,10 @@ class CodexCredentialStore:
         with self._session_factory() as db:
             row = db.get(UserCodexCredentialsRow, user)
             return None if row is None else CodexConnection(email=row.email, updated_at=row.updated_at)
+
+    def connected_users(self) -> set[str]:
+        with self._session_factory() as db:
+            return set(db.scalars(select(UserCodexCredentialsRow.user)))
 
     def load(self, user: str) -> OpenAICodexCredentials:
         with self._session_factory() as db:
@@ -166,6 +170,9 @@ class CodexAccounts:
 
     def connection(self, user: str) -> CodexConnection | None:
         return self._store.connection(user)
+
+    def connected_users(self) -> set[str]:
+        return self._store.connected_users()
 
     def start_login(self, user: str) -> str:
         """Begin a login and return the authorize URL; replaces any login the user left pending."""
