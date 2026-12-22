@@ -79,7 +79,7 @@ The preview builds each role's real agent with the function its real calls use (
 
 Prefix caching is a hard requirement. An agent session re-sends the shared prefix, its instructions and the whole conversation on every model request, often dozens per turn. On Anthropic a hit bills that at 0.1x the input price, a miss re-bills all of it as a cache write at 1.25x and adds latency. So a change that breaks the prefix is a regression, even when the output stays the same.
 
-The order is built so that a prefix cache can hit: stable first, volatile last. Nothing per session or per call (the current date, the session ID, a role split) may come before the long shared text, and the tool definitions and instructions of a session should not change between requests.
+The order is built so that a prefix cache can hit: stable first, volatile last. Nothing per session or per call (the current date, the session ID, a role split) may come before the long shared text, and the tool definitions and instructions of a session should not change between requests. The `read` tool therefore has one description for models with and without image input: which of the two applies can change while a session runs, e.g. when the provider reports something new.
 
 Some providers (OpenAI, Gemini) cache matching prompt prefixes on their own. Anthropic (direct or on Bedrock) caches only up to explicit breakpoints. The roles that lead with the shared prefix, and the sentinel, set those breakpoints through the Anthropic and Bedrock cache settings (`llm.with_prompt_cache()`), which other providers ignore. pydantic-ai's provider-agnostic `cache` setting is off limits: it also sends OpenAI's `prompt_cache_options`, which some backends (Codex) reject with a 400. The breakpoints:
 

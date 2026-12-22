@@ -12,8 +12,6 @@ from pydantic_ai.usage import RunUsage
 from carapace.agent.autonomy import AutonomyStreak
 from carapace.agent.deps import Deps
 from carapace.agent.tools import (
-    _READ_TOOL_DESCRIPTION_TEXT,
-    _READ_TOOL_DESCRIPTION_VISION,
     _image_media_type,
     create_agent,
 )
@@ -109,22 +107,12 @@ def test_model_supports_vision() -> None:
     assert model_supports_vision(cfg, "anthropic:unknown") is False
 
 
-def test_descriptions_differ() -> None:
-    assert "Images" in _READ_TOOL_DESCRIPTION_VISION
-    assert "Images" not in _READ_TOOL_DESCRIPTION_TEXT
-
-
-# --- tool description switches on capability ---
-
-
-def test_read_description_vision(tmp_path: Path) -> None:
-    deps = _deps(tmp_path, model_id=VISION_MODEL, vision=True, results=[])
-    assert _read_tool(deps).description == _READ_TOOL_DESCRIPTION_VISION
-
-
-def test_read_description_text(tmp_path: Path) -> None:
-    deps = _deps(tmp_path, model_id=VISION_MODEL, vision=False, results=[])
-    assert _read_tool(deps).description == _READ_TOOL_DESCRIPTION_TEXT
+def test_vision_does_not_change_the_tool_definition(tmp_path: Path) -> None:
+    """It is part of the cached prompt prefix, and vision can change while a session runs."""
+    with_vision, without = (
+        _read_tool(_deps(tmp_path, model_id=VISION_MODEL, vision=vision, results=[])) for vision in (True, False)
+    )
+    assert with_vision.tool_def == without.tool_def
 
 
 # --- branch behavior ---
@@ -165,7 +153,8 @@ async def test_svg_always_text(tmp_path: Path) -> None:
 async def test_no_vision_reads_text(tmp_path: Path) -> None:
     deps = _deps(tmp_path, model_id=VISION_MODEL, vision=False, results=[])
     out = await _read_tool(deps).function(_ctx(deps), "logo.png")
-    assert out == "TEXT-STUB"
+    assert out == "TEXT-STUB\n\nNote: your model takes no image input, so you can't see this image."
+    assert await _read_tool(deps).function(_ctx(deps), "logo.png", limit=5) == "TEXT-STUB"
     deps.sandbox.file_read_bytes.assert_not_awaited()
 
 

@@ -6,11 +6,9 @@ import type { ReactNode } from "react";
 
 import { ModelLogo } from "@/components/brand-logos";
 import type { PlatformModelEntryInfo } from "@/lib/api";
+import { DEFAULT_CONTEXT_WINDOW } from "@/lib/model-catalog";
 import { MODEL_ROLE_LABELS, type ModelRole } from "@/lib/model-roles";
 import { cn } from "@/lib/utils";
-
-/** Mirrors DEFAULT_CONTEXT_WINDOW_TOKENS in src/carapace/models/config.py. */
-export const DEFAULT_CONTEXT_WINDOW = 200_000;
 
 const ROLE_ICONS: Record<ModelRole, LucideIcon> = {
   agent: Bot,
@@ -60,9 +58,9 @@ export function ModelRow({ prefix, model, roles, onOpen }: {
   // A migrated model can have an ID without its connection's prefix.
   const idPrefix = model.id.startsWith(`${prefix}:`) ? `${prefix}:` : "";
   const ownId = model.id.slice(idPrefix.length);
-  const reported = model.catalog?.context_window ?? null;
-  const window = model.max_input_tokens ?? reported ?? DEFAULT_CONTEXT_WINDOW;
-  const limited = reported !== null && window !== reported;
+  const reportedWindow = model.catalog?.context_window ?? DEFAULT_CONTEXT_WINDOW;
+  const tokens = compactTokens(model.max_input_tokens ?? reportedWindow);
+  const reported = compactTokens(reportedWindow);
   return (
     <button
       type="button"
@@ -82,9 +80,7 @@ export function ModelRow({ prefix, model, roles, onOpen }: {
         </span>
         <span className="flex shrink-0 items-center gap-3 text-xs text-muted-foreground sm:w-44 sm:text-sm">
           <span className="sm:flex-1">
-            {limited
-              ? t("model.tokensOf", { tokens: compactTokens(window), reported: compactTokens(reported) })
-              : t("model.tokens", { tokens: compactTokens(window) })}
+            {model.catalog?.context_window && tokens !== reported ? t("model.tokensOf", { tokens, reported }) : t("model.tokens", { tokens })}
           </span>
           {model.vision ?? model.catalog?.vision ? <Eye role="img" aria-label={t("fields.visionHint")} className="h-4 w-4" /> : null}
         </span>

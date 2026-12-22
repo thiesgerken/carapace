@@ -26,9 +26,15 @@ export function mayChat(model: CatalogModel): boolean {
   return model.kind === null || model.kind === "chat";
 }
 
-/** Applies *limit* as an upper bound: a model that reports a smaller context window keeps following its provider. */
+/** What applies to a model of unknown size. Mirrors DEFAULT_CONTEXT_WINDOW_TOKENS in src/carapace/models/config.py. */
+export const DEFAULT_CONTEXT_WINDOW = 200_000;
+
+/**
+ * Applies *limit* as an upper bound: a model that reports a smaller context window keeps following its provider. So does
+ * one of unknown size if the limit is what applies to it anyway.
+ */
 export function pickModel(model: CatalogModel, limit: number | null): PickedModel {
-  const limited = limit !== null && (model.context_window === null || model.context_window > limit);
+  const limited = limit !== null && (model.context_window === null ? limit !== DEFAULT_CONTEXT_WINDOW : model.context_window > limit);
   return { name: model.name, max_input_tokens: limited ? limit : null };
 }
 
