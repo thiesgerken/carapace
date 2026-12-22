@@ -73,7 +73,9 @@ test("a subscription model is locked with a reason until the user connects", asy
     connection.connected = true;
     await runInAct(() => { window.dispatchEvent(new window.Event("focus")); });
     await settle();
-    assert.equal(page.container.querySelector("a"), null);
+    await settle();
+    // Not compared to null: on failure, assert would inspect the element and with it the whole React tree.
+    assert.equal(page.container.querySelectorAll("a").length, 0);
     await click(page.option(CODEX.id)!);
     assert.deepEqual(chosen, [CODEX.id]);
   } finally {

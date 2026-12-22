@@ -267,8 +267,8 @@ export function ModelPicker({ value, entries, onChange, disabled, defaultLabel, 
             {lockedEntries.length > 0 ? (
               <>
                 <div className="mt-2 space-y-1.5 rounded-xl bg-info/10 px-3 py-2.5 text-xs" onClick={keepOpen}>
-                  <div id={`${lockedId}-title`} className="flex items-center gap-1.5 font-medium text-info">
-                    <User aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+                  <div id={`${lockedId}-title`} className="flex items-start gap-1.5 font-medium text-info">
+                    <User aria-hidden="true" className="mt-px h-3.5 w-3.5 shrink-0" />
                     {t("subscriptionTitle")}
                   </div>
                   <p id={`${lockedId}-hint`} className="text-muted-foreground">{t("subscriptionHint")}</p>
