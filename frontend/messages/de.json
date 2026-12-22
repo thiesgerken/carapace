@@ -836,7 +836,7 @@
             "keepKey": "Gespeicherten Key behalten",
             "noKeyVariable": "Nutzt {variable} aus der Umgebung des Servers.",
             "noKeyVertex": "Nutzt die Google-Cloud-Zugangsdaten aus der Umgebung des Servers.",
-            "noKey": "Nutzt OPENAI_API_KEY aus der Umgebung des Servers, falls gesetzt, sonst keinen Key.",
+            "noKey": "Anfragen werden ohne Key gesendet.",
             "chatgptHint": "Braucht keinen Key: Alle melden sich in den Einstellungen mit ihrem eigenen ChatGPT-Abo an.",
             "api": "API",
             "apis": {

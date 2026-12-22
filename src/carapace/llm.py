@@ -77,7 +77,8 @@ def infer_model_with_retry_transport(
 ) -> Model:
     """Create a Pydantic AI model with retry-capable HTTP transport.
 
-    Without *base_url* and *api_key*, the provider uses its own endpoint and the credentials from the environment.
+    Without *base_url*, the provider uses its own endpoint, and without *api_key* also the credentials from the
+    environment. Those never go to a *base_url*: they belong to the provider, not to whatever host it names.
     """
     model_name = normalize_provider_prefix(model_name)
     http_client = retry_http_client()
@@ -90,6 +91,7 @@ def infer_model_with_retry_transport(
         kwargs: dict[str, object] = {"http_client": http_client} if "http_client" in params else {}
         if base_url is not None:
             kwargs["base_url"] = base_url
+            kwargs["api_key"] = _PLACEHOLDER_API_KEY
         if api_key is not None:
             # A plain string: not every provider takes a SecretStr.
             kwargs["api_key"] = api_key.get_secret_value()
