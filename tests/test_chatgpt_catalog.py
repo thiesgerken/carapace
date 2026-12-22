@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import json
 from collections.abc import Awaitable, Callable, Iterator
+from functools import partial
 from typing import Any
 
 import httpx2
 import pytest
 from loguru import logger
+from tenacity import wait_none
 
-from carapace import codex_auth
+from carapace import llm
 from carapace.auth import AuthStore
 from carapace.codex_auth import CodexAccounts, CodexCredentialStore
 from carapace.database.engine import SessionFactory
@@ -42,8 +45,10 @@ def backend(monkeypatch: pytest.MonkeyPatch) -> dict[str, Answer | list[dict[str
         answer = answers[request.headers["chatgpt-account-id"]]
         return httpx2.Response(200, json={"models": answer}) if isinstance(answer, list) else await answer(request)
 
-    transport = httpx2.MockTransport(respond)
-    monkeypatch.setattr(codex_auth, "retry_http_client", lambda: httpx2.AsyncClient(transport=transport))
+    # The real client on top of the fake backend: its retries raise errors of their own.
+    transport = partial(llm.AsyncHTTPX2TenacityTransport, wrapped=httpx2.MockTransport(respond))
+    monkeypatch.setattr(llm, "AsyncHTTPX2TenacityTransport", transport)
+    monkeypatch.setattr(llm, "wait_retry_after", lambda **_: wait_none())
     return answers
 
 
@@ -116,6 +121,67 @@ async def test_a_failing_login_is_skipped_and_its_details_stay_out_of_the_log(
     assert "@example.com" not in text and "refresh-1" not in text
 
 
+@pytest.mark.parametrize(
+    ("models", "refresh", "error"),
+    [
+        (httpx2.Response(429), None, "HTTPStatusError"),
+        (httpx2.Response(503), None, "HTTPStatusError"),
+        (httpx2.Response(200, content=b"{", headers={"Content-Type": "application/json"}), None, "JSONDecodeError"),
+        (httpx2.Response(401), httpx2.Response(503), "HTTPStatusError"),
+    ],
+)
+async def test_no_failure_of_one_user_reaches_the_others_or_the_log(
+    backend,
+    accounts: CodexAccounts,
+    logged: list[str],
+    models: httpx2.Response,
+    refresh: httpx2.Response | None,
+    error: str,
+) -> None:
+    def always(response: httpx2.Response | None) -> Answer:
+        async def answer(_request: httpx2.Request) -> httpx2.Response:
+            assert response is not None
+            return httpx2.Response(response.status_code, content=response.content, headers=response.headers)
+
+        return answer
+
+    backend |= {"ada": [_model("small")], "bob": always(models), "auth": always(refresh)}
+
+    catalog = await fetch_chatgpt_catalog(accounts.connected_providers())
+
+    assert ([model.name for model in catalog.models], catalog.failed_users) == (["small"], ("bob",))
+    text = "".join(logged)
+    assert f"user 'bob' could not be read: {error}" in text
+    assert "refresh-1" not in text and _credentials("bob").access_token not in text
+
+
+async def test_a_failure_after_a_cancelled_request_is_not_logged(
+    backend, accounts: CodexAccounts, caplog: pytest.LogCaptureFixture
+) -> None:
+    asked, released = asyncio.Event(), asyncio.Event()
+
+    async def fail_late(_request: httpx2.Request) -> httpx2.Response:
+        asked.set()
+        await released.wait()
+        raise RuntimeError("bob@example.com")
+
+    backend |= {"ada": fail_late, "bob": fail_late}
+    request = asyncio.create_task(fetch_chatgpt_catalog(accounts.connected_providers()))
+    await asked.wait()
+    request.cancel()
+    await asyncio.wait([request])
+    queries = list(chatgpt._running)
+    assert len(queries) == 2
+
+    released.set()
+    await asyncio.wait(queries)
+    del queries
+    gc.collect()
+
+    assert chatgpt._running == set()
+    assert "bob@example.com" not in caplog.text
+
+
 async def test_a_slow_login_is_skipped_but_its_token_refresh_still_completes(
     backend, accounts: CodexAccounts, db_factory: SessionFactory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -136,12 +202,12 @@ async def test_a_slow_login_is_skipped_but_its_token_refresh_still_completes(
 
     catalog = await fetch_chatgpt_catalog(accounts.connected_providers())
     assert catalog.failed_users == ("bob",)
-    [overdue] = chatgpt._overdue
+    [overdue] = chatgpt._running
     released.set()
     await overdue
 
     assert CodexCredentialStore(db_factory).load("bob").refresh_token == "refresh-2"
-    assert chatgpt._overdue == set()
+    assert chatgpt._running == set()
 
 
 async def test_without_a_usable_login_the_error_says_why(backend, accounts: CodexAccounts) -> None:

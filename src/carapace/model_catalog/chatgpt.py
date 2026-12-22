@@ -5,9 +5,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from loguru import logger
-from openai import OpenAIError
-from pydantic import BaseModel, ValidationError
-from pydantic_ai.exceptions import ModelAPIError
+from pydantic import BaseModel
 from pydantic_ai.providers.openai_codex import OpenAICodexProvider
 
 from .record import CatalogError, CatalogModel, ModelKind
@@ -17,8 +15,8 @@ from .record import CatalogError, CatalogModel, ModelKind
 _CLIENT_VERSION = "99.0.0"
 _TIMEOUT_SECONDS = 20.0
 
-# Keeps queries that outlived the time limit from being garbage-collected while they run.
-_overdue: set[asyncio.Task[list[CatalogModel]]] = set()
+# Keeps queries from being garbage-collected while they run, also when nobody waits for them any more.
+_running: set[asyncio.Task[list[CatalogModel]]] = set()
 
 
 class _ReasoningLevel(BaseModel):
@@ -69,25 +67,26 @@ async def _fetch_for_login(provider: OpenAICodexProvider) -> list[CatalogModel]:
 async def _fetch_for_user(user: str, provider: OpenAICodexProvider) -> list[CatalogModel] | None:
     """None when the user's login or the request fails: the other users' lists still count."""
     query = asyncio.create_task(_fetch_for_login(provider))
+    _running.add(query)
+    query.add_done_callback(_finish)
     # Never cancelled: a token refresh that is cut off has already spent its single-use refresh token, and losing the
     # new one would log the user out.
     done, _ = await asyncio.wait([query], timeout=_TIMEOUT_SECONDS)
     if not done:
-        _overdue.add(query)
-        query.add_done_callback(_forget_overdue)
         logger.warning(f"The ChatGPT model list for user {user!r} did not arrive in {_TIMEOUT_SECONDS:.0f} seconds")
         return None
     try:
         return query.result()
-    except (ModelAPIError, OpenAIError, ValidationError) as exc:
-        # Only the type: the message can carry details of the account or the login.
+    except Exception as exc:
+        # Everything: an error that got out would fail the list for all users, and its traceback holds the tokens. For
+        # the same reason, only the type is logged: the message can carry details of the account or the login.
         logger.warning(f"The ChatGPT model list for user {user!r} could not be read: {type(exc).__name__}")
         return None
 
 
-def _forget_overdue(query: asyncio.Task[list[CatalogModel]]) -> None:
-    _overdue.discard(query)
-    # Marks a late failure as seen, or asyncio would log it with its message.
+def _finish(query: asyncio.Task[list[CatalogModel]]) -> None:
+    _running.discard(query)
+    # Marks a failure as seen. If nobody waits for the query any more, asyncio would log it with its message.
     if not query.cancelled():
         query.exception()
 
