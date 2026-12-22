@@ -382,12 +382,12 @@ test("the list shows prices where they are known, explains them once, and names 
   const chatgpt = { ...proxy, prefix: "openai-codex", type: "chatgpt", name: "ChatGPT", models: [{ ...model, id: "openai-codex:gpt", estimated_price: cheap }] };
   const page = { connections: [{ ...listed, models }, chatgpt] };
   await withPage(() => Response.json(page), async (container) => {
-    const price = (id: string) => row(container, id).textContent?.match(/(?:List price|Price) per 1M .+$/)?.[0];
-    assert.equal(price(model.id), "Price per 1M $2 / $10");
-    assert.equal(price("proxy:estimated"), "Price per 1M ~$0.075 / $0.30");
+    const price = (id: string) => row(container, id).textContent?.match(/(List price: )?input .* tokens(, estimated)?/)?.[0];
+    assert.equal(price(model.id), "input 2.00, output 10.00 dollars per million tokens");
+    assert.equal(price("proxy:estimated"), "input 0.08, output 0.30 dollars per million tokens, estimated");
     assert.equal(price("proxy:unknown"), undefined);
-    assert.equal(price("openai-codex:gpt"), "List price per 1M ~$0.075 / $0.30");
-    assert.equal(container.textContent?.match(/~ estimated/g)?.length, 1);
+    assert.equal(price("openai-codex:gpt"), "List price: input 0.08, output 0.30 dollars per million tokens, estimated");
+    assert.equal(container.textContent?.match(/~\sestimated/g)?.length, 1);
     const [litellm, subscription] = Array.from(container.querySelectorAll("section"));
     assert.doesNotMatch(litellm.textContent ?? "", / · List\sprices/);
     assert.match(subscription.textContent ?? "", / · List\sprices/);

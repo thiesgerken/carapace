@@ -32,19 +32,11 @@ export interface OfferedModel extends CatalogModel {
   estimated_price: TokenPrice | null;
 }
 
-/** Input and output, e.g. "$2 / $10", or "~$0.075 / $0.30" if it is only an estimate. Null if neither is known. */
-export function formatModelPrice(reported: TokenPrice | null, estimated: TokenPrice | null, locale: string): string | null {
-  const price = reported ?? estimated;
-  if (!price) return null;
-  const format = new Intl.NumberFormat(locale, {
-    style: "currency",
-    currency: "USD",
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 4,
-    trailingZeroDisplay: "stripIfInteger",
-  });
-  const amounts = [price.input, price.output].filter((amount) => amount !== null).map((amount) => format.format(Number(amount)));
-  return `${reported ? "" : "~"}${amounts.join(" / ")}`;
+/** Always two decimals, so that the length of a number shows its size: "8.00", "0.10", "<0.01". Free is "0.00". */
+export function formatPrice(amount: string, locale: string, style: "decimal" | "currency" = "decimal"): string {
+  const format = new Intl.NumberFormat(locale, { style, currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const value = Number(amount);
+  return value > 0 && value < 0.01 ? `<${format.format(0.01)}` : format.format(value);
 }
 
 export function mayChat(model: CatalogModel): boolean {

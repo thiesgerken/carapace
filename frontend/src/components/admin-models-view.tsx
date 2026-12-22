@@ -8,9 +8,9 @@ import { ConnectionLogo } from "@/components/brand-logos";
 import { AddModelsDialog } from "@/components/add-models-dialog";
 import { ConnectionDialog } from "@/components/connection-dialog";
 import { ModelPanel } from "@/components/model-panel";
+import { PriceLegend } from "@/components/model-price";
 import { Badge, ModelRow } from "@/components/model-row";
 import { inputClassName } from "@/components/platform-form";
-import { PriceLegend } from "@/components/price-legend";
 import {
   addPlatformModels,
   getConnectionCatalog,
@@ -259,7 +259,7 @@ function ConnectionSection({ connection, disabled, syncing, error, onSync, onEdi
         <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-muted">
           <ConnectionLogo type={type} className={cn("h-5 w-5", !enabled && "opacity-50")} />
         </span>
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 sm:basis-48">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <h2 className={cn("break-words text-sm font-semibold", enabled ? "text-foreground" : "text-muted-foreground")}>{name}</h2>
             {enabled ? null : <Badge>{tFields("disabled")}</Badge>}

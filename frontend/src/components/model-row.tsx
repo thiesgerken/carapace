@@ -1,12 +1,13 @@
 "use client";
 
 import { Bot, Database, Eye, FoldVertical, Lightbulb, Shield, Type, type LucideIcon } from "lucide-react";
-import { useLocale, useTranslations } from "next-intl";
+import { useTranslations } from "next-intl";
 import type { ReactNode } from "react";
 
 import { ModelLogo } from "@/components/brand-logos";
+import { ModelPrice } from "@/components/model-price";
 import type { PlatformModelEntryInfo } from "@/lib/api";
-import { DEFAULT_CONTEXT_WINDOW, formatModelPrice } from "@/lib/model-catalog";
+import { DEFAULT_CONTEXT_WINDOW } from "@/lib/model-catalog";
 import { MODEL_ROLE_LABELS, type ModelRole } from "@/lib/model-roles";
 import { cn } from "@/lib/utils";
 
@@ -64,8 +65,6 @@ export function ModelRow({ prefix, connectionEnabled, subscription, model, roles
   onOpen: () => void;
 }) {
   const t = useTranslations("platformSettings");
-  const tColumns = useTranslations("addModels.columns");
-  const price = formatModelPrice(model.catalog?.price ?? null, model.estimated_price, useLocale());
   // A migrated model can have an ID without its connection's prefix.
   const idPrefix = model.id.startsWith(`${prefix}:`) ? `${prefix}:` : "";
   const ownId = model.id.slice(idPrefix.length);
@@ -98,8 +97,8 @@ export function ModelRow({ prefix, connectionEnabled, subscription, model, roles
           </span>
           {model.vision ?? model.catalog?.vision ? <Eye role="img" aria-label={t("fields.visionHint")} className="h-4 w-4" /> : null}
           {/* Keeps its width without a price, so that the values of all rows line up. */}
-          <span className="whitespace-nowrap empty:hidden @2xl:w-34 @2xl:text-right @2xl:empty:inline">
-            {price ? <><span className="sr-only">{tColumns(subscription ? "listPrice" : "price")}{" "}</span>{price}</> : null}
+          <span className="ml-auto empty:hidden @2xl:w-30 @2xl:text-right @2xl:empty:inline">
+            <ModelPrice reported={model.catalog?.price ?? null} estimated={model.estimated_price} subscription={subscription} />
           </span>
         </span>
       </span>

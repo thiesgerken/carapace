@@ -8463,8 +8463,8 @@ def test_removing_a_catalog_takes_its_whole_ref_and_keeps_its_siblings(
 
 
 def test_the_model_list_has_a_typed_schema() -> None:
-    schema = app.openapi()["components"]["schemas"]["AvailableModelEntry"]
-    assert {"provider", "name", "id"} <= schema["properties"].keys()
+    schema = app.openapi()["components"]["schemas"]["SelectableModel"]
+    assert {"provider", "name", "id", "price", "estimated_price"} <= schema["properties"].keys()
     assert "api_key" not in schema["properties"]
 
 

@@ -720,8 +720,8 @@
             "context": "Context",
             "vision": "Vision",
             "thinking": "Thinking",
-            "price": "Price per 1M",
-            "listPrice": "List price per 1M"
+            "price": "Price in $ per 1M",
+            "listPrice": "List price in $ per 1M"
         },
         "kinds": {
             "chat": "Chat",
@@ -743,9 +743,10 @@
         "loading": "Loading the provider's models"
     },
     "modelPrice": {
-        "legend": "Price per 1M tokens: input / output",
-        "estimated": "~ estimated, the provider reports no price",
-        "listPrice": "List price {price}"
+        "legend": "Price in $ per 1M tokens: input / output",
+        "estimated": "~ estimated, the provider reports no price",
+        "listPrice": "List price",
+        "spoken": "{listPrice, select, true {List price: } other {}}input {input}{hasOutput, select, true {, output {output}} other {}} dollars per million tokens{estimated, select, true {, estimated} other {}}"
     },
     "modelPicker": {
         "subscriptionTitle": "ChatGPT subscription · needs your own account",
