@@ -1271,6 +1271,16 @@ export interface PlatformModelEntryInfo extends PlatformModelSettings {
   name: string;
   /** What the provider said when the model was last listed. Null if it never was. */
   catalog: CatalogModel | null;
+  /** Missing from the provider's last list. It can't be chosen any more, but still runs where it is in use. */
+  gone: boolean;
+}
+
+/** The last attempts to read the list of a provider. */
+export interface ConnectionSync {
+  synced_at: string | null;
+  /** Null if the last attempt succeeded. */
+  unreachable_since: string | null;
+  error: string | null;
 }
 
 export interface NewPlatformModel extends Partial<PlatformModelSettings> {
@@ -1299,6 +1309,8 @@ export interface PlatformConnectionInfo {
   users: { connected: string[]; total: number } | null;
   /** Whether the provider lists its models. New ones can only be picked from that list then. */
   has_catalog: boolean;
+  /** Null before the first sync, and for providers without a list. */
+  sync: ConnectionSync | null;
   models: PlatformModelEntryInfo[];
 }
 
@@ -1645,6 +1657,7 @@ function decodePlatformModelEntry(raw: unknown): PlatformModelEntryInfo {
     vision: optionalBoolean(raw.vision),
     enabled: readBoolean(raw, "enabled", true),
     catalog: raw.catalog == null ? null : decodeCatalogModel(raw.catalog),
+    gone: readBoolean(raw, "gone"),
   };
 }
 
@@ -1668,6 +1681,11 @@ function decodePlatformConnection(raw: unknown): PlatformConnectionInfo {
     api_key: decodePlatformSecret(raw.api_key),
     users: raw.users === null ? null : decodeSubscriptionUsers(raw.users),
     has_catalog: readBoolean(raw, "has_catalog"),
+    sync: isRecord(raw.sync) ? {
+      synced_at: readString(raw.sync, "synced_at") ?? null,
+      unreachable_since: readString(raw.sync, "unreachable_since") ?? null,
+      error: readString(raw.sync, "error") ?? null,
+    } : null,
     models: raw.models.map(decodePlatformModelEntry),
   };
 }
@@ -1944,6 +1962,11 @@ export function updatePlatformConnection(
 ): Promise<PlatformConnectionInfo[]> {
   const path = `connections/${idPath(prefix)}`;
   return platformCatalogRequest(server, token, path, "Failed to update the connection", { method: "PUT", body: connection });
+}
+
+/** Reads the provider's list anew. If that fails, the reason is in the connection's `sync`. */
+export function syncPlatformConnection(server: string, token: string, prefix: string): Promise<PlatformConnectionInfo[]> {
+  return platformCatalogRequest(server, token, `connections/${idPath(prefix)}/sync`, "Failed to sync the connection", { method: "POST" });
 }
 
 export function removePlatformConnection(server: string, token: string, prefix: string): Promise<PlatformConnectionInfo[]> {

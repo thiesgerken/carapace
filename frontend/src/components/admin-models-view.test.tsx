@@ -19,6 +19,7 @@ const connection = {
   api_key: { source: "env", value: "ANTHROPIC_API_KEY", configured: true },
   users: null,
   has_catalog: false,
+  sync: null,
   models: [],
 } satisfies PlatformConnectionInfo;
 const proxy = {
@@ -52,6 +53,7 @@ const model = {
   vision: false,
   enabled: true,
   catalog: null,
+  gone: false,
 } satisfies PlatformModelEntryInfo;
 
 const listed = { ...proxy, has_catalog: true };
@@ -271,7 +273,7 @@ test("a variant takes the settings of its model and needs a suffix", async () =>
     await click(button(container, "Add"));
     await settle();
 
-    const { id: _id, catalog: _catalog, ...settings } = model;
+    const { id: _id, catalog: _catalog, gone: _gone, ...settings } = model;
     assert.deepEqual(requests, [{ method: "POST", path: "models", body: { connection: "proxy", models: [{ ...settings, thinking: false, vision: true, id_suffix: "none" }] } }]);
   });
 });
@@ -374,5 +376,40 @@ test("the panel tells the provider's values from overridden ones and resets to t
       path: "models/proxy%3Agemini/gemini-3.5-flash",
       body: { max_input_tokens: null, compaction_threshold_tokens: null, thinking: null, thinking_budget_tokens: null, vision: false, enabled: true },
     }]);
+  });
+});
+
+test("a connection shows its last sync, and one that fails says since when and why", async () => {
+  const synced_at = new Date(Date.now() - 3 * 3_600_000).toISOString();
+  const failed = { synced_at, unreachable_since: "2026-01-05T04:00:00Z", error: "https://llm.example.com did not answer within 20 seconds" };
+  const ok = { ...listed, sync: { synced_at, unreachable_since: null, error: null } };
+  let syncs = 0;
+  await withPage((method, path) => {
+    if (method === "POST") {
+      assert.equal(path, "connections/proxy/sync");
+      syncs += 1;
+      return Response.json({ connections: [{ ...listed, sync: failed }] });
+    }
+    return Response.json({ connections: [ok, { ...listed, prefix: "new", name: "New" }, connection] });
+  }, async (container) => {
+    const [first, second, third] = Array.from(container.querySelectorAll("section")).map((item) => item.textContent ?? "");
+    assert.match(first!, /Synced 3 hours ago/);
+    assert.match(second!, /Not synced yet/);
+    assert.doesNotMatch(third!, /sync/i);
+    await click(button(container, "Sync LiteLLM proxy now"));
+    await settle();
+    assert.equal(syncs, 1);
+    assert.match(container.querySelector("section")?.textContent ?? "", /Unreachable since Jan \d, 2026, \d+:\d\d.*did not answer within 20 seconds/);
+    assert.equal(button(container, "Sync LiteLLM proxy now").disabled, false);
+  });
+});
+
+test("a model that is gone keeps its roles, and the panel says what that means", async () => {
+  const gone = { ...model, id: "proxy:agent", name: "agent", gone: true };
+  await withPage(() => Response.json({ connections: [{ ...listed, models: [gone] }] }), async (container) => {
+    const item = row(container, "proxy:agent");
+    assert.match(item.textContent ?? "", /AgentSentinelTitleNo longer available/);
+    await click(item);
+    assert.match(container.querySelector("dialog")?.textContent ?? "", /already use it keep it, and it works for as long as/);
   });
 });
