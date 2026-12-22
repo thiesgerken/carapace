@@ -1,6 +1,12 @@
 # CHANGELOG
 
 
+## v0.240.5 (2026-12-21)
+
+### ⬆️ Upgrade dependencies
+
+- chore: upgrade nixpkgs to nixos-26.11
+
 ## v0.240.4 (2026-12-21)
 
 ### ⬆️ Upgrade dependencies
