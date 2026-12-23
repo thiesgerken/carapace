@@ -29,7 +29,7 @@ kubectl create namespace carapace
 kubectl label namespace carapace pod-security.kubernetes.io/enforce=baseline
 kubectl create secret generic carapace-secrets -n carapace \
   --from-literal=ANTHROPIC_API_KEY=sk-ant-... \
-  --from-literal=CARAPACE_TOKEN=my-bootstrap-admin-password
+  --from-literal=CARAPACE_BOOTSTRAP_ADMIN_PASSWORD=my-bootstrap-admin-password
 
 # 2. Create the Postgres credentials Secret (recommended; required under GitOps — see Database below)
 kubectl create secret generic carapace-postgres -n carapace \

@@ -45,7 +45,7 @@ The chart is published to GHCR as an OCI artifact on every release:
 kubectl create namespace carapace
 kubectl create secret generic carapace-secrets -n carapace \
   --from-literal=ANTHROPIC_API_KEY=sk-ant-... \
-  --from-literal=CARAPACE_TOKEN=my-bootstrap-admin-password
+  --from-literal=CARAPACE_BOOTSTRAP_ADMIN_PASSWORD=my-bootstrap-admin-password
 
 # Install from OCI registry
 helm install carapace oci://ghcr.io/thiesgerken/charts/carapace \
@@ -148,7 +148,7 @@ All images default to the chart's `appVersion` tag. Release charts use the relea
 
 | What                   | How                                                                                                                                                                    |
 | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Bootstrap password** | Set `CARAPACE_TOKEN` in the Secret referenced via `envFrom`. It is only used as the initial password for the bootstrap `admin` user when no enabled admin user exists. |
+| **Bootstrap password** | Set `CARAPACE_BOOTSTRAP_ADMIN_PASSWORD` in the Secret referenced via `envFrom`. It is only used as the initial password for the bootstrap `admin` user when no enabled admin user exists. |
 | **LLM API key**        | Set `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`, or another configured provider key in the same Secret. Not needed at startup: the server boots without one so an admin can configure the model catalog first. Not needed for `openai-codex` models, which use each user's ChatGPT subscription ([docs](../../docs/chatgpt-subscription.md)). |
 | **Ingress hostname**   | `--set ingress.hostname=carapace.example.com`                                                                                                                          |
 | **Gateway parent ref** | `--set ingress.parentRefs[0].name=my-gateway` (defaults to `default-gateway`)                                                                                          |

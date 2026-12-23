@@ -202,7 +202,7 @@ def _setup_server(tmp_path, monkeypatch, db_factory):
     # Bogus key — the sentinel Agent validates the env var at construction
     # time, but these tests never call the LLM.
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-fake-for-tests")
-    monkeypatch.setenv("CARAPACE_TOKEN", _TEST_TOKEN)
+    monkeypatch.setenv("CARAPACE_BOOTSTRAP_ADMIN_PASSWORD", _TEST_TOKEN)
     monkeypatch.setenv("CARAPACE_DATA_DIR", str(tmp_path))
     ensure_data_dir(tmp_path)
     config = build_config(tmp_path)
@@ -1217,6 +1217,20 @@ def _patch_lifespan_dependencies(tmp_path, monkeypatch, *, stub_model_factory: b
     monkeypatch.setattr(srv, "catalog_sync_loop", AsyncMock())
 
     return sandbox_mgr
+
+
+@pytest.mark.anyio
+async def test_startup_refuses_the_old_password_variable_before_it_migrates(tmp_path, monkeypatch):
+    _patch_lifespan_dependencies(tmp_path, monkeypatch)
+    migrate = MagicMock()
+    monkeypatch.setattr(srv, "run_migrations", migrate)
+    monkeypatch.setenv("CARAPACE_TOKEN", _TEST_TOKEN)
+    monkeypatch.delenv("CARAPACE_BOOTSTRAP_ADMIN_PASSWORD")
+
+    with pytest.raises(RuntimeError, match="CARAPACE_BOOTSTRAP_ADMIN_PASSWORD"):
+        async with srv._lifespan(app):
+            pass
+    migrate.assert_not_called()
 
 
 @pytest.mark.anyio

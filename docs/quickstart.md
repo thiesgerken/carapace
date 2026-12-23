@@ -22,12 +22,12 @@ cp .env.example .env
 Replace the example values in `.env`. The default setup uses Anthropic for the agent, sentinel and session titles:
 
 ```env
-CARAPACE_TOKEN=pick-a-bootstrap-admin-password
+CARAPACE_BOOTSTRAP_ADMIN_PASSWORD=pick-a-bootstrap-admin-password
 CARAPACE_BUILDER_TOKEN=pick-a-random-builder-token
 ANTHROPIC_API_KEY=sk-ant-...
 ```
 
-If no enabled admin user exists yet, `CARAPACE_TOKEN` becomes the bootstrap `admin` user's initial password and must be at least 16 characters long. After startup, normal web UI, REST, WebSocket, and admin access uses username/password login and an HttpOnly session cookie.
+If no enabled admin user exists yet, `CARAPACE_BOOTSTRAP_ADMIN_PASSWORD` becomes the bootstrap `admin` user's initial password and must be at least 16 characters long. After startup, normal web UI, REST, WebSocket, and admin access uses username/password login and an HttpOnly session cookie.
 
 `CARAPACE_BUILDER_TOKEN` authenticates the server to the [skill builder](builder.md); any long random string works (`openssl rand -hex 20`).
 
@@ -63,7 +63,7 @@ Check `docker compose logs carapace` for builder warnings at startup.
 
 ## 3. Create a user
 
-Open <http://localhost:3001> and log in as `admin` with the `CARAPACE_TOKEN` value. Open **Admin** -> **Users** and create your normal user. carapace is multi-user by default: sessions, automations, notification subscriptions, Git remotes, model defaults, and credential backends are owned by the authenticated user.
+Open <http://localhost:3001> and log in as `admin` with the `CARAPACE_BOOTSTRAP_ADMIN_PASSWORD` value. Open **Admin** -> **Users** and create your normal user. carapace is multi-user by default: sessions, automations, notification subscriptions, Git remotes, model defaults, and credential backends are owned by the authenticated user.
 
 For scripts, see [creating a user through the admin API](auth.md#creating-users), [session cookies](auth.md#session-cookies) and [API keys](auth.md#api-keys).
 

@@ -29,6 +29,7 @@ _password_hash = PasswordHash.recommended()
 _WEBSOCKET_TICKET_LIFETIME = timedelta(minutes=1)
 ADMIN_ROLE = "admin"
 ADMIN_USERNAME = "admin"
+BOOTSTRAP_ADMIN_PASSWORD_ENV = "CARAPACE_BOOTSTRAP_ADMIN_PASSWORD"
 BOOTSTRAP_ADMIN_PASSWORD_MIN_LENGTH = 16
 BOOTSTRAP_ADMIN_PASSWORD_SUGGESTED_LENGTH = 24
 _BOOTSTRAP_ADMIN_PASSWORD_ALPHABET = string.ascii_letters + string.digits
@@ -592,16 +593,25 @@ def suggest_bootstrap_admin_password() -> str:
     )
 
 
+def refuse_old_bootstrap_password_name() -> None:
+    """Stop a deployment that still sets only `CARAPACE_TOKEN`.
+
+    Without this, it would notice only when it needs the password: when no enabled admin is left.
+    """
+    if os.environ.get("CARAPACE_TOKEN") and not os.environ.get(BOOTSTRAP_ADMIN_PASSWORD_ENV):
+        raise RuntimeError(f"CARAPACE_TOKEN is now called {BOOTSTRAP_ADMIN_PASSWORD_ENV}. Set that variable instead.")
+
+
 def validate_bootstrap_admin_password(password: str | None = None) -> str:
     """Return a validated bootstrap admin password or raise with a replacement suggestion."""
     if password is None:
-        password = os.environ.get("CARAPACE_TOKEN", "")
+        password = os.environ.get(BOOTSTRAP_ADMIN_PASSWORD_ENV, "")
     password = password.strip()
     if not password:
-        raise RuntimeError("CARAPACE_TOKEN environment variable is required but not set")
+        raise RuntimeError(f"{BOOTSTRAP_ADMIN_PASSWORD_ENV} environment variable is required but not set")
     if len(password) < BOOTSTRAP_ADMIN_PASSWORD_MIN_LENGTH:
         raise RuntimeError(
-            "CARAPACE_TOKEN must be at least "
+            f"{BOOTSTRAP_ADMIN_PASSWORD_ENV} must be at least "
             f"{BOOTSTRAP_ADMIN_PASSWORD_MIN_LENGTH} characters long. "
             f"Suggested replacement: {suggest_bootstrap_admin_password()}"
         )

@@ -360,7 +360,7 @@ def main() -> None:
                                 "/var/run/docker.sock:/var/run/docker.sock",
                             ],
                             "environment": {
-                                "CARAPACE_TOKEN": "carapace-smoke-password",
+                                "CARAPACE_BOOTSTRAP_ADMIN_PASSWORD": "carapace-smoke-password",
                                 "CARAPACE_HOST_DATA_DIR": host_data_dir,
                                 "CARAPACE_DATABASE_URL": "postgresql+psycopg://carapace:carapace@postgres:5432/carapace",
                                 "CARAPACE_CACHE_REDIS_URL": "redis://redis:6379/0",
