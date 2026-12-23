@@ -201,12 +201,13 @@ def test_bootstrap_does_not_reclaim_a_deleted_admin(
 
 
 def test_bootstrap_skips_every_name_that_is_taken(
-    admin_deleted_earlier: AuthStore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    admin_deleted_earlier: AuthStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("CARAPACE_TOKEN", "bootstrap-secret-123")
     store = admin_deleted_earlier
     store.create_user(username="admin-2", password="not an admin")
-    (tmp_path / "knowledges" / "admin-3").mkdir(parents=True)
+    store.create_user(username="admin-3", password="initial")
+    store.delete_user("admin-3")
 
     assert store.ensure_bootstrap_admin() == "admin-4"
     other = store.verify_password("admin-2", "not an admin")
@@ -214,15 +215,16 @@ def test_bootstrap_skips_every_name_that_is_taken(
     assert other.roles == []
 
 
-def test_bootstrap_does_not_adopt_an_existing_knowledge_directory(
+def test_bootstrap_refuses_an_existing_knowledge_directory(
     db_factory: SessionFactory, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("CARAPACE_TOKEN", "bootstrap-secret-123")
     store = AuthStore(db_factory, AuthConfig(), tmp_path)
     (tmp_path / "knowledges" / ADMIN_USERNAME).mkdir(parents=True)
 
-    assert store.ensure_bootstrap_admin() == "admin-2"
-    assert store.get_user(ADMIN_USERNAME) is None
+    with pytest.raises(ValueError, match=r"knowledges/admin.*Move it away"):
+        store.ensure_bootstrap_admin()
+    assert store.load_users().users == {}
 
 
 def test_ensure_bootstrap_admin_creates_admin_from_env(db_factory, tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:

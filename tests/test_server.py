@@ -1221,9 +1221,11 @@ def _patch_lifespan_dependencies(tmp_path, monkeypatch, *, stub_model_factory: b
 
 
 @pytest.mark.anyio
-async def test_startup_names_the_admin_it_had_to_rename_but_not_its_password(tmp_path, monkeypatch):
+async def test_startup_after_admin_was_deleted_names_the_new_admin_but_not_its_password(tmp_path, monkeypatch):
     _patch_lifespan_dependencies(tmp_path, monkeypatch)
-    (tmp_path / "knowledges" / "admin").mkdir(parents=True)
+    async with srv._lifespan(app):
+        srv._auth_store.delete_user("admin")
+    assert (tmp_path / "knowledges" / "admin").is_dir()
     log = io.StringIO()
     sink = logger.add(log, level="WARNING", format="{message}")
     try:

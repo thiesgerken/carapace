@@ -54,7 +54,7 @@ that omit an existing proxy password keep the stored value.
 
 Set `CARAPACE_TOKEN` to a random bootstrap password in the server environment, then start the server. If the database does not contain any enabled user with the `admin` role, carapace creates an `admin` user with this password. The password must be at least 16 characters long. If it is missing or too short while the bootstrap user is needed, the server exits and prints a suggested 24-character replacement.
 
-If `admin` can't be used because that account was [deleted](#owned-data) or a `knowledges/admin` directory is left over, the bootstrap account is called `admin-2`, or `admin-3` if that is taken too, and so on. It starts empty and gets nothing from the old account. The server log names the account to log in with. A disabled or demoted `admin` account is enabled again with the bootstrap password and keeps its data.
+If the `admin` account was [deleted](#owned-data), the bootstrap account is called `admin-2`, or `admin-3` if that name is taken too, and so on. It starts empty and gets nothing from the old account. The server log names the account to log in with. If the database doesn't know the name but `knowledges/<name>` exists, the server doesn't start: check the database and the data directory, or move the knowledge directory away. A disabled or demoted `admin` account is enabled again with the bootstrap password and keeps its data.
 
 Log in as `admin` (or the name from the log) with that bootstrap password. Admin users get an **Admin** entry in the account menu (`/admin`), with **Models**, **Defaults**, **Users** and **Sandboxes** tabs; other users don't see it, and the pages send them back to the start page. The users panel can create users, edit passwords, profile fields, and roles, enable or disable users, and delete users.
 
@@ -80,9 +80,7 @@ CARAPACE_URL=http://localhost:3001
 
 New users can log in only after Git setup succeeds. If setup fails, retry with the same username.
 Creation also checks for an existing `knowledges/<username>/` under the server data directory. Move it
-aside before creating the account; carapace will not give a new user an existing repo. This applies to
-the initial `admin` too. If no enabled administrator remains and `admin` was deleted, startup fails
-rather than assigning that name again.
+aside before creating the account; carapace will not give a new user an existing repo.
 
 The web UI logs in with username and password.
 
