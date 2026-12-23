@@ -4,6 +4,7 @@ import os
 import secrets
 import string
 from datetime import UTC, datetime, timedelta
+from itertools import chain, count
 from pathlib import Path
 from threading import RLock
 from typing import Any
@@ -261,7 +262,16 @@ class AuthStore:
         elif path.exists(follow_symlinks=False):
             raise ValueError(f"Knowledge path {path} already exists. Move it away before creating user {username!r}.")
 
-    def ensure_bootstrap_admin(self) -> AuthUser | None:
+    def _new_admin_username(self, db: Session) -> str:
+        """`admin`, or the next of `admin-2`, `admin-3`, … if the name belongs or belonged to an account."""
+        names = chain([ADMIN_USERNAME], (f"{ADMIN_USERNAME}-{number}" for number in count(2)))
+        username = next(name for name in names if not (db.get(User, name) or db.get(DeletedUsername, name)))
+        # A knowledge directory without any trace in the database hints at a lost database or a wrong path.
+        self._check_new_username(db, username)
+        return username
+
+    def ensure_bootstrap_admin(self) -> str | None:
+        """Make sure that an enabled admin exists. Returns the username if one had to be created or repaired."""
         now = datetime.now(tz=UTC)
         with self._lock, saving_secrets(), self._session_factory.begin() as db:
             rows = db.scalars(select(User)).all()
@@ -269,8 +279,7 @@ class AuthStore:
                 return None
 
             existing = db.get(User, ADMIN_USERNAME)
-            if existing is None:
-                self._check_new_username(db, ADMIN_USERNAME)
+            username = ADMIN_USERNAME if existing is not None else self._new_admin_username(db)
             password = validate_bootstrap_admin_password()
             if existing is None:
                 user = AuthUser(
@@ -295,8 +304,8 @@ class AuthStore:
                     }
                 )
                 user = AuthUser.model_validate(payload)
-            db.merge(_user_to_row(ADMIN_USERNAME, user))
-            return user
+            db.merge(_user_to_row(username, user))
+            return username
 
     def create_user(
         self,

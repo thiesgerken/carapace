@@ -525,8 +525,11 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
     _api_key_store = ApiKeyStore(_session_factory, _auth_store)
     _artifact_share_store = ArtifactShareStore(_session_factory)
     _codex_accounts = CodexAccounts(CodexCredentialStore(_session_factory))
-    if _auth_store.ensure_bootstrap_admin() is not None:
-        logger.warning(f"Created bootstrap admin user 'admin' with password from {BOOTSTRAP_ADMIN_PASSWORD_ENV}")
+    if (bootstrap_admin := _auth_store.ensure_bootstrap_admin()) is not None:
+        logger.warning(
+            f"No enabled admin existed. Log in as {bootstrap_admin!r} "
+            f"with the password from {BOOTSTRAP_ADMIN_PASSWORD_ENV}"
+        )
     _knowledge_repo_registry = KnowledgeRepoRegistry(_data_dir)
     user_git_configs = _enabled_user_git_configs(_auth_store)
     for username, git_config in user_git_configs.items():
