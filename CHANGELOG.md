@@ -1,8 +1,28 @@
 # CHANGELOG
 
-## [Unreleased]
+## v0.245.1 (2026-12-23)
 
 `CARAPACE_TOKEN` is now called `CARAPACE_BOOTSTRAP_ADMIN_PASSWORD`. Before you update, add the new name with the same value to your Secret or `.env`: with only the old name set, the server doesn't start. Both can be set at the same time, so you can remove the old one after the update. Docker Compose also needs the new `docker-compose.yml`, which passes the variable on.
+
+### 🐛 Fix a bug
+
+- fix: Show a handed-over message after the text it followed
+- fix: Don't run automations whose owner is disabled or deleted
+- fix: Keep refusing a knowledge directory the database doesn't know
+- fix: Start with a new admin account after `admin` was deleted
+
+### ♻️ Refactor code
+
+- refactor: Rename CARAPACE_TOKEN to CARAPACE_BOOTSTRAP_ADMIN_PASSWORD
+- refactor: Take a queued run's owner from the active session
+
+### 💡 Add or update comments in source code
+
+- docs: Say that a model request saves the agent's text too
+
+### 📝 Add or update documentation
+
+- docs: Describe the switch from CARAPACE_TOKEN in the changelog
 
 ## v0.245.0 (2026-12-23)
 
