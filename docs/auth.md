@@ -1,6 +1,6 @@
 # Authentication
 
-carapace uses database-backed users and HttpOnly session cookies for the web UI, REST, WebSocket API, and admin API. Scripts and integrations can use [API keys](#api-keys) instead. `CARAPACE_TOKEN` is only used as the initial password for the bootstrap `admin` user when no enabled admin user exists yet.
+carapace uses database-backed users and HttpOnly session cookies for the web UI, REST, WebSocket API, and admin API. Scripts and integrations can use [API keys](#api-keys) instead. `CARAPACE_BOOTSTRAP_ADMIN_PASSWORD` is only used as the initial password for the bootstrap `admin` user when no enabled admin user exists yet.
 
 For [scripting and API access](#scripting-with-the-http-api), use a scoped [API key](#api-keys). For the first account, see [Creating Users](#creating-users).
 
@@ -52,7 +52,7 @@ that omit an existing proxy password keep the stored value.
 
 ## Creating Users
 
-Set `CARAPACE_TOKEN` to a random bootstrap password in the server environment, then start the server. If the database does not contain any enabled user with the `admin` role, carapace creates an `admin` user with this password. The password must be at least 16 characters long. If it is missing or too short while the bootstrap user is needed, the server exits and prints a suggested 24-character replacement.
+Set `CARAPACE_BOOTSTRAP_ADMIN_PASSWORD` to a random bootstrap password in the server environment, then start the server. If the database does not contain any enabled user with the `admin` role, carapace creates an `admin` user with this password. The password must be at least 16 characters long. If it is missing or too short while the bootstrap user is needed, the server exits and prints a suggested 24-character replacement.
 
 Log in as `admin` with that bootstrap password. Admin users get an **Admin** entry in the account menu (`/admin`), with **Models**, **Defaults**, **Users** and **Sandboxes** tabs; other users don't see it, and the pages send them back to the start page. The users panel can create users, edit passwords, profile fields, and roles, enable or disable users, and delete users.
 
