@@ -276,11 +276,16 @@ Present when something decided about the call. An agent tool call that just runs
 
 [Every subscription](#fresh-connect-server--client-in-order) restores pending questions, so a refreshed browser can answer them. A reconnect with the same `client_id` marks the session active again in the presence registry, which can clear any pending push notifications for that session.
 
+### Clients that stop reading
+
+A turn waits for its messages to go out. A client that holds up a message for 5 seconds because it doesn't read what it was sent before (a suspended tab, a phone that lost its network) is dropped: the server ends the connection at once, without a close frame and without the unsent rest, so the client sees code 1006. The session goes on for everyone else, a Stop included. The dropped client reconnects like after any lost connection, and the web UI does so by itself. `/api/sessions/events` follows the same rule.
+
 ## Related code
 
 | Piece                          | Location                                                              |
 | ------------------------------ | --------------------------------------------------------------------- |
 | Message models & parser        | `src/carapace/ws_models.py`                                           |
 | WebSocket route & handshake    | `src/carapace/server/websocket.py` (`chat_ws`, `WebSocketSubscriber`) |
+| Sending, and dropping a client | `src/carapace/server/live_socket.py`                                  |
 | Broadcasts from session engine | `src/carapace/session/engine.py`                                      |
 | Frontend types                 | `frontend/src/lib/types.ts`                                           |

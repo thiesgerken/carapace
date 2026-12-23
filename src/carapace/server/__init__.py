@@ -87,6 +87,7 @@ from .home import router as home_router
 from .internal_api import internal_app as internal_app
 from .knowledge import router as knowledge_router
 from .knowledge_git import router as knowledge_git_router
+from .live_socket import AbortableWebSocketProtocol
 from .memory import router as memory_router
 from .meta import router as meta_router
 from .notifications import _set_notification_presence as _set_notification_presence
@@ -103,7 +104,6 @@ from .sessions import router as sessions_router
 from .skill_catalogs import router as skill_catalogs_router
 from .user_settings import router as user_settings_router
 from .validation_errors import hide_submitted_values
-from .websocket import _send as _send
 from .websocket import router as websocket_router
 
 load_dotenv()
@@ -1046,6 +1046,7 @@ def main() -> None:
         "carapace.server:app",
         host=config.server.host,
         port=config.server.port,
+        ws=AbortableWebSocketProtocol,
         log_level=config.carapace.log_level,
         log_config=None,
     )

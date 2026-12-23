@@ -523,6 +523,43 @@ def test_handle_token_chunk_broadcasts(tmp_path: Path, db_factory) -> None:
     asyncio.run(_run())
 
 
+async def test_a_broadcast_reaches_all_subscribers_at_once(tmp_path: Path, db_factory) -> None:
+    """One after another, every client that stopped reading would add its own timeout."""
+    both = asyncio.Barrier(2)
+
+    class _WaitsForTheOther(_FakeSubscriber):
+        async def on_token(self, content: str) -> None:
+            await both.wait()
+            await super().on_token(content)
+
+    with _patch_sentinel():
+        engine = _make_engine(tmp_path, session_factory=db_factory)
+    sid = engine.session_mgr.create_session("user", user="thies").session_id
+    subscribers = [_WaitsForTheOther(), _WaitsForTheOther()]
+    for subscriber in subscribers:
+        engine.subscribe(sid, subscriber)
+
+    async with asyncio.timeout(5):
+        await engine._handle_token_chunk(engine.get_or_activate(sid), "hello")
+
+    assert [subscriber.token_chunks for subscriber in subscribers] == [["hello"], ["hello"]]
+
+
+async def test_a_broadcast_to_clients_that_read_lets_nothing_run_in_between(tmp_path: Path, db_factory) -> None:
+    """The engine changes its state around a broadcast and must not be seen halfway through."""
+    with _patch_sentinel():
+        engine = _make_engine(tmp_path, session_factory=db_factory)
+    sid = engine.session_mgr.create_session("user", user="thies").session_id
+    engine.subscribe(sid, _FakeSubscriber())
+    engine.subscribe(sid, _FakeSubscriber())
+    ran: list[str] = []
+    asyncio.get_running_loop().call_soon(ran.append, "something else")
+
+    await engine._handle_token_chunk(engine.get_or_activate(sid), "hello")
+
+    assert ran == []
+
+
 def test_handle_thinking_token_chunk_updates_buffer_and_broadcasts(tmp_path: Path, db_factory) -> None:
     async def _run() -> None:
         with _patch_sentinel():

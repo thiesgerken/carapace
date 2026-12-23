@@ -9,6 +9,7 @@ import dataclasses
 import io
 import json
 import shutil
+import socket
 import subprocess
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator, Mapping
 from datetime import UTC, datetime, timedelta
@@ -22,6 +23,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 import httpx
 import httpx2
 import pytest
+import uvicorn
 from fastapi import HTTPException, WebSocketDisconnect
 from fastapi.testclient import TestClient
 from loguru import logger
@@ -29,12 +31,15 @@ from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, UserProm
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.providers.openai_codex import OpenAICodexCredentials, OpenAICodexOAuthFlow, OpenAICodexProvider
 from pydantic_ai.usage import RunUsage
+from websockets.asyncio.client import ClientConnection, connect
+from websockets.exceptions import ConnectionClosedError
 
 # We patch the server module globals directly for testing
 import carapace.server as srv
 import carapace.server.automations as server_automations
 import carapace.server.catalog_sync as catalog_sync
 import carapace.server.knowledge as knowledge_routes
+import carapace.server.live_socket as live_socket
 import carapace.server.model_catalogs as model_catalogs
 import carapace.server.platform_settings as platform_settings
 import carapace.server.sandbox_api as sandbox_api
@@ -122,10 +127,11 @@ from carapace.security.context import (
 )
 from carapace.server import app, internal_app, sandbox_app
 from carapace.server.internal_api import _flake_input_changes
+from carapace.server.live_socket import AbortableWebSocketProtocol
 from carapace.server.platform_config import store_agent_config
 from carapace.server.runtime import KnowledgeGitRuntime
+from carapace.server.session_events import SessionUpserted, publish_run_change, publish_session_change
 from carapace.server.session_events import hub as session_events_hub
-from carapace.server.session_events import publish_run_change, publish_session_change
 from carapace.server.sessions import session_info
 from carapace.session import SessionEngine, SessionManager, sent_files
 from carapace.session.archive import SessionArchiveResult, SessionArchiveService
@@ -135,6 +141,7 @@ from carapace.skill_usage import SkillUsageStore
 from carapace.spans import Span, TurnTrace
 from carapace.usage import CostSplit, LlmRequestLog, LlmRequestRecord, LlmRequestState, RequestCost, list_token_price
 from carapace.ws_models import (
+    ApprovalRequest,
     ApprovalResponse,
     EscalationResponse,
     MessageStarted,
@@ -146,7 +153,7 @@ from tests.fake_bitwarden import FakeBitwardenClient, FakeResponse
 from tests.model_entries import agent_config, model_entry
 from tests.pushed_change import pushed_change
 from tests.rejected_writes import reject_writes
-from tests.session_helpers import _drain_background_tasks, _until
+from tests.session_helpers import _drain_background_tasks, _patch_sentinel, _until
 from tests.skills_flake import write_skills_flake
 from tests.test_skill_installs import FakeBuilder as FakeInstallBuilder
 from tests.test_skill_installs import preview_skill, with_input, without_input
@@ -6671,6 +6678,101 @@ def test_ws_api_key_without_sessions_access_is_rejected(client, auth_headers):
     )
     with pytest.raises(Exception), client.websocket_connect(f"/api/chat/{sid}?api_key={secret}"):  # noqa: B017
         pass
+
+
+# --- WebSocket: clients that stop reading ---
+
+_PIECE = "x" * 100_000
+
+
+@contextlib.asynccontextmanager
+async def _live_server() -> AsyncIterator[str]:
+    """The app behind a real socket: only there does a client that stops reading hold up the sender."""
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        server = uvicorn.Server(uvicorn.Config(app, ws=AbortableWebSocketProtocol, lifespan="off", log_config=None))
+        serving = asyncio.create_task(server.serve(sockets=[listener]))
+        yield f"ws://127.0.0.1:{listener.getsockname()[1]}"
+        server.should_exit = True
+        await serving
+
+
+def _open_socket(url: str, headers: dict[str, str]) -> connect:
+    # Reads only a few messages ahead, so one nobody receives from stalls soon.
+    return connect(url, additional_headers=headers, max_queue=1, compression=None, proxy=None, close_timeout=0.1)
+
+
+async def _receive_until(ws: ClientConnection, message_type: str) -> list[dict[str, Any]]:
+    messages = []
+    while not messages or messages[-1]["type"] != message_type:
+        messages.append(json.loads(await ws.recv()))
+    return messages
+
+
+async def test_a_client_that_stops_reading_does_not_hold_up_the_others(auth_headers, monkeypatch):
+    monkeypatch.setattr(live_socket, "SEND_TIMEOUT_SECONDS", 0.5)
+    sid = srv._engine.session_mgr.create_session("user", user="thies").session_id
+
+    async def turn(*_args: Any, **callbacks: Any) -> None:
+        for _ in range(100):
+            await callbacks["on_token"](_PIECE)
+        await callbacks["send_approval_request"](ApprovalRequest(tool_call_id="call-1", tool="exec", args={}))
+        await callbacks["collect_approvals"]({"call-1"})
+
+    monkeypatch.setattr("carapace.session.engine.run_agent_turn", turn)
+    async with _live_server() as url, asyncio.timeout(20):
+        chat = f"{url}/api/chat/{sid}"
+        async with _open_socket(chat, auth_headers) as stalled, _open_socket(chat, auth_headers) as reading:
+            await _receive_until(reading, "queue")
+            with _patch_sentinel():
+                await srv._engine.send_message(sid, TurnMessage(content="go"))
+            messages = await _receive_until(reading, "approval_request")
+            assert sum(m["type"] == "token" for m in messages) == 100
+            assert len(srv._engine.get_or_activate(sid).subscribers) == 1
+
+            await srv._engine.submit_cancel(sid)
+            await _receive_until(reading, "cancelled")
+            # Cut off without the rest of the text, so the client notices and connects again.
+            with pytest.raises(ConnectionClosedError):
+                await _receive_until(stalled, "approval_request")
+
+
+async def test_stop_returns_while_a_client_does_not_read(auth_headers, monkeypatch):
+    monkeypatch.setattr(live_socket, "SEND_TIMEOUT_SECONDS", 1)
+    sid = srv._engine.session_mgr.create_session("user", user="thies").session_id
+    sending = 0.0
+
+    async def endless_turn(*_args: Any, **callbacks: Any) -> None:
+        nonlocal sending
+        while True:
+            sending = asyncio.get_running_loop().time()
+            await callbacks["on_token"](_PIECE)
+
+    monkeypatch.setattr("carapace.session.engine.run_agent_turn", endless_turn)
+    async with _live_server() as url, asyncio.timeout(20), _open_socket(f"{url}/api/chat/{sid}", auth_headers):
+        await _until(lambda: srv._engine.get_or_activate(sid).subscribers)
+        with _patch_sentinel():
+            await srv._engine.send_message(sid, TurnMessage(content="go"))
+        await _until(lambda: sending and asyncio.get_running_loop().time() - sending > 0.3)
+        assert srv._engine.get_or_activate(sid).subscribers
+
+        stopped_at = asyncio.get_running_loop().time()
+        await srv._engine.submit_cancel(sid)
+
+        assert asyncio.get_running_loop().time() - stopped_at < 2
+        await _until(lambda: not srv._engine.get_or_activate(sid).subscribers)
+
+
+async def test_a_session_list_client_that_stops_reading_is_dropped(auth_headers, monkeypatch):
+    monkeypatch.setattr(live_socket, "SEND_TIMEOUT_SECONDS", 0.2)
+    state = srv._engine.session_mgr.create_session("user", user="thies")
+    state.title = _PIECE
+    notice = SessionUpserted(session=session_info(state))
+
+    async with _live_server() as url, asyncio.timeout(20), _open_socket(f"{url}/api/sessions/events", auth_headers):
+        await _until(lambda: session_events_hub.has_subscribers("thies"))
+        for _ in range(100):
+            session_events_hub.publish("thies", notice)
+        await _until(lambda: not session_events_hub.has_subscribers("thies"))
 
 
 def _consume_connect(ws):
