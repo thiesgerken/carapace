@@ -33,6 +33,7 @@ from .runtime import (
 _FALLBACK_SOCKETS = (Path.home() / ".docker/run/docker.sock",)
 # Evaluating nixpkgs for an ad-hoc `nix run` peaks around 1.3 GiB (#548).
 _SANDBOX_MEMORY_LIMIT = "2g"
+_CONTAINER_DELETED = "it was deleted"
 
 
 def _connect() -> docker.DockerClient:
@@ -466,6 +467,10 @@ class DockerRuntime(ContainerRuntime):
                     stdout_bytes, stderr_bytes = cast(tuple[bytes | None, bytes | None], result.output)
                 else:
                     exit_code, stdout_bytes, stderr_bytes = self._exec_with_stdin(container, cmd, env, workdir, stdin)
+            except NotFound:
+                # Not a ContainerGoneError: the command had started, and the exec flow would run it again.
+                deleted = ExecResult.unfinished(SIGKILL_EXIT_CODE, "Error: the container was deleted")
+                return deleted.model_copy(update={"container_died": _CONTAINER_DELETED})
             except APIError as err:
                 if err.status_code == 409:
                     raise ContainerGoneError(f"Container {container_id[:12]} is not running") from err
@@ -475,11 +480,7 @@ class DockerRuntime(ContainerRuntime):
             stderr = stderr_bytes.decode("utf-8", errors="replace") if stderr_bytes else ""
             result = ExecResult.from_streams(exit_code, stdout, stderr)
             if exit_code == SIGKILL_EXIT_CODE:
-                container.reload()
-                if container.status != "running":
-                    out_of_memory = container.attrs["State"]["OOMKilled"]
-                    reason = "it ran out of memory" if out_of_memory else f"its status is {container.status}"
-                    return result.model_copy(update={"container_died": reason})
+                return result.model_copy(update={"container_died": self._container_death(container)})
             return result
 
         cmd_preview = command if isinstance(command, str) else " ".join(command)
@@ -497,6 +498,17 @@ class DockerRuntime(ContainerRuntime):
         if result.exit_code != 0:
             logger.debug(f"Command exited {result.exit_code} in {container_id[:12]}: {cmd_preview}")
         return result
+
+    @staticmethod
+    def _container_death(container: docker.models.containers.Container) -> str | None:
+        """Why *container* died after a command in it was killed; None if it still runs."""
+        try:
+            container.reload()
+        except NotFound:
+            return _CONTAINER_DELETED
+        if container.status == "running":
+            return None
+        return "it ran out of memory" if container.attrs["State"]["OOMKilled"] else f"its status is {container.status}"
 
     def _exec_with_stdin(
         self,

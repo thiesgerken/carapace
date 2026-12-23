@@ -288,9 +288,9 @@ What the agent itself writes elsewhere (`~/.ssh`, packages it installs) is lost 
 
 ### A container that dies under a command
 
-A command that needs more memory than the sandbox's limit can take the whole container with it. When an exec ends with exit code 137 (SIGKILL), the runtime checks whether the container is still there. If it is, only the command was killed, and the agent gets an ordinary failed result. If not, the runtime asks Kubernetes or Docker for the reason (out of memory, evicted, deleted) and the [turn ends](sessions.md#failed-turns) instead of going on or repeating the command. The user reads the reason. The agent finds it in its next turn as the result of the cut-off call, with the command and the last 2000 characters of its output.
+A command that needs more memory than the sandbox's limit can take the whole container with it. When a command of the agent's `exec` tool ends with exit code 137 (SIGKILL), the runtime checks whether the container is still there. If it is, only the command was killed, and the agent gets an ordinary failed result. If not, the runtime asks Kubernetes or Docker for the reason (out of memory, evicted, deleted) and the [turn ends](sessions.md#failed-turns) instead of going on or repeating the command. The user reads the reason. The agent finds it in its next turn as the result of the cut-off call, with the command and the last 2000 characters of its output.
 
-On Kubernetes the pod's phase stays `Running` while the kubelet restarts the container, so a sandbox counts as running only when its container does. The next command waits for the new container. An exec the kubelet refuses because no container runs (HTTP 500) is handled like a missing pod: carapace attaches to the sandbox again and runs the command, which had not started, once more.
+On Kubernetes the pod's phase stays `Running` while the kubelet restarts the container, so a sandbox counts as running only when its container does. The next command waits for the new container. An exec the kubelet refuses because no container runs (HTTP 500) is handled like a missing pod: carapace attaches to the sandbox again and runs the command, which had not started, once more. Everything else that runs in the sandbox (the file tools, a skill's tool listing, the git buttons) reports a dead container as an ordinary failure.
 
 ### Hot sandboxes
 

@@ -177,6 +177,22 @@ async def test_a_killed_exec_says_whether_the_container_died(
 
 
 @pytest.mark.asyncio
+async def test_a_container_deleted_under_a_command_is_reported_not_run_again(tmp_path: Path) -> None:
+    runtime = _make_runtime(tmp_path)
+    container = runtime._client.containers.get.return_value
+    container.exec_run.side_effect = NotFound("No such exec instance")
+    in_the_command = await runtime.exec("container-1", "nix flake check")
+    container.exec_run.side_effect = None
+    container.exec_run.return_value = MagicMock(exit_code=137, output=(b"building\n", None))
+    container.reload.side_effect = NotFound("No such container")
+    after_the_command = await runtime.exec("container-1", "nix flake check")
+
+    assert (in_the_command.exit_code, in_the_command.container_died) == (137, "it was deleted")
+    assert (after_the_command.exit_code, after_the_command.container_died) == (137, "it was deleted")
+    assert after_the_command.stdout == "building\n"
+
+
+@pytest.mark.asyncio
 async def test_list_inventory_lists_containers_and_suspended_workspaces(tmp_path: Path) -> None:
     runtime = _make_runtime(tmp_path)
     running = MagicMock()

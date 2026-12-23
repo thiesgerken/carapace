@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import socket
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -16,6 +17,7 @@ from httpx_ws import WebSocketUpgradeError
 from carapace.models.config import Config
 from carapace.models.config import SandboxConfig as ConfigSandbox
 from carapace.sandbox.egress_check import SandboxStartupError, probe_env
+from carapace.sandbox.k8s_exec_v5 import ExecProtocolError
 from carapace.sandbox.kubernetes import (
     KubernetesRuntime,
     _default_command,
@@ -38,9 +40,16 @@ from carapace.server import _create_sandbox_runtime
 # --- Helpers ---
 
 
-def _pod_raw(container_state: dict) -> dict:
-    status = {"name": "sandbox", "containerID": "c1", "state": container_state}
-    return {"metadata": {}, "spec": {}, "status": {"containerStatuses": [status]}}
+def _pod_raw(
+    container_state: dict, *, uid: str = "pod-1", container_id: str = "c1", last_state: dict | None = None
+) -> dict:
+    status = {"name": "sandbox", "containerID": container_id, "state": container_state, "lastState": last_state or {}}
+    return {"metadata": {"uid": uid}, "spec": {}, "status": {"containerStatuses": [status]}}
+
+
+async def _lines(*lines: str) -> AsyncIterator[str]:
+    for line in lines:
+        yield line
 
 
 def _make_runtime(*, namespace: str = "carapace", data_dir: str = "/data") -> KubernetesRuntime:
@@ -330,7 +339,10 @@ async def test_a_pod_whose_container_waits_for_its_restart_is_not_running():
         assert await rt.is_running("test-pod") is False
         # The dead container's log still has the ready marker.
         assert await rt.logs("test-pod", tail=None) == "(waiting for sandbox container)"
-    pod.logs.assert_not_called()
+        pod.logs.assert_not_called()
+        # For troubleshooting, its last lines are what one wants to see.
+        pod.logs = MagicMock(return_value=_lines("out of memory"))
+        assert await rt.logs("test-pod", tail=40) == "out of memory"
 
 
 @pytest.mark.asyncio
@@ -663,77 +675,121 @@ async def test_exec_with_env_uses_non_login_shell(exit_code: int) -> None:
     )
 
 
-def _killed_exec(*, container_takes_exec: bool) -> AsyncMock:
-    """A command that ends with SIGKILL, then the probe that asks whether the container is still there."""
-    killed = MagicMock(stdout=b"building\n", stderr=b"", returncode=137)
-    alive = MagicMock(stdout=b"", stderr=b"", returncode=0)
-    return AsyncMock(
-        side_effect=[killed, alive if container_takes_exec else WebSocketUpgradeError(httpx.Response(500))]
-    )
+_RUNNING = {"running": {}}
+_OOM_KILLED = {"terminated": {"reason": "OOMKilled", "exitCode": 137, "containerID": "c1"}}
+_REFUSED = WebSocketUpgradeError(httpx.Response(500))
+_OK = (b"", b"", 0)
+
+
+async def _run_killed_command(monkeypatch, *, check: object, after: list[object]) -> ExecResult:
+    """A command that ends with SIGKILL. *check* is what the exec that looks for its container gives, *after* what the
+    API server then says about the pod, the last one from there on."""
+    monkeypatch.setattr("carapace.sandbox.kubernetes._DEATH_REPORT_TIMEOUT_SECONDS", 0.05)
+    monkeypatch.setattr("carapace.sandbox.kubernetes._DEATH_REPORT_POLL_SECONDS", 0.001)
+    rt = _make_runtime()
+    rt._ensure_api = AsyncMock()
+    rt._resource_spec = {"limits": {"memory": "2Gi"}}
+    rt._exec_with_stdin = AsyncMock(side_effect=[check])
+    pod = MagicMock(raw=_pod_raw(_RUNNING))
+    pod.exec = AsyncMock(return_value=MagicMock(stdout=b"building\n", stderr=b"", returncode=137))
+    answers = iter([pod, *(MagicMock(raw=answer) if isinstance(answer, dict) else answer for answer in after)])
+    last: object = None
+
+    async def get(*_args: object, **_kwargs: object) -> object:
+        nonlocal last
+        last = next(answers, last)
+        if isinstance(last, Exception):
+            raise last
+        return last
+
+    with patch("carapace.sandbox.kubernetes.Pod.get", get):
+        result = await rt.exec("sandbox-abc-0", "nix flake check")
+    # Whatever became of the check, the command's own result stays, and the command ran once.
+    assert (result.exit_code, result.stdout) == (137, "building\n")
+    pod.exec.assert_awaited_once()
+    return result
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "check",
+    [
+        pytest.param(_REFUSED, id="no container"),
+        pytest.param(_OK, id="already the next container"),
+        pytest.param(ExecProtocolError("exec failed without an exit code"), id="not started in the dying container"),
+        pytest.param((b"", b"", 137), id="killed as well"),
+        pytest.param(TimeoutError(), id="no answer"),
+    ],
+)
+@pytest.mark.parametrize(
+    "died",
+    [
+        pytest.param(_pod_raw(_OOM_KILLED), id="dead"),
+        pytest.param(_pod_raw(_RUNNING, container_id="c2", last_state=_OOM_KILLED), id="restarted"),
+    ],
+)
+async def test_an_exec_whose_container_died_says_why(check: object, died: dict, monkeypatch) -> None:
+    result = await _run_killed_command(monkeypatch, check=check, after=[died])
+
+    assert result.container_died == "it ran out of memory (limit 2Gi)"
+
+
+@pytest.mark.asyncio
+async def test_the_cause_of_death_may_arrive_late(monkeypatch) -> None:
+    after = [_pod_raw(_RUNNING), kr8s.ServerError("busy"), _pod_raw(_OOM_KILLED)]
+
+    result = await _run_killed_command(monkeypatch, check=_REFUSED, after=after)
+
+    assert result.container_died == "it ran out of memory (limit 2Gi)"
+
+
+_EVICTED = {
+    "metadata": {"uid": "pod-1"},
+    "spec": {},
+    "status": {"reason": "Evicted", "message": "low on ephemeral-storage"},
+}
+_KILLED = {"terminated": {"reason": "Error", "exitCode": 137, "containerID": "c1"}}
+# Of a container before the one that ran the command.
+_EARLIER_DEATH = {"terminated": {"reason": "OOMKilled", "exitCode": 137, "containerID": "c0"}}
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("after", "reason"),
     [
-        (
-            {
-                "state": {"running": {}},
-                "lastState": {"terminated": {"reason": "OOMKilled", "exitCode": 137, "containerID": "c1"}},
-            },
-            "it ran out of memory (limit 2Gi)",
-        ),
-        ({"state": {"terminated": {"reason": "Error", "exitCode": 137, "containerID": "c1"}}}, "Error, exit code 137"),
-        # An earlier container's death says nothing about this one's.
-        (
-            {
-                "state": {"waiting": {}},
-                "lastState": {"terminated": {"reason": "OOMKilled", "exitCode": 137, "containerID": "c0"}},
-            },
-            "Kubernetes gave no reason",
-        ),
+        (_pod_raw(_KILLED), "Error, exit code 137"),
+        (_pod_raw({"waiting": {}}, last_state=_EARLIER_DEATH), "Kubernetes gave no reason"),
+        (_EVICTED, "its pod was evicted (low on ephemeral-storage)"),
+        (kr8s.NotFoundError("gone"), "its pod was deleted"),
+        (_pod_raw(_RUNNING, uid="pod-2"), "its pod was deleted"),
+        (kr8s.ServerError("busy"), "Kubernetes gave no reason"),
     ],
 )
-async def test_an_exec_whose_container_died_says_why(after: dict, reason: str, monkeypatch) -> None:
-    monkeypatch.setattr("carapace.sandbox.kubernetes._DEATH_REPORT_TIMEOUT_SECONDS", 0.05)
-    rt = _make_runtime()
-    rt._ensure_api = AsyncMock()
-    rt._resource_spec = {"limits": {"memory": "2Gi"}}
-    pod = MagicMock(raw=_pod_raw({"running": {}}))
-    pod.exec = _killed_exec(container_takes_exec=False)
-    dead = MagicMock(raw={"spec": {}, "status": {"containerStatuses": [{"name": "sandbox", **after}]}})
+async def test_the_other_ways_a_container_dies(after: object, reason: str, monkeypatch) -> None:
+    result = await _run_killed_command(monkeypatch, check=_REFUSED, after=[after])
 
-    with patch("carapace.sandbox.kubernetes.Pod.get", AsyncMock(side_effect=[pod, pod, dead, dead, dead])):
-        result = await rt.exec("sandbox-abc-0", "nix flake check")
-
-    assert (result.exit_code, result.stdout, result.container_died) == (137, "building\n", reason)
+    assert result.container_died == reason
 
 
 @pytest.mark.asyncio
-async def test_an_exec_whose_pod_was_evicted_says_so() -> None:
-    rt = _make_runtime()
-    rt._ensure_api = AsyncMock()
-    pod = MagicMock(raw=_pod_raw({"running": {}}))
-    pod.exec = _killed_exec(container_takes_exec=False)
-    evicted = MagicMock(raw={"spec": {}, "status": {"reason": "Evicted", "message": "low on ephemeral-storage"}})
+@pytest.mark.parametrize("check", [_OK, TimeoutError()])
+async def test_a_killed_command_in_a_live_container_is_an_ordinary_failure(check: object, monkeypatch) -> None:
+    result = await _run_killed_command(monkeypatch, check=check, after=[_pod_raw(_RUNNING)])
 
-    with patch("carapace.sandbox.kubernetes.Pod.get", AsyncMock(side_effect=[pod, pod, evicted])):
-        result = await rt.exec("sandbox-abc-0", "nix flake check")
-
-    assert result.container_died == "its pod was evicted (low on ephemeral-storage)"
+    assert result.container_died is None
 
 
 @pytest.mark.asyncio
-async def test_a_killed_command_in_a_live_container_is_an_ordinary_failure() -> None:
+async def test_output_cut_off_inside_a_character_is_kept() -> None:
     rt = _make_runtime()
     rt._ensure_api = AsyncMock()
-    pod = MagicMock(raw=_pod_raw({"running": {}}))
-    pod.exec = _killed_exec(container_takes_exec=True)
+    pod = MagicMock()
+    pod.exec = AsyncMock(return_value=MagicMock(stdout="größe".encode()[:3], stderr=b"\xe2\x9c", returncode=1))
 
     with patch("carapace.sandbox.kubernetes.Pod.get", AsyncMock(return_value=pod)):
-        result = await rt.exec("sandbox-abc-0", "kill -9 $$")
+        result = await rt.exec("sandbox-abc-0", "nix build")
 
-    assert (result.exit_code, result.container_died) == (137, None)
+    assert (result.stdout, result.stderr) == ("gr\ufffd", "\ufffd")
 
 
 @pytest.mark.asyncio
