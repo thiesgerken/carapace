@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -30,10 +30,15 @@ class JoiningPrompts(AbstractCapability[Any]):
 
     stacked: list[str] = field(default_factory=list)
     hand_over: Callable[[], list[str]] | None = None
+    # Saves the text the model wrote since its last tool call. Another request follows, so it was no final
+    # answer, and a message handed over now has to come after it in the transcript.
+    save_narration: Callable[[], Awaitable[None]] | None = None
 
     async def before_model_request(
         self, ctx: RunContext[Any], request_context: ModelRequestContext
     ) -> ModelRequestContext:
+        if self.save_narration is not None:
+            await self.save_narration()
         # No await between taking the messages and putting them into the request: a Stop in between would lose
         # them from the history while the transcript and the queue already moved on.
         prompts = [*self.stacked, *(self.hand_over() if self.hand_over is not None else [])]

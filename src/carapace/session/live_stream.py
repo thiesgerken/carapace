@@ -22,7 +22,8 @@ class LiveStream:
     in, so a replay never repeats what the history has. Bounded by one model response.
     """
 
-    # Text no assistant event holds yet: narration until the next tool call saves it, or the final answer.
+    # Text no assistant event holds yet: narration until the next tool call or model request
+    # saves it, or the final answer.
     text: str = ""
     # The request whose thinking is the bubble a client still appends to; its text is kept per request.
     open_thinking_request_id: str | None = None
