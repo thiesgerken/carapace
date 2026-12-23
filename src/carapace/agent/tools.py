@@ -5,7 +5,7 @@ import posixpath
 import re
 import secrets
 import signal
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import date
 from pathlib import PurePosixPath
 from typing import Annotated, Any, Literal
@@ -509,9 +509,15 @@ TASK_FAILED_TOOL = "task_failed"
 
 
 def create_agent(
-    deps: Deps, *, stacked_prompts: Sequence[str] = ()
+    deps: Deps,
+    *,
+    stacked_prompts: Sequence[str] = (),
+    save_narration: Callable[[], Awaitable[None]] | None = None,
 ) -> Agent[Deps, str | TaskDone | TaskFailed | DeferredToolRequests | None]:
-    """The agent for one turn; *stacked_prompts* are the user messages the turn starts with after its first."""
+    """The agent for one turn; *stacked_prompts* are the user messages the turn starts with after its first.
+
+    *save_narration* is called before every model request (see `JoiningPrompts`).
+    """
     system_prompt = build_system_prompt(deps)
     supports_vision = model_supports_vision(deps.config, deps.agent_model_id)
 
@@ -536,7 +542,7 @@ def create_agent(
         # date and session ID don't split the cached prefix.
         instructions=[system_prompt, lambda: build_session_info(deps)],
         capabilities=[
-            JoiningPrompts(list(stacked_prompts), deps.hand_over_messages),
+            JoiningPrompts(list(stacked_prompts), deps.hand_over_messages, save_narration),
             *_compaction_capabilities(deps),
             LlmRequestLogCapability(source="agent", model=model_entry),
             # Before the autonomy limit, so a call it holds back still shows as a (deferred) tool span.

@@ -91,7 +91,7 @@ Wire fields after subscription:
    - otherwise `domain_access_approval_request` (domain / proxy escalation)
 
 6. **Unsaved stream replay (zero or more)**:
-   - `token` with `replayed: true`: the whole text written since the last saved assistant message (the narration before a tool call is saved when that call starts, the final answer at the turn's end).
+   - `token` with `replayed: true`: the whole text written since the last saved assistant message (narration is saved when the tool call after it starts, or before the turn's next model request; the final answer at the turn's end).
    - `thinking` with `replayed: true`: the request's thinking so far, only while thinking is what the model writes right now (no text or tool call has followed it).
    - `tool_call_start` and one `tool_call_delta` with the args written so far, for every call the model is still writing.
 

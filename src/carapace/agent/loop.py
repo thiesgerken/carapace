@@ -66,11 +66,10 @@ async def run_agent_turn(
         deps.security.append(UserMessageEntry(content=prompt))
     first_prompt, *stacked_prompts = prompts
 
-    agent = create_agent(deps, stacked_prompts=stacked_prompts)
     current_thinking_parts: list[str] = []
-    # Text the model emits before a tool call is intermediate narration; we flush it as its own
-    # assistant segment so it persists at its real position (between tool groups), not lumped into
-    # the final answer at turn end. Trailing text (no tool after it) is the final output and is
+    # Text the model emits before a tool call or another request is intermediate narration; we flush it
+    # as its own assistant segment so it persists at its real position (between tool groups), not lumped
+    # into the final answer at turn end. Trailing text (nothing after it) is the final output and is
     # handled by the caller — it is never flushed here.
     current_text_parts: list[str] = []
     last_thinking = ""
@@ -87,6 +86,8 @@ async def run_agent_turn(
         deps.security.append(AgentResponseEntry(text=segment))
         if on_assistant_text is not None:
             await on_assistant_text(segment)
+
+    agent = create_agent(deps, stacked_prompts=stacked_prompts, save_narration=_flush_text_segment)
 
     async def _stream_handler(_ctx: Any, events: Any) -> None:
         # Output tools are the turn's answer, not an action to show as a call.
