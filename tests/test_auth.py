@@ -19,6 +19,7 @@ from carapace.auth import (
     SessionsFile,
     hash_password,
     normalize_username,
+    refuse_old_bootstrap_password_name,
     validate_bootstrap_admin_password,
     verify_password,
 )
@@ -28,31 +29,31 @@ from carapace.models.user import UserConfig
 
 
 def test_validate_bootstrap_admin_password_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("CARAPACE_TOKEN", "test-token-12345")
+    monkeypatch.setenv("CARAPACE_BOOTSTRAP_ADMIN_PASSWORD", "test-token-12345")
     assert validate_bootstrap_admin_password() == "test-token-12345"
 
 
 def test_validate_bootstrap_admin_password_strips_whitespace(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("CARAPACE_TOKEN", "  my-token-is-long  ")
+    monkeypatch.setenv("CARAPACE_BOOTSTRAP_ADMIN_PASSWORD", "  my-token-is-long  ")
     assert validate_bootstrap_admin_password() == "my-token-is-long"
 
 
 def test_validate_bootstrap_admin_password_raises_when_missing(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("CARAPACE_TOKEN", raising=False)
-    with pytest.raises(RuntimeError, match="CARAPACE_TOKEN"):
+    monkeypatch.delenv("CARAPACE_BOOTSTRAP_ADMIN_PASSWORD", raising=False)
+    with pytest.raises(RuntimeError, match="CARAPACE_BOOTSTRAP_ADMIN_PASSWORD"):
         validate_bootstrap_admin_password()
 
 
 def test_validate_bootstrap_admin_password_raises_when_empty(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("CARAPACE_TOKEN", "")
-    with pytest.raises(RuntimeError, match="CARAPACE_TOKEN"):
+    monkeypatch.setenv("CARAPACE_BOOTSTRAP_ADMIN_PASSWORD", "")
+    with pytest.raises(RuntimeError, match="CARAPACE_BOOTSTRAP_ADMIN_PASSWORD"):
         validate_bootstrap_admin_password()
 
 
 def test_validate_bootstrap_admin_password_raises_when_too_short_with_suggestion(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("CARAPACE_TOKEN", "short")
+    monkeypatch.setenv("CARAPACE_BOOTSTRAP_ADMIN_PASSWORD", "short")
 
     with pytest.raises(RuntimeError, match=rf"at least {BOOTSTRAP_ADMIN_PASSWORD_MIN_LENGTH} characters") as exc_info:
         validate_bootstrap_admin_password()
@@ -60,6 +61,33 @@ def test_validate_bootstrap_admin_password_raises_when_too_short_with_suggestion
     suggestion = str(exc_info.value).split("Suggested replacement: ", maxsplit=1)[1]
     assert len(suggestion) == BOOTSTRAP_ADMIN_PASSWORD_SUGGESTED_LENGTH
     assert suggestion.isalnum()
+
+
+@pytest.mark.parametrize("new", [None, ""])
+def test_only_the_old_password_variable_is_refused(monkeypatch: pytest.MonkeyPatch, new: str | None) -> None:
+    monkeypatch.setenv("CARAPACE_TOKEN", "bootstrap-secret-123")
+    monkeypatch.delenv("CARAPACE_BOOTSTRAP_ADMIN_PASSWORD", raising=False)
+    if new is not None:
+        monkeypatch.setenv("CARAPACE_BOOTSTRAP_ADMIN_PASSWORD", new)
+
+    with pytest.raises(RuntimeError, match="CARAPACE_BOOTSTRAP_ADMIN_PASSWORD") as refused:
+        refuse_old_bootstrap_password_name()
+    assert "bootstrap-secret-123" not in str(refused.value)
+
+
+def test_the_new_password_variable_wins_over_the_old_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CARAPACE_TOKEN", "old-secret-of-the-admin")
+    monkeypatch.setenv("CARAPACE_BOOTSTRAP_ADMIN_PASSWORD", "bootstrap-secret-123")
+
+    refuse_old_bootstrap_password_name()
+    assert validate_bootstrap_admin_password() == "bootstrap-secret-123"
+
+
+def test_no_password_variable_is_fine_until_a_bootstrap_admin_is_needed(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("CARAPACE_TOKEN", raising=False)
+    monkeypatch.delenv("CARAPACE_BOOTSTRAP_ADMIN_PASSWORD", raising=False)
+
+    refuse_old_bootstrap_password_name()
 
 
 def test_normalize_username_accepts_canonical_usernames() -> None:
@@ -187,7 +215,7 @@ def admin_deleted_earlier(db_factory: SessionFactory, tmp_path: Path) -> AuthSto
 def test_bootstrap_does_not_reclaim_a_deleted_admin(
     admin_deleted_earlier: AuthStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("CARAPACE_TOKEN", "bootstrap-secret-123")
+    monkeypatch.setenv("CARAPACE_BOOTSTRAP_ADMIN_PASSWORD", "bootstrap-secret-123")
     store = admin_deleted_earlier
 
     assert store.ensure_bootstrap_admin() == "admin-2"
@@ -203,7 +231,7 @@ def test_bootstrap_does_not_reclaim_a_deleted_admin(
 def test_bootstrap_skips_every_name_that_is_taken(
     admin_deleted_earlier: AuthStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("CARAPACE_TOKEN", "bootstrap-secret-123")
+    monkeypatch.setenv("CARAPACE_BOOTSTRAP_ADMIN_PASSWORD", "bootstrap-secret-123")
     store = admin_deleted_earlier
     store.create_user(username="admin-2", password="not an admin")
     store.create_user(username="admin-3", password="initial")
@@ -218,7 +246,7 @@ def test_bootstrap_skips_every_name_that_is_taken(
 def test_bootstrap_refuses_an_existing_knowledge_directory(
     db_factory: SessionFactory, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("CARAPACE_TOKEN", "bootstrap-secret-123")
+    monkeypatch.setenv("CARAPACE_BOOTSTRAP_ADMIN_PASSWORD", "bootstrap-secret-123")
     store = AuthStore(db_factory, AuthConfig(), tmp_path)
     (tmp_path / "knowledges" / ADMIN_USERNAME).mkdir(parents=True)
 
@@ -228,7 +256,7 @@ def test_bootstrap_refuses_an_existing_knowledge_directory(
 
 
 def test_ensure_bootstrap_admin_creates_admin_from_env(db_factory, tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("CARAPACE_TOKEN", "bootstrap-secret-123")
+    monkeypatch.setenv("CARAPACE_BOOTSTRAP_ADMIN_PASSWORD", "bootstrap-secret-123")
     store = AuthStore(db_factory, AuthConfig(), tmp_path)
 
     created = store.ensure_bootstrap_admin()
@@ -247,7 +275,7 @@ def test_ensure_bootstrap_admin_skips_when_another_admin_exists(
     tmp_path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.delenv("CARAPACE_TOKEN", raising=False)
+    monkeypatch.delenv("CARAPACE_BOOTSTRAP_ADMIN_PASSWORD", raising=False)
     store = AuthStore(db_factory, AuthConfig(), tmp_path)
     store.create_user(username="thies", password="secret", roles=[ADMIN_ROLE])
 
@@ -262,7 +290,7 @@ def test_ensure_bootstrap_admin_repairs_disabled_admin_placeholder(
     tmp_path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("CARAPACE_TOKEN", "bootstrap-secret-123")
+    monkeypatch.setenv("CARAPACE_BOOTSTRAP_ADMIN_PASSWORD", "bootstrap-secret-123")
     store = AuthStore(db_factory, AuthConfig(), tmp_path)
     store.create_user(username=ADMIN_USERNAME, password="temporary-secret")
     placeholder = store.update_user(ADMIN_USERNAME, {"enabled": False, "password_hash": ""})

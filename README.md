@@ -180,7 +180,7 @@ cd carapace
 cp .env.example .env
 ```
 
-Set `CARAPACE_TOKEN` (the initial password for the bootstrap admin user) and `CARAPACE_BUILDER_TOKEN` in `.env`. Set `ANTHROPIC_API_KEY` for the default models or [choose another provider](docs/quickstart.md#choosing-a-provider).
+Set `CARAPACE_BOOTSTRAP_ADMIN_PASSWORD` (the initial password for the bootstrap admin user) and `CARAPACE_BUILDER_TOKEN` in `.env`. Set `ANTHROPIC_API_KEY` for the default models or [choose another provider](docs/quickstart.md#choosing-a-provider).
 
 Compose publishes both ports on all host interfaces by default. For local-only access, bind both to loopback in `docker-compose.yml` (`127.0.0.1:3001:80` for the proxy and `127.0.0.1:8321:8321` for the direct API). On Linux, follow the [Quickstart](docs/quickstart.md#1-create-your-env) to prepare `./data` and set `DOCKER_GID` when filling in `.env`.
 

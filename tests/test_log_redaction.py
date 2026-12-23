@@ -316,7 +316,7 @@ def test_other_secrets_that_cannot_be_saved_stay_out_of_the_log(
     monkeypatch: pytest.MonkeyPatch,
     write: Callable[[SessionFactory, Path], None],
 ) -> None:
-    monkeypatch.setenv("CARAPACE_TOKEN", "demo-secret-of-the-admin")
+    monkeypatch.setenv("CARAPACE_BOOTSTRAP_ADMIN_PASSWORD", "demo-secret-of-the-admin")
     monkeypatch.setattr(secrets, "token_urlsafe", lambda _size=None: "demo-secret")
     monkeypatch.setattr(secrets, "token_hex", lambda _size=None: "demo-secret")
 

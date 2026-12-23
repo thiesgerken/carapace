@@ -230,6 +230,13 @@ def test_a_message_handed_over_after_retry_feedback_starts_no_turn(tmp_path: Pat
         ]
         assert [type(p) for p in handed_over.parts] == [RetryFeedbackPart, UserPromptPart]
         assert len(completed_model_turn_end_indexes(history)) == len(completed_event_turns(events)) == 1
+        # The transcript shows the message after the narration it followed, as the history has it.
+        assert [e["content"] for e in events] == [
+            "sort my mail",
+            "Sorting the mail now.",
+            "also the spam folder",
+            "sorted",
+        ]
 
     engine: Any = None
     active: Any = None

@@ -30,7 +30,7 @@ from sqlalchemy import Engine
 from .. import get_version
 from ..api_keys import ApiKeyStore
 from ..artifact_shares import ArtifactShareStore
-from ..auth import AuthStore
+from ..auth import BOOTSTRAP_ADMIN_PASSWORD_ENV, AuthStore, refuse_old_bootstrap_password_name
 from ..automation_access import allowed_skills
 from ..automations import AutomationsScheduler, AutomationsStore
 from ..bootstrap import ensure_data_dir, ensure_knowledge_dir
@@ -309,6 +309,12 @@ def _enabled_usernames() -> list[str]:
     return [name for name, user in _auth_store.load_users().users.items() if user.enabled]
 
 
+def _user_enabled(username: str) -> bool:
+    """Whether *username* has an account that may be used: neither deleted nor disabled."""
+    user = _auth_store.get_user(username)
+    return user is not None and user.enabled
+
+
 # Admins swap ``_config`` and ``_model_factory`` at runtime (platform settings). Memory reads them
 # through these on every use, so a model added or removed applies without a restart.
 def _live_config() -> Config:
@@ -497,6 +503,9 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
         _skill_catalogs, \
         _destinations
 
+    # Before the migrations, so that the previous version still runs on the database.
+    refuse_old_bootstrap_password_name()
+
     # 1. Build config from env (CARAPACE_DATA_DIR + CARAPACE_* subsections; no config file)
     _config = build_config()
     _data_dir = Path(_config.data_dir).resolve()
@@ -517,7 +526,10 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
     _artifact_share_store = ArtifactShareStore(_session_factory)
     _codex_accounts = CodexAccounts(CodexCredentialStore(_session_factory))
     if (bootstrap_admin := _auth_store.ensure_bootstrap_admin()) is not None:
-        logger.warning(f"No enabled admin existed. Log in as {bootstrap_admin!r} with the password from CARAPACE_TOKEN")
+        logger.warning(
+            f"No enabled admin existed. Log in as {bootstrap_admin!r} "
+            f"with the password from {BOOTSTRAP_ADMIN_PASSWORD_ENV}"
+        )
     _knowledge_repo_registry = KnowledgeRepoRegistry(_data_dir)
     user_git_configs = _enabled_user_git_configs(_auth_store)
     for username, git_config in user_git_configs.items():
@@ -701,6 +713,7 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
         # Late-bound like the memory service: the automations store is built after the engine.
         allowed_skills_for=lambda state: allowed_skills(state, _automations_store.get_automation),
         user_config_for=_session_owner_config,
+        user_enabled=_user_enabled,
         model_factory=_model_factory,
         notification_router=_notification_router,
         on_session_change=publish_session_change,

@@ -416,8 +416,8 @@ class SessionTurnMixin(SessionTurnHost):
             return compacted
 
         async def _assistant_text_cb(text: str) -> None:
-            # Intermediate narration (text the model emitted before a tool call). Persist it as a
-            # partial assistant event so reload renders it between the tool groups; the turn's final
+            # Intermediate narration (text the model emitted before a tool call or another request). Persist
+            # it as a partial assistant event so reload renders it between the tool groups; the turn's final
             # answer is still written once at finalization. ``partial`` keeps turn-boundary detection
             # (reset/fork/compaction) anchored to the final assistant event only.
             self._session_mgr.append_events(

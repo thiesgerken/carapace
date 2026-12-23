@@ -46,7 +46,7 @@ process-compose up          # with its TUI; or `up --detached`, then `process-co
 process-compose down
 ```
 
-Run it in the dev shell: the shell hook exports the stack's ports and Docker names (`CARAPACE_DEV_*`). `.env` needs `CARAPACE_TOKEN` (the password of the bootstrapped `admin`) and `CARAPACE_BUILDER_TOKEN`, plus model keys for real turns (see `.env.example`); process-compose passes it to every process. The first start builds `sandbox-image-lite` and `builder-image` for Linux (on a Mac through the [native Linux builder](checks-and-releases.md#native-linux-images-on-apple-silicon)), loads them into Docker and tags them with their store path's hash, so worktrees with different sandbox or builder code use different images. Later starts load nothing unless an image changed. The `result-dev-*` links keep the images from being garbage-collected.
+Run it in the dev shell: the shell hook exports the stack's ports and Docker names (`CARAPACE_DEV_*`). `.env` needs `CARAPACE_BOOTSTRAP_ADMIN_PASSWORD` (the password of the bootstrapped `admin`) and `CARAPACE_BUILDER_TOKEN`, plus model keys for real turns (see `.env.example`); process-compose passes it to every process. The first start builds `sandbox-image-lite` and `builder-image` for Linux (on a Mac through the [native Linux builder](checks-and-releases.md#native-linux-images-on-apple-silicon)), loads them into Docker and tags them with their store path's hash, so worktrees with different sandbox or builder code use different images. Later starts load nothing unless an image changed. The `result-dev-*` links keep the images from being garbage-collected.
 
 The server keeps its data in `./data` (SQLite). It doesn't reload code: restart the `server` process (in the TUI, or `process-compose process restart server`) after a change. The frontend reloads on its own.
 
@@ -91,7 +91,7 @@ The builder stays a container on purpose: skill flakes are agent-authored, `nix 
 ```sh
 git worktree add ../wt-carapace-foo -b foo origin/main
 cd ../wt-carapace-foo
-printf 'CARAPACE_DEV_STACK=1\nCARAPACE_TOKEN=%s\nCARAPACE_BUILDER_TOKEN=%s\n' "$(openssl rand -hex 12)" "$(openssl rand -hex 20)" > .env
+printf 'CARAPACE_DEV_STACK=1\nCARAPACE_BOOTSTRAP_ADMIN_PASSWORD=%s\nCARAPACE_BUILDER_TOKEN=%s\n' "$(openssl rand -hex 12)" "$(openssl rand -hex 20)" > .env
 nix develop                         # or direnv allow
 process-compose up --detached
 process-compose process start demo  # once the server is up

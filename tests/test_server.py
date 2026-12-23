@@ -203,7 +203,7 @@ def _setup_server(tmp_path, monkeypatch, db_factory):
     # Bogus key — the sentinel Agent validates the env var at construction
     # time, but these tests never call the LLM.
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-fake-for-tests")
-    monkeypatch.setenv("CARAPACE_TOKEN", _TEST_TOKEN)
+    monkeypatch.setenv("CARAPACE_BOOTSTRAP_ADMIN_PASSWORD", _TEST_TOKEN)
     monkeypatch.setenv("CARAPACE_DATA_DIR", str(tmp_path))
     ensure_data_dir(tmp_path)
     config = build_config(tmp_path)
@@ -265,6 +265,7 @@ def _setup_server(tmp_path, monkeypatch, db_factory):
         memory_block_for=lambda _user, _state: "",
         allowed_skills_for=lambda state: allowed_skills(state, srv._automations_store.get_automation),
         user_config_for=srv._session_owner_config,
+        user_enabled=srv._user_enabled,
         on_session_change=publish_session_change,
     )
     srv._session_archive = SessionArchiveService(
@@ -1236,6 +1237,20 @@ async def test_startup_after_admin_was_deleted_names_the_new_admin_but_not_its_p
 
     assert "Log in as 'admin-2'" in log.getvalue()
     assert _TEST_TOKEN not in log.getvalue()
+
+
+@pytest.mark.anyio
+async def test_startup_refuses_the_old_password_variable_before_it_migrates(tmp_path, monkeypatch):
+    _patch_lifespan_dependencies(tmp_path, monkeypatch)
+    migrate = MagicMock()
+    monkeypatch.setattr(srv, "run_migrations", migrate)
+    monkeypatch.setenv("CARAPACE_TOKEN", _TEST_TOKEN)
+    monkeypatch.delenv("CARAPACE_BOOTSTRAP_ADMIN_PASSWORD")
+
+    with pytest.raises(RuntimeError, match="CARAPACE_BOOTSTRAP_ADMIN_PASSWORD"):
+        async with srv._lifespan(app):
+            pass
+    migrate.assert_not_called()
 
 
 @pytest.mark.anyio
@@ -9026,6 +9041,93 @@ async def test_a_scheduled_run_at_a_busy_session_waits_instead_of_being_skipped(
 
     [queued] = srv._engine.session_mgr.load_queue(state.session_id)
     assert queued.trigger is not None and queued.trigger.kind == "cron"
+
+
+# --- Automations of disabled and deleted owners ---
+
+
+_OWNER_GONE = pytest.mark.parametrize(
+    ("method", "body"), [("PATCH", {"enabled": False}), ("DELETE", None)], ids=["disabled", "deleted"]
+)
+
+
+@pytest.fixture
+def agent_turns(monkeypatch) -> AsyncMock:
+    turns = AsyncMock(return_value=([], "Done.", "", None))
+    monkeypatch.setattr("carapace.session.engine.run_agent_turn", turns)
+    return turns
+
+
+@pytest.mark.asyncio
+@_OWNER_GONE
+@pytest.mark.parametrize("persistent", [False, True])
+async def test_no_scheduled_run_without_an_enabled_owner(
+    client, admin_auth_headers, agent_turns, method, body, persistent
+) -> None:
+    fields: dict[str, Any] = {"triggers": [{"expression": "* * * * *"}]}
+    if persistent:
+        state = srv._engine.session_mgr.create_session("user", user="thies", unattended=False)
+        fields |= {"unattended": False, "persistent_session_id": state.session_id}
+    automation = _mail_automation(**fields)
+    sessions = srv._engine.session_mgr.list_sessions()
+    start = datetime(2026, 5, 9, 10, 0, tzinfo=UTC)
+    srv._automations_scheduler.collect_due_runs(now=start)
+    client.request(method, "/api/admin/users/thies", headers=admin_auth_headers, json=body).raise_for_status()
+
+    await server_automations._run_due_automations_once(now=start + timedelta(minutes=5))
+
+    agent_turns.assert_not_awaited()
+    assert srv._engine.session_mgr.runs.recent("mail", limit=5) == []
+    assert srv._engine.session_mgr.list_sessions() == sessions
+    assert srv._automations_store.get_automation("mail") == automation
+
+
+@pytest.mark.asyncio
+async def test_an_automation_runs_again_once_its_owner_is_enabled(client, admin_auth_headers, agent_turns) -> None:
+    state = srv._engine.session_mgr.create_session("user", user="thies", unattended=False)
+    _mail_automation(unattended=False, persistent_session_id=state.session_id, triggers=[{"expression": "* * * * *"}])
+    start = datetime(2026, 5, 9, 10, 0, tzinfo=UTC)
+    srv._automations_scheduler.collect_due_runs(now=start)
+    srv._auth_store.update_user("thies", {"enabled": False})
+    await server_automations._run_due_automations_once(now=start + timedelta(minutes=5))
+    srv._auth_store.update_user("thies", {"enabled": True})
+
+    await server_automations._run_due_automations_once(now=start + timedelta(minutes=6))
+    await _drain_background_tasks(srv._engine.get_or_activate(state.session_id))
+
+    # Only the tick after it: the five missed ones are not caught up.
+    [run] = srv._engine.session_mgr.runs.recent("mail", limit=5)
+    assert (run.triggered_at, run.outcome) == (start + timedelta(minutes=6), "ok")
+
+
+@pytest.mark.asyncio
+@_OWNER_GONE
+async def test_a_queued_run_is_cancelled_when_its_owner_is_gone(
+    client, admin_auth_headers, agent_turns, method, body
+) -> None:
+    state = srv._engine.session_mgr.create_session("user", user="thies", unattended=False)
+    automation = _mail_automation(unattended=False, persistent_session_id=state.session_id)
+    active = srv._engine.get_or_activate(state.session_id)
+    finish = asyncio.Event()
+
+    async def _answer(*_args: object, **_kwargs: object) -> tuple[list[object], str, str, None]:
+        await finish.wait()
+        return [], "Done.", "", None
+
+    agent_turns.side_effect = _answer
+    for _ in range(2):
+        await server_automations._run_automation_definition(automation, trigger_kind="api")
+    await srv._engine.send_message(state.session_id, TurnMessage(content="and mine?"))
+    client.request(method, "/api/admin/users/thies", headers=admin_auth_headers, json=body).raise_for_status()
+    finish.set()
+    await _until(lambda: agent_turns.await_count == 2)
+    await _drain_background_tasks(active)
+
+    # The running turn ends as usual, and so does what the user queued themselves.
+    assert [run.outcome for run in srv._engine.session_mgr.runs.recent("mail", limit=5)] == ["cancelled", "ok"]
+    asked = [e["content"] for e in srv._engine.session_mgr.load_events(state.session_id) if e["role"] == "user"]
+    assert len(asked) == 2 and asked[1] == "and mine?"
+    assert srv._engine.session_mgr.load_queue(state.session_id) == []
 
 
 # --- Automation run history ---
