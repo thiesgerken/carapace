@@ -7,10 +7,28 @@ from typing import Literal, Protocol
 from pydantic import BaseModel
 
 INSTANCE_LABEL = "carapace.instance"
+# 128 + SIGKILL: what an exec ends with when its container dies, or when only the command was killed.
+SIGKILL_EXIT_CODE = 137
 
 
 class ContainerGoneError(Exception):
-    """Raised when a container no longer exists."""
+    """Raised when a container no longer exists or takes no exec because it isn't running."""
+
+
+class SandboxDiedError(Exception):
+    """The sandbox container died under a command, which ends the turn.
+
+    ``str()`` is what the user reads, *agent_message* what the agent finds as the result of the cut-off call.
+    """
+
+    def __init__(self, reason: str, *, command: str, last_output: str) -> None:
+        super().__init__(f"The turn stopped because the sandbox container died during a command: {reason}.")
+        self.agent_message = (
+            f"The sandbox container died: {reason}. That ended the turn before this call completed. "
+            + "The next command gets a fresh container. Files in /workspace are kept; check what else is left, and "
+            + "don't repeat the command unchanged if it caused this.\n\n"
+            + f"Command that was running: {command}\n\nThe end of its output:\n{last_output}"
+        )
 
 
 class DuplicateSandboxError(RuntimeError):
@@ -61,6 +79,8 @@ class ExecResult(BaseModel):
     # Sentences for the agent below the output (the exec tool's footer, which the output limit never cuts),
     # kept apart for the client.
     notes: list[str] = []
+    # Why the container died under the command; None when it outlived it.
+    container_died: str | None = None
 
     @classmethod
     def from_streams(cls, exit_code: int, stdout: str, stderr: str) -> ExecResult:
