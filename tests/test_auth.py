@@ -176,28 +176,52 @@ def test_deletion_reserves_the_name_even_without_owned_data(db_factory: SessionF
     assert restarted.verify_password("bob", "unrelated") is not None
 
 
+@pytest.fixture
+def admin_deleted_earlier(db_factory: SessionFactory, tmp_path: Path) -> AuthStore:
+    store = AuthStore(db_factory, AuthConfig(), tmp_path)
+    store.create_user(username=ADMIN_USERNAME, password="initial", roles=[ADMIN_ROLE])
+    store.delete_user(ADMIN_USERNAME)
+    return store
+
+
 def test_bootstrap_does_not_reclaim_a_deleted_admin(
-    db_factory: SessionFactory, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    admin_deleted_earlier: AuthStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("CARAPACE_TOKEN", "bootstrap-secret-123")
-    store = AuthStore(db_factory, AuthConfig(), tmp_path)
-    store.ensure_bootstrap_admin()
-    store.delete_user(ADMIN_USERNAME)
+    store = admin_deleted_earlier
 
-    with pytest.raises(ValueError, match=r"'admin'.*deleted account"):
-        store.ensure_bootstrap_admin()
+    assert store.ensure_bootstrap_admin() == "admin-2"
     assert store.get_user(ADMIN_USERNAME) is None
+    created = store.verify_password("admin-2", "bootstrap-secret-123")
+    assert created is not None
+    assert created.roles == [ADMIN_ROLE]
+    assert store.ensure_bootstrap_admin() is None
+    with pytest.raises(ValueError, match=r"'admin'.*deleted account"):
+        store.create_user(username=ADMIN_USERNAME, password="new")
 
 
-def test_bootstrap_refuses_an_existing_knowledge_directory(
+def test_bootstrap_skips_every_name_that_is_taken(
+    admin_deleted_earlier: AuthStore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CARAPACE_TOKEN", "bootstrap-secret-123")
+    store = admin_deleted_earlier
+    store.create_user(username="admin-2", password="not an admin")
+    (tmp_path / "knowledges" / "admin-3").mkdir(parents=True)
+
+    assert store.ensure_bootstrap_admin() == "admin-4"
+    other = store.verify_password("admin-2", "not an admin")
+    assert other is not None
+    assert other.roles == []
+
+
+def test_bootstrap_does_not_adopt_an_existing_knowledge_directory(
     db_factory: SessionFactory, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("CARAPACE_TOKEN", "bootstrap-secret-123")
     store = AuthStore(db_factory, AuthConfig(), tmp_path)
     (tmp_path / "knowledges" / ADMIN_USERNAME).mkdir(parents=True)
 
-    with pytest.raises(ValueError, match=r"knowledges/admin.*Move it away"):
-        store.ensure_bootstrap_admin()
+    assert store.ensure_bootstrap_admin() == "admin-2"
     assert store.get_user(ADMIN_USERNAME) is None
 
 
@@ -208,7 +232,7 @@ def test_ensure_bootstrap_admin_creates_admin_from_env(db_factory, tmp_path, mon
     created = store.ensure_bootstrap_admin()
     repeated = store.ensure_bootstrap_admin()
 
-    assert created is not None
+    assert created == ADMIN_USERNAME
     assert repeated is None
     assert store.verify_password(ADMIN_USERNAME, "bootstrap-secret-123") is not None
     admin = store.get_user(ADMIN_USERNAME)
@@ -241,12 +265,13 @@ def test_ensure_bootstrap_admin_repairs_disabled_admin_placeholder(
     store.create_user(username=ADMIN_USERNAME, password="temporary-secret")
     placeholder = store.update_user(ADMIN_USERNAME, {"enabled": False, "password_hash": ""})
 
-    created = store.ensure_bootstrap_admin()
+    assert store.ensure_bootstrap_admin() == ADMIN_USERNAME
+    repaired = store.get_user(ADMIN_USERNAME)
 
-    assert created is not None
-    assert created.enabled is True
-    assert created.roles == [ADMIN_ROLE]
-    assert created.token_version == placeholder.token_version + 1
+    assert repaired is not None
+    assert repaired.enabled is True
+    assert repaired.roles == [ADMIN_ROLE]
+    assert repaired.token_version == placeholder.token_version + 1
     assert store.verify_password(ADMIN_USERNAME, "bootstrap-secret-123") is not None
 
 

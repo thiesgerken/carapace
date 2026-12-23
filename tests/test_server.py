@@ -6,6 +6,7 @@ import asyncio
 import base64
 import contextlib
 import dataclasses
+import io
 import json
 import shutil
 import subprocess
@@ -1217,6 +1218,22 @@ def _patch_lifespan_dependencies(tmp_path, monkeypatch, *, stub_model_factory: b
     monkeypatch.setattr(srv, "catalog_sync_loop", AsyncMock())
 
     return sandbox_mgr
+
+
+@pytest.mark.anyio
+async def test_startup_names_the_admin_it_had_to_rename_but_not_its_password(tmp_path, monkeypatch):
+    _patch_lifespan_dependencies(tmp_path, monkeypatch)
+    (tmp_path / "knowledges" / "admin").mkdir(parents=True)
+    log = io.StringIO()
+    sink = logger.add(log, level="WARNING", format="{message}")
+    try:
+        async with srv._lifespan(app):
+            assert srv._auth_store.verify_password("admin-2", _TEST_TOKEN) is not None
+    finally:
+        logger.remove(sink)
+
+    assert "Log in as 'admin-2'" in log.getvalue()
+    assert _TEST_TOKEN not in log.getvalue()
 
 
 @pytest.mark.anyio

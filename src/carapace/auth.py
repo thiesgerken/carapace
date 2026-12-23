@@ -260,7 +260,20 @@ class AuthStore:
         elif path.exists(follow_symlinks=False):
             raise ValueError(f"Knowledge path {path} already exists. Move it away before creating user {username!r}.")
 
-    def ensure_bootstrap_admin(self) -> AuthUser | None:
+    def _free_admin_username(self, db: Session) -> str:
+        """`admin`, or the next of `admin-2`, `admin-3`, … if it would inherit an earlier account's data."""
+        username, number = ADMIN_USERNAME, 1
+        while True:
+            try:
+                self._check_new_username(db, username)
+                return username
+            except ValueError as exc:
+                logger.info(f"The bootstrap admin can't be named {username!r}: {exc}")
+            number += 1
+            username = f"{ADMIN_USERNAME}-{number}"
+
+    def ensure_bootstrap_admin(self) -> str | None:
+        """Make sure that an enabled admin exists. Returns the username if one had to be created or repaired."""
         now = datetime.now(tz=UTC)
         with self._lock, saving_secrets(), self._session_factory.begin() as db:
             rows = db.scalars(select(User)).all()
@@ -268,8 +281,7 @@ class AuthStore:
                 return None
 
             existing = db.get(User, ADMIN_USERNAME)
-            if existing is None:
-                self._check_new_username(db, ADMIN_USERNAME)
+            username = ADMIN_USERNAME if existing is not None else self._free_admin_username(db)
             password = validate_bootstrap_admin_password()
             if existing is None:
                 user = AuthUser(
@@ -294,8 +306,8 @@ class AuthStore:
                     }
                 )
                 user = AuthUser.model_validate(payload)
-            db.merge(_user_to_row(ADMIN_USERNAME, user))
-            return user
+            db.merge(_user_to_row(username, user))
+            return username
 
     def create_user(
         self,
