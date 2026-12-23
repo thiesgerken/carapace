@@ -541,11 +541,15 @@ class SessionEngine(
         *args: Any,
         **kwargs: Any,
     ) -> None:
-        for sub in list(active.subscribers):
+        async def notify(sub: SessionSubscriber) -> None:
             try:
                 await getattr(sub, method)(*args, **kwargs)
             except Exception as exc:
                 logger.warning(f"Subscriber broadcast {method} failed: {exc}")
+
+        # All at once, so several clients that stopped reading cost one send timeout and not one each. Started
+        # eagerly: as long as every client reads, the messages are out without anything else running in between.
+        await asyncio.gather(*[asyncio.Task(notify(sub), eager_start=True) for sub in list(active.subscribers)])
 
     # -- agent execution --
 

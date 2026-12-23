@@ -49,6 +49,7 @@ src/carapace/          # main package
     sandbox_api.py     # sandbox_app: the API sandboxes call (git, credentials, cgate, OAuth tokens)
     internal_api.py    # internal_app: loopback-only API for the pre-receive hook's push review
     websocket.py       # chat WebSocket: live updates only, actions go over REST
+    live_socket.py     # sends to a WebSocket with a timeout and drops a client that stops reading
   auth.py              # Bearer token generation and validation
   bootstrap.py         # first-run directory and file seeding
   config.py            # configuration loading

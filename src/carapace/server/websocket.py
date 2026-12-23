@@ -42,16 +42,13 @@ from ..ws_models import (
     VisibilityChanged,
 )
 from .auth import AuthContext, verify_ws_context
+from .live_socket import send
 from .notifications import _set_notification_presence
 from .state import server_module
 
 server = server_module()
 
 router = APIRouter()
-
-
-async def _send(ws: WebSocket, msg: ServerEnvelope) -> None:
-    await ws.send_json(msg.model_dump(mode="json"))
 
 
 def _llm_activity_payload(activity: LlmRequestState | None) -> LlmActivity | None:
@@ -85,7 +82,7 @@ class WebSocketSubscriber:
             self._held_back.append(msg)
             return
         try:
-            await _send(self._ws, msg)
+            await send(self._ws, msg)
         except Exception as exc:
             logger.warning(f"WebSocket send failed: {exc}")
 
@@ -112,10 +109,10 @@ class WebSocketSubscriber:
         assert held_back is not None, "finish_handshake follows begin_handshake"
         try:
             for msg in snapshot:
-                await _send(self._ws, msg)
+                await send(self._ws, msg)
             # Messages keep arriving while these are sent; the loop ends with none left and no await after it.
             while held_back:
-                await _send(self._ws, held_back.pop(0))
+                await send(self._ws, held_back.pop(0))
         except Exception as exc:
             logger.warning(f"WebSocket send failed: {exc}")
         finally:
@@ -366,7 +363,7 @@ async def _send_session_state(websocket: WebSocket, session_id: str, active: Act
     agent_running = active.agent_task is not None and not active.agent_task.done()
     usage = server._engine._turn_usage_payload(active)
     with contextlib.suppress(Exception):
-        await _send(
+        await send(
             websocket,
             StatusUpdate(
                 agent_running=agent_running,
@@ -378,21 +375,21 @@ async def _send_session_state(websocket: WebSocket, session_id: str, active: Act
 
     queue = server._engine.session_mgr.load_queue(session_id)
     with contextlib.suppress(Exception):
-        await _send(websocket, QueueUpdate(messages=queue))
+        await send(websocket, QueueUpdate(messages=queue))
 
     # The steps the running turn is in, so a client that joins mid-turn names them on their tool cards.
     if agent_running and (trace := active.turn_trace) is not None:
         for notice in trace.running_notices():
             with contextlib.suppress(Exception):
-                await _send(websocket, SpanUpdate(**notice.model_dump(), replayed=True))
+                await send(websocket, SpanUpdate(**notice.model_dump(), replayed=True))
 
     for pa in list(active.pending_approval_requests):
         with contextlib.suppress(Exception):
-            await _send(websocket, ApprovalRequest.model_validate(pa))
+            await send(websocket, ApprovalRequest.model_validate(pa))
     for pp in list(active.pending_escalations):
         with contextlib.suppress(Exception):
             if pp.get("kind") == "git_push":
-                await _send(
+                await send(
                     websocket,
                     GitPushApprovalRequest(
                         request_id=pp["request_id"],
@@ -403,7 +400,7 @@ async def _send_session_state(websocket: WebSocket, session_id: str, active: Act
                     ),
                 )
             elif pp.get("kind") == "credential_access":
-                await _send(
+                await send(
                     websocket,
                     CredentialApprovalRequest(
                         request_id=pp["request_id"],
@@ -415,7 +412,7 @@ async def _send_session_state(websocket: WebSocket, session_id: str, active: Act
                     ),
                 )
             else:
-                await _send(
+                await send(
                     websocket,
                     DomainAccessApprovalRequest(
                         request_id=pp["request_id"],

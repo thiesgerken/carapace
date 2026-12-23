@@ -15,6 +15,7 @@ from ..auth import UserIdentity
 from ..models.automations import AutomationRun
 from .auth import verify_ws_token
 from .automations import AutomationRunNotice, run_notice
+from .live_socket import send
 from .sessions import SessionInfo, session_info
 from .state import server_module
 
@@ -90,7 +91,7 @@ async def _forward(websocket: WebSocket, queue: asyncio.Queue[SessionNotice]) ->
     while True:
         event = await queue.get()
         try:
-            await websocket.send_json(event.model_dump(mode="json"))
+            await send(websocket, event)
         except WebSocketDisconnect:
             # The client went away; the receive loop sees the disconnect and ends the socket.
             return
