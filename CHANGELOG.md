@@ -1,6 +1,20 @@
 # CHANGELOG
 
 
+## v0.245.0 (2026-12-23)
+
+### ✨ Introduce new features
+
+- feat: Let "Default" in a session mean the user's own default model
+
+### 🐛 Fix a bug
+
+- fix: Report a sentinel default that can't be built on the next turn
+
+### ♻️ Refactor code
+
+- refactor: Build the sentinel's agent when it is needed
+
 ## v0.244.0 (2026-12-22)
 
 ### ✨ Introduce new features
