@@ -1,5 +1,8 @@
 # CHANGELOG
 
+## [Unreleased]
+
+`CARAPACE_TOKEN` is now called `CARAPACE_BOOTSTRAP_ADMIN_PASSWORD`. Before you update, add the new name with the same value to your Secret or `.env`: with only the old name set, the server doesn't start. Both can be set at the same time, so you can remove the old one after the update. Docker Compose also needs the new `docker-compose.yml`, which passes the variable on.
 
 ## v0.245.0 (2026-12-23)
 
