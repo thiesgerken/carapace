@@ -98,6 +98,12 @@ Notes:
 - The scheduler tracks the last sweep time and backfills cron ticks missed between two sweeps up to an internal limit. The sweep time is kept in memory only, so ticks that fall into a server downtime are not run after the restart.
 - Setting `enabled: false` disables scheduling without deleting the automation definition.
 
+### Owner disabled or deleted
+
+An automation runs only while its owner's account exists and is enabled, whatever triggers it. A scheduled run is skipped otherwise, with a line in the server log and no entry in the [run history](#run-history). A [queued run](#queued-runs) ends `cancelled` when its turn would start; messages the user queued themselves are still answered. A run whose turn already runs ends normally.
+
+The automation itself stays as it is. After the account is enabled again it runs at its next tick, and the ticks in between are not caught up. The automations of a deleted account stay stored but never run.
+
 ## Fresh session vs persistent session
 
 Automations run in one of two ways.

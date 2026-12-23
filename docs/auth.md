@@ -170,7 +170,8 @@ User ownership is a `user` column on the owned database records:
 - `notification_subscriptions` rows contain `user: <username>`.
 
 **Disable an account instead of deleting it** if the user may need access again. Disabling blocks
-access but preserves the account and its data.
+access but preserves the account and its data. The account's automations pause until it is enabled again;
+[missed runs](automations.md#owner-disabled-or-deleted) are not caught up. A turn that is already running ends normally.
 
 Deletion is not erasure. It removes the account and its settings, revokes browser sessions and deletes
 API keys. The chats, automations and notification subscriptions above keep their original username.

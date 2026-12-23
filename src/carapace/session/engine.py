@@ -174,6 +174,7 @@ class SessionEngine(
         # The skills an automation lets a session it created see; None for every skill.
         allowed_skills_for: Callable[[SessionState], frozenset[str] | None],
         user_config_for: Callable[[str], UserConfig],
+        user_enabled: Callable[[str], bool],
         model_factory: ModelFactory | None = None,
         notification_router: NotificationRouter | None = None,
         on_session_change: Callable[[str], None] | None = None,
@@ -191,6 +192,7 @@ class SessionEngine(
         self._memory_block_for = memory_block_for
         self._allowed_skills_for = allowed_skills_for
         self._user_config_for = user_config_for
+        self._user_enabled = user_enabled
         self._notification_router = notification_router
         # Hears every change of a session's status (see session_statuses), for the live session list.
         self._on_session_change = on_session_change
@@ -703,11 +705,25 @@ class SessionEngine(
         """Start the next turn from the whole queue, if anything waits and nothing else runs."""
         if self.is_busy(active.state.session_id) or active.state.attributes.archived:
             return
-        if messages := self._take_queue(active):
+        messages = self._take_queue(active)
+        if not self._user_enabled(self._session_mgr.load_meta(active.state.session_id).user):
+            messages = self._without_runs(messages)
+        if messages:
             self._claim_turn(active, messages)
             # Like a start by the user, unless only runs waited.
             if _from_the_user(messages):
                 self._schedule(active, self.clear_pending_notifications(active.state.session_id))
+
+    def _without_runs(self, messages: list[TurnMessage]) -> list[TurnMessage]:
+        """*messages* without the automation runs among them, which end cancelled.
+
+        Left in the queue, they would hold up the automation once its owner is enabled again: a new run only joins
+        a queue that waits.
+        """
+        for message in messages:
+            if message.run_id is not None:
+                self._session_mgr.runs.cancel_queued(message.run_id)
+        return [message for message in messages if message.run_id is None]
 
     def _turn_ended(
         self,
