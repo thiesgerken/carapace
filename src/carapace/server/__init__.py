@@ -309,6 +309,12 @@ def _enabled_usernames() -> list[str]:
     return [name for name, user in _auth_store.load_users().users.items() if user.enabled]
 
 
+def _user_enabled(username: str) -> bool:
+    """Whether *username* has an account that may be used: neither deleted nor disabled."""
+    user = _auth_store.get_user(username)
+    return user is not None and user.enabled
+
+
 # Admins swap ``_config`` and ``_model_factory`` at runtime (platform settings). Memory reads them
 # through these on every use, so a model added or removed applies without a restart.
 def _live_config() -> Config:
@@ -701,6 +707,7 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
         # Late-bound like the memory service: the automations store is built after the engine.
         allowed_skills_for=lambda state: allowed_skills(state, _automations_store.get_automation),
         user_config_for=_session_owner_config,
+        user_enabled=_user_enabled,
         model_factory=_model_factory,
         notification_router=_notification_router,
         on_session_change=publish_session_change,

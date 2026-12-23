@@ -98,6 +98,12 @@ Notes:
 - The scheduler tracks the last sweep time and backfills cron ticks missed between two sweeps up to an internal limit. The sweep time is kept in memory only, so ticks that fall into a server downtime are not run after the restart.
 - Setting `enabled: false` disables scheduling without deleting the automation definition.
 
+### Owner disabled or deleted
+
+An automation runs only while its owner's account exists and is enabled, whatever triggers it. A scheduled run is skipped otherwise, with a line in the server log and no entry in the [run history](#run-history). A [queued run](#queued-runs) ends `cancelled` when its turn would start; messages the user queued themselves are still answered. A run whose turn already runs ends normally.
+
+The automation itself stays as it is. After the account is enabled again it runs at its next tick, and the ticks in between are not caught up. The automations of a deleted account stay stored but never run.
+
 ## Fresh session vs persistent session
 
 Automations run in one of two ways.
@@ -200,7 +206,7 @@ carapace records every run in the `automation_runs` table: the automation, the t
 
 - **Written** where a run is triggered (the scheduler, `POST …/run`) as `queued`, before the run reaches its session. A session that refuses it there (archived meanwhile) ends it `failed` at once.
 - **Started** (`running`) where a turn takes the run: at once at an idle session, or from the queue. The run's id travels inside the queued message (server-side only, like its run context), so the turn that takes it finds its row. A run the user marks "send now" starts in the turn it is handed to.
-- **Ended** with the turn: `ok`, or `failed` for a turn that raised or that the agent ended with `task_failed` (the session's [failure marker](session-controls.md#session-status)). The user's Stop ends it `cancelled`, and so does recalling it from the queue. A turn cut off by a shutdown or a restart ends it `failed`; a run left `running` by a hard kill is ended `failed` at the next start.
+- **Ended** with the turn: `ok`, or `failed` for a turn that raised or that the agent ended with `task_failed` (the session's [failure marker](session-controls.md#session-status)). The user's Stop ends it `cancelled`, and so does recalling it from the queue or an [owner who is disabled or deleted](#owner-disabled-or-deleted) while it waits there. A turn cut off by a shutdown or a restart ends it `failed`; a run left `running` by a hard kill is ended `failed` at the next start.
 - **Retry** runs the turn again: its runs follow the new attempt (`running`, then its end) and take its cost. The cost of the abandoned attempt is not counted.
 - A run goes with its automation and with its session: deleting either deletes the run, so the 30-day totals drop with a deleted session.
 

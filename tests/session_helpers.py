@@ -305,6 +305,7 @@ def _make_engine(
         memory_block_for=memory_block_for,
         allowed_skills_for=lambda _state: None,
         user_config_for=user_config_for,
+        user_enabled=lambda _user: True,
         model_factory=lambda _name, *, user: TestModel(),
     )
 

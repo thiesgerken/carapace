@@ -200,11 +200,11 @@ async def _run_automation_definition(
             raise HTTPException(status_code=409, detail=detail)
         raise ValueError(detail)
 
+    if not server._user_enabled(automation.user):
+        raise_automation_conflict("The automation's owner is disabled or deleted")
+
     previous_session_ids: list[str] = []
     if automation.persistent_session_id is None:
-        automation_user = server._auth_store.get_user(automation.user)
-        if automation_user is None:
-            raise_automation_conflict("Automation owner was not found")
         # Snapshot prior-run sessions before creating the new one, so a concurrent run's
         # freshly-created session can't end up in the archive set.
         if automation.archive_previous_sessions:
@@ -212,7 +212,7 @@ async def _run_automation_definition(
         state = server._engine.session_mgr.create_session(
             "automation",
             _owner(automation.id),
-            budget=effective_user_budget(server._engine.config, automation_user.config),
+            budget=effective_user_budget(server._engine.config, server._session_owner_config(automation.user)),
             user=automation.user,
             visibility="background" if automation.start_in_background else "foreground",
             private=automation.private,

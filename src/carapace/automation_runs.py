@@ -130,7 +130,7 @@ class AutomationRunStore:
         self._end(and_(AutomationRunRow.session_id == session_id, AutomationRunRow.outcome == "running"), "cancelled")
 
     def cancel_queued(self, run_id: str) -> None:
-        """The run was recalled from the queue before a turn took it."""
+        """The run left the queue before a turn took it: recalled, or its owner was disabled or deleted."""
         self._end(and_(AutomationRunRow.id == run_id, AutomationRunRow.outcome == "queued"), "cancelled")
 
     def fail(self, run_id: str) -> None:
