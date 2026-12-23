@@ -12,6 +12,7 @@ from typing import Literal
 
 import httpx
 import kr8s
+from httpx_ws import WebSocketUpgradeError
 from kr8s._api import Api
 from kr8s.asyncio.objects import Deployment, Pod, StatefulSet, new_class
 from loguru import logger
@@ -21,6 +22,7 @@ from .k8s_exec_v5 import EXEC_V5_PROTOCOL, ExecProtocolError, exec_v5
 from .runtime import (
     HOT_LABEL,
     INSTANCE_LABEL,
+    SIGKILL_EXIT_CODE,
     ContainerConfig,
     ContainerGoneError,
     ContainerRuntime,
@@ -43,6 +45,8 @@ _PersistentVolumeClaim = new_class(
 
 _SANDBOX_CONTAINER = "sandbox"
 _EGRESS_INIT = "egress-check"
+# The kubelet reports a dead container a moment after its execs ended.
+_DEATH_REPORT_TIMEOUT_SECONDS = 10
 
 _QUANTITY_SUFFIXES: dict[str, int] = {
     "": 1,
@@ -68,6 +72,17 @@ _QUANTITY_SUFFIXES: dict[str, int] = {
 # out against the blocked kube-dns; it stops no deliberate query to another resolver.
 # Kubernetes requires a nameserver, and nothing listens on 127.0.0.1:53 in the sandbox.
 _NO_DNS_POD_SPEC = {"dnsPolicy": "None", "dnsConfig": {"nameservers": ["127.0.0.1"]}}
+
+
+def _sandbox_container_status(pod: dict) -> dict:
+    """The kubelet's status of the pod's sandbox container; empty while it has reported none."""
+    statuses = pod.get("status", {}).get("containerStatuses", [])
+    return next((status for status in statuses if status["name"] == _SANDBOX_CONTAINER), {})
+
+
+def _sandbox_container_runs(pod: dict) -> bool:
+    """The pod's phase doesn't tell: it stays Running while the kubelet restarts a dead container."""
+    return "running" in _sandbox_container_status(pod).get("state", {})
 
 
 def _sanitize_pod_name(name: str) -> str:
@@ -934,6 +949,11 @@ class KubernetesRuntime(ContainerRuntime):
             raise ContainerGoneError(f"Pod {container_id} no longer exists") from exc
         except kr8s.ExecError:
             return ExecResult.unfinished(1, "Error: exec protocol error")
+        except WebSocketUpgradeError as exc:
+            # How the API server passes on that the kubelet found no running container to exec into.
+            if exc.response.status_code != 500:
+                raise
+            raise ContainerGoneError(f"The container of pod {container_id} takes no exec") from exc
         except httpx.InvalidURL:
             # The exec API carries the command in the URL query, which httpx caps at
             # 65536 chars per component; nothing was sent, so the agent can retry smaller.
@@ -949,7 +969,42 @@ class KubernetesRuntime(ContainerRuntime):
 
         if result.exit_code != 0:
             logger.debug(f"Command exited {result.exit_code} in pod {container_id}: {command_preview}")
+        if result.exit_code == SIGKILL_EXIT_CODE and (reason := await self._container_death(pod)) is not None:
+            logger.warning(f"Container of pod {container_id} died under a command: {reason}")
+            return result.model_copy(update={"container_died": reason})
         return result
+
+    async def _container_death(self, pod: Pod) -> str | None:
+        """Why the sandbox container died that *pod* had when a command in it was killed; None if it still runs."""
+        try:
+            await self.exec(pod.name, ":", timeout=10)
+            return None
+        except ContainerGoneError:
+            pass
+        api = await self._ensure_api()
+        container_id = _sandbox_container_status(pod.raw).get("containerID")
+        try:
+            async with asyncio.timeout(_DEATH_REPORT_TIMEOUT_SECONDS):
+                while True:
+                    current = await Pod.get(pod.name, namespace=self._namespace, api=api)
+                    if current.raw["status"].get("reason") == "Evicted":
+                        return f"its pod was evicted ({current.raw['status'].get('message', 'no reason given')})"
+                    status = _sandbox_container_status(current.raw)
+                    for state in (status.get("state", {}), status.get("lastState", {})):
+                        ended = state.get("terminated")
+                        if ended is not None and ended.get("containerID") == container_id:
+                            return self._describe_termination(ended)
+                    await asyncio.sleep(0.5)
+        except kr8s.NotFoundError:
+            return "its pod was deleted"
+        except TimeoutError:
+            return "Kubernetes gave no reason"
+
+    def _describe_termination(self, terminated: dict) -> str:
+        if terminated.get("reason") != "OOMKilled":
+            return f"{terminated.get('reason', 'no reason given')}, exit code {terminated['exitCode']}"
+        limit = (self._resource_spec or {}).get("limits", {}).get("memory")
+        return "it ran out of memory" + (f" (limit {limit})" if limit else "")
 
     @staticmethod
     async def _exec_with_stdin(api: Api, pod: Pod, command: list[str], stdin: bytes) -> tuple[bytes, bytes, int]:
@@ -982,7 +1037,9 @@ class KubernetesRuntime(ContainerRuntime):
         try:
             api = await self._ensure_api()
             pod = await Pod.get(container_id, namespace=self._namespace, api=api)
-            return pod.status.phase == "Running" and self._can_adopt(pod.raw["spec"])
+            return (
+                pod.status.phase == "Running" and _sandbox_container_runs(pod.raw) and self._can_adopt(pod.raw["spec"])
+            )
         except (kr8s.NotFoundError, kr8s.ServerError):
             return False
 
@@ -995,7 +1052,8 @@ class KubernetesRuntime(ContainerRuntime):
             return "(pod not found or logs unavailable)"
         if not self._can_adopt(pod.raw["spec"]) or _is_terminating(pod.raw):
             return "(waiting for replacement pod)"
-        if pod.status.phase != "Running":
+        # Between restarts the kubelet still serves the dead container's log, with its ready marker.
+        if pod.status.phase != "Running" or not _sandbox_container_runs(pod.raw):
             self._raise_for_failed_init(pod.raw)
             return "(waiting for sandbox container)"
         try:

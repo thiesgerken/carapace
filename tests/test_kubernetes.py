@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 import kr8s
 import pytest
+from httpx_ws import WebSocketUpgradeError
 
 from carapace.models.config import Config
 from carapace.models.config import SandboxConfig as ConfigSandbox
@@ -24,6 +25,7 @@ from carapace.sandbox.kubernetes import (
 )
 from carapace.sandbox.runtime import (
     ContainerConfig,
+    ContainerGoneError,
     ExecResult,
     Mount,
     PoolSandbox,
@@ -34,6 +36,11 @@ from carapace.sandbox.runtime import (
 from carapace.server import _create_sandbox_runtime
 
 # --- Helpers ---
+
+
+def _pod_raw(container_state: dict) -> dict:
+    status = {"name": "sandbox", "containerID": "c1", "state": container_state}
+    return {"metadata": {}, "spec": {}, "status": {"containerStatuses": [status]}}
 
 
 def _make_runtime(*, namespace: str = "carapace", data_dir: str = "/data") -> KubernetesRuntime:
@@ -304,10 +311,26 @@ async def test_is_running_true():
 
     mock_pod = MagicMock()
     mock_pod.status.phase = "Running"
+    mock_pod.raw = _pod_raw({"running": {}})
 
     with patch("carapace.sandbox.kubernetes.Pod") as mock_pod_cls:
         mock_pod_cls.get = AsyncMock(return_value=mock_pod)
         assert await rt.is_running("test-pod") is True
+
+
+@pytest.mark.asyncio
+async def test_a_pod_whose_container_waits_for_its_restart_is_not_running():
+    rt = _make_runtime()
+    rt._ensure_api = AsyncMock()
+    pod = MagicMock()
+    pod.status.phase = "Running"
+    pod.raw = _pod_raw({"waiting": {"reason": "CrashLoopBackOff"}})
+
+    with patch("carapace.sandbox.kubernetes.Pod.get", AsyncMock(return_value=pod)):
+        assert await rt.is_running("test-pod") is False
+        # The dead container's log still has the ready marker.
+        assert await rt.logs("test-pod", tail=None) == "(waiting for sandbox container)"
+    pod.logs.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -505,7 +528,7 @@ async def test_pre_upgrade_sandbox_needs_a_gated_replacement(replicas):
     sts = _scalable_statefulset(replicas=replicas, image="sandbox:1")
     rt._get_statefulset = AsyncMock(return_value=sts)
     pod = MagicMock()
-    pod.raw = {"spec": sts.raw["spec"]["template"]["spec"]}
+    pod.raw = _pod_raw({"running": {}}) | {"spec": sts.raw["spec"]["template"]["spec"]}
     pod.status.phase = "Running"
     with patch("carapace.sandbox.kubernetes.Pod.get", AsyncMock(return_value=pod)):
         assert not await rt.is_running("sandbox-abc-0")
@@ -638,6 +661,91 @@ async def test_exec_with_env_uses_non_login_shell(exit_code: int) -> None:
         check=False,
         capture_output=True,
     )
+
+
+def _killed_exec(*, container_takes_exec: bool) -> AsyncMock:
+    """A command that ends with SIGKILL, then the probe that asks whether the container is still there."""
+    killed = MagicMock(stdout=b"building\n", stderr=b"", returncode=137)
+    alive = MagicMock(stdout=b"", stderr=b"", returncode=0)
+    return AsyncMock(
+        side_effect=[killed, alive if container_takes_exec else WebSocketUpgradeError(httpx.Response(500))]
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("after", "reason"),
+    [
+        (
+            {
+                "state": {"running": {}},
+                "lastState": {"terminated": {"reason": "OOMKilled", "exitCode": 137, "containerID": "c1"}},
+            },
+            "it ran out of memory (limit 2Gi)",
+        ),
+        ({"state": {"terminated": {"reason": "Error", "exitCode": 137, "containerID": "c1"}}}, "Error, exit code 137"),
+        # An earlier container's death says nothing about this one's.
+        (
+            {
+                "state": {"waiting": {}},
+                "lastState": {"terminated": {"reason": "OOMKilled", "exitCode": 137, "containerID": "c0"}},
+            },
+            "Kubernetes gave no reason",
+        ),
+    ],
+)
+async def test_an_exec_whose_container_died_says_why(after: dict, reason: str, monkeypatch) -> None:
+    monkeypatch.setattr("carapace.sandbox.kubernetes._DEATH_REPORT_TIMEOUT_SECONDS", 0.05)
+    rt = _make_runtime()
+    rt._ensure_api = AsyncMock()
+    rt._resource_spec = {"limits": {"memory": "2Gi"}}
+    pod = MagicMock(raw=_pod_raw({"running": {}}))
+    pod.exec = _killed_exec(container_takes_exec=False)
+    dead = MagicMock(raw={"spec": {}, "status": {"containerStatuses": [{"name": "sandbox", **after}]}})
+
+    with patch("carapace.sandbox.kubernetes.Pod.get", AsyncMock(side_effect=[pod, pod, dead, dead, dead])):
+        result = await rt.exec("sandbox-abc-0", "nix flake check")
+
+    assert (result.exit_code, result.stdout, result.container_died) == (137, "building\n", reason)
+
+
+@pytest.mark.asyncio
+async def test_an_exec_whose_pod_was_evicted_says_so() -> None:
+    rt = _make_runtime()
+    rt._ensure_api = AsyncMock()
+    pod = MagicMock(raw=_pod_raw({"running": {}}))
+    pod.exec = _killed_exec(container_takes_exec=False)
+    evicted = MagicMock(raw={"spec": {}, "status": {"reason": "Evicted", "message": "low on ephemeral-storage"}})
+
+    with patch("carapace.sandbox.kubernetes.Pod.get", AsyncMock(side_effect=[pod, pod, evicted])):
+        result = await rt.exec("sandbox-abc-0", "nix flake check")
+
+    assert result.container_died == "its pod was evicted (low on ephemeral-storage)"
+
+
+@pytest.mark.asyncio
+async def test_a_killed_command_in_a_live_container_is_an_ordinary_failure() -> None:
+    rt = _make_runtime()
+    rt._ensure_api = AsyncMock()
+    pod = MagicMock(raw=_pod_raw({"running": {}}))
+    pod.exec = _killed_exec(container_takes_exec=True)
+
+    with patch("carapace.sandbox.kubernetes.Pod.get", AsyncMock(return_value=pod)):
+        result = await rt.exec("sandbox-abc-0", "kill -9 $$")
+
+    assert (result.exit_code, result.container_died) == (137, None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("status_code", "error"), [(500, ContainerGoneError), (403, WebSocketUpgradeError)])
+async def test_a_refused_exec_means_the_container_is_gone_only_on_a_500(status_code: int, error: type) -> None:
+    rt = _make_runtime()
+    rt._ensure_api = AsyncMock()
+    pod = MagicMock(raw=_pod_raw({"running": {}}))
+    pod.exec = AsyncMock(side_effect=WebSocketUpgradeError(httpx.Response(status_code)))
+
+    with patch("carapace.sandbox.kubernetes.Pod.get", AsyncMock(return_value=pod)), pytest.raises(error):
+        await rt.exec("sandbox-abc-0", "ls")
 
 
 @pytest.mark.asyncio

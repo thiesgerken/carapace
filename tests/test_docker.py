@@ -153,6 +153,30 @@ async def test_exec_keeps_protocol_stdout_separate_from_diagnostics(tmp_path: Pa
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status", "out_of_memory", "died"),
+    [
+        ("running", True, None),
+        ("exited", True, "it ran out of memory"),
+        ("exited", False, "its status is exited"),
+    ],
+)
+async def test_a_killed_exec_says_whether_the_container_died(
+    tmp_path: Path, status: str, out_of_memory: bool, died: str | None
+) -> None:
+    runtime = _make_runtime(tmp_path)
+    container = runtime._client.containers.get.return_value
+    container.exec_run.return_value = MagicMock(exit_code=137, output=(b"building\n", None))
+    container.status = status
+    container.attrs = {"State": {"OOMKilled": out_of_memory}}
+
+    result = await runtime.exec("container-1", "nix flake check")
+
+    assert (result.exit_code, result.container_died) == (137, died)
+    container.reload.assert_called_once_with()
+
+
+@pytest.mark.asyncio
 async def test_list_inventory_lists_containers_and_suspended_workspaces(tmp_path: Path) -> None:
     runtime = _make_runtime(tmp_path)
     running = MagicMock()

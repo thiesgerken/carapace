@@ -19,6 +19,7 @@ from loguru import logger
 from .egress_check import FAILURE, INCONCLUSIVE, probe_failure, probe_script
 from .runtime import (
     INSTANCE_LABEL,
+    SIGKILL_EXIT_CODE,
     ContainerConfig,
     ContainerGoneError,
     ContainerRuntime,
@@ -472,7 +473,14 @@ class DockerRuntime(ContainerRuntime):
 
             stdout = stdout_bytes.decode("utf-8", errors="replace") if stdout_bytes else ""
             stderr = stderr_bytes.decode("utf-8", errors="replace") if stderr_bytes else ""
-            return ExecResult.from_streams(exit_code, stdout, stderr)
+            result = ExecResult.from_streams(exit_code, stdout, stderr)
+            if exit_code == SIGKILL_EXIT_CODE:
+                container.reload()
+                if container.status != "running":
+                    out_of_memory = container.attrs["State"]["OOMKilled"]
+                    reason = "it ran out of memory" if out_of_memory else f"its status is {container.status}"
+                    return result.model_copy(update={"container_died": reason})
+            return result
 
         cmd_preview = command if isinstance(command, str) else " ".join(command)
         logger.debug(f"Exec in {container_id[:12]}: {cmd_preview} (timeout={timeout}s)")

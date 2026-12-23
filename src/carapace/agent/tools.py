@@ -33,6 +33,7 @@ from ..llm import (
 from ..models.tooling import CapturedStream, ExecStreams, SentFileInfo, ToolResult, normalize_tool_call_args
 from ..prompt_prefix import join_prompt_sections, shared_prompt_prefix
 from ..sandbox.manager import READ_TOOL_MAX_LINE_WINDOW, SandboxLimitError, UploadError, UploadTooLargeError
+from ..sandbox.runtime import SandboxDiedError
 from ..security.context import SkillReadEntry, ToolResultEntry
 from ..spans import ToolSpanCapability, span
 from ..usage import LlmRequestLogCapability
@@ -49,6 +50,9 @@ _ARTIFACTS_ROOT = "artifacts"
 _EXEC_OUTPUT_SPILL_ROOT = PurePosixPath("/tmp/carapace-tool-output")
 # Covers a review the user decides on: the listing asks for the server's domain and credentials first.
 _LIST_TOOLS_TIMEOUT_SECONDS = 600
+# How much of a command and of its output's end the agent gets when the sandbox died under it.
+_DIED_COMMAND_MAX_CHARS = 200
+_DIED_OUTPUT_MAX_CHARS = 2000
 # An attribute of skills/flake.nix, as the builder accepts it.
 _SKILL_NAME = re.compile(SKILL_NAME_PATTERN)
 
@@ -878,6 +882,7 @@ def create_agent(
         session_id = ctx.deps.session_state.session_id
         # The finished command's stdout and stderr for the client, and the notes the agent's text adds to them.
         finished: tuple[str, str] | None = None
+        container_died: str | None = None
         notes: list[str] = []
         # Lines below the output limit's cut: what the agent must not miss however long the output is.
         footer: list[str] = []
@@ -887,6 +892,7 @@ def create_agent(
                 call.attrs["exit_code"] = exec_result.exit_code
             result = exec_result.output
             exit_code = exec_result.exit_code
+            container_died = exec_result.container_died
             if exec_result.stderr is not None:
                 finished = (exec_result.stdout, exec_result.stderr)
             notes += exec_result.notes
@@ -902,6 +908,13 @@ def create_agent(
         # Before the spill and its preview cut, and on the client's copies of the streams too, which skip the emit.
         redact = ctx.deps.vended_credentials.redact
         result = redact(result)
+        if container_died is not None:
+            ctx.deps.security.append(ToolResultEntry(tool="exec", status="error"))
+            raise SandboxDiedError(
+                container_died,
+                command=redact(command)[:_DIED_COMMAND_MAX_CHARS],
+                last_output=result[-_DIED_OUTPUT_MAX_CHARS:],
+            )
         if finished is not None:
             finished = (redact(finished[0]), redact(finished[1]))
         result, spill = await _prepare_exec_tool_result(ctx, result)

@@ -25,7 +25,7 @@ from carapace.models.config import Config
 from carapace.models.session import SessionState
 from carapace.models.tooling import CapturedStream, ExecStreams, ToolResult
 from carapace.sandbox.manager import SandboxManager
-from carapace.sandbox.runtime import ExecResult
+from carapace.sandbox.runtime import ExecResult, SandboxDiedError
 from carapace.security.context import SessionSecurity
 from carapace.server.history import HistoryMessage
 from carapace.usage import UsageTracker
@@ -134,6 +134,29 @@ async def test_the_notes_the_agent_reads_below_the_output_reach_the_client_as_da
     [result] = results
     assert result.streams is not None
     assert result.streams.notes == [hint, killed]
+
+
+@pytest.mark.asyncio
+async def test_a_command_the_sandbox_died_under_ends_the_turn_with_what_happened(tmp_path: Path) -> None:
+    ran = ExecResult.from_streams(137, "x" * 50_000 + "building with s3cret-value", "")
+    ran = ran.model_copy(update={"container_died": "it ran out of memory (limit 2Gi)"}).for_agent()
+    results: list[ToolResult] = []
+    deps = _deps(tmp_path, ran, results)
+    deps.vended_credentials.record("bw/shop", "password", "s3cret-value")
+
+    with pytest.raises(SandboxDiedError) as died:
+        await _run_exec(deps)
+
+    assert str(died.value) == (
+        "The turn stopped because the sandbox container died during a command: it ran out of memory (limit 2Gi)."
+    )
+    assert "it ran out of memory (limit 2Gi)" in died.value.agent_message
+    assert "Command that was running: curl -fsS https://example.com" in died.value.agent_message
+    assert died.value.agent_message.endswith("xbuilding with [REDACTED:bw/shop]")
+    assert len(died.value.agent_message) < 3000
+    # Nothing is saved to the dead sandbox, and the turn closes the call itself.
+    deps.sandbox.file_write.assert_not_awaited()
+    assert results == []
 
 
 @pytest.mark.asyncio

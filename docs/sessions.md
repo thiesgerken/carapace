@@ -82,7 +82,7 @@ Retry cuts before the turn's first user event and starts a new turn with all of 
 
 ### Failed turns
 
-A turn that ends early (cancelled, blocked by a session budget, unusable model, or an unexpected error) is closed in both the history and the events:
+A turn that ends early (cancelled, blocked by a session budget, unusable model, a [sandbox that died](sandbox.md#a-container-that-dies-under-a-command), or an unexpected error) is closed in both the history and the events:
 
 - The history gets a synthetic failed return for every tool call still in flight, then the terminal message as the turn's final model response, so the model sees on the next turn that the previous one did not complete.
 - The events get a synthetic `tool_result` (`exit_code` 130) for every tool call of this turn still waiting for a result (calls an earlier turn left open are not touched), then a `role: "error"` event with the terminal message. The error event ends the turn like a final assistant answer does: retry, reset, fork, and compaction treat it as the turn boundary, and the web UI renders it as an error both live and after a reload.

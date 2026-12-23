@@ -20,6 +20,7 @@ from pydantic_ai.messages import (
 from pydantic_ai.usage import RunUsage
 
 import carapace.usage as usage_mod
+from carapace.sandbox.runtime import SandboxDiedError
 from carapace.security.context import ApprovalEntry
 from carapace.session.errors import SessionConflictError, UnknownTargetError
 from carapace.session.open_approvals import ORPHANED_APPROVAL_MESSAGE
@@ -892,6 +893,38 @@ def test_failed_turn_keeps_finished_steps_and_continue_builds_on_them(tmp_path: 
         assert [(r.tool_id, r.output) for r in sub.tool_results] == [("t-2", failed.content)]
         assert sub.errors == [error["content"]]
         assert sub.tracebacks == [error["traceback"]]
+
+    with _patch_sentinel():
+        asyncio.run(_run())
+
+
+def test_a_turn_the_sandbox_died_under_tells_the_user_and_the_agent(tmp_path: Path, db_factory):
+    async def _run() -> None:
+        engine = _make_engine(tmp_path, session_factory=db_factory)
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
+        sub = _FakeSubscriber()
+        engine.subscribe(sid, sub)
+        died = SandboxDiedError("it ran out of memory", command="nix flake check", last_output="building")
+
+        async def _dying_turn(user_input: str, *_args: Any, on_messages_snapshot: Any, **_kwargs: Any) -> Any:
+            engine.session_mgr.append_events(sid, [{"role": "tool_call", "tool": "exec", "args": {}, "tool_id": "t-2"}])
+            on_messages_snapshot(_finished_steps(user_input))
+            raise died
+
+        with patch("carapace.session.engine.run_agent_turn", new=_dying_turn):
+            await engine.send_message(sid, TurnMessage(content="check"))
+            active = engine.get_active(sid)
+            assert active is not None and active.agent_task is not None
+            await active.agent_task
+
+        # The history is what the agent reads in the next turn.
+        assert _pending_return(engine.session_mgr.load_history(sid)).content == died.agent_message
+        events = engine.session_mgr.load_events(sid)
+        assert [e["result"] for e in events if e["role"] == "tool_result"] == [died.agent_message]
+        [error] = [e for e in events if e["role"] == "error"]
+        assert error["content"] == str(died)
+        assert "traceback" not in error
+        assert sub.errors == [str(died)]
 
     with _patch_sentinel():
         asyncio.run(_run())

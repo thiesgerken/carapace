@@ -44,6 +44,7 @@ from ..models.session import ModelType
 from ..models.tooling import ToolCallCallback, ToolResult
 from ..notifications.router import NotificationRouter, TurnOutcomeKind, build_turn_outcome_notification_id
 from ..sandbox.manager import SandboxManager
+from ..sandbox.runtime import SandboxDiedError
 from ..security.context import (
     ApprovalSource,
     ApprovalVerdict,
@@ -547,6 +548,20 @@ class SessionTurnMixin(SessionTurnHost):
                 terminal_message=request_limit_message or "The previous turn failed before completion.",
             )
             await self._broadcast(active, "on_error", request_limit_message or str(exc), turn_id=turn_id)
+            return TURN_FAILED
+        except SandboxDiedError as exc:
+            logger.warning(f"Sandbox died under a command of session {session_id}: {exc}")
+            await self._finalize_failed_turn(
+                active,
+                session_id,
+                agent_prompts,
+                turn_id=turn_id,
+                turn_event_start=turn_event_start,
+                latest_messages=latest_messages,
+                terminal_message=str(exc),
+                pending_tool_message=exc.agent_message,
+            )
+            await self._broadcast(active, "on_error", str(exc), turn_id=turn_id)
             return TURN_FAILED
         except Exception as exc:
             logger.exception(f"Agent error session={session_id} prompt={log_prompt}")
