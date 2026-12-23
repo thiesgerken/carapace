@@ -1,5 +1,14 @@
 # CHANGELOG
 
+## v0.245.2 (2026-12-23)
+
+### 🐛 Fix a bug
+
+- fix: Drop a client that stops reading instead of blocking the turn
+- fix: Catch the check's errors when httpx-ws wraps them
+- fix: Recognize a dead sandbox container whatever the check meets
+- fix: Say that the sandbox died when a command takes it down
+
 ## v0.245.1 (2026-12-23)
 
 `CARAPACE_TOKEN` is now called `CARAPACE_BOOTSTRAP_ADMIN_PASSWORD`. Before you update, add the new name with the same value to your Secret or `.env`: with only the old name set, the server doesn't start. Both can be set at the same time, so you can remove the old one after the update. Docker Compose also needs the new `docker-compose.yml`, which passes the variable on.
