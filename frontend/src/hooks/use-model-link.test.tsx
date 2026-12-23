@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { effectiveDefaults } from "../../test/default-models";
 import { click, installDom, renderReact, runInAct } from "../../test/react-test-utils";
 
 import { useDefaultModels } from "./use-default-models";
@@ -27,6 +28,7 @@ async function renderLink(platform: { agent: string; sentinel: string }, own: { 
     async finishLoading() {
       answer(own === null ? Response.json({ detail: "boom" }, { status: 500 }) : Response.json({
         server_defaults: { models: platform, budget: {}, memory_prompt_budget_tokens: 4000 },
+        effective_default_models: effectiveDefaults(own, platform),
         available_models: [],
         settings: { timezone: "UTC", default_models: own, memory: { auto_mode: false, budget: {}, prompt_budget_tokens: null } },
       }));

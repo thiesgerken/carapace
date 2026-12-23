@@ -325,13 +325,13 @@ test("summarizeSkips counts repeated reasons", () => {
 });
 
 test("roleDefaultModels names one model per role in the selection", () => {
-  const models = { memory_low: "low-model", memory_high: "high-model" };
-  const low = { role: "memory_low", model: "low-model" };
-  const high = { role: "memory_high", model: "high-model" };
+  const models = { memory_low: { model: "low-model", own: true }, memory_high: { model: "high-model", own: false } };
+  const low = { role: "memory_low", ...models.memory_low };
+  const high = { role: "memory_high", ...models.memory_high };
   assert.deepEqual(roleDefaultModels(["session_extract"], models), [low]);
   assert.deepEqual(roleDefaultModels(["week_digest", "month_digest"], models), [high]);
   assert.deepEqual(roleDefaultModels(["session_extract", "week_digest", "mirror"], models), [low, high]);
-  assert.deepEqual(roleDefaultModels(["session_extract", "week_digest"], { memory_low: "same", memory_high: "same" }), [{ role: "memory_low", model: "same" }]);
+  assert.deepEqual(roleDefaultModels(["session_extract", "week_digest"], { ...models, memory_high: models.memory_low }), [low]);
   assert.deepEqual(roleDefaultModels(["mirror"], models), []);
 });
 

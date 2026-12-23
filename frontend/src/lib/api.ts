@@ -1,3 +1,4 @@
+import type { ModelRole } from "./model-roles";
 import { MODEL_KINDS, type CatalogModel, type OfferedModel, type TokenPrice } from "@/lib/model-catalog";
 import type {
   Attachment,
@@ -1403,6 +1404,14 @@ export interface UserSettingsInfo {
   git: GitSettingsInfo;
 }
 
+/** A default model that applies, and whether it is the user's own or the platform's. */
+export interface EffectiveDefaultModel {
+  model: string;
+  own: boolean;
+}
+
+export type EffectiveDefaultModels = Record<ModelRole, EffectiveDefaultModel>;
+
 export interface UserSettingsResponseInfo {
   capabilities: {
     file_credential_backend: boolean;
@@ -1418,6 +1427,7 @@ export interface UserSettingsResponseInfo {
     budget: SessionBudgetSettings;
     memory_prompt_budget_tokens: number;
   };
+  effective_default_models: EffectiveDefaultModels;
   available_models: AvailableModelInfo[];
   settings: UserSettingsInfo;
 }
@@ -1582,6 +1592,22 @@ function requireNumber(record: Record<string, unknown>, key: string): number {
   return value;
 }
 
+function decodeEffectiveDefaultModels(raw: unknown): EffectiveDefaultModels {
+  const decode = (role: ModelRole): EffectiveDefaultModel => {
+    const entry = isRecord(raw) ? raw[role] : undefined;
+    if (!isRecord(entry)) throw new Error(`Invalid settings response: missing default model of ${role}`);
+    return { model: requireString(entry, "model"), own: readBoolean(entry, "own") };
+  };
+  return {
+    agent: decode("agent"),
+    sentinel: decode("sentinel"),
+    title: decode("title"),
+    compaction: decode("compaction"),
+    memory_low: decode("memory_low"),
+    memory_high: decode("memory_high"),
+  };
+}
+
 function decodeUserSettingsResponse(raw: unknown): UserSettingsResponseInfo {
   if (!isRecord(raw)) throw new Error("Invalid settings response");
   const capabilities = isRecord(raw.capabilities) ? raw.capabilities : {};
@@ -1610,6 +1636,7 @@ function decodeUserSettingsResponse(raw: unknown): UserSettingsResponseInfo {
       budget: decodeBudget(serverDefaults.budget),
       memory_prompt_budget_tokens: requireNumber(serverDefaults, "memory_prompt_budget_tokens"),
     },
+    effective_default_models: decodeEffectiveDefaultModels(raw.effective_default_models),
     available_models: decodeAvailableModels(raw.available_models),
     settings: {
       agent_name: readString(settings, "agent_name") ?? "",

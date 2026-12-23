@@ -369,7 +369,6 @@
             "noLimit": "kein Limit",
             "overBudget": "Das übersteigt das Restbudget. Aufgaben darüber hinaus warten in der Warteschlange, bis das Budgetfenster zurückgesetzt wird.",
             "model": "Modell",
-            "default": "Standard",
             "nothingToRun": "Nichts auszuführen in dieser Auswahl. Nur ausstehende und fehlgeschlagene Aufgaben laufen.",
             "unestimated": "{count, plural, one {# Aufgabe ohne Schätzung.} other {# Aufgaben ohne Schätzung.}} Spiegel kosten nichts. Eine Aufgabe, deren Eingabe sich nicht vorbereiten lässt, schlägt vor jedem Aufruf erneut fehl.",
             "cancel": "Abbrechen",

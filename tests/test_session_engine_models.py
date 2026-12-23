@@ -25,8 +25,9 @@ from pydantic_ai.usage import RunUsage
 import carapace.usage as usage_mod
 from carapace.agent.deps import Deps
 from carapace.llm import DisabledModelError, SlotLimitedModel, resolve_available_model_entry
-from carapace.models.session import SessionBudget
-from carapace.session.model_selection import ModelType
+from carapace.models.session import ModelType, SessionBudget
+from carapace.models.user import UserConfig, UserDefaultModelsConfig
+from carapace.session.types import ActiveSession
 from carapace.usage import (
     LlmRequestRecord,
     LlmRequestState,
@@ -420,7 +421,7 @@ def test_model_overrides_persist_across_restart(tmp_path: Path, db_factory) -> N
     assert persisted.sentinel_model_name == "openai:gpt-4o"
     assert persisted.title_model_name == "openai:gpt-4o"
 
-    with _patch_sentinel():
+    with _patch_sentinel() as sentinel_cls:
         restarted = _make_engine(tmp_path, session_factory=db_factory)
         active = restarted.get_or_activate(sid)
         deps = restarted._build_deps(active)
@@ -431,7 +432,7 @@ def test_model_overrides_persist_across_restart(tmp_path: Path, db_factory) -> N
     assert isinstance(_unwrapped_agent_model(deps), TestModel)
     assert deps.agent_model_id == "openai:gpt-4o"
     assert active.agent_model is _unwrapped_agent_model(deps)
-    _sentinel_set_model_mock(active).assert_called_once_with("openai:gpt-4o")
+    assert sentinel_cls.call_args.kwargs["model"] == "openai:gpt-4o"
 
 
 def _unwrapped_agent_model(deps: Deps) -> Model:
@@ -507,13 +508,97 @@ def test_reset_user_models_goes_on_after_a_session_with_a_disabled_sentinel_mode
     engine._build_deps(other)
     assert other.sentinel is not None and other.agent_model is not None
     assert list(engine._active.values()) == [restored, other]
-    sentinel_agent = other.sentinel._agent
+    sentinel_agent = other.sentinel.agent
 
     engine.reset_user_models("thies")
 
     assert restored.sentinel_model_name == disabled
     assert other.agent_model is None
-    assert other.sentinel._agent is not sentinel_agent
+    assert other.sentinel.agent is not sentinel_agent
+
+
+def test_a_session_without_a_selection_follows_the_owners_defaults(tmp_path: Path, db_factory) -> None:
+    ada = UserConfig(default_models=UserDefaultModelsConfig(**dict.fromkeys(get_args(ModelType), "openai:gpt-4o")))
+    configs = {"ada": ada, "thies": UserConfig()}
+    engine = _make_engine(tmp_path, session_factory=db_factory, user_config_for=configs.__getitem__)
+    engine.config.agent.available_models.extend([model_entry("openai:gpt-4o"), model_entry("openai:gpt-5")])
+    hers, his = (
+        engine.get_or_activate(engine.session_mgr.create_session("user", user=user).session_id)
+        for user in ("ada", "thies")
+    )
+    platform = engine.config.agent
+
+    def models(active: ActiveSession) -> list[str]:
+        assert active.sentinel is not None and active.sentinel._model == engine.model_id(active, "sentinel")
+        assert engine._build_deps(active).agent_model_id == engine.model_id(active, "agent")
+        return [engine.model_id(active, role) for role in get_args(ModelType)]
+
+    assert models(hers) == ["openai:gpt-4o"] * 4
+    assert models(his) == [platform.model, platform.sentinel_model, platform.title_model, platform.title_model]
+
+    engine.update_session_model_overrides(hers.state.session_id, {"agent": platform.model, "sentinel": platform.model})
+    assert models(hers) == [platform.model, platform.model, "openai:gpt-4o", "openai:gpt-4o"]
+    engine.update_session_model_overrides(hers.state.session_id, {"agent": None, "sentinel": None})
+    assert models(hers) == ["openai:gpt-4o"] * 4
+
+    ada.default_models = UserDefaultModelsConfig(agent="openai:gpt-5", sentinel="openai:gpt-5")
+    engine.reset_user_models("ada")
+    assert models(hers) == ["openai:gpt-5", "openai:gpt-5", platform.title_model, platform.title_model]
+
+
+def test_an_own_default_that_is_disabled_is_reported_and_a_removed_one_does_not_count(
+    tmp_path: Path, db_factory
+) -> None:
+    own = "openai:gpt-4o"
+    config = UserConfig(default_models=UserDefaultModelsConfig(agent=own, sentinel=own))
+    engine = _make_engine(tmp_path, session_factory=db_factory, user_config_for=lambda _user: config)
+    platform = engine.config.agent
+
+    def factory(name: str, *, user: str) -> TestModel:
+        resolve_available_model_entry(engine.config, name)
+        return TestModel()
+
+    platform.available_models.append(model_entry(own, enabled=False))
+    engine._model_factory = factory
+    active = engine.get_or_activate(engine.session_mgr.create_session("user", user="thies").session_id)
+    with pytest.raises(DisabledModelError, match=f"agent model '{own}' is disabled"):
+        engine._build_deps(active)
+    # Neither a reset nor saving the platform's settings fails on it.
+    engine.update_session_model_overrides(active.state.session_id, {"sentinel": None})
+    engine.apply_platform_model_config(engine.config, model_factory=factory)
+
+    platform.available_models.pop()
+    engine.apply_platform_model_config(engine.config, model_factory=factory)
+    assert engine._build_deps(active).agent_model_id == platform.model
+    assert active.sentinel is not None and active.sentinel._model == platform.sentinel_model
+
+
+def test_an_own_sentinel_default_without_its_key_is_reported_by_the_next_turn(tmp_path: Path, db_factory) -> None:
+    own = "openai:gpt-4o"
+    config = UserConfig(default_models=UserDefaultModelsConfig(sentinel=own))
+    engine = _make_engine(tmp_path, session_factory=db_factory, user_config_for=lambda _user: config)
+    engine.config.agent.available_models.append(model_entry(own))
+    key_is_set = False
+
+    def factory(name: str, *, user: str) -> TestModel:
+        if name == own and not key_is_set:
+            raise ValueError("Environment variable 'PROXY_KEY' is not set")
+        return TestModel()
+
+    engine._model_factory = factory
+    first, second = (
+        engine.get_or_activate(engine.session_mgr.create_session("user", user="thies").session_id) for _ in range(2)
+    )
+    # Saving the user's or the platform's settings reaches every session.
+    engine.reset_user_models("thies")
+    engine.apply_platform_model_config(engine.config, model_factory=factory)
+    for active in (first, second):
+        with pytest.raises(ValueError, match="'PROXY_KEY' is not set"):
+            engine._build_deps(active)
+
+    key_is_set = True
+    engine._build_deps(first)
+    assert first.sentinel is not None and first.sentinel._model == own
 
 
 def test_apply_platform_model_config_invalidates_cached_override_agent_model(tmp_path: Path, db_factory) -> None:
@@ -582,16 +667,12 @@ def test_apply_platform_model_config_clears_stale_active_sentinel_override(tmp_p
 
         sentinel = sentinel_cls.return_value
 
-        def _set_model_runtime(*, model: str | None = None, **_kwargs: Any) -> None:
-            if model == "openai:missing-sentinel":
+        def factory(name: str, *, user: str) -> TestModel:
+            if name == "openai:missing-sentinel":
                 raise ValueError("missing sentinel model")
+            return TestModel()
 
-        sentinel.set_model_runtime.side_effect = _set_model_runtime
-
-        engine.apply_platform_model_config(
-            engine.config,
-            model_factory=lambda _name, *, user: TestModel(),
-        )
+        engine.apply_platform_model_config(engine.config, model_factory=factory)
 
     assert active.sentinel_model_name is None
     assert active.state.sentinel_model_name is None
@@ -600,9 +681,7 @@ def test_apply_platform_model_config_clears_stale_active_sentinel_override(tmp_p
     assert persisted is not None
     assert persisted.sentinel_model_name is None
 
-    assert sentinel.set_model_runtime.call_count == 2
-    assert sentinel.set_model_runtime.call_args_list[0].kwargs["model"] == "openai:missing-sentinel"
-    assert sentinel.set_model_runtime.call_args_list[1].kwargs["model"] == engine.config.agent.sentinel_model
+    assert sentinel.set_model_runtime.call_args.kwargs["model"] == engine.config.agent.sentinel_model
     warning_mock.assert_called_once()
 
 
@@ -618,12 +697,6 @@ def test_invalid_model_overrides_fall_back_on_restart(tmp_path: Path, db_factory
 
     with _patch_sentinel() as sentinel_cls, patch("carapace.session.engine.logger.warning") as warning_mock:
         sentinel_instance = sentinel_cls.return_value
-
-        def _set_model(name: str) -> None:
-            if name == "openai:missing-sentinel":
-                raise ValueError("missing sentinel model")
-
-        sentinel_instance.set_model.side_effect = _set_model
 
         restarted = _make_engine(tmp_path, session_factory=db_factory)
         restarted._resolve_model = MagicMock(
@@ -649,7 +722,6 @@ def test_invalid_model_overrides_fall_back_on_restart(tmp_path: Path, db_factory
     assert persisted.sentinel_model_name is None
     assert persisted.title_model_name is None
 
-    sentinel_instance.set_model.assert_any_call("openai:missing-sentinel")
     sentinel_instance.set_model.assert_any_call(restarted._config.agent.sentinel_model)
     assert warning_mock.call_count == 3
 

@@ -4,23 +4,23 @@ import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Archive, Bot, Clock, ExternalLink, Link2, Link2Off, Loader2, Lock, MessageSquare, PanelRightClose, PanelRightOpen, Pin, Play, RotateCcw, Save, Settings2, Square, Star } from "lucide-react";
+import { Archive, Bot, Clock, ExternalLink, Loader2, Lock, MessageSquare, PanelRightClose, PanelRightOpen, Pin, Play, RotateCcw, Save, Settings2, Square, Star } from "lucide-react";
 import { EmojiText } from "@/components/emoji-text";
 import { ChatMemorySection } from "@/components/chat-memory-section";
 import { ChatUsageSection, useSessionUsage } from "@/components/chat-usage-section";
 import { useMemorySessionDetail } from "@/components/memory-extraction-detail";
 import { SandboxGitControls } from "@/components/git-sync";
 import { availableRanges, SandboxStatsSection, useSandboxStats } from "@/components/sandbox-stats-section";
-import { ModelPicker, withSelectedModelOption } from "@/components/model-picker";
 import { useLockedRoles } from "@/components/chatgpt-connection";
 import { LockedModelNotice } from "@/components/locked-model-notice";
 import { SessionBudgetSection, type SessionBudgetField } from "@/components/session-budget-section";
 import { InspectorTabs } from "@/components/inspector-tabs";
+import { SessionModels } from "@/components/session-models";
 import { SessionOptionSwitches } from "@/components/session-option-tiles";
 import { WaitingIndicator } from "@/components/waiting-indicator";
 import { useAppLocale } from "@/components/locale-provider";
 import { useAppShell } from "@/components/app-shell-context";
-import { useDefaultModels } from "@/hooks/use-default-models";
+import { useDefaultChoice, useDefaultModels } from "@/hooks/use-default-models";
 import { useModelLink } from "@/hooks/use-model-link";
 import { useSessionPresence } from "@/hooks/use-session-presence";
 import { useNow } from "@/hooks/use-now";
@@ -1232,6 +1232,7 @@ export function ChatView({
   const [showDelayedSessionAttributeStatus, setShowDelayedSessionAttributeStatus] = useState(false);
   const [updatingSessionModel, setUpdatingSessionModel] = useState<"agent" | "sentinel" | null>(null);
   const defaultModels = useDefaultModels(server, token);
+  const defaultChoice = useDefaultChoice();
   const [modelsLinked, toggleModelsLinked] = useModelLink(defaultModels, sessionId);
   const [modelUpdateError, setModelUpdateError] = useState<string | null>(null);
   // The session the per-session UI state above belongs to; a switch resets it during render.
@@ -1989,7 +1990,7 @@ export function ChatView({
         sessionId,
         session: session ?? null,
         budgetGauges: usage?.budget_gauges ?? [],
-        defaultModelLabel: tRoot("accountSettings.defaults.platformDefault"),
+        defaultModelLabel: (role) => defaultChoice(defaultModels?.[role]).defaultLabel,
         onSessionUpdate: (updated) => onSessionUpdate?.(updated),
       });
     } catch (error) {
@@ -2507,15 +2508,6 @@ export function ChatView({
         : undefined;
   const sessionDisplayTitle = session?.title?.trim() || sessionId;
   const source = localizedSessionSourceInfo(session, t);
-    const defaultModelLabel = tRoot("accountSettings.defaults.platformDefault");
-    const agentModelOptions = useMemo(
-      () => withSelectedModelOption(availableModelEntries, session?.agent_model_name),
-      [availableModelEntries, session?.agent_model_name],
-    );
-    const sentinelModelOptions = useMemo(
-      () => withSelectedModelOption(availableModelEntries, session?.sentinel_model_name),
-      [availableModelEntries, session?.sentinel_model_name],
-    );
   const latestAutomationRun = session?.latest_automation_run ?? null;
   const latestAutomationData = formatSessionAutomationData(latestAutomationRun?.data);
   const fallbackSourceAutomationId = latestAutomationRun ? null : (session?.owner?.id ?? null);
@@ -2656,58 +2648,16 @@ export function ChatView({
           </div>
         </section>
 
-        <section className="py-4">
-          <div className="flex items-center justify-between gap-2">
-            <div className="text-xs font-medium text-muted-foreground">
-              {tRoot("automations.fields.models")}
-            </div>
-            <button
-              type="button"
-              onClick={toggleModelsLinked}
-              aria-pressed={modelsLinked}
-              aria-label={modelsLinked ? tRoot("automations.fields.modelsLinked") : tRoot("automations.fields.modelsUnlinked")}
-              title={modelsLinked ? tRoot("automations.fields.modelsLinkedHelp") : tRoot("automations.fields.modelsUnlinkedHelp")}
-              className={cn(
-                "inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground",
-                modelsLinked && "text-primary",
-              )}
-            >
-              {modelsLinked ? <Link2 className="h-3.5 w-3.5" /> : <Link2Off className="h-3.5 w-3.5" />}
-            </button>
-          </div>
-
-          <div className="mt-3 space-y-3">
-            <label className="space-y-1.5">
-              <span className="text-xs font-medium text-muted-foreground">{tRoot("automations.fields.agentModel")}</span>
-              <ModelPicker
-                value={session?.agent_model_name}
-                entries={agentModelOptions}
-                onChange={(value) => void handleUpdateSessionModel("agent", value)}
-                // The user's own default was copied into the session when it started, so this isn't it.
-                defaultModels={defaultModels ? [{ id: defaultModels.platform.agent }] : undefined}
-                disabled={!session || waiting || deletingSession || sessionArchived || updatingSessionModel !== null}
-                defaultLabel={defaultModelLabel}
-              />
-            </label>
-
-            <label className="space-y-1.5">
-              <span className="text-xs font-medium text-muted-foreground">{tRoot("automations.fields.sentinelModel")}</span>
-              <ModelPicker
-                value={session?.sentinel_model_name}
-                entries={sentinelModelOptions}
-                onChange={(value) => void handleUpdateSessionModel("sentinel", value)}
-                // The user's own default was copied into the session when it started, so this isn't it.
-                defaultModels={defaultModels ? [{ id: defaultModels.platform.sentinel }] : undefined}
-                disabled={!session || waiting || deletingSession || sessionArchived || updatingSessionModel !== null}
-                defaultLabel={defaultModelLabel}
-              />
-            </label>
-          </div>
-
-          {modelUpdateError ? (
-            <div className="mt-3 text-xs text-destructive">{modelUpdateError}</div>
-          ) : null}
-        </section>
+        <SessionModels
+          session={session}
+          entries={availableModelEntries}
+          defaults={defaultModels}
+          linked={modelsLinked}
+          onToggleLinked={toggleModelsLinked}
+          onChange={(role, value) => void handleUpdateSessionModel(role, value)}
+          disabled={!session || waiting || deletingSession || sessionArchived || updatingSessionModel !== null}
+          error={modelUpdateError}
+        />
 
         {latestAutomationRun ? (
           <section className="py-4">

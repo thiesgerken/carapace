@@ -22,6 +22,7 @@ from carapace.models.credentials import CredentialRegistryProtocol
 from carapace.models.git import LeftOutPaths
 from carapace.models.session import SessionBudget, SessionState, TurnTrigger
 from carapace.models.tooling import ToolResult
+from carapace.models.user import UserConfig
 from carapace.sandbox.manager import SandboxManager
 from carapace.security.context import ApprovalSource, ApprovalVerdict
 from carapace.security.sentinel import Sentinel
@@ -267,6 +268,7 @@ def _make_engine(
     knowledge_repo_for_session: Callable[[str], KnowledgeRepoHandle] | None = None,
     memory_block_for: Callable[[str, SessionState], str] = lambda _user, _state: "",
     skill_builds: SkillBuilds | None = None,
+    user_config_for: Callable[[str], UserConfig] = lambda _user: UserConfig(),
 ) -> SessionEngine:
     ensure_data_dir(tmp_path)
     if config is None:
@@ -302,6 +304,7 @@ def _make_engine(
         knowledge_repo_for_session=knowledge_repo_for_session,
         memory_block_for=memory_block_for,
         allowed_skills_for=lambda _state: None,
+        user_config_for=user_config_for,
         model_factory=lambda _name, *, user: TestModel(),
     )
 

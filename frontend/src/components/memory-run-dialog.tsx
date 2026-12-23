@@ -7,6 +7,7 @@ import { useMemoryStatus } from "@/components/memory-status";
 import { useFormatCost } from "@/components/memory-ui";
 import { ModelPicker } from "@/components/model-picker";
 import { estimateMemoryTasks, fetchModels, runMemoryTasks, type AvailableModelInfo } from "@/lib/api";
+import { useDefaultLabel, useDefaultModels } from "@/hooks/use-default-models";
 import { MODEL_ROLE_LABELS } from "@/lib/model-roles";
 import { exceedsBudget, formatTokenEstimate, formatTokens, formatUsd, remainingBudget, roleDefaultModels } from "@/lib/memory";
 import type { MemoryRunEstimate, MemoryTaskKind, MemoryTaskSelection } from "@/lib/types";
@@ -30,6 +31,8 @@ export function MemoryRunDialog({ server, token, selection, kinds, onClose, onQu
   const locale = useLocale();
   const formatPricedCost = useFormatCost();
   const { status } = useMemoryStatus();
+  const defaultModels = useDefaultModels(server, token);
+  const defaultLabel = useDefaultLabel();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const [models, setModels] = useState<AvailableModelInfo[]>([]);
   const [modelOverride, setModelOverride] = useState<string | null>(null);
@@ -89,7 +92,7 @@ export function MemoryRunDialog({ server, token, selection, kinds, onClose, onQu
     : [];
   const remainingText = remainingParts.length > 0 ? remainingParts.join(" · ") : t("noLimit");
   const overBudget = estimate !== null && status !== null && exceedsBudget(estimate, status);
-  const defaults = status ? roleDefaultModels(kinds, status.models) : [];
+  const defaults = defaultModels ? roleDefaultModels(kinds, defaultModels) : [];
 
   return (
     <dialog
@@ -160,7 +163,7 @@ export function MemoryRunDialog({ server, token, selection, kinds, onClose, onQu
               setRunError(null);
             }}
             disabled={running}
-            defaultLabel={t("default")}
+            defaultLabel={defaultLabel(defaults)}
             defaultModels={defaults.map(({ role, model }) => ({ id: model, label: defaults.length > 1 ? tFields(MODEL_ROLE_LABELS[role]) : undefined }))}
           />
         </div>

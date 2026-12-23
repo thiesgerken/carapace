@@ -105,7 +105,7 @@ async def test_evaluation_timeout_returns_deny_verdict(tmp_path: Path, monkeypat
         await sentinel._read_skill_file_cached("moneydb", "SKILL.md")
         await asyncio.sleep(1)
 
-    monkeypatch.setattr(sentinel._agent, "run", _hang)
+    monkeypatch.setattr(sentinel.agent, "run", _hang)
 
     verdict = await sentinel.evaluate_domain_access(session, ["example.com"], "echo hi", follow_up=False)
 

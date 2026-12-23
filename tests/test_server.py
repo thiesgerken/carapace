@@ -25,6 +25,7 @@ from fastapi import HTTPException, WebSocketDisconnect
 from fastapi.testclient import TestClient
 from loguru import logger
 from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, UserPromptPart
+from pydantic_ai.models.test import TestModel
 from pydantic_ai.providers.openai_codex import OpenAICodexCredentials, OpenAICodexOAuthFlow, OpenAICodexProvider
 from pydantic_ai.usage import RunUsage
 
@@ -120,6 +121,7 @@ from carapace.security.context import (
 )
 from carapace.server import app, internal_app, sandbox_app
 from carapace.server.internal_api import _flake_input_changes
+from carapace.server.platform_config import store_agent_config
 from carapace.server.runtime import KnowledgeGitRuntime
 from carapace.server.session_events import hub as session_events_hub
 from carapace.server.session_events import publish_run_change, publish_session_change
@@ -261,6 +263,7 @@ def _setup_server(tmp_path, monkeypatch, db_factory):
         knowledge_repo_for_session=knowledge_repo_for_session,
         memory_block_for=lambda _user, _state: "",
         allowed_skills_for=lambda state: allowed_skills(state, srv._automations_store.get_automation),
+        user_config_for=srv._session_owner_config,
         on_session_change=publish_session_change,
     )
     srv._session_archive = SessionArchiveService(
@@ -3219,25 +3222,90 @@ def test_user_settings_redacts_write_only_fields(client, auth_headers):
     assert basic_auth == {"username": "thies", "password_set": True}
 
 
-def test_user_settings_apply_defaults_to_new_sessions(client, auth_headers):
-    patch_resp = client.patch(
+def test_own_default_models_apply_to_every_session_without_a_selection(client, auth_headers, monkeypatch):
+    monkeypatch.setattr(srv._engine, "submit_run", AsyncMock(return_value=_STARTED))
+    agent = srv._config.agent
+    own = agent.sentinel_model
+    assert own != agent.model
+    old = srv._engine.get_or_activate(client.post("/api/sessions", headers=auth_headers).json()["session_id"])
+    assert srv._engine.model_id(old, "agent") == agent.model
+
+    settings = client.patch(
         "/api/user/settings",
         headers=auth_headers,
         json={
-            "default_models": {"agent": srv._config.agent.model},
+            "default_models": {"agent": own, "memory_high": own},
             "default_budget": {"tool_calls": 3, "cost_usd": "1.50"},
         },
+    ).json()
+
+    assert settings["effective_default_models"] == {
+        "agent": {"model": own, "own": True},
+        "sentinel": {"model": agent.sentinel_model, "own": False},
+        "title": {"model": agent.title_model, "own": False},
+        "compaction": {"model": agent.title_model, "own": False},
+        "memory_low": {"model": agent.sentinel_model, "own": False},
+        "memory_high": {"model": own, "own": True},
+    }
+    created = client.post("/api/sessions", headers=auth_headers).json()
+    client.post(
+        "/api/automations", headers=auth_headers, json={"id": "a", "name": "A", "prompt": "Go.", "triggers": []}
     )
-    assert patch_resp.status_code == 200
-
-    create_resp = client.post("/api/sessions", headers=auth_headers)
-
-    assert create_resp.status_code == 200
-    state = srv._engine.session_mgr.load_state(create_resp.json()["session_id"])
+    run = client.post("/api/automations/a/run", headers=auth_headers, json={}).json()
+    # Nothing is copied: a session only stores what was selected in it.
+    assert (created["agent_model_name"], run["session"]["agent_model_name"]) == (None, None)
+    for session in (old, *(srv._engine.get_or_activate(sid) for sid in (created["session_id"], run["session_id"]))):
+        assert srv._engine.model_id(session, "agent") == own
+        assert srv._engine._build_deps(session).agent_model_id == own
+    state = srv._engine.session_mgr.load_state(created["session_id"])
     assert state is not None
-    assert state.agent_model_name == srv._config.agent.model
-    assert state.budget.tool_calls == 3
-    assert state.budget.cost_usd == Decimal("1.50")
+    assert (state.budget.tool_calls, state.budget.cost_usd) == (3, Decimal("1.50"))
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ({"api_key": {"source": "env", "value": "CARAPACE_TEST_UNSET_KEY"}}, "'CARAPACE_TEST_UNSET_KEY' is not set"),
+        ({"enabled": False}, "sentinel model 'local:qwen' is disabled"),
+    ],
+)
+def test_an_unusable_own_sentinel_default_only_fails_the_turn(
+    client, auth_headers, admin_auth_headers, change: dict[str, Any], reason: str
+):
+    _use_local_model()
+    store_agent_config(srv._config.agent)
+    default = {"default_models": {"sentinel": "local:qwen"}}
+    assert client.patch("/api/user/settings", headers=auth_headers, json=default).status_code == 200
+    sid = client.post("/api/sessions", headers=auth_headers).json()["session_id"]
+    srv._engine.get_or_activate(sid)
+
+    url = "/api/admin/platform/connections/local"
+    assert client.put(url, headers=admin_auth_headers, json=_LOCAL | change).status_code == 200
+    for attributes in ({"ask_mode": True}, {"unattended": True}):
+        switched = client.patch(f"/api/sessions/{sid}", headers=auth_headers, json={"attributes": attributes})
+        assert switched.status_code == 200
+    srv._engine.reset_user_models("thies")
+    srv._engine.deactivate(sid)
+    with pytest.raises(ValueError, match=reason):
+        srv._engine._build_deps(srv._engine.get_or_activate(sid))
+
+
+def test_an_admin_changes_the_defaults_of_active_sessions(client, auth_headers, admin_auth_headers):
+    agent = srv._config.agent
+    active = srv._engine.get_or_activate(client.post("/api/sessions", headers=auth_headers).json()["session_id"])
+    srv._engine._build_deps(active)
+    url = "/api/admin/users/thies"
+
+    config = {"default_models": {"agent": agent.sentinel_model}}
+    assert client.patch(url, headers=admin_auth_headers, json={"config": config}).status_code == 200
+    # Without a rebuilt model, the next turn would still run on the old one.
+    assert active.agent_model is None
+    assert srv._engine.model_id(active, "agent") == agent.sentinel_model
+
+    # The session outlives the account and must not keep the platform's settings from being saved.
+    assert client.delete(url, headers=admin_auth_headers).status_code == 204
+    srv._engine.apply_platform_model_config(srv._config, model_factory=lambda _name, *, user: TestModel())
+    assert srv._engine.model_id(active, "agent") == agent.model
 
 
 def test_user_settings_roundtrips_agent_branding(client, auth_headers):

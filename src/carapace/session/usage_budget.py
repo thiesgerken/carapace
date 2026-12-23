@@ -13,7 +13,7 @@ from pydantic_ai.exceptions import UsageLimitExceeded
 from pydantic_ai.usage import UsageLimits
 
 from ..models.config import DEFAULT_CONTEXT_WINDOW_TOKENS, Config
-from ..models.session import SessionBudget
+from ..models.session import ModelType, SessionBudget
 from ..spans import SpanNotice, SpanStatus
 from ..usage import (
     BudgetGauge,
@@ -130,6 +130,7 @@ class SessionUsageBudgetMixin:
 
         async def _broadcast(self, active: ActiveSession, method: str, *args: Any, **kwargs: Any) -> None: ...
         def _max_input_tokens_for_model_id(self, model_id: str) -> int | None: ...
+        def model_id(self, active: ActiveSession, role: ModelType) -> str: ...
 
     def _usage_last_llm_payload_row(self, active: ActiveSession, source: LlmSource) -> UsageContextRow | None:
         """``usage_last_request_row`` plus ``context_cap_tokens`` and ``context_used_pct`` for the UI."""
@@ -149,14 +150,14 @@ class SessionUsageBudgetMixin:
         Do not use the provider's raw ``model_name`` from the LLM log — it is often a short
         id without the ``provider:`` prefix, so it would not match ``available_models`` entries.
         """
-        return active.agent_model_name or self._config.agent.model
+        return self.model_id(active, "agent")
 
     def agent_context_cap_for_gauge(self, active: ActiveSession) -> int:
         model_id = self.agent_model_id_for_gauge(active)
         return self._max_input_tokens_for_model_id(model_id) or DEFAULT_CONTEXT_WINDOW_TOKENS
 
     def sentinel_model_id(self, active: ActiveSession) -> str:
-        return active.sentinel_model_name or self._config.agent.sentinel_model
+        return self.model_id(active, "sentinel")
 
     def _budget_gauges(self, active: ActiveSession) -> list[BudgetGauge]:
         """Gauges of the session totals, the budgets whose stop message lists the reached ones."""

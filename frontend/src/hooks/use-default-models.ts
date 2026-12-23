@@ -1,21 +1,32 @@
 "use client";
 
+import { useTranslations } from "next-intl";
 import { useCallback } from "react";
 
+import type { ModelPickerProps } from "@/components/model-picker";
 import { useKeyedFetch } from "@/hooks/use-keyed-fetch";
-import { getUserSettings, type UserDefaultModelsSettings, type UserSettingsResponseInfo } from "@/lib/api";
+import { getUserSettings, type EffectiveDefaultModel, type EffectiveDefaultModels } from "@/lib/api";
 
-export interface DefaultModels {
-  /** The user's own, which every new session of theirs starts with. */
-  own: UserDefaultModelsSettings;
-  /** Applies wherever neither the user nor the session names a model. */
-  platform: UserSettingsResponseInfo["server_defaults"]["models"];
-}
-
-/** The default model of each role. Null until loaded, and if that fails. */
-export function useDefaultModels(server: string, token: string): DefaultModels | null {
+/** The model of each role where nothing is selected, as the server works it out. Null until loaded, and if that fails. */
+export function useDefaultModels(server: string, token: string): EffectiveDefaultModels | null {
   const load = useCallback(() => getUserSettings(server, token), [server, token]);
   const outcome = useKeyedFetch(server, load);
-  if (outcome === null || !("value" in outcome)) return null;
-  return { own: outcome.value.settings.default_models, platform: outcome.value.server_defaults.models };
+  return outcome !== null && "value" in outcome ? outcome.value.effective_default_models : null;
+}
+
+/** What a picker calls the choice of no model: "Platform default" only if nothing behind it is the user's own. */
+export function useDefaultLabel(): (defaults: EffectiveDefaultModel[]) => string {
+  const t = useTranslations();
+  return (defaults) => (
+    t(defaults.length > 0 && defaults.every(({ own }) => !own) ? "accountSettings.defaults.platformDefault" : "commandResult.models.default")
+  );
+}
+
+/** The picker props for a role's default. */
+export function useDefaultChoice(): (defaultModel: EffectiveDefaultModel | undefined) => Pick<ModelPickerProps, "defaultLabel" | "defaultModels"> {
+  const label = useDefaultLabel();
+  return (defaultModel) => ({
+    defaultLabel: label(defaultModel ? [defaultModel] : []),
+    defaultModels: defaultModel ? [{ id: defaultModel.model }] : undefined,
+  });
 }

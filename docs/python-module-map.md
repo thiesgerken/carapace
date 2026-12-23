@@ -28,7 +28,7 @@ This map describes the Python modules under `src/carapace/`. It is meant as a na
 | `skill_usage.py` | When each user last activated each skill, and its database store.                          |
 | `spans.py`     | Timing spans of a running turn (`TurnTrace`, `span()`, `attach_sandbox_call`) and the span names clients match on. |
 | `usage.py`     | Usage tracking, cost estimation, budget gauges, and LLM request activity records.             |
-| `user_defaults.py` | A user's effective default models and budgets for new sessions, automations and memory.          |
+| `user_defaults.py` | The default models that apply to a user's sessions and memory, and the budget of new sessions.   |
 | `usernames.py` | Username normalization.                                                                       |
 | `ws_models.py` | WebSocket protocol models and client-message parser.                                          |
 

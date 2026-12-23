@@ -24,7 +24,7 @@ from ..models.automations import (
 )
 from ..models.session import SessionAutomationRunContext, SessionOwner, TurnTrigger
 from ..session.errors import SessionConflictError
-from ..user_defaults import apply_automation_model_defaults, apply_user_model_defaults, effective_user_budget
+from ..user_defaults import effective_user_budget
 from ..ws_models import TurnMessage
 from .auth import require
 from .sessions import SessionInfo, archive_session, keyset_cursor, owner_info, parse_keyset_cursor, session_info
@@ -220,13 +220,9 @@ async def _run_automation_definition(
             ask_mode=automation.ask_mode,
             yolo_mode=automation.yolo_mode,
         )
-        apply_automation_model_defaults(
-            state,
-            automation_user.config,
-            agent_model_name=automation.agent_model_name,
-            sentinel_model_name=automation.sentinel_model_name,
-            title_model_name=automation.title_model_name,
-        )
+        state.agent_model_name = automation.agent_model_name
+        state.sentinel_model_name = automation.sentinel_model_name
+        state.title_model_name = automation.title_model_name
         server._engine.session_mgr.save_state(state)
         created_new_session = True
     else:
@@ -344,7 +340,6 @@ def _prepare_persistent_session(automation: AutomationDefinition, user: UserIden
         )
         rollback.callback(session_mgr.delete_session, state.session_id)
         state.title = automation.name
-        apply_user_model_defaults(state, user.config)
         session_mgr.save_state(state)
         automation.persistent_session_id = state.session_id
         yield

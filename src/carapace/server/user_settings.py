@@ -17,7 +17,7 @@ from ..models.credentials import (
 )
 from ..models.session import SessionBudget
 from ..models.user import UserConfig, UserDefaultModelsConfig, UserGitConfig, UserMemoryConfig, validate_timezone
-from ..user_defaults import effective_memory_model
+from ..user_defaults import DefaultModel, effective_memory_model, session_default_model
 from .auth import require
 from .meta import SelectableModel, selectable_models
 from .state import server_module
@@ -77,6 +77,17 @@ class ServerDefaultModels(SettingsModel):
     memory_high: str
 
 
+class EffectiveDefaultModels(SettingsModel):
+    """What applies where nothing is selected: the user's own default of each role, or else the platform's."""
+
+    agent: DefaultModel
+    sentinel: DefaultModel
+    title: DefaultModel
+    compaction: DefaultModel
+    memory_low: DefaultModel
+    memory_high: DefaultModel
+
+
 class ServerDefaults(SettingsModel):
     models: ServerDefaultModels
     budget: SessionBudget
@@ -128,6 +139,7 @@ class PublicUserSettings(SettingsModel):
 class UserSettingsResponse(SettingsModel):
     capabilities: UserSettingsCapabilities
     server_defaults: ServerDefaults
+    effective_default_models: EffectiveDefaultModels
     available_models: list[SelectableModel]
     settings: PublicUserSettings
 
@@ -328,6 +340,22 @@ async def _restore_git_settings(username: str, config: UserGitConfig) -> None:
         logger.warning(f"Git settings runtime rollback failed: {exc.detail}")
 
 
+def _effective_default_models(config: UserConfig) -> EffectiveDefaultModels:
+    own = config.default_models
+    return EffectiveDefaultModels(
+        agent=session_default_model(server._config, config, "agent"),
+        sentinel=session_default_model(server._config, config, "sentinel"),
+        title=session_default_model(server._config, config, "title"),
+        compaction=session_default_model(server._config, config, "compaction"),
+        memory_low=DefaultModel(
+            model=effective_memory_model(server._config, config, ModelRole.memory_low), own=own.memory_low is not None
+        ),
+        memory_high=DefaultModel(
+            model=effective_memory_model(server._config, config, ModelRole.memory_high), own=own.memory_high is not None
+        ),
+    )
+
+
 def _settings_response(username: str) -> UserSettingsResponse:
     user = _auth_store().get_user(username)
     if user is None:
@@ -346,6 +374,7 @@ def _settings_response(username: str) -> UserSettingsResponse:
             budget=server._config.agent.default_session_budget,
             memory_prompt_budget_tokens=server._config.agent.memory_prompt_budget_tokens,
         ),
+        effective_default_models=_effective_default_models(config),
         available_models=selectable_models(),
         settings=PublicUserSettings(
             agent_name=config.agent_name,
@@ -441,6 +470,9 @@ async def update_user_settings(
         if git_changed:
             await _restore_git_settings(user.username, original_config.git)
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if original_config.default_models != next_config.default_models:
+        server._engine.reset_user_models(user.username)
 
     if credentials_changed:
         await _invalidate_user_credential_registry(user.username)

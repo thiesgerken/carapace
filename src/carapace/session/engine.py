@@ -15,7 +15,7 @@ from collections.abc import Awaitable, Callable, Generator, Sequence
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 from loguru import logger
 from pydantic_ai.messages import (
@@ -36,6 +36,7 @@ from ..models.config import Config
 from ..models.credentials import CredentialRegistryProtocol
 from ..models.session import (
     MemorySnapshot,
+    ModelType,
     SessionAttributes,
     SessionFork,
     SessionOwner,
@@ -48,6 +49,7 @@ from ..models.session import (
 )
 from ..models.skills import SkillInfo
 from ..models.tooling import ToolCallCallback, ToolResult
+from ..models.user import UserConfig
 from ..notifications.router import NotificationRouter, build_foreground_notification_id
 from ..sandbox.exec_scope import asking_exec
 from ..sandbox.manager import SandboxManager
@@ -171,6 +173,7 @@ class SessionEngine(
         memory_block_for: Callable[[str, SessionState], str],
         # The skills an automation lets a session it created see; None for every skill.
         allowed_skills_for: Callable[[SessionState], frozenset[str] | None],
+        user_config_for: Callable[[str], UserConfig],
         model_factory: ModelFactory | None = None,
         notification_router: NotificationRouter | None = None,
         on_session_change: Callable[[str], None] | None = None,
@@ -187,6 +190,7 @@ class SessionEngine(
         # (owner, session state) -> the memory block for the session's agent prompt.
         self._memory_block_for = memory_block_for
         self._allowed_skills_for = allowed_skills_for
+        self._user_config_for = user_config_for
         self._notification_router = notification_router
         # Hears every change of a session's status (see session_statuses), for the live session list.
         self._on_session_change = on_session_change
@@ -334,7 +338,7 @@ class SessionEngine(
         security.load_sentinel_state()
         knowledge_dir = self._knowledge_dir_for_session(session_id)
         sentinel = Sentinel(
-            model=self._config.agent.sentinel_model,
+            model=state.sentinel_model_name or self._default_model_id(owner, "sentinel"),
             user=owner,
             knowledge_dir=knowledge_dir,
             skill_builds=self._skill_builds,
@@ -373,7 +377,7 @@ class SessionEngine(
             title_model_name=state.title_model_name,
             compaction_model_name=state.compaction_model_name,
         )
-        self._restore_persisted_model_overrides(active)
+        self._drop_invalid_overrides(active, get_args(ModelType))
         self._active[session_id] = active
 
         # Wire security callbacks so domain escalation / info works
@@ -554,8 +558,10 @@ class SessionEngine(
     ) -> Deps:
         assert active.security is not None and active.sentinel is not None
         self.assert_models_enabled(active)
+        # Built now rather than at the first review, so that the turn reports a sentinel model it can't use.
+        _ = active.sentinel.agent
         session_id = active.state.session_id
-        agent_model_id = active.agent_model_name or self._config.agent.model
+        agent_model_id = self.model_id(active, "agent")
         agent_model = active.agent_model
         if agent_model is None:
             # Built on first use (startup has no provider credentials yet) and cached per session,
@@ -1254,7 +1260,7 @@ class SessionEngine(
             async with self._llm_semaphore:
                 with self.llm_request_recording(active, track_activity=track_activity):
                     self._assert_llm_budget_available(active)
-                    title_model = active.title_model_name or self._config.agent.title_model
+                    title_model = self.model_id(active, "title")
                     title = await generate_title(
                         events,
                         previous_title=previous_title,

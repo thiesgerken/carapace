@@ -3,6 +3,7 @@ import test from "node:test";
 import { NextIntlClientProvider } from "next-intl";
 
 import messages from "../../messages/en.json";
+import { effectiveDefaults } from "../../test/default-models";
 import { click, installDom, renderReact, runInAct } from "../../test/react-test-utils";
 import type { MemoryStatus } from "@/lib/types";
 
@@ -23,6 +24,13 @@ const STATUS: MemoryStatus = {
   outdated: { session_extract: 0, week_digest: 0, month_digest: 0 },
 };
 
+const SETTINGS = {
+  server_defaults: { models: {}, budget: {}, memory_prompt_budget_tokens: 4000 },
+  effective_default_models: effectiveDefaults({}, { memory_high: "opus" }),
+  available_models: [],
+  settings: { timezone: "UTC", default_models: {}, memory: { auto_mode: false, budget: {}, prompt_budget_tokens: null } },
+};
+
 const EMPTY_ESTIMATE = { task_count: 0, input_tokens: 0, output_tokens_cap: 0, cost_usd: "0", equivalent_cost_usd: "0", unpriced_count: 0, unestimated: 0, missing_dependencies: 0 };
 
 test("a selection with nothing to run says so, and re-picking the current model keeps the estimate", async () => {
@@ -39,7 +47,7 @@ test("a selection with nothing to run says so, and re-picking the current model 
     const body = {
       "/api/memory/status": STATUS,
       "/api/memory/tasks/estimate": EMPTY_ESTIMATE,
-      "/api/models": [],
+      "/api/models": [], "/api/user/settings": SETTINGS,
     }[path];
     assert.ok(body !== undefined, `unexpected request ${path}`);
     return new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
@@ -61,7 +69,7 @@ test("a selection with nothing to run says so, and re-picking the current model 
     assert.match(text(), /Nothing to run in this selection\./);
     assert.equal(runButton()?.disabled, true);
 
-    const trigger = Array.from(view.container.querySelectorAll("button")).find((element) => element.textContent === "Defaultopus");
+    const trigger = Array.from(view.container.querySelectorAll("button")).find((element) => element.textContent === "Platform defaultopus");
     assert.ok(trigger);
     await click(trigger);
     await click(view.container.querySelector('[role="option"]')!);
@@ -93,7 +101,7 @@ test("missing dependencies can be added to the selection before running", async 
       "/api/memory/status": STATUS,
       "/api/memory/tasks/estimate": estimate,
       "/api/memory/tasks/run": { count: 3 },
-      "/api/models": [],
+      "/api/models": [], "/api/user/settings": SETTINGS,
     }[path];
     assert.ok(body !== undefined, `unexpected request ${path}`);
     return new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
@@ -140,7 +148,7 @@ test("the task count includes tasks without an estimate, which still run", async
   const estimate = { ...EMPTY_ESTIMATE, task_count: 2, input_tokens: 2000, output_tokens_cap: 200, cost_usd: "0.02", equivalent_cost_usd: "0.02", unestimated: 1 };
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const path = new URL(String(input)).pathname;
-    const body = { "/api/memory/status": STATUS, "/api/memory/tasks/estimate": estimate, "/api/models": [] }[path];
+    const body = { "/api/memory/status": STATUS, "/api/memory/tasks/estimate": estimate, "/api/models": [], "/api/user/settings": SETTINGS }[path];
     assert.ok(body !== undefined, `unexpected request ${path}`);
     return new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
   }) as typeof fetch;
@@ -178,7 +186,7 @@ test("a subscription run costs nothing actual and shows its equivalent cost and 
   const estimate = { ...EMPTY_ESTIMATE, task_count: 1, input_tokens: 9000, output_tokens_cap: 2000, equivalent_cost_usd: "0.09" };
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const path = new URL(String(input)).pathname;
-    const body = { "/api/memory/status": status, "/api/memory/tasks/estimate": estimate, "/api/models": [] }[path];
+    const body = { "/api/memory/status": status, "/api/memory/tasks/estimate": estimate, "/api/models": [], "/api/user/settings": SETTINGS }[path];
     assert.ok(body !== undefined, `unexpected request ${path}`);
     return new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
   }) as typeof fetch;
