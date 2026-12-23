@@ -706,7 +706,7 @@ class SessionEngine(
         if self.is_busy(active.state.session_id) or active.state.attributes.archived:
             return
         messages = self._take_queue(active)
-        if not self._user_enabled(self._session_mgr.load_meta(active.state.session_id).user):
+        if not self._user_enabled(active.owner):
             messages = self._without_runs(messages)
         if messages:
             self._claim_turn(active, messages)
