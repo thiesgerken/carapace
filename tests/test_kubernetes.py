@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import socket
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -12,12 +13,14 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 import kr8s
 import pytest
-from httpx_ws import WebSocketUpgradeError
+from httpx_ws import WebSocketDisconnect, WebSocketUpgradeError, aconnect_ws
+from websockets.asyncio.server import ServerConnection, serve
+from websockets.typing import Subprotocol
 
 from carapace.models.config import Config
 from carapace.models.config import SandboxConfig as ConfigSandbox
 from carapace.sandbox.egress_check import SandboxStartupError, probe_env
-from carapace.sandbox.k8s_exec_v5 import ExecProtocolError
+from carapace.sandbox.k8s_exec_v5 import EXEC_V5_PROTOCOL, ExecProtocolError
 from carapace.sandbox.kubernetes import (
     KubernetesRuntime,
     _default_command,
@@ -716,7 +719,11 @@ async def _run_killed_command(monkeypatch, *, check: object, after: list[object]
     [
         pytest.param(_REFUSED, id="no container"),
         pytest.param(_OK, id="already the next container"),
-        pytest.param(ExecProtocolError("exec failed without an exit code"), id="not started in the dying container"),
+        pytest.param(
+            ExceptionGroup("task group", [ExecProtocolError("exec failed without an exit code")]),
+            id="not started in the dying container",
+        ),
+        pytest.param(ExceptionGroup("task group", [WebSocketDisconnect(code=1011)]), id="connection dropped"),
         pytest.param((b"", b"", 137), id="killed as well"),
         pytest.param(TimeoutError(), id="no answer"),
     ],
@@ -732,6 +739,29 @@ async def test_an_exec_whose_container_died_says_why(check: object, died: dict, 
     result = await _run_killed_command(monkeypatch, check=check, after=[died])
 
     assert result.container_died == "it ran out of memory (limit 2Gi)"
+
+
+@pytest.mark.asyncio
+async def test_a_check_that_fails_inside_the_real_websocket_client_counts_as_no_exec() -> None:
+    """httpx-ws decides how an error inside an open socket arrives, so its own client raises it here."""
+
+    async def fails_without_an_exit_code(websocket: ServerConnection) -> None:
+        await websocket.send(b"\x03" + json.dumps({"status": "Failure", "message": "can't start"}).encode())
+        await websocket.wait_closed()
+
+    rt = _make_runtime()
+    subprotocols = [Subprotocol(EXEC_V5_PROTOCOL)]
+    async with (
+        serve(fails_without_an_exit_code, "127.0.0.1", 0, subprotocols=subprotocols) as server,
+        httpx.AsyncClient() as client,
+    ):
+        port = server.sockets[0].getsockname()[1]
+        api = MagicMock()
+        api.open_websocket = lambda **_kwargs: aconnect_ws(
+            f"ws://127.0.0.1:{port}", client, subprotocols=[EXEC_V5_PROTOCOL]
+        )
+
+        assert await rt._takes_exec(api, MagicMock(raw=_pod_raw(_RUNNING))) is False
 
 
 @pytest.mark.asyncio

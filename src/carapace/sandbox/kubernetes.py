@@ -1016,13 +1016,15 @@ class KubernetesRuntime(ContainerRuntime):
         Not through kr8s's own exec: that waits for the pod to be ready, so for the next container, and crashes on
         an exec that fails without an exit code.
         """
+        succeeded = False
         try:
             async with asyncio.timeout(_DEATH_REPORT_TIMEOUT_SECONDS):
                 _, _, exit_code = await self._exec_with_stdin(api, pod, ["/bin/bash", "-c", ":"], b"")
-        except (HTTPXWSException, ExecProtocolError, httpx.HTTPError, TimeoutError) as exc:
-            logger.debug(f"Pod {pod.name} takes no exec: {type(exc).__name__}: {exc}")
-            return False
-        return exit_code == 0
+            succeeded = exit_code == 0
+        # httpx-ws runs an open socket in a task group, which wraps what goes wrong inside it in an ExceptionGroup.
+        except* (HTTPXWSException, ExecProtocolError, httpx.HTTPError, TimeoutError) as group:
+            logger.debug(f"Pod {pod.name} takes no exec: {group.exceptions!r}")
+        return succeeded
 
     def _describe_termination(self, terminated: dict) -> str:
         if terminated.get("reason") != "OOMKilled":
