@@ -1,5 +1,15 @@
 # CHANGELOG
 
+## v0.245.3 (2026-12-26)
+
+### 🐛 Fix a bug
+
+- fix: Treat a lost exec connection like one that broke off
+
+### 🔒️ Fix security or privacy issues
+
+- fix: Keep the session token out of the pod spec and the exec URL
+
 ## v0.245.2 (2026-12-23)
 
 ### 🐛 Fix a bug
