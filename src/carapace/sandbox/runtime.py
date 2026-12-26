@@ -48,14 +48,15 @@ class ContainerConfig(BaseModel):
     mounts: list[Mount] = []
     network: str | None
     command: str | list[str] | None = None
-    environment: dict[str, str] = {}
 
 
 class SandboxConfig(BaseModel):
     """Runtime-agnostic sandbox creation parameters.
 
     The manager builds this; each runtime translates it into Docker
-    containers, K8s StatefulSets, etc.
+    containers, K8s StatefulSets, etc. It has no env on purpose: the session's
+    holds its token, which everyone with read access to pods could see there.
+    It goes with every exec instead (``SessionContainer.session_env``).
     """
 
     name: str
@@ -63,7 +64,6 @@ class SandboxConfig(BaseModel):
     session_id: str
     image: str
     labels: dict[str, str] = {}
-    environment: dict[str, str] = {}
     command: str | list[str] | None = None
 
 
@@ -245,7 +245,11 @@ class ContainerRuntime(Protocol):
         workdir: str | None = None,
         stdin: bytes | None = None,
     ) -> ExecResult:
-        """Run *command*; *stdin*, when given, is written to its stdin, which is then closed."""
+        """Run *command*; *stdin*, when given, is written to its stdin, which is then closed.
+
+        *env* holds the session's token, so it must not end up where others can read it: in a request URL, a
+        command line or a log.
+        """
         ...
 
     def sandbox_hostname(self, container_id: str) -> str:

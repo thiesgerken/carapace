@@ -18,12 +18,20 @@ _STDERR = 2
 _STATUS = 3
 _CLOSE = 255
 
+# How the API server words a kubelet that refused the exec, e.g. because the container doesn't run. It accepts the v5
+# websocket before it asks the kubelet, so this arrives in the status frame, not as a failed upgrade like with v4.
+_REFUSED_BY_KUBELET = "unable to upgrade connection"
+
 # One websocket message per slice, so no single frame grows with the payload.
 STDIN_FRAME_BYTES = 256 * 1024
 
 
 class ExecProtocolError(RuntimeError):
     """The API server broke the v5 exec protocol (or didn't agree to it)."""
+
+
+class ExecRefusedError(ExecProtocolError):
+    """The kubelet refused the exec, so the command never started."""
 
 
 class ExecWebSocket(Protocol):
@@ -40,7 +48,8 @@ async def exec_v5(ws: ExecWebSocket, stdin: bytes) -> tuple[bytes, bytes, int]:
 
     ponytail: stdin is sent in full before reading, so a command that writes more output than
     the pipe buffers before draining its stdin would stall. The uploads that use this write
-    nothing; read concurrently if that ever changes.
+    nothing, and an env on stdin is read before the command starts; read concurrently if that
+    ever changes.
     """
     if ws.subprotocol != EXEC_V5_PROTOCOL:
         raise ExecProtocolError(f"API server negotiated exec subprotocol {ws.subprotocol!r}, need {EXEC_V5_PROTOCOL}")
@@ -75,4 +84,6 @@ def _exit_code(status: dict) -> int:
     for cause in status.get("details", {}).get("causes", []):
         if cause.get("reason") == "ExitCode":
             return int(cause["message"])
-    raise ExecProtocolError(f"exec failed without an exit code: {status.get('message', status)}")
+    message = status.get("message", str(status))
+    error = ExecRefusedError if _REFUSED_BY_KUBELET in message else ExecProtocolError
+    raise error(f"exec failed without an exit code: {message}")

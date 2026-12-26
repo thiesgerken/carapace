@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import shutil
 from pathlib import Path
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -12,13 +14,14 @@ import pytest
 from carapace.builder.client import BuilderUnavailableError
 from carapace.git.store import GitStore
 from carapace.knowledge import KnowledgeRepoHandle
+from carapace.sandbox.kubernetes import KubernetesRuntime
 from carapace.sandbox.manager import SandboxManager
-from carapace.sandbox.runtime import DuplicateSandboxError, ExecResult, SandboxListing
+from carapace.sandbox.runtime import ContainerGoneError, DuplicateSandboxError, ExecResult, SandboxListing
 from carapace.sandbox.session_lifecycle import SessionContainer
 from carapace.sandbox.state import load_sandbox_snapshot
 from carapace.security.context import ApprovalSource
 from carapace.session.manager import SessionManager
-from tests.runtime_mocks import make_runtime_mock, sandbox_listing
+from tests.runtime_mocks import exec_ok, make_runtime_mock, sandbox_listing
 from tests.session_helpers import owned_session
 
 
@@ -223,7 +226,6 @@ class TestSandboxManagerLifecycle:
         assert first.labels["carapace.sandbox"] == first.sandbox_id
         # Pool members have no owning session until claimed.
         assert "carapace.session" not in first.labels
-        assert first.environment == {}
         assert "setup-proxy.sh" not in " ".join(first.command)
         assert second.sandbox_id.startswith("pool-")
         assert second.sandbox_id != first.sandbox_id
@@ -504,7 +506,6 @@ class TestSandboxManagerLifecycle:
         assert sc.sandbox_id == "warm-1"
         runtime.claim_warm_sandbox.assert_not_awaited()
         runtime.create_sandbox.assert_not_awaited()
-        # The pod spec of a claimed warm sandbox has no env: exec and the profile sync use this one.
         assert sc.session_env["NIX_CONFIG"] == "substituters = http://cache.carapace.internal"
         assert sc.session_env["HTTP_PROXY"].startswith("http://sess-1:")
 
@@ -589,29 +590,96 @@ class TestSandboxManagerLifecycle:
         runtime.exec.assert_not_awaited()
 
     @pytest.mark.anyio
-    async def test_a_recreated_sandbox_keeps_its_session_env_but_commits_as_its_new_container(
-        self, tmp_path: Path, db_factory
-    ):
+    async def test_a_recreated_sandbox_commits_as_its_new_container(self, tmp_path: Path, db_factory):
         runtime = make_runtime_mock()
-        runtime.create_sandbox = AsyncMock(return_value="container-new")
-        runtime.logs = AsyncMock(return_value="carapace sandbox ready")
+        runtime.create_sandbox = AsyncMock(side_effect=["container-old", "container-new"])
         mgr = _sandbox_manager(runtime=runtime, data_dir=tmp_path, knowledge_dir=tmp_path, session_factory=db_factory)
         _seed_session_row(db_factory, tmp_path, "sess-1")
-        mgr._sessions["sess-1"] = SessionContainer(
-            container_id="container-old",
-            session_id="sess-1",
-            created_at=1.0,
-            last_used=1.0,
-            session_env={"GIT_AUTHOR_EMAIL": "carapace@container-old", "SKILL_TOKEN": "kept"},
-        )
+        await mgr.ensure_session("sess-1")
 
         sc = await mgr.recreate_session("sess-1")
 
         assert sc.container_id == "container-new"
-        assert sc.session_env["SKILL_TOKEN"] == "kept"
-        # Docker's %h is the container id: the stash must not bring the old container's back.
+        # Docker's %h is the container id.
         assert sc.session_env["GIT_AUTHOR_EMAIL"] == "carapace@container-new"
         assert sc.session_env["GIT_COMMITTER_EMAIL"] == "carapace@container-new"
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize(
+        "then",
+        ["nothing", "pod replaced", "container gone", "resumed", "suspended and resumed", "server restarted"],
+    )
+    async def test_a_cold_started_sandbox_gets_its_whole_env_with_each_exec_and_none_in_its_spec(
+        self, tmp_path: Path, db_factory, then: str
+    ):
+        """*then* is what happens to the sandbox between its cold start and the command."""
+        pod = "carapace-sandbox-sess-1-0"
+        commands: list[dict[str, str]] = []
+        refusals = 0
+
+        async def exec(container_id: str, command: str | list[str], *args: object, **kwargs: Any) -> ExecResult:
+            nonlocal refusals
+            if command == "probe":
+                if refusals:
+                    refusals -= 1
+                    raise ContainerGoneError("no container")
+                commands.append(kwargs["env"])
+            return await exec_ok(container_id, command, *args, **kwargs)
+
+        def make_manager() -> SandboxManager:
+            return _sandbox_manager(
+                runtime=runtime,
+                data_dir=tmp_path,
+                knowledge_dir=tmp_path,
+                session_factory=db_factory,
+                nix_config=AsyncMock(return_value="substituters = http://cache\nconnect-timeout = 5"),
+            )
+
+        runtime = make_runtime_mock()
+        runtime.runtime_kind = "kubernetes"
+        runtime.create_sandbox = AsyncMock(return_value=pod)
+        runtime.exec = AsyncMock(side_effect=exec)
+        mgr = make_manager()
+        _seed_session_row(db_factory, tmp_path, "sess-1")
+
+        await mgr.ensure_session("sess-1")
+
+        runtime.list_inventory.return_value = [sandbox_listing("sess-1", pod, session_id="sess-1")]
+        match then:
+            case "nothing" | "pod replaced":
+                # A replaced pod keeps its name, and carapace does not notice (#550).
+                pass
+            case "container gone":
+                refusals = 1
+            case "resumed":
+                runtime.is_running.side_effect = [False, False, True, True]
+            case "suspended and resumed":
+                await mgr.cleanup_session("sess-1")
+                runtime.is_running.side_effect = [False, True]
+            case "server restarted":
+                mgr = make_manager()
+
+        await mgr.exec_command("sess-1", "probe", tool_call_id=None)
+
+        token = mgr._get_or_create_token("sess-1")
+        assert commands == [
+            {
+                **mgr._session_lifecycle.build_proxy_env("sess-1", token, "http://172.18.0.1:3128"),
+                "NIX_CONFIG": "substituters = http://cache\nconnect-timeout = 5",
+                "GIT_AUTHOR_NAME": "carapace",
+                "GIT_AUTHOR_EMAIL": f"carapace@{pod}",
+                "GIT_COMMITTER_NAME": "carapace",
+                "GIT_COMMITTER_EMAIL": f"carapace@{pod}",
+            }
+        ]
+        assert token in commands[0]["HTTP_PROXY"]
+        assert runtime.resume_sandbox.await_count == ("resumed" in then)
+        # The config is all either runtime learns about the sandbox.
+        (config,) = [call.args[0] for call in runtime.create_sandbox.await_args_list]
+        assert token not in config.model_dump_json()
+        statefulset = KubernetesRuntime(server_service="carapace", instance="default")._build_statefulset_dict(config)
+        assert token not in json.dumps(statefulset)
+        assert "env" not in statefulset["spec"]["template"]["spec"]["containers"][0]
 
     @pytest.mark.anyio
     async def test_ensure_warm_pool_is_noop_for_docker_runtime(self, tmp_path: Path, db_factory):

@@ -4,7 +4,7 @@ carapace supports Kubernetes as a sandbox runtime. Instead of Docker containers,
 
 ## Prerequisites
 
-- **Kubernetes cluster** (1.29+) — tested with k3s, works with any conformant cluster. Sandbox file writes need the `v5.channel.k8s.io` exec subprotocol (1.29+, see [Architecture](#architecture)), and the in-cluster builder needs user namespaces for pods (below).
+- **Kubernetes cluster** (1.30+) — tested with k3s, works with any conformant cluster. Sandbox commands need the `v5.channel.k8s.io` exec subprotocol (on by default since 1.30, see [Architecture](#architecture)), and the in-cluster builder needs user namespaces for pods (below).
 - **RWO StorageClass** — any standard ReadWriteOnce provisioner. The server pod has its own data PVC; sandbox sessions each get a dedicated PVC.
 - **Container images** pushed to a registry accessible by the cluster (GHCR by default)
 - **Helm 3** installed locally
@@ -115,7 +115,7 @@ graph TD
     BuilderPol -.->|restricts| Builder
 ```
 
-The server pod manages sandbox StatefulSets directly via the Kubernetes API. Each session gets its own StatefulSet (replicas=1) with a per-session PVC created via `volumeClaimTemplates`. Commands are executed in the pod `{sts-name}-0` via `kubectl exec`. File writes, `str_replace` and uploads pass their data on the exec's stdin, in one exec per file. That needs the `v5.channel.k8s.io` exec subprotocol (Kubernetes 1.29 or newer), the only one that can close stdin. kr8s speaks only v4, so carapace opens that websocket itself and fails loudly if the API server doesn't agree to v5.
+The server pod manages sandbox StatefulSets directly via the Kubernetes API. Each session gets its own StatefulSet (replicas=1) with a per-session PVC created via `volumeClaimTemplates`. Commands are executed in the pod `{sts-name}-0` via `kubectl exec`. The session's env goes over the exec's stdin, which keeps its token out of the request URL ([security.md](security.md#session-token)). File writes, `str_replace` and uploads pass their data there too, in one exec per file. That needs the `v5.channel.k8s.io` exec subprotocol, the only one that can close stdin. Kubernetes has it on by default since 1.30; in 1.29 it is behind the API server's alpha feature gate `TranslateStreamCloseWebsocketRequests`. kr8s speaks only v4, so carapace opens that websocket itself and fails loudly if the API server doesn't agree to v5.
 
 Sandbox StatefulSets get an `ownerReference` so they show under the owning object in Argo CD and are garbage-collected when that object is deleted.
 
@@ -142,7 +142,7 @@ Nothing else frees a scaled-down sandbox, so abandoned sessions keep their PVC. 
 `CARAPACE_SANDBOX_BASE_IMAGE` is read at server startup, so an image change takes effect with the server rollout. Existing sandbox StatefulSets are brought in line as follows:
 
 - **Unclaimed warm-pool members** hold no user data if plain, but [hot sandboxes](sandbox.md#hot-sandboxes) already have a clone of their user's knowledge repo. Pool maintenance (at startup and every 60 s) deletes members whose pod template uses a different image and refills the pool from the configured one. Until then, new sessions skip stale members when claiming and fall back to another member or a cold create.
-- **Session sandboxes scaled to 0** get their pod template switched to the configured image right before they are scaled back up. Scaling up from 0 starts a fresh pod anyway, and the workspace and `/tmp` live on the PVC, so nothing is lost.
+- **Session sandboxes scaled to 0** get their pod template switched to the configured image, and freed of env variables an older version put there, right before they are scaled back up. Scaling up from 0 starts a fresh pod anyway, and the workspace and `/tmp` live on the PVC, so nothing is lost.
 - **Running session sandboxes** normally pick up the new image the next time they are resumed after an idle scale-down. A pod without the required [egress check](security.md#sandbox-egress-self-test) is replaced on first use, keeping the PVC.
 
 Images are compared as plain reference strings. Re-pushing a mutable tag such as `:latest` under the same name is not detected, which is another reason to pin a specific version tag.
@@ -375,7 +375,7 @@ The same entry with `name: LOGURU_BACKTRACE` also drops the frames above the one
 
 ### Proxy
 
-Sandbox pods reach the internet exclusively through the HTTP proxy running inside the server pod (port 3128). The proxy lets a domain through only once it is approved for the running exec, with token-based auth, and it refuses cluster-internal and private destinations (other pods, Services, the Kubernetes API, the node network) unless `sandbox.allowedInternalNetworks` or `sandbox.allowedInternalHosts` allows them; see [Internal destinations](sandbox.md#internal-destinations). Sandbox pods receive **only** `HTTP_PROXY` / `HTTPS_PROXY` env vars pointing to the carapace service.
+Sandbox pods reach the internet exclusively through the HTTP proxy running inside the server pod (port 3128). The proxy lets a domain through only once it is approved for the running exec, with token-based auth, and it refuses cluster-internal and private destinations (other pods, Services, the Kubernetes API, the node network) unless `sandbox.allowedInternalNetworks` or `sandbox.allowedInternalHosts` allows them; see [Internal destinations](sandbox.md#internal-destinations). The env variables that point a sandbox to the proxy come with each command, not from the pod spec ([sandbox.md](sandbox.md#network-policy)).
 
 Git operations (`git clone`, `git push`) use the **sandbox API** (port 8322) directly with HTTP Basic Auth (`session_id:token`). The sandbox API hostname is added to `NO_PROXY` so Git traffic bypasses the HTTP proxy.
 

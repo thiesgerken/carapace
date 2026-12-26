@@ -279,7 +279,6 @@ async def test_the_sync_in_a_claimed_warm_sandbox_runs_with_the_session_env(tmp_
     stub = SandboxStub(ProfilePlan(store_paths=(_path("a-skill"),), excluded={}))
     runtime = make_runtime_mock()
     runtime.runtime_kind = "kubernetes"
-    # A pool member's pod spec has no env: the session's NIX_CONFIG and proxy exist only in session_env.
     runtime.list_inventory = AsyncMock(return_value=[sandbox_listing("warm-1", "warm-pod-1", image=_IMAGE)])
     runtime.claim_warm_sandbox = AsyncMock(return_value=True)
     runtime.exec = AsyncMock(side_effect=stub.exec)

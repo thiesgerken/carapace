@@ -253,7 +253,6 @@ class DockerRuntime(ContainerRuntime):
             mounts=mounts,
             network=self._network_name,
             command=config.command,
-            environment=config.environment,
         )
         return await self.create(container_config)
 
@@ -406,13 +405,11 @@ class DockerRuntime(ContainerRuntime):
         mounts: list[DockerMount],
     ) -> docker.models.containers.Container:
         command = config.command or ["sh", "-c", "echo 'carapace sandbox ready' && exec sleep infinity"]
-        environment = config.environment
         if self.egress_probe is not None:
             # No restart policy: this is the only start of this container. Do not publish readiness before
             # the probe passes, including when a server restart interrupts the wait.
             args = ["sh", "-c", command] if isinstance(command, str) else command
             command = ["/bin/bash", "-c", probe_script() + '\nexec "$@"', "egress-check", *args]
-            environment = {**environment, **self.egress_probe}
         return self._client.containers.create(
             image=config.image,
             name=config.name,
@@ -420,7 +417,7 @@ class DockerRuntime(ContainerRuntime):
             labels=config.labels,
             mounts=mounts,
             network=config.network,
-            environment=environment or None,
+            environment=self.egress_probe,
             mem_limit=_SANDBOX_MEMORY_LIMIT,
             detach=True,
         )

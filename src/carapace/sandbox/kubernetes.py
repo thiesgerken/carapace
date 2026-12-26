@@ -12,13 +12,13 @@ from typing import Literal
 
 import httpx
 import kr8s
-from httpx_ws import HTTPXWSException, WebSocketUpgradeError
+from httpx_ws import HTTPXWSException, WebSocketDisconnect, WebSocketUpgradeError
 from kr8s._api import Api
 from kr8s.asyncio.objects import Deployment, Pod, StatefulSet, new_class
 from loguru import logger
 
 from .egress_check import INCONCLUSIVE, SandboxStartupError, probe_failure, probe_script
-from .k8s_exec_v5 import EXEC_V5_PROTOCOL, ExecProtocolError, exec_v5
+from .k8s_exec_v5 import EXEC_V5_PROTOCOL, ExecProtocolError, ExecRefusedError, exec_v5
 from .runtime import (
     HOT_LABEL,
     INSTANCE_LABEL,
@@ -48,6 +48,14 @@ _EGRESS_INIT = "egress-check"
 # The kubelet reports a dead container a moment after its execs ended.
 _DEATH_REPORT_TIMEOUT_SECONDS = 10
 _DEATH_REPORT_POLL_SECONDS = 0.5
+
+# Exports the NUL-terminated `K=V` records on stdin up to an empty one, then becomes the command in $1. `read` takes no
+# byte past a record, so the rest of stdin is the command's. Builtins and absolute paths only: the agent can write to
+# the directories on PATH.
+_RUN_WITH_ENV_FROM_STDIN = """\
+while IFS= read -r -d '' record || exit 1; [[ -n $record ]]; do export "$record"; done
+exec /bin/bash -c "$1"\
+"""
 
 _QUANTITY_SUFFIXES: dict[str, int] = {
     "": 1,
@@ -120,6 +128,19 @@ def _default_command(command: str | list[str] | None) -> list[str]:
     if command is None:
         return ["sh", "-c", "echo 'carapace sandbox ready' && exec sleep infinity"]
     return command
+
+
+def _with_env_on_stdin(shell_cmd: str, env: dict[str, str], stdin: bytes | None) -> tuple[list[str], bytes]:
+    """The exec command and stdin that run *shell_cmd* with *env* and *stdin*.
+
+    An exec's command is part of its request URL, which API server audit logs record, so the env travels on stdin.
+    """
+    script = _RUN_WITH_ENV_FROM_STDIN
+    if stdin is None:
+        # As in an exec without stdin. Given a pipe, tools like ripgrep read it instead of the working directory.
+        script += " < /dev/null"
+    records = "".join(f"{name}={value}\0" for name, value in env.items()) + "\0"
+    return ["/bin/bash", "-c", script, "/bin/bash", shell_cmd], records.encode() + (stdin or b"")
 
 
 def _standard_labels(app_instance: str, instance: str) -> dict[str, str]:
@@ -366,8 +387,6 @@ class KubernetesRuntime(ContainerRuntime):
             for m in config.mounts
         ]
 
-        env_vars = [{"name": k, "value": v} for k, v in config.environment.items()]
-
         labels = _standard_labels(self._app_instance, self._instance)
         labels.update(config.labels)
 
@@ -389,7 +408,6 @@ class KubernetesRuntime(ContainerRuntime):
                         "name": "sandbox",
                         "image": config.image,
                         "command": _default_command(config.command),
-                        **({"env": env_vars} if env_vars else {}),
                         **({"volumeMounts": volume_mounts} if volume_mounts else {}),
                         "securityContext": {
                             "allowPrivilegeEscalation": False,
@@ -486,7 +504,6 @@ class KubernetesRuntime(ContainerRuntime):
         """Build a raw StatefulSet dict."""
         sts_name = _sanitize_pod_name(config.name)
 
-        env_vars = [{"name": k, "value": v} for k, v in config.environment.items()]
         volume_mounts = [
             {"name": "session-data", "mountPath": "/workspace", "subPath": "workspace"},
             {"name": "session-data", "mountPath": "/tmp", "subPath": "tmp"},
@@ -541,7 +558,6 @@ class KubernetesRuntime(ContainerRuntime):
                                 "name": _SANDBOX_CONTAINER,
                                 "image": config.image,
                                 "command": _default_command(config.command),
-                                **({"env": env_vars} if env_vars else {}),
                                 "volumeMounts": volume_mounts,
                                 "securityContext": {
                                     "allowPrivilegeEscalation": False,
@@ -592,7 +608,7 @@ class KubernetesRuntime(ContainerRuntime):
         logger.info(f"Scaled StatefulSet {sts.name} to {replicas} replicas")
 
     async def _set_sandbox_template(self, sts: StatefulSet, image: str, command: list[str]) -> None:
-        """Point the sandbox container at *image* and *command*, where they differ."""
+        """Point the sandbox container at *image* and *command*, where they differ, and take its env off."""
         index = _sandbox_container_index(sts.raw)
         container = sts.raw["spec"]["template"]["spec"]["containers"][index]
         wanted = {"image": image, "command": command}
@@ -606,6 +622,9 @@ class KubernetesRuntime(ContainerRuntime):
             }
             for field in changed
         ]
+        # Sandboxes created before the env went with every exec have the session's token in here.
+        if "env" in container:
+            patch.append({"op": "remove", "path": f"/spec/template/spec/containers/{index}/env"})
         spec = sts.raw["spec"]["template"]["spec"]
         init = [c for c in spec.get("initContainers", []) if c["name"] != _EGRESS_INIT]
         if self.egress_probe is not None:
@@ -628,8 +647,8 @@ class KubernetesRuntime(ContainerRuntime):
         """Scale the StatefulSet back to 1 replica (PVC is retained).
 
         Scaling up from zero starts a fresh pod, and only /workspace and /tmp (both on
-        the PVC) survive it, so switching the template to *image* and *command* first loses
-        nothing; an older command may call what the current image no longer has. A
+        the PVC) survive it, so switching the template to *image* and *command* (without an
+        env) first loses nothing; an older command may call what the current image no longer has. A
         StatefulSet that still has a gated replica keeps its template: a template change would
         make the controller replace that pod as soon as it becomes ready, possibly
         while a session is using it.
@@ -911,14 +930,11 @@ class KubernetesRuntime(ContainerRuntime):
         shell_cmd = command if isinstance(command, str) else shlex.join(command)
         if workdir:
             shell_cmd = f"cd {shlex.quote(workdir)} && {shell_cmd}"
-        command_preview = shell_cmd
-        if env:
-            env_prefix = " ".join(f"{shlex.quote(k)}={shlex.quote(v)}" for k, v in env.items())
-            shell_cmd = f"/usr/bin/env {env_prefix} /bin/bash -c {shlex.quote(shell_cmd)}"
-
         # Absolute paths: the agent can write to the directories on PATH.
         exec_command = ["/bin/bash", "-c", shell_cmd]
-        logger.debug(f"Exec in pod {container_id}: {command_preview} (timeout={timeout}s)")
+        if env:
+            exec_command, stdin = _with_env_on_stdin(shell_cmd, env, stdin)
+        logger.debug(f"Exec in pod {container_id}: {shell_cmd} (timeout={timeout}s)")
 
         try:
             api = await self._ensure_api()
@@ -927,16 +943,24 @@ class KubernetesRuntime(ContainerRuntime):
                 raise ContainerGoneError(f"Pod {container_id} predates the sandbox egress check")
 
             async def _do_exec() -> ExecResult:
-                if stdin is None:
-                    completed = await pod.exec(
-                        exec_command,
-                        container=_SANDBOX_CONTAINER,
-                        check=False,
-                        capture_output=True,
-                    )
-                    stdout_bytes, stderr_bytes, exit_code = completed.stdout, completed.stderr, completed.returncode
-                else:
-                    stdout_bytes, stderr_bytes, exit_code = await self._exec_with_stdin(api, pod, exec_command, stdin)
+                try:
+                    if stdin is None:
+                        completed = await pod.exec(
+                            exec_command,
+                            container=_SANDBOX_CONTAINER,
+                            check=False,
+                            capture_output=True,
+                        )
+                        stdout_bytes, stderr_bytes, exit_code = completed.stdout, completed.stderr, completed.returncode
+                    else:
+                        stdout_bytes, stderr_bytes, exit_code = await self._exec_with_stdin(
+                            api, pod, exec_command, stdin
+                        )
+                except ExecRefusedError as exc:
+                    raise ContainerGoneError(f"The container of pod {container_id} takes no exec") from exc
+                except (kr8s.ExecError, ExecProtocolError) as exc:
+                    logger.warning(f"Exec protocol error in pod {container_id}: {exc}")
+                    return ExecResult.unfinished(1, "Error: exec protocol error")
                 stdout = stdout_bytes.decode("utf-8", errors="replace") if stdout_bytes else ""
                 stderr = stderr_bytes.decode("utf-8", errors="replace") if stderr_bytes else ""
                 return ExecResult.from_streams(exit_code, stdout, stderr)
@@ -948,8 +972,6 @@ class KubernetesRuntime(ContainerRuntime):
 
         except kr8s.NotFoundError as exc:
             raise ContainerGoneError(f"Pod {container_id} no longer exists") from exc
-        except kr8s.ExecError:
-            return ExecResult.unfinished(1, "Error: exec protocol error")
         except WebSocketUpgradeError as exc:
             # How the API server passes on that the kubelet found no running container to exec into.
             if exc.response.status_code != 500:
@@ -965,18 +987,20 @@ class KubernetesRuntime(ContainerRuntime):
                 "Pass large content through a file instead of inlining it in the command.",
             )
         except TimeoutError:
-            logger.warning(f"Command timed out in pod {container_id} after {timeout}s: {command_preview}")
+            logger.warning(f"Command timed out in pod {container_id} after {timeout}s: {shell_cmd}")
             return ExecResult.unfinished(-1, f"Error: command timed out ({timeout}s)")
 
         if result.exit_code != 0:
-            logger.debug(f"Command exited {result.exit_code} in pod {container_id}: {command_preview}")
-        if result.exit_code == SIGKILL_EXIT_CODE and (reason := await self._container_death(pod)) is not None:
+            logger.debug(f"Command exited {result.exit_code} in pod {container_id}: {shell_cmd}")
+        # Without a stderr the exec broke off, which a dying container can cause too.
+        may_have_died = result.exit_code == SIGKILL_EXIT_CODE or result.stderr is None
+        if may_have_died and (reason := await self._container_death(pod)) is not None:
             logger.warning(f"Container of pod {container_id} died under a command: {reason}")
             return result.model_copy(update={"container_died": reason})
         return result
 
     async def _container_death(self, pod: Pod) -> str | None:
-        """Why the sandbox container died that *pod* had when a command in it was killed; None if it still runs."""
+        """Why the sandbox container died that *pod* had when a command in it ended; None if it still runs."""
         api = await self._ensure_api()
         takes_exec = await self._takes_exec(api, pod)
         container_id = _sandbox_container_status(pod.raw).get("containerID")
@@ -1034,7 +1058,10 @@ class KubernetesRuntime(ContainerRuntime):
 
     @staticmethod
     async def _exec_with_stdin(api: Api, pod: Pod, command: list[str], stdin: bytes) -> tuple[bytes, bytes, int]:
-        """Exec over the v5 subprotocol, which kr8s lacks, reusing its authenticated session."""
+        """Exec over the v5 subprotocol, which kr8s lacks, reusing its authenticated session.
+
+        Unlike kr8s's own exec it doesn't wait for the pod to be ready: a container that doesn't run refuses it.
+        """
         async with api.open_websocket(
             version=pod.version,
             url=f"{pod.endpoint}/{pod.name}/exec",
@@ -1048,9 +1075,14 @@ class KubernetesRuntime(ContainerRuntime):
                 "stderr": "true",
             },
         ) as ws:
-            return await exec_v5(ws, stdin)
-        # kr8s swallows a normal close (code 1000 or none), which ends the block without a status frame.
-        raise ExecProtocolError("exec websocket closed before the status frame")
+            # Caught in here: httpx-ws would wrap what leaves the block in an ExceptionGroup.
+            try:
+                return await exec_v5(ws, stdin)
+            except ExecProtocolError as exc:
+                failure = exc
+            except WebSocketDisconnect as exc:
+                failure = ExecProtocolError(f"exec websocket closed before the status frame (code {exc.code})")
+        raise failure
 
     # ------------------------------------------------------------------
     # Low-level operations
