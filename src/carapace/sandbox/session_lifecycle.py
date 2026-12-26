@@ -48,6 +48,7 @@ class SessionContainer(BaseModel):
     sandbox_id: str | None = None
     created_at: float
     last_used: float
+    # The only source of the session's env (proxy, git, API credentials): it goes with every exec.
     session_env: dict[str, str] = {}
 
 
@@ -64,7 +65,6 @@ class SandboxSessionLifecycleState:
         Callable[[str, str, ApprovalSource | None, ApprovalVerdict | None, str | None], None],
     ]
     exec_locks: dict[str, asyncio.Lock]
-    stashed_session_env: dict[str, dict[str, str]]
     exec_policy_denied_credentials: dict[str, set[frozenset[str]]]
 
 
@@ -344,8 +344,8 @@ class SandboxSessionLifecycle:
         """Return the session's running sandbox, reusing, resuming, re-attaching, claiming or creating one.
 
         Nothing a start sets up lives in the container's own filesystem: the proxy settings and the git identity
-        go with every exec in ``session_env`` or the pod spec, and the rest sits on the PVC. So a container that
-        Kubernetes replaced behind carapace's back (#550) needs no setup again.
+        go with every exec in ``session_env``, and the rest sits on the PVC. So a container that Kubernetes
+        replaced behind carapace's back (#550) needs no setup again.
 
         Not serialized here: callers go through ``SandboxManager``, which holds the
         per-session startup lock around this call. *inventory* is the caller's listing for this start, if it took
@@ -412,9 +412,8 @@ class SandboxSessionLifecycle:
                     sandbox_name = self.sandbox_name_for_live_resource(session_id, owned)
                     sandbox_id = self.sandbox_id_for_live_resource(session_id, owned)
             if isinstance(existing_id, str) and existing_id:
-                # A sandbox claimed from the warm pool has no env in its pod spec, so exec and the skill profile
-                # sync get it from session_env only. Built before the re-attach's recreate fallback: a sandbox
-                # without its env must not start, and recreating it would fail on the same cause.
+                # Built before the re-attach's recreate fallback: a sandbox without its env must not start, and
+                # recreating it would fail on the same cause.
                 with span("sandbox", "session env"):
                     session_env = await self.build_session_proxy_env(session_id)
                 try:
@@ -472,7 +471,6 @@ class SandboxSessionLifecycle:
                     "carapace.sandbox": sandbox_id,
                     "carapace.managed": "true",
                 },
-                environment=env,
                 command=self._sandbox_command(),
             )
             with span("sandbox", "create"):
@@ -509,6 +507,7 @@ class SandboxSessionLifecycle:
             sandbox_id=sandbox_id,
             created_at=time.time(),
             last_used=time.time(),
+            session_env=env,
         )
         self._track(sc)
         logger.info(f"Created sandbox container {container_id[:12]} for session {session_id}")
@@ -754,7 +753,6 @@ class SandboxSessionLifecycle:
                     raise
                 except BaseException:
                     self._state.sessions.pop(session_id, None)
-                    self._state.stashed_session_env.pop(session_id, None)
                     try:
                         await self._runtime.destroy_sandbox(session_id, sandbox_name, container_id)
                     except Exception:
@@ -854,7 +852,6 @@ class SandboxSessionLifecycle:
                 "carapace.pool": "true",
                 "carapace.managed": "true",
             },
-            environment={},
             command=self._sandbox_command(),
         )
         container_id = await self._runtime.create_sandbox(sandbox_config)
@@ -922,13 +919,7 @@ class SandboxSessionLifecycle:
             await self.install_commit_msg_hook(container_id, session_id)
 
     def _track(self, sc: SessionContainer) -> None:
-        """Make *sc* the session's sandbox, with the env a recreate stashed and the git identity on top.
-
-        The identity goes last: the stash holds the old container's, whose hostname may differ (Docker).
-        A sandbox created for its session has the proxy settings in its pod spec, so they are not in *sc*.
-        """
-        if stashed := self._state.stashed_session_env.pop(sc.session_id, None):
-            sc.session_env.update(stashed)
+        """Make *sc* the session's sandbox, with the git identity added to its env."""
         sc.session_env.update(self.git_identity_env(sc.container_id, sc.session_id))
         self._state.sessions[sc.session_id] = sc
 
@@ -969,14 +960,11 @@ class SandboxSessionLifecycle:
 
     def prepare_session_recreate(self, session_id: str) -> None:
         """Drop container reference while keeping all session state."""
-        sc = self._state.sessions.pop(session_id, None)
-        if sc and sc.session_env:
-            self._state.stashed_session_env[session_id] = dict(sc.session_env)
+        self._state.sessions.pop(session_id, None)
 
     def cleanup_tracking(self, session_id: str) -> None:
         """Roll back all in-memory tracking for a session."""
         self._state.sessions.pop(session_id, None)
-        self._state.stashed_session_env.pop(session_id, None)
         token = self._state.session_tokens.pop(session_id, None)
         if token:
             self._state.token_to_session.pop(token, None)
@@ -1061,17 +1049,6 @@ class SandboxSessionLifecycle:
                 logger.info(f"Removed orphaned sandbox {sandbox_name} for deleted session {sid}")
                 removed += 1
         return removed
-
-    def set_session_env(self, session_id: str, env: dict[str, str]) -> None:
-        """Merge *env* into the persistent session environment."""
-        sc = self._state.sessions.get(session_id)
-        if sc:
-            sc.session_env.update(env)
-
-    def get_session_env(self, session_id: str) -> dict[str, str]:
-        """Return a copy of the current session environment."""
-        sc = self._state.sessions.get(session_id)
-        return dict(sc.session_env) if sc else {}
 
     def verify_session_token(self, session_id: str, token: str) -> bool:
         """Return True if *token* is valid for *session_id*."""

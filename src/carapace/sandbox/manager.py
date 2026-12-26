@@ -107,7 +107,6 @@ class SandboxManager:
         # Never pruned: dropping a lock that a caller holds or is queued on would let
         # a newcomer start concurrently on a fresh one. One Lock per session is cheap.
         self._startup_locks: dict[str, Lock] = {}
-        self._stashed_session_env: dict[str, dict[str, str]] = {}
         # Credentials the running exec was denied by policy, so a command asking in a loop is logged once.
         self._exec_policy_denied_credentials: dict[str, set[frozenset[str]]] = {}
         self._running_execs: dict[str, RunningExec] = {}
@@ -122,7 +121,6 @@ class SandboxManager:
                 domain_approval_cbs=self._domain_approval_cbs,
                 domain_notify_cbs=self._domain_notify_cbs,
                 exec_locks=self._exec_locks,
-                stashed_session_env=self._stashed_session_env,
                 exec_policy_denied_credentials=self._exec_policy_denied_credentials,
             ),
             data_dir=data_dir,
@@ -705,12 +703,6 @@ class SandboxManager:
 
     async def cleanup_orphaned_sandboxes(self, known_sessions: set[str]) -> int:
         return await self._session_lifecycle.cleanup_orphaned_sandboxes(known_sessions)
-
-    def set_session_env(self, session_id: str, env: dict[str, str]) -> None:
-        self._session_lifecycle.set_session_env(session_id, env)
-
-    def get_session_env(self, session_id: str) -> dict[str, str]:
-        return self._session_lifecycle.get_session_env(session_id)
 
     def verify_session_token(self, session_id: str, token: str) -> bool:
         return self._session_lifecycle.verify_session_token(session_id, token)

@@ -13,7 +13,7 @@ from carapace.sandbox.runtime import ContainerRuntime, ExecResult, SandboxInspec
 NO_LEFTOVER_PROCESSES = ExecResult(stderr="", stdout="0\n", exit_code=0, output="0\n")
 
 
-async def _exec_ok(_container_id: str, command: str | list[str], *_args: object, **_kwargs: object) -> ExecResult:
+async def exec_ok(_container_id: str, command: str | list[str], *_args: object, **_kwargs: object) -> ExecResult:
     if command == KILL_LEFTOVER_PROCESSES_COMMAND:
         return NO_LEFTOVER_PROCESSES
     return ExecResult(stderr="", stdout="ok", exit_code=0, output="ok")
@@ -39,7 +39,7 @@ def make_runtime_mock() -> MagicMock:
         )
     )
     runtime.measure_workspace_usage = AsyncMock(return_value=None)
-    runtime.exec = AsyncMock(side_effect=_exec_ok)
+    runtime.exec = AsyncMock(side_effect=exec_ok)
     runtime.is_running = AsyncMock(return_value=True)
     runtime.resolve_self_network_name = AsyncMock(return_value="bridge")
     runtime.image_exists = MagicMock(return_value=True)

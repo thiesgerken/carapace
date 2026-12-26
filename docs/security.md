@@ -203,6 +203,14 @@ Grants (sentinel-approved domains and credentials) apply to the whole session sa
 
 This protects against leftovers, accidental or naive. It does not stop an agent that deliberately tampers with the killer's interpreter, the dynamic loader or `bash` inside the sandbox, where it is root. A static killer on a read-only mount is tracked in [#538](https://github.com/thiesgerken/carapace/issues/538).
 
+## Session token
+
+Each session has a random token that identifies its sandbox to the server. Whoever holds it and reaches the sandbox API and the proxy (from another sandbox, say) can fetch the knowledge repo of the session's user without a review, and use the domains and credentials approved for the `exec` that currently runs in that session.
+
+The sandbox needs the token in its env: in the proxy URLs, `GIT_REPO_URL` and `CARAPACE_API_URL`. Kubernetes doesn't treat pod env as secret (everyone who may read pods sees it, also with the built-in `view` role), so the token is neither in the pod spec nor, on Docker, in the container's config. The server sends the env with every exec instead. On Kubernetes it goes over the exec's stdin, because the exec command is part of the request URL, which API server audit logs record.
+
+This does not hide the token from the sandbox itself: every process in it can read the env, and the clone's `origin` in `/workspace/.git/config` contains the token too. So whoever may exec into sandbox pods or read their volumes still gets it.
+
 ## Hot sandbox pre-session tokens
 
 A [hot sandbox](sandbox.md#hot-sandboxes) clones its user's knowledge repo before any session exists, so it can't use a session token. It gets a pre-session token instead:

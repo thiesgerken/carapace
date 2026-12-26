@@ -11,7 +11,13 @@ from typing import Any, cast
 import httpx_ws
 import pytest
 
-from carapace.sandbox.k8s_exec_v5 import EXEC_V5_PROTOCOL, STDIN_FRAME_BYTES, ExecProtocolError, exec_v5
+from carapace.sandbox.k8s_exec_v5 import (
+    EXEC_V5_PROTOCOL,
+    STDIN_FRAME_BYTES,
+    ExecProtocolError,
+    ExecRefusedError,
+    exec_v5,
+)
 from carapace.sandbox.kubernetes import KubernetesRuntime
 
 
@@ -77,6 +83,14 @@ async def test_exit_code_comes_from_the_status_frame() -> None:
 async def test_failure_without_exit_code_raises() -> None:
     ws = FakeWebSocket([_status({"status": "Failure", "message": "container not found"})])
     with pytest.raises(ExecProtocolError, match="container not found"):
+        await exec_v5(ws, b"")
+
+
+@pytest.mark.asyncio
+async def test_a_refusal_by_the_kubelet_says_that_the_command_never_started() -> None:
+    message = 'Internal error occurred: unable to upgrade connection: container not found ("sandbox")'
+    ws = FakeWebSocket([b"\x01", _status({"status": "Failure", "message": message})])
+    with pytest.raises(ExecRefusedError, match="container not found"):
         await exec_v5(ws, b"")
 
 

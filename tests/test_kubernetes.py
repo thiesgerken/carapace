@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import json
+import shutil
 import socket
+import subprocess
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from http import HTTPStatus
 from pathlib import Path
+from typing import cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -15,6 +19,7 @@ import kr8s
 import pytest
 from httpx_ws import WebSocketDisconnect, WebSocketUpgradeError, aconnect_ws
 from websockets.asyncio.server import ServerConnection, serve
+from websockets.http11 import Request, Response
 from websockets.typing import Subprotocol
 
 from carapace.models.config import Config
@@ -27,6 +32,7 @@ from carapace.sandbox.kubernetes import (
     _Sandboxes,
     _sanitize_pod_name,
     _standard_labels,
+    _with_env_on_stdin,
 )
 from carapace.sandbox.runtime import (
     ContainerConfig,
@@ -41,6 +47,9 @@ from carapace.sandbox.runtime import (
 from carapace.server import _create_sandbox_runtime
 
 # --- Helpers ---
+
+BASH = shutil.which("bash")
+needs_bash = pytest.mark.skipif(BASH is None, reason="bash not on PATH")
 
 
 def _pod_raw(
@@ -166,7 +175,6 @@ def test_build_pod_dict_basic():
         ],
         network="carapace-sandbox",
         command=["sleep", "infinity"],
-        environment={"HTTP_PROXY": "http://proxy:3128"},
     )
     pod = rt._build_pod_dict(config)
 
@@ -246,7 +254,6 @@ def test_build_statefulset_dict():
         session_id="abc",
         image="sandbox:latest",
         labels={"carapace.session": "abc", "carapace.managed": "true"},
-        environment={"HTTP_PROXY": "http://proxy"},
     )
     sts = rt._build_statefulset_dict(config)
 
@@ -517,11 +524,9 @@ async def _resume(sts: AsyncMock, image: str) -> None:
         await rt.resume_sandbox("carapace-sandbox-abc", image, _COMMAND)
 
 
-def test_every_replacement_pod_checks_egress_without_access_to_the_workspace_or_session_env():
+def test_every_replacement_pod_checks_egress_without_access_to_the_workspace():
     rt = _make_runtime()
-    config = SandboxConfig(
-        name="sandbox-abc", sandbox_id="abc", session_id="abc", image="sandbox:1", environment={"PRIVATE": "value"}
-    )
+    config = SandboxConfig(name="sandbox-abc", sandbox_id="abc", session_id="abc", image="sandbox:1")
     assert "initContainers" not in rt._build_statefulset_dict(config)["spec"]["template"]["spec"]
     rt.egress_probe = probe_env("10.0.0.2", 3128, "nameserver 10.96.0.10")
     spec = rt._build_statefulset_dict(config)["spec"]["template"]["spec"]
@@ -604,6 +609,25 @@ async def test_resume_sandbox_switches_a_scaled_down_statefulset_off_a_command_t
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("replicas", [0, 1])
+async def test_resume_sandbox_takes_the_env_with_the_token_off_a_scaled_down_statefulset(replicas: int):
+    sts = _scalable_statefulset(replicas=replicas, image="sandbox:1")
+    (container,) = sts.raw["spec"]["template"]["spec"]["containers"]
+    container["env"] = [{"name": "HTTP_PROXY", "value": "http://sess-1:t0k3n@10.0.0.2:3128"}]
+
+    await _resume(sts, "sandbox:1")
+
+    if replicas:
+        # A template patch would restart the running pod.
+        sts.patch.assert_not_awaited()
+    else:
+        sts.patch.assert_awaited_once_with(
+            [{"op": "remove", "path": "/spec/template/spec/containers/0/env"}], type="json"
+        )
+    sts.scale.assert_awaited_once_with(1)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("replicas", "template_image"),
     [
@@ -637,14 +661,17 @@ async def test_exec_too_long_for_url_returns_tool_error() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("stdin", [None, b"payload"])
 @pytest.mark.parametrize("exit_code", [0, 1, -1])
-async def test_exec_with_env_uses_non_login_shell(exit_code: int) -> None:
+async def test_the_env_of_an_exec_shows_neither_in_its_command_nor_in_the_log(
+    exit_code: int, stdin: bytes | None
+) -> None:
     rt = _make_runtime()
     rt._ensure_api = AsyncMock()
-
-    completed = MagicMock(stdout=b"ok", stderr=b"diagnostics", returncode=exit_code)
+    rt._exec_with_stdin = AsyncMock(
+        return_value=(b"ok", b"diagnostics", exit_code), side_effect=TimeoutError if exit_code == -1 else None
+    )
     pod = MagicMock()
-    pod.exec = AsyncMock(return_value=completed, side_effect=TimeoutError if exit_code == -1 else None)
 
     with (
         patch("carapace.sandbox.kubernetes.Pod.get", AsyncMock(return_value=pod)),
@@ -656,6 +683,7 @@ async def test_exec_with_env_uses_non_login_shell(exit_code: int) -> None:
             "weather --daily",
             env={"HA_ACCESS_TOKEN": "secret"},
             workdir="/workspace",
+            stdin=stdin,
         )
 
     assert result.exit_code == exit_code
@@ -666,16 +694,155 @@ async def test_exec_with_env_uses_non_login_shell(exit_code: int) -> None:
     else:
         assert result.output == "ok\n[stderr] diagnostics"
         assert result.stdout == "ok"
-    pod.exec.assert_awaited_once_with(
-        [
-            "/bin/bash",
-            "-c",
-            "/usr/bin/env HA_ACCESS_TOKEN=secret /bin/bash -c 'cd /workspace && weather --daily'",
-        ],
-        container="sandbox",
-        check=False,
-        capture_output=True,
+    pod.exec.assert_not_called()
+    (_api, _pod, command, sent) = rt._exec_with_stdin.await_args.args
+    assert "HA_ACCESS_TOKEN" not in str(command)
+    assert "secret" not in str(command)
+    assert command[-1] == "cd /workspace && weather --daily"
+    assert sent == b"HA_ACCESS_TOKEN=secret\0\0" + (stdin or b"")
+
+
+def _run_with_env(shell_cmd: str, env: dict[str, str], stdin: bytes | None) -> subprocess.CompletedProcess[bytes]:
+    command, sent = _with_env_on_stdin(shell_cmd, env, stdin)
+    # The Nix build sandbox has no /bin/bash; take bash from PATH.
+    bash = cast(str, BASH)
+    return subprocess.run(
+        [part.replace("/bin/bash", bash) for part in command], input=sent, env={}, capture_output=True, check=False
     )
+
+
+@needs_bash
+def test_a_command_gets_its_env_from_stdin_unchanged() -> None:
+    env = {
+        "HTTP_PROXY": "http://sess-1:t0k3n@10.0.0.2:3128",
+        "NIX_CONFIG": "substituters = http://cache\nconnect-timeout = 5\n",
+        "GIT_AUTHOR_NAME": """Zoë "Z" O'Neil $(id) `id` \\ $HOME""",
+        "EMPTY": "",
+        "EQUALS": " a=b=c ",
+    }
+
+    result = _run_with_env(f"for v in {' '.join(env)}; do printf '%s=%s\\0' $v \"${{!v}}\"; done; exit 7", env, None)
+
+    assert result.returncode == 7
+    assert result.stderr == b""
+    assert result.stdout.decode() == "".join(f"{name}={value}\0" for name, value in env.items())
+    # Exported, not only set in the shell.
+    assert b"NIX_CONFIG=substituters" in _run_with_env(cast(str, shutil.which("env")), env, None).stdout
+
+
+@needs_bash
+@pytest.mark.parametrize("payload", [b"", b"\0\0A=1\0\n", bytes(range(256)) * 4096])
+def test_what_follows_the_env_on_stdin_is_the_commands(payload: bytes) -> None:
+    cat = cast(str, shutil.which("cat"))
+
+    result = _run_with_env(f'printf "$TOKEN:"; exec {cat}', {"TOKEN": "t0k3n"}, payload)
+
+    assert result.stdout == b"t0k3n:" + payload
+
+
+@needs_bash
+def test_a_command_without_stdin_finds_no_pipe_there() -> None:
+    # ripgrep, for one, searches a pipe on stdin instead of the working directory.
+    probe = "[[ -p /dev/stdin ]] && echo pipe || echo none"
+
+    assert _run_with_env(probe, {"A": "1"}, None).stdout == b"none\n"
+    assert _run_with_env(probe, {"A": "1"}, b"").stdout == b"pipe\n"
+
+
+@needs_bash
+def test_a_command_does_not_run_with_part_of_its_env() -> None:
+    command, sent = _with_env_on_stdin("echo ran", {"HTTP_PROXY": "http://proxy", "NO_PROXY": "localhost"}, None)
+    command = [part.replace("/bin/bash", cast(str, BASH)) for part in command]
+
+    result = subprocess.run(command, input=sent[:-2], capture_output=True, check=False)
+
+    assert (result.returncode, result.stdout) == (1, b"")
+
+
+def _status_frame(message: str) -> bytes:
+    return b"\x03" + json.dumps({"status": "Failure", "message": message, "details": {"causes": []}}).encode()
+
+
+@asynccontextmanager
+async def _exec_server(
+    *frames: bytes, drop_connection: bool = False, refuse_upgrade: HTTPStatus | None = None
+) -> AsyncIterator[MagicMock]:
+    """An API whose exec websocket, spoken by httpx-ws itself, answers with *frames* and closes.
+
+    With *drop_connection* the TCP connection ends without a close frame; *refuse_upgrade* answers with that HTTP
+    status instead of a websocket.
+    """
+
+    def process_request(connection: ServerConnection, _request: Request) -> Response | None:
+        return None if refuse_upgrade is None else connection.respond(refuse_upgrade, "refused")
+
+    async def answer(websocket: ServerConnection) -> None:
+        for frame in frames:
+            await websocket.send(frame)
+        if drop_connection:
+            websocket.transport.abort()
+
+    subprotocols = [Subprotocol(EXEC_V5_PROTOCOL)]
+    async with (
+        serve(answer, "127.0.0.1", 0, subprotocols=subprotocols, process_request=process_request) as server,
+        httpx.AsyncClient() as client,
+    ):
+        port = server.sockets[0].getsockname()[1]
+        api = MagicMock()
+        api.open_websocket = lambda **_kwargs: aconnect_ws(
+            f"ws://127.0.0.1:{port}", client, subprotocols=[EXEC_V5_PROTOCOL]
+        )
+        yield api
+
+
+async def _exec_with_env(api: MagicMock) -> ExecResult:
+    rt = _make_runtime()
+    rt._ensure_api = AsyncMock(return_value=api)
+    with patch("carapace.sandbox.kubernetes.Pod.get", AsyncMock(return_value=MagicMock(raw=_pod_raw(_RUNNING)))):
+        return await rt.exec("sandbox-abc-0", "ls", env={"A": "1"})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status", "error"),
+    [(HTTPStatus.INTERNAL_SERVER_ERROR, ContainerGoneError), (HTTPStatus.FORBIDDEN, WebSocketUpgradeError)],
+)
+async def test_a_refused_upgrade_of_an_exec_with_env_means_the_container_is_gone_only_on_a_500(
+    status: HTTPStatus, error: type[Exception]
+) -> None:
+    """Since Kubernetes 1.36 the kubelet itself answers the upgrade."""
+    async with _exec_server(refuse_upgrade=status) as api:
+        with pytest.raises(error):
+            await _exec_with_env(api)
+
+
+@pytest.mark.asyncio
+async def test_a_refusal_in_the_status_frame_means_the_container_is_gone() -> None:
+    """Up to Kubernetes 1.35 the API server accepts the websocket before it asks the kubelet."""
+    refusal = 'Internal error occurred: unable to upgrade connection: container not found ("sandbox")'
+    async with _exec_server(b"\x01", _status_frame(refusal)) as api:
+        with pytest.raises(ContainerGoneError):
+            await _exec_with_env(api)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("frames", "drop_connection"),
+    [
+        pytest.param([b"\x01out", _status_frame("Internal error occurred: unexpected EOF")], False, id="no exit code"),
+        pytest.param([b"\x01out"], False, id="closed before the status"),
+        pytest.param([b"\x01out"], True, id="connection lost"),
+        pytest.param([b"\x04resize"], False, id="unknown channel"),
+    ],
+)
+async def test_an_exec_with_env_that_breaks_off_is_unfinished_and_does_not_run_again(
+    frames: list[bytes], drop_connection: bool, monkeypatch
+) -> None:
+    monkeypatch.setattr(KubernetesRuntime, "_container_death", AsyncMock(return_value=None))
+    async with _exec_server(*frames, drop_connection=drop_connection) as api:
+        result = await _exec_with_env(api)
+
+    assert (result.exit_code, result.output, result.stderr) == (1, "Error: exec protocol error", None)
 
 
 _RUNNING = {"running": {}}
@@ -684,17 +851,21 @@ _REFUSED = WebSocketUpgradeError(httpx.Response(500))
 _OK = (b"", b"", 0)
 
 
-async def _run_killed_command(monkeypatch, *, check: object, after: list[object]) -> ExecResult:
-    """A command that ends with SIGKILL. *check* is what the exec that looks for its container gives, *after* what the
-    API server then says about the pod, the last one from there on."""
+_KILLED_COMMAND = (b"building\n", b"", 137)
+
+
+async def _run_dying_command(
+    monkeypatch, *, check: object, after: list[object], ended: object = _KILLED_COMMAND
+) -> ExecResult:
+    """A command that ends as *ended* says. *check* is what the exec that looks for its container gives, *after* what
+    the API server then says about the pod, the last one from there on."""
     monkeypatch.setattr("carapace.sandbox.kubernetes._DEATH_REPORT_TIMEOUT_SECONDS", 0.05)
     monkeypatch.setattr("carapace.sandbox.kubernetes._DEATH_REPORT_POLL_SECONDS", 0.001)
     rt = _make_runtime()
     rt._ensure_api = AsyncMock()
     rt._resource_spec = {"limits": {"memory": "2Gi"}}
-    rt._exec_with_stdin = AsyncMock(side_effect=[check])
+    rt._exec_with_stdin = AsyncMock(side_effect=[ended, check])
     pod = MagicMock(raw=_pod_raw(_RUNNING))
-    pod.exec = AsyncMock(return_value=MagicMock(stdout=b"building\n", stderr=b"", returncode=137))
     answers = iter([pod, *(MagicMock(raw=answer) if isinstance(answer, dict) else answer for answer in after)])
     last: object = None
 
@@ -706,10 +877,10 @@ async def _run_killed_command(monkeypatch, *, check: object, after: list[object]
         return last
 
     with patch("carapace.sandbox.kubernetes.Pod.get", get):
-        result = await rt.exec("sandbox-abc-0", "nix flake check")
-    # Whatever became of the check, the command's own result stays, and the command ran once.
-    assert (result.exit_code, result.stdout) == (137, "building\n")
-    pod.exec.assert_awaited_once()
+        # With an env, like every command of the agent.
+        result = await rt.exec("sandbox-abc-0", "nix flake check", env={"A": "1"})
+    # The command and the check: whatever became of that one, the command ran once.
+    assert rt._exec_with_stdin.await_count == 2
     return result
 
 
@@ -736,39 +907,39 @@ async def _run_killed_command(monkeypatch, *, check: object, after: list[object]
     ],
 )
 async def test_an_exec_whose_container_died_says_why(check: object, died: dict, monkeypatch) -> None:
-    result = await _run_killed_command(monkeypatch, check=check, after=[died])
+    result = await _run_dying_command(monkeypatch, check=check, after=[died])
 
+    assert (result.exit_code, result.stdout) == (137, "building\n")
     assert result.container_died == "it ran out of memory (limit 2Gi)"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("after", "reason"),
+    [(_pod_raw(_OOM_KILLED), "it ran out of memory (limit 2Gi)"), (_pod_raw(_RUNNING), None)],
+)
+async def test_an_exec_that_breaks_off_says_whether_its_container_died(
+    after: dict, reason: str | None, monkeypatch
+) -> None:
+    broken_off = ExecProtocolError("exec websocket closed before the status frame")
+    result = await _run_dying_command(monkeypatch, ended=broken_off, check=_OK, after=[after])
+
+    assert (result.exit_code, result.output, result.stderr) == (1, "Error: exec protocol error", None)
+    assert result.container_died == reason
 
 
 @pytest.mark.asyncio
 async def test_a_check_that_fails_inside_the_real_websocket_client_counts_as_no_exec() -> None:
     """httpx-ws decides how an error inside an open socket arrives, so its own client raises it here."""
-
-    async def fails_without_an_exit_code(websocket: ServerConnection) -> None:
-        await websocket.send(b"\x03" + json.dumps({"status": "Failure", "message": "can't start"}).encode())
-        await websocket.wait_closed()
-
-    rt = _make_runtime()
-    subprotocols = [Subprotocol(EXEC_V5_PROTOCOL)]
-    async with (
-        serve(fails_without_an_exit_code, "127.0.0.1", 0, subprotocols=subprotocols) as server,
-        httpx.AsyncClient() as client,
-    ):
-        port = server.sockets[0].getsockname()[1]
-        api = MagicMock()
-        api.open_websocket = lambda **_kwargs: aconnect_ws(
-            f"ws://127.0.0.1:{port}", client, subprotocols=[EXEC_V5_PROTOCOL]
-        )
-
-        assert await rt._takes_exec(api, MagicMock(raw=_pod_raw(_RUNNING))) is False
+    async with _exec_server(_status_frame("can't start")) as api:
+        assert await _make_runtime()._takes_exec(api, MagicMock(raw=_pod_raw(_RUNNING))) is False
 
 
 @pytest.mark.asyncio
 async def test_the_cause_of_death_may_arrive_late(monkeypatch) -> None:
     after = [_pod_raw(_RUNNING), kr8s.ServerError("busy"), _pod_raw(_OOM_KILLED)]
 
-    result = await _run_killed_command(monkeypatch, check=_REFUSED, after=after)
+    result = await _run_dying_command(monkeypatch, check=_REFUSED, after=after)
 
     assert result.container_died == "it ran out of memory (limit 2Gi)"
 
@@ -796,7 +967,7 @@ _EARLIER_DEATH = {"terminated": {"reason": "OOMKilled", "exitCode": 137, "contai
     ],
 )
 async def test_the_other_ways_a_container_dies(after: object, reason: str, monkeypatch) -> None:
-    result = await _run_killed_command(monkeypatch, check=_REFUSED, after=[after])
+    result = await _run_dying_command(monkeypatch, check=_REFUSED, after=[after])
 
     assert result.container_died == reason
 
@@ -804,7 +975,7 @@ async def test_the_other_ways_a_container_dies(after: object, reason: str, monke
 @pytest.mark.asyncio
 @pytest.mark.parametrize("check", [_OK, TimeoutError()])
 async def test_a_killed_command_in_a_live_container_is_an_ordinary_failure(check: object, monkeypatch) -> None:
-    result = await _run_killed_command(monkeypatch, check=check, after=[_pod_raw(_RUNNING)])
+    result = await _run_dying_command(monkeypatch, check=check, after=[_pod_raw(_RUNNING)])
 
     assert result.container_died is None
 

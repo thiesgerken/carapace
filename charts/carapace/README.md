@@ -4,7 +4,7 @@ Helm chart for deploying [carapace](https://github.com/thiesgerken/carapace) on 
 
 ## Prerequisites
 
-- Kubernetes 1.29+ with [Gateway API](https://gateway-api.sigs.k8s.io/) CRDs installed
+- Kubernetes 1.30+ with [Gateway API](https://gateway-api.sigs.k8s.io/) CRDs installed
 - For the in-cluster [skill builder](../../docs/builder.md#kubernetes): nodes with user namespaces for pods (`hostUsers: false`, `procMount: Unmasked`). The chart creates its namespace `<release namespace>-builder` with Pod Security `privileged`; the release namespace works with `baseline`. Without such nodes, set `builder.enabled: false` and point `builder.externalUrl` at a builder elsewhere.
 - Helm 3
 - A **ReadWriteOnce** (RWO) StorageClass. The server gets its own data PVC and each sandbox session gets its own PVC.
