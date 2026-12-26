@@ -12,7 +12,7 @@ from typing import Literal
 
 import httpx
 import kr8s
-from httpx_ws import HTTPXWSException, WebSocketDisconnect, WebSocketUpgradeError
+from httpx_ws import HTTPXWSException, WebSocketUpgradeError
 from kr8s._api import Api
 from kr8s.asyncio.objects import Deployment, Pod, StatefulSet, new_class
 from loguru import logger
@@ -973,7 +973,8 @@ class KubernetesRuntime(ContainerRuntime):
         except kr8s.NotFoundError as exc:
             raise ContainerGoneError(f"Pod {container_id} no longer exists") from exc
         except WebSocketUpgradeError as exc:
-            # How the API server passes on that the kubelet found no running container to exec into.
+            # How the API server passes on that the kubelet found no running container to exec into, unless it had
+            # accepted the websocket already (see ExecRefusedError).
             if exc.response.status_code != 500:
                 raise
             raise ContainerGoneError(f"The container of pod {container_id} takes no exec") from exc
@@ -1080,8 +1081,8 @@ class KubernetesRuntime(ContainerRuntime):
                 return await exec_v5(ws, stdin)
             except ExecProtocolError as exc:
                 failure = exc
-            except WebSocketDisconnect as exc:
-                failure = ExecProtocolError(f"exec websocket closed before the status frame (code {exc.code})")
+            except HTTPXWSException as exc:
+                failure = ExecProtocolError(f"exec websocket ended before the status frame: {exc!r}")
         raise failure
 
     # ------------------------------------------------------------------

@@ -18,8 +18,9 @@ _STDERR = 2
 _STATUS = 3
 _CLOSE = 255
 
-# How the API server words a kubelet that refused the exec, e.g. because the container doesn't run. It accepts the v5
-# websocket before it asks the kubelet, so this arrives in the status frame, not as a failed upgrade like with v4.
+# How a refused exec reads in the status frame, e.g. because the container doesn't run. Up to Kubernetes 1.35, and for
+# nodes that don't support better, the API server accepts the v5 websocket before it asks the kubelet. Since 1.36 it
+# passes the websocket on, and the kubelet refuses the upgrade itself (HTTP 500, a WebSocketUpgradeError), as with v4.
 _REFUSED_BY_KUBELET = "unable to upgrade connection"
 
 # One websocket message per slice, so no single frame grows with the payload.

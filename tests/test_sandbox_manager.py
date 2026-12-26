@@ -607,7 +607,7 @@ class TestSandboxManagerLifecycle:
     @pytest.mark.anyio
     @pytest.mark.parametrize(
         "then",
-        ["nothing", "pod replaced", "container gone", "resumed", "suspended and resumed", "server restarted"],
+        ["nothing", "container gone", "resumed", "resume failed", "suspended and resumed", "server restarted"],
     )
     async def test_a_cold_started_sandbox_gets_its_whole_env_with_each_exec_and_none_in_its_spec(
         self, tmp_path: Path, db_factory, then: str
@@ -646,13 +646,17 @@ class TestSandboxManagerLifecycle:
 
         runtime.list_inventory.return_value = [sandbox_listing("sess-1", pod, session_id="sess-1")]
         match then:
-            case "nothing" | "pod replaced":
-                # A replaced pod keeps its name, and carapace does not notice (#550).
+            case "nothing":
+                # The same for the server as a pod Kubernetes replaced under its name, which goes unnoticed (#550).
                 pass
             case "container gone":
                 refusals = 1
             case "resumed":
                 runtime.is_running.side_effect = [False, False, True, True]
+            case "resume failed":
+                # The StatefulSet is gone, so carapace creates a new one.
+                runtime.is_running.side_effect = [False, False]
+                runtime.resume_sandbox.side_effect = RuntimeError("no StatefulSet")
             case "suspended and resumed":
                 await mgr.cleanup_session("sess-1")
                 runtime.is_running.side_effect = [False, True]
@@ -673,13 +677,16 @@ class TestSandboxManagerLifecycle:
             }
         ]
         assert token in commands[0]["HTTP_PROXY"]
-        assert runtime.resume_sandbox.await_count == ("resumed" in then)
+        assert runtime.resume_sandbox.await_count == ("resume" in then)
         # The config is all either runtime learns about the sandbox.
-        (config,) = [call.args[0] for call in runtime.create_sandbox.await_args_list]
-        assert token not in config.model_dump_json()
-        statefulset = KubernetesRuntime(server_service="carapace", instance="default")._build_statefulset_dict(config)
-        assert token not in json.dumps(statefulset)
-        assert "env" not in statefulset["spec"]["template"]["spec"]["containers"][0]
+        configs = [call.args[0] for call in runtime.create_sandbox.await_args_list]
+        assert len(configs) == (2 if then == "resume failed" else 1)
+        kubernetes = KubernetesRuntime(server_service="carapace", instance="default")
+        for config in configs:
+            assert token not in config.model_dump_json()
+            statefulset = kubernetes._build_statefulset_dict(config)
+            assert token not in json.dumps(statefulset)
+            assert "env" not in statefulset["spec"]["template"]["spec"]["containers"][0]
 
     @pytest.mark.anyio
     async def test_ensure_warm_pool_is_noop_for_docker_runtime(self, tmp_path: Path, db_factory):

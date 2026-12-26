@@ -9,6 +9,7 @@ import subprocess
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from http import HTTPStatus
 from pathlib import Path
 from typing import cast
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -18,6 +19,7 @@ import kr8s
 import pytest
 from httpx_ws import WebSocketDisconnect, WebSocketUpgradeError, aconnect_ws
 from websockets.asyncio.server import ServerConnection, serve
+from websockets.http11 import Request, Response
 from websockets.typing import Subprotocol
 
 from carapace.models.config import Config
@@ -762,15 +764,27 @@ def _status_frame(message: str) -> bytes:
 
 
 @asynccontextmanager
-async def _exec_server(*frames: bytes) -> AsyncIterator[MagicMock]:
-    """An API whose exec websocket, spoken by httpx-ws itself, answers with *frames* and closes."""
+async def _exec_server(
+    *frames: bytes, drop_connection: bool = False, refuse_upgrade: HTTPStatus | None = None
+) -> AsyncIterator[MagicMock]:
+    """An API whose exec websocket, spoken by httpx-ws itself, answers with *frames* and closes.
+
+    With *drop_connection* the TCP connection ends without a close frame; *refuse_upgrade* answers with that HTTP
+    status instead of a websocket.
+    """
+
+    def process_request(connection: ServerConnection, _request: Request) -> Response | None:
+        return None if refuse_upgrade is None else connection.respond(refuse_upgrade, "refused")
 
     async def answer(websocket: ServerConnection) -> None:
         for frame in frames:
             await websocket.send(frame)
+        if drop_connection:
+            websocket.transport.abort()
 
+    subprotocols = [Subprotocol(EXEC_V5_PROTOCOL)]
     async with (
-        serve(answer, "127.0.0.1", 0, subprotocols=[Subprotocol(EXEC_V5_PROTOCOL)]) as server,
+        serve(answer, "127.0.0.1", 0, subprotocols=subprotocols, process_request=process_request) as server,
         httpx.AsyncClient() as client,
     ):
         port = server.sockets[0].getsockname()[1]
@@ -789,7 +803,22 @@ async def _exec_with_env(api: MagicMock) -> ExecResult:
 
 
 @pytest.mark.asyncio
-async def test_an_exec_with_env_the_kubelet_refuses_means_the_container_is_gone() -> None:
+@pytest.mark.parametrize(
+    ("status", "error"),
+    [(HTTPStatus.INTERNAL_SERVER_ERROR, ContainerGoneError), (HTTPStatus.FORBIDDEN, WebSocketUpgradeError)],
+)
+async def test_a_refused_upgrade_of_an_exec_with_env_means_the_container_is_gone_only_on_a_500(
+    status: HTTPStatus, error: type[Exception]
+) -> None:
+    """Since Kubernetes 1.36 the kubelet itself answers the upgrade."""
+    async with _exec_server(refuse_upgrade=status) as api:
+        with pytest.raises(error):
+            await _exec_with_env(api)
+
+
+@pytest.mark.asyncio
+async def test_a_refusal_in_the_status_frame_means_the_container_is_gone() -> None:
+    """Up to Kubernetes 1.35 the API server accepts the websocket before it asks the kubelet."""
     refusal = 'Internal error occurred: unable to upgrade connection: container not found ("sandbox")'
     async with _exec_server(b"\x01", _status_frame(refusal)) as api:
         with pytest.raises(ContainerGoneError):
@@ -798,18 +827,19 @@ async def test_an_exec_with_env_the_kubelet_refuses_means_the_container_is_gone(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "frames",
+    ("frames", "drop_connection"),
     [
-        pytest.param([b"\x01out", _status_frame("Internal error occurred: unexpected EOF")], id="no exit code"),
-        pytest.param([b"\x01out"], id="closed before the status"),
-        pytest.param([b"\x04resize"], id="unknown channel"),
+        pytest.param([b"\x01out", _status_frame("Internal error occurred: unexpected EOF")], False, id="no exit code"),
+        pytest.param([b"\x01out"], False, id="closed before the status"),
+        pytest.param([b"\x01out"], True, id="connection lost"),
+        pytest.param([b"\x04resize"], False, id="unknown channel"),
     ],
 )
 async def test_an_exec_with_env_that_breaks_off_is_unfinished_and_does_not_run_again(
-    frames: list[bytes], monkeypatch
+    frames: list[bytes], drop_connection: bool, monkeypatch
 ) -> None:
     monkeypatch.setattr(KubernetesRuntime, "_container_death", AsyncMock(return_value=None))
-    async with _exec_server(*frames) as api:
+    async with _exec_server(*frames, drop_connection=drop_connection) as api:
         result = await _exec_with_env(api)
 
     assert (result.exit_code, result.output, result.stderr) == (1, "Error: exec protocol error", None)
