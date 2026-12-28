@@ -162,7 +162,7 @@ Behavior:
 - rejects payloads larger than `notifications.max_payload_bytes`
 - uses `notifications.delivery_ttl_seconds` as push TTL for alerts; a `notification_clear` gets at least 24 hours, so that it still reaches a phone that dozed for longer than an alert lives
 - sends clears at normal urgency: a dozing phone closes the notification when it next wakes up
-- sets no `Topic` header, although a clear could then replace an alert that is still on its way: FCM keeps [four collapse keys per registration token](https://firebase.google.com/docs/cloud-messaging/customize-messages/collapsible-message-types) and drops others at random, which could cost a sleeping phone real alerts
+- sets no `Topic` header, although a clear could then replace an alert that is still on its way: FCM keeps [four collapse keys per registration token](https://firebase.google.com/docs/cloud-messaging/customize-messages/collapsible-message-types) and doesn't say which ones. That page doesn't say either whether web push topics count towards the limit. If they do, a sleeping phone could lose real alerts
 
 Payload shape includes:
 
