@@ -20,7 +20,7 @@ carapace also keeps a separate notification state for each session. This state i
 
 The notification system has two separate concerns:
 
-- subscription and delivery state: subscriptions in the `notification_subscriptions` database table, the generated VAPID key under `$CARAPACE_DATA_DIR/notifications/`
+- subscription and delivery state: subscriptions in the `notification_subscriptions` database table, pushes that still need a [clear](#suppression-and-clear-behavior) in `pending_notifications`, the generated VAPID key under `$CARAPACE_DATA_DIR/notifications/`
 - interactive presence, tracked in memory so the server can suppress or clear notifications when a session is already being handled
 
 ### Calls for attention
@@ -140,12 +140,15 @@ flowchart TD
 
 When `is_session_actively_handled(session_id)` is false, the router checks each device's preferences for the alert. A `notification_clear` goes to the devices that received the original notification.
 
-Pending notification ids are cleared when the session becomes active again, including:
+The `pending_notifications` table holds one row per session, notification id and subscription for every push the push service accepted. A clear removes the rows of the devices whose push service accepted it; a rejected one stays pending, and the next event below sends it again. The rows outlast a restart, and the session doesn't have to be loaded for its clear. They go when the session or the subscription is deleted.
+
+Pending notifications are cleared when the session becomes active again or ends, including:
 
 - a new user message in the session
 - a web presence heartbeat that marks the session active
 - a websocket reconnect that marks the session active
 - escalation resolution
+- archiving or deleting the session
 
 ## Delivery behavior
 
@@ -157,7 +160,9 @@ Behavior:
 - deletes subscriptions on `404` or `410`
 - retries `429` and transient transport errors with exponential backoff
 - rejects payloads larger than `notifications.max_payload_bytes`
-- uses `notifications.delivery_ttl_seconds` as push TTL
+- uses `notifications.delivery_ttl_seconds` as push TTL for alerts; a `notification_clear` gets at least 24 hours, so that it still reaches a phone that dozed for longer than an alert lives
+- sends clears at normal urgency: a dozing phone closes the notification when it next wakes up
+- sets no `Topic` header, although a clear could then replace an alert that is still on its way: FCM keeps [four collapse keys per registration token](https://firebase.google.com/docs/cloud-messaging/customize-messages/collapsible-message-types) and drops others at random, which could cost a sleeping phone real alerts
 
 Payload shape includes:
 
@@ -271,6 +276,7 @@ The web client also posts REST presence heartbeats alongside the WebSocket conne
 ## Current limitations
 
 - Browser push still depends on secure-context support in the current browser or installed PWA.
+- On iOS, clears may cost the device its subscription: a clear shows nothing, and Safari may revoke the subscription of a site that receives such silent pushes.
 - Notification clicks currently route back into the session view, but there is no richer in-app notification center or foreground toast layer yet.
 
 ## Related docs

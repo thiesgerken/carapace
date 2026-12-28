@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, call, patch
 
 import pytest
 
@@ -495,19 +495,10 @@ async def test_a_run_queued_during_a_compaction_of_an_idle_session_starts_after_
         assert turns.prompts == [["mail 1"]]
 
 
-def _pushes_waiting(engine: SessionEngine, active: ActiveSession) -> list[str]:
-    """A pending push of the previous turn; returns the ids of the pushes the router clears from now on."""
+def _clears(engine: SessionEngine) -> AsyncMock:
+    """The router's clears from now on."""
     engine._notification_router = AsyncMock()
-    engine._notification_router.clear_notifications = AsyncMock(
-        return_value=SimpleNamespace(delivered_subscription_ids={"sub-1"})
-    )
-    active.pending_notifications = {"done:previous": {"sub-1"}}
-    cleared: list[str] = []
-    engine._notification_router.clear_notifications.side_effect = lambda **kwargs: (
-        cleared.append(kwargs["notif_id"]),
-        SimpleNamespace(delivered_subscription_ids={"sub-1"}),
-    )[1]
-    return cleared
+    return engine._notification_router.clear_notifications
 
 
 @pytest.mark.parametrize(("queued", "clears"), [("message", True), ("run", False)])
@@ -523,27 +514,29 @@ async def test_a_turn_the_queue_starts_clears_pending_pushes_unless_only_runs_wa
             await engine.submit_run(sid, _run("mail 1"))
         else:
             await engine.send_message(sid, _text("second"))
-        cleared = _pushes_waiting(engine, active)
+        clears_all = call(session_id=sid, notif_id=None)
+        clear = _clears(engine)
 
         turns.release.set()
         await _until(lambda: len(turns.prompts) == 2)
         # Claiming the queued turn scheduled the clear with the session's other background work.
         await asyncio.gather(*tuple(active._pending_sends))
 
-        assert ("done:previous" in cleared) == clears
+        assert (clears_all in clear.await_args_list) == clears
 
 
 @pytest.mark.anyio
 async def test_a_run_starting_a_turn_leaves_pending_pushes_and_a_retry_clears_them(tmp_path: Path, db_factory) -> None:
     async with _session(tmp_path, db_factory) as (engine, active, turns):
         sid = active.state.session_id
-        cleared = _pushes_waiting(engine, active)
+        clears_all = call(session_id=sid, notif_id=None)
+        clear = _clears(engine)
 
         await engine.submit_run(sid, _run("mail 1"))
         await _until(lambda: turns.prompts)
-        assert "done:previous" not in cleared
+        assert clears_all not in clear.await_args_list
 
         turns.release.set()
         await _finish_turn(active)
         await engine.retry_latest_turn(sid)
-        assert "done:previous" in cleared
+        assert clears_all in clear.await_args_list

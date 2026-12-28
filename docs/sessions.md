@@ -56,6 +56,7 @@ Sessions are stored in carapace's database (`database/models.py`), one table per
 | `session_spans`        | Timing spans of finished turns (see [debug-view.md](debug-view.md#timeline))                              |
 | `session_compaction`   | Compaction summary tree (see [compaction.md](compaction.md#data-model))                                   |
 | `session_audit`        | Security audit trail (sentinel verdicts, decisions)                                                       |
+| `pending_notifications` | Pushes that devices may still show (see [notifications.md](notifications.md#suppression-and-clear-behavior)) |
 | `session_sentinel`, `session_action_log` | Sentinel state: shadow conversation and action log                                      |
 
 `$CARAPACE_DATA_DIR/sessions/<session_id>/` holds a session's files: sent and uploaded files (`files/`), the Docker runtime's workspace (`workspace/`), and the in-flight LLM request (`llm_activity.yaml`). Deleting a session removes its rows (by foreign-key cascade) and this directory.

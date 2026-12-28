@@ -1,18 +1,29 @@
 from __future__ import annotations
 
 import base64
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
 from py_vapid import Vapid01
 from pywebpush import WebPushException
+from sqlalchemy import select
 
+from carapace.database.models import PendingNotificationRow
 from carapace.notifications.models import NotificationPreferences, NotificationsConfig, NotificationSubscription
 from carapace.notifications.presence import NotificationPresenceRegistry
-from carapace.notifications.router import NotificationDeliveryResult, NotificationPayload, NotificationRouter
+from carapace.notifications.router import (
+    NotificationDeliveryResult,
+    NotificationKind,
+    NotificationPayload,
+    NotificationRouter,
+)
 from carapace.notifications.sender import WebPushSender
 from carapace.notifications.store import NotificationStore
 from carapace.notifications.vapid import derive_vapid_public_key, ensure_vapid_config
+from carapace.session.manager import SessionManager
+from tests.session_helpers import _router_to_a_phone
 
 
 def _generated_private_key_pem() -> str:
@@ -353,6 +364,62 @@ async def test_notification_router_dispatch_test_targets_single_subscription(db_
     assert payload.notif_id == f"test:{subscription.id}"
 
 
+async def test_a_clear_the_push_service_rejects_stays_pending(tmp_path, db_factory) -> None:
+    sid = SessionManager(db_factory, tmp_path).create_session("user", user="thies").session_id
+    router, push_service = _router_to_a_phone(db_factory)
+    await router.dispatch_foreground(session_id=sid, event_index=1, title="", reason="")
+    await router.dispatch_foreground(session_id=sid, event_index=4, title="", reason="")
+    push_service.sent.clear()
+
+    push_service.rejects = True
+    await router.clear_notifications(session_id=sid, notif_id=f"fg:{sid}:1")
+    push_service.rejects = False
+    await router.clear_notifications(session_id=sid)
+    await router.clear_notifications(session_id=sid)
+
+    assert push_service.sent == [
+        ("notification_clear", f"fg:{sid}:1"),
+        ("notification_clear", f"fg:{sid}:1"),
+        ("notification_clear", f"fg:{sid}:4"),
+    ]
+
+
+async def test_a_push_the_push_service_rejects_is_not_pending(tmp_path, db_factory) -> None:
+    sid = SessionManager(db_factory, tmp_path).create_session("user", user="thies").session_id
+    router, push_service = _router_to_a_phone(db_factory)
+    push_service.rejects = True
+
+    await router.dispatch_foreground(session_id=sid, event_index=1, title="", reason="")
+
+    assert NotificationStore(db_factory).list_pending(session_id=sid) == {}
+
+
+@pytest.mark.parametrize("gone", ["session", "subscription"])
+@pytest.mark.parametrize("when", ["before it is recorded", "after it is recorded"])
+def test_a_pending_push_goes_with_its_session_or_subscription(tmp_path, db_factory, gone: str, when: str) -> None:
+    sessions = SessionManager(db_factory, tmp_path)
+    sid = sessions.create_session("user", user="thies").session_id
+    _router_to_a_phone(db_factory)
+    store = NotificationStore(db_factory)
+    [phone] = store.list_subscriptions(user="thies")
+
+    def record() -> None:
+        store.add_pending(session_id=sid, notif_id="fg:1", subscription_ids={phone.id})
+
+    def drop() -> None:
+        if gone == "session":
+            sessions.delete_session(sid)
+        else:
+            store.delete_subscription(phone.id)
+
+    steps: list[Callable[[], None]] = [drop, record] if when == "before it is recorded" else [record, drop]
+    for step in steps:
+        step()
+
+    with db_factory() as db:
+        assert db.scalars(select(PendingNotificationRow)).all() == []
+
+
 async def test_web_push_sender_deletes_expired_subscription(db_factory) -> None:
     store = NotificationStore(db_factory)
     now = datetime.now(tz=UTC)
@@ -521,3 +588,36 @@ async def test_web_push_sender_passes_parsed_vapid_key_to_pywebpush(db_factory) 
 
     assert sent is True
     assert isinstance(captured_private_key, Vapid01)
+
+
+@pytest.mark.parametrize(
+    ("kind", "alert_ttl", "expected"),
+    [
+        ("attended_turn_completed", 600, 600),
+        ("notification_clear", 600, 86_400),
+        # A clear must not expire before the alert it closes.
+        ("notification_clear", 172_800, 172_800),
+    ],
+)
+async def test_web_push_sender_gives_a_clear_more_time_than_an_alert(
+    db_factory, kind: NotificationKind, alert_ttl: int, expected: int
+) -> None:
+    _router_to_a_phone(db_factory)
+    store = NotificationStore(db_factory)
+    [phone] = store.list_subscriptions(user="thies")
+    push = MagicMock()
+    sender = WebPushSender(
+        store=store,
+        vapid_private_key=_generated_private_key_pem(),
+        vapid_subject="mailto:test@example.com",
+        timeout_seconds=10,
+        retry_attempts=0,
+        retry_backoff_seconds=0,
+        max_payload_bytes=4096,
+        delivery_ttl_seconds=alert_ttl,
+        push_func=push,
+    )
+
+    await sender.send(phone, NotificationPayload(kind=kind, notif_id="n", title="", body="", session_id="s"))
+
+    assert push.call_args.kwargs["ttl"] == expected

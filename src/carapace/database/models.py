@@ -179,6 +179,20 @@ class SessionRow(Base):
     )
 
 
+class PendingNotificationRow(Base):
+    """A push a device may still show: the push service took it, and not yet its clear."""
+
+    __tablename__ = "pending_notifications"
+
+    session_id: Mapped[str] = mapped_column(
+        String(256), ForeignKey("sessions.session_id", ondelete="CASCADE"), primary_key=True
+    )
+    notif_id: Mapped[str] = mapped_column(String(256), primary_key=True)
+    subscription_id: Mapped[str] = mapped_column(
+        String(256), ForeignKey("notification_subscriptions.id", ondelete="CASCADE"), primary_key=True
+    )
+
+
 class SessionHistoryRow(Base):
     __tablename__ = "session_history"
 

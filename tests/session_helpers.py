@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from datetime import timedelta
 from pathlib import Path
 from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -23,6 +24,10 @@ from carapace.models.git import LeftOutPaths
 from carapace.models.session import SessionBudget, SessionState, TurnTrigger
 from carapace.models.tooling import ToolResult
 from carapace.models.user import UserConfig
+from carapace.notifications.models import NotificationPreferences, NotificationSubscription
+from carapace.notifications.presence import NotificationPresenceRegistry
+from carapace.notifications.router import NotificationPayload, NotificationRouter
+from carapace.notifications.store import NotificationStore
 from carapace.sandbox.manager import SandboxManager
 from carapace.security.context import ApprovalSource, ApprovalVerdict
 from carapace.security.sentinel import Sentinel
@@ -308,6 +313,42 @@ def _make_engine(
         user_enabled=lambda _user: True,
         model_factory=lambda _name, *, user: TestModel(),
     )
+
+
+class _FakePushService:
+    """Takes every push, or rejects every one, and records its kind and notification id."""
+
+    def __init__(self) -> None:
+        self.rejects = False
+        self.sent: list[tuple[str, str]] = []
+
+    async def send_batch(
+        self, subscriptions: list[NotificationSubscription], payload: NotificationPayload
+    ) -> dict[str, bool]:
+        self.sent.append((payload.kind, payload.notif_id))
+        return {subscription.id: not self.rejects for subscription in subscriptions}
+
+
+def _router_to_a_phone(session_factory) -> tuple[NotificationRouter, _FakePushService]:
+    """A router that knows one device of thies; a second one on the same database stands for a restarted server."""
+    store = NotificationStore(session_factory)
+    store.upsert_subscription(
+        user="thies",
+        endpoint="https://push.example.test/phone",
+        p256dh="key",
+        auth="auth",
+        device_name="Phone",
+        notification_prefs=NotificationPreferences(),
+        ttl=timedelta(days=30),
+    )
+    push_service = _FakePushService()
+    router = NotificationRouter(
+        store=store,
+        presence=NotificationPresenceRegistry(ttl=timedelta(seconds=60)),
+        sender=push_service,
+        owner_for_session=lambda _session_id: "thies",
+    )
+    return router, push_service
 
 
 def owned_session(sessions: SessionManager, session_id: str, user: str) -> None:

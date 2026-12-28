@@ -87,7 +87,7 @@ class SessionApprovalMixin:
     if TYPE_CHECKING:
 
         async def _broadcast(self, active: ActiveSession, method: str, *args: Any, **kwargs: Any) -> None: ...
-        async def _clear_pending_notification(self, active: ActiveSession, session_id: str, notif_id: str) -> None: ...
+        async def clear_pending_notifications(self, session_id: str, notif_id: str | None = None) -> None: ...
         def _session_changed(self, session_id: str) -> None: ...
         async def request_opened(self, active: ActiveSession) -> None: ...
         async def requests_closed(self, active: ActiveSession) -> None: ...
@@ -173,9 +173,7 @@ class SessionApprovalMixin:
                     span("wait", subject, reason=_WAIT_REASONS[kind]),
                     active.escalation_waiters.waiting(request_id) as answer,
                 ):
-                    await self._announce_escalation(
-                        active, session_id, request_id, notif_id, subject, kind, cmd, context
-                    )
+                    await self._announce_escalation(active, session_id, request_id, subject, kind, cmd, context)
                     self._session_changed(session_id)
                     await self.request_opened(active)
                     response = await answer
@@ -197,7 +195,7 @@ class SessionApprovalMixin:
                 active.pending_escalations = [p for p in active.pending_escalations if p["request_id"] != request_id]
                 self._session_changed(session_id)
                 await self.requests_closed(active)
-                await self._clear_pending_notification(active, session_id, notif_id)
+                await self.clear_pending_notifications(session_id, notif_id)
             if response is None:
                 return None
             return UserEscalationDecision(
@@ -242,7 +240,6 @@ class SessionApprovalMixin:
         active: ActiveSession,
         session_id: str,
         request_id: str,
-        notif_id: str,
         subject: str,
         kind: str,
         cmd: str,
@@ -340,14 +337,12 @@ class SessionApprovalMixin:
             await self._broadcast(active, "on_domain_access_approval_request", request_id, subject, cmd)
 
         if self._notification_router is not None:
-            delivered = await self._notification_router.dispatch_escalation(
+            await self._notification_router.dispatch_escalation(
                 session_id=session_id,
                 request_id=request_id,
                 title="Action Required",
                 body=_escalation_notification_body(subject, kind),
             )
-            if delivered.delivered_subscription_ids:
-                active.pending_notifications[notif_id] = delivered.delivered_subscription_ids
 
     def _record_boundary_row(
         self,

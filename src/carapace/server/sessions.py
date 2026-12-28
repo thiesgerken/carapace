@@ -528,6 +528,7 @@ async def archive_session(session_id: str) -> None:
         raise
 
     server._engine.deactivate(session_id)
+    await server._engine.clear_pending_notifications(session_id)
     await server._engine.sandbox_mgr.destroy_session(session_id)
 
 
@@ -628,6 +629,7 @@ async def update_session(
 
         if archive_changed and archive_now:
             server._engine.deactivate(session_id)
+            await server._engine.clear_pending_notifications(session_id)
             await server._engine.sandbox_mgr.destroy_session(session_id)
 
     if body.title is not None:
@@ -710,6 +712,8 @@ async def delete_session(
             await server._session_archive.delete_session_archive(state)
         except Exception as exc:
             logger.warning(f"Session archive delete failed for {session_id}: {exc}")
+    # Before the rows go: they say which devices still show a push.
+    await server._engine.clear_pending_notifications(session_id)
     if not server._engine.session_mgr.delete_session(session_id):
         raise HTTPException(status_code=404, detail="Session not found")
 

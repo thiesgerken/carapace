@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import delete, select
 
 from ..database.engine import SessionFactory, affected_rows, saving_secrets
-from ..database.models import NotificationSubscriptionRow
+from ..database.models import NotificationSubscriptionRow, PendingNotificationRow, SessionRow
 from .models import NotificationPreferences, NotificationSubscription
 
 
@@ -78,6 +78,48 @@ class NotificationStore:
             for row in rows:
                 db.delete(row)
         return deleted
+
+    def add_pending(self, *, session_id: str, notif_id: str, subscription_ids: set[str]) -> None:
+        with self._session_factory.begin() as db:
+            # The user can delete the session or unsubscribe a device while the push is on its way.
+            still_there = db.scalars(
+                select(NotificationSubscriptionRow.id)
+                .join(SessionRow, SessionRow.session_id == session_id)
+                .where(NotificationSubscriptionRow.id.in_(subscription_ids))
+            ).all()
+            for subscription_id in still_there:
+                # merge: a rewound session can reuse the id of a push whose clear was rejected.
+                db.merge(
+                    PendingNotificationRow(session_id=session_id, notif_id=notif_id, subscription_id=subscription_id)
+                )
+
+    def list_pending(
+        self, *, session_id: str, notif_id: str | None = None
+    ) -> dict[str, list[NotificationSubscription]]:
+        """The devices that may still show each of the session's pushes, or only *notif_id*, by notification id."""
+        stmt = (
+            select(PendingNotificationRow.notif_id, NotificationSubscriptionRow)
+            .join(NotificationSubscriptionRow, NotificationSubscriptionRow.id == PendingNotificationRow.subscription_id)
+            .where(PendingNotificationRow.session_id == session_id)
+            .order_by(PendingNotificationRow.notif_id, NotificationSubscriptionRow.id)
+        )
+        if notif_id is not None:
+            stmt = stmt.where(PendingNotificationRow.notif_id == notif_id)
+        pending: dict[str, list[NotificationSubscription]] = {}
+        with self._session_factory() as db:
+            for pending_id, row in db.execute(stmt):
+                pending.setdefault(pending_id, []).append(_to_model(row))
+        return pending
+
+    def remove_pending(self, *, session_id: str, notif_id: str, subscription_ids: set[str]) -> None:
+        with self._session_factory.begin() as db:
+            db.execute(
+                delete(PendingNotificationRow).where(
+                    PendingNotificationRow.session_id == session_id,
+                    PendingNotificationRow.notif_id == notif_id,
+                    PendingNotificationRow.subscription_id.in_(subscription_ids),
+                )
+            )
 
     def upsert_subscription(
         self,

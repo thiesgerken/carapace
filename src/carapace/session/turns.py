@@ -42,7 +42,7 @@ from ..llm import DisabledModelError, ProviderCompaction
 from ..models.config import Config
 from ..models.session import ModelType
 from ..models.tooling import ToolCallCallback, ToolResult
-from ..notifications.router import NotificationRouter, TurnOutcomeKind, build_turn_outcome_notification_id
+from ..notifications.router import NotificationRouter, TurnOutcomeKind
 from ..sandbox.manager import SandboxManager
 from ..sandbox.runtime import SandboxDiedError
 from ..security.context import (
@@ -965,7 +965,7 @@ class SessionTurnMixin(SessionTurnHost):
             active.asked_for_attention and notification_kind != "unattended_turn_failed"
         )
         if self._notification_router is not None and not no_answer and not quiet:
-            delivered = await self._notification_router.dispatch_turn_outcome(
+            await self._notification_router.dispatch_turn_outcome(
                 session_id=session_id,
                 assistant_event_index=assistant_event_index,
                 # A user wants their own message as context. An automation's prompt is boilerplate, attended
@@ -975,9 +975,6 @@ class SessionTurnMixin(SessionTurnHost):
                 title=title,
                 body=_truncate_for_log(output, 160),
             )
-            if delivered.delivered_subscription_ids:
-                notif_id = build_turn_outcome_notification_id(session_id, assistant_event_index, notification_kind)
-                active.pending_notifications[notif_id] = delivered.delivered_subscription_ids
 
         if output.startswith("Unexpected agent output type:"):
             await self._broadcast(active, "on_error", output, turn_id=turn_id)
@@ -1050,7 +1047,7 @@ class SessionTurnMixin(SessionTurnHost):
             and active.state.visibility == "foreground"
         ):
             terminal_event_index = len(self._session_mgr.load_events(session_id)) - 1
-            delivered = await self._notification_router.dispatch_turn_outcome(
+            await self._notification_router.dispatch_turn_outcome(
                 session_id=session_id,
                 assistant_event_index=terminal_event_index,
                 # The error the automation ended with, past its prompt and tool calls.
@@ -1059,13 +1056,6 @@ class SessionTurnMixin(SessionTurnHost):
                 title="Automation Failed",
                 body=_truncate_for_log(terminal_message, 160),
             )
-            if delivered.delivered_subscription_ids:
-                notif_id = build_turn_outcome_notification_id(
-                    session_id,
-                    terminal_event_index,
-                    "unattended_turn_failed",
-                )
-                active.pending_notifications[notif_id] = delivered.delivered_subscription_ids
         # Unlike ``done``, the error that follows carries no usage: refresh the gauges, which show
         # the reached budget right when the user goes to raise it.
         await self._broadcast_status(active, agent_running=False)
