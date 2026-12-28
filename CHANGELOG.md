@@ -1,5 +1,15 @@
 # CHANGELOG
 
+## v0.245.4 (2026-12-28)
+
+### 🐛 Fix a bug
+
+- fix: Clear pushes after a restart and on phones that slept
+
+### 📝 Add or update documentation
+
+- docs: Say that FCM's collapse key limit may not cover web push topics
+
 ## v0.245.3 (2026-12-26)
 
 ### 🐛 Fix a bug
