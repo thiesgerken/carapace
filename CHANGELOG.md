@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## v0.245.5 (2026-12-28)
+
+### ⬆️ Upgrade dependencies
+
+- chore: upgrade diff to 10.0.1
+- chore: upgrade @fontsource/noto-emoji to 6.0.0
+
 ## v0.245.4 (2026-12-28)
 
 ### 🐛 Fix a bug
