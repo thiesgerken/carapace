@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from typing import Literal, Protocol
@@ -178,18 +179,17 @@ class NotificationRouter:
             suppress_when_active=True,
         )
 
-    async def clear_notifications(
-        self,
-        *,
-        session_id: str,
-        notif_id: str,
-        subscription_ids: set[str] | None = None,
-    ) -> NotificationDeliveryResult:
-        subscriptions = self._subscriptions_for_session(session_id)
-        if subscription_ids is not None:
-            subscriptions = [subscription for subscription in subscriptions if subscription.id in subscription_ids]
-        if not subscriptions:
-            return NotificationDeliveryResult(attempted_subscription_ids=set(), delivered_subscription_ids=set())
+    async def clear_notifications(self, *, session_id: str, notif_id: str | None = None) -> None:
+        """Close the session's pushes, or only *notif_id*, on the devices that got them.
+
+        A push whose clear the push service rejects stays pending for the next call.
+        """
+        pending = self._store.list_pending(session_id=session_id, notif_id=notif_id)
+        await asyncio.gather(
+            *(self._clear(session_id, pending_id, subscriptions) for pending_id, subscriptions in pending.items())
+        )
+
+    async def _clear(self, session_id: str, notif_id: str, subscriptions: list[NotificationSubscription]) -> None:
         results = await self._sender.send_batch(
             subscriptions,
             NotificationPayload(
@@ -201,12 +201,14 @@ class NotificationRouter:
             ),
         )
         delivery = _delivery_result(subscriptions, results)
+        self._store.remove_pending(
+            session_id=session_id, notif_id=notif_id, subscription_ids=delivery.delivered_subscription_ids
+        )
         logger.info(
             f"Notification clear session={session_id} notif_id={notif_id}"
             + f" delivered={len(delivery.delivered_subscription_ids)}"
             + f" subscriptions={len(delivery.attempted_subscription_ids)}"
         )
-        return delivery
 
     async def dispatch_test(self, *, subscription: NotificationSubscription) -> bool:
         device_name = subscription.device_name or "this browser"
@@ -250,6 +252,11 @@ class NotificationRouter:
 
         results = await self._sender.send_batch(subscriptions, payload)
         delivery = _delivery_result(subscriptions, results)
+        self._store.add_pending(
+            session_id=session_id,
+            notif_id=payload.notif_id,
+            subscription_ids=delivery.delivered_subscription_ids,
+        )
         logger.info(
             f"Notification dispatch session={session_id} kind={kind}"
             + f" notif_id={payload.notif_id} delivered={len(delivery.delivered_subscription_ids)}"

@@ -35,6 +35,7 @@ from tests.session_helpers import (
     _FakeSubscriber,
     _make_engine,
     _patch_sentinel,
+    _router_to_a_phone,
     _until,
     _without_timestamp,
     _without_timestamps,
@@ -907,13 +908,9 @@ def test_submit_message_clears_pending_turn_notifications(tmp_path: Path, db_fac
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
         engine._notification_router = AsyncMock()
-        engine._notification_router.clear_notifications = AsyncMock(
-            return_value=type("Delivery", (), {"delivered_subscription_ids": {"sub-1"}})()
-        )
         state = engine.session_mgr.create_session("user", user="thies")
         sid = state.session_id
-        active = engine.get_or_activate(sid)
-        active.pending_notifications = {"done:test:1:attended_turn_completed": {"sub-1"}}
+        engine.get_or_activate(sid)
 
         async def _noop_run_turn(*_args: Any, **_kwargs: Any) -> None:
             return None
@@ -923,12 +920,7 @@ def test_submit_message_clears_pending_turn_notifications(tmp_path: Path, db_fac
         await engine.send_message(sid, TurnMessage(content="hello"))
         await asyncio.sleep(0)
 
-        engine._notification_router.clear_notifications.assert_awaited_once_with(
-            session_id=sid,
-            notif_id="done:test:1:attended_turn_completed",
-            subscription_ids={"sub-1"},
-        )
-        assert active.pending_notifications == {}
+        engine._notification_router.clear_notifications.assert_awaited_once_with(session_id=sid, notif_id=None)
 
     with _patch_sentinel():
         asyncio.run(_run())
@@ -938,12 +930,6 @@ def test_escalation_callback_dispatches_and_clears_notification(tmp_path: Path, 
     async def _run() -> None:
         engine = _make_engine(tmp_path, session_factory=db_factory)
         engine._notification_router = AsyncMock()
-        engine._notification_router.dispatch_escalation = AsyncMock(
-            return_value=type("Delivery", (), {"delivered_subscription_ids": {"sub-1"}})()
-        )
-        engine._notification_router.clear_notifications = AsyncMock(
-            return_value=type("Delivery", (), {"delivered_subscription_ids": {"sub-1"}})()
-        )
         sid = engine.session_mgr.create_session("user", user="thies").session_id
         active = engine.get_or_activate(sid)
         callback = engine._make_escalation_cb(active)
@@ -962,9 +948,7 @@ def test_escalation_callback_dispatches_and_clears_notification(tmp_path: Path, 
         engine._notification_router.clear_notifications.assert_awaited_once_with(
             session_id=sid,
             notif_id=f"esc:{sid}:{pending['request_id']}",
-            subscription_ids={"sub-1"},
         )
-        assert active.pending_notifications == {}
 
     with _patch_sentinel():
         asyncio.run(_run())
@@ -993,8 +977,32 @@ def test_finalize_answered_turn_dispatches_attended_notification(tmp_path: Path,
             title="Session Update",
             body="done",
         )
-        assert active.pending_notifications == {f"done:{sid}:1:attended_turn_completed": {"sub-1"}}
         await _drain_background_tasks(active)
+
+    with _patch_sentinel():
+        asyncio.run(_run())
+
+
+def test_a_restarted_server_clears_the_pushes_sent_before(tmp_path: Path, db_factory):
+    async def _run() -> None:
+        engine = _make_engine(tmp_path, session_factory=db_factory)
+        engine._notification_router, _ = _router_to_a_phone(db_factory)
+        sid = engine.session_mgr.create_session("user", user="thies").session_id
+        active = engine.get_or_activate(sid)
+        engine.session_mgr.append_events(sid, [{"role": "user", "content": "hello"}])
+        await engine._finalize_answered_turn(
+            active, sid, [], "done", "", turn_id="t1", turn_event_start=0, opened_by_user=True
+        )
+        await _drain_background_tasks(active)
+
+        restarted = _make_engine(tmp_path, session_factory=db_factory)
+        restarted._notification_router, push_service = _router_to_a_phone(db_factory)
+        await restarted.clear_pending_notifications(sid)
+        await restarted.clear_pending_notifications(sid)
+
+        # Once: the push service took the clear, so nothing is left for the second call.
+        assert push_service.sent == [("notification_clear", f"done:{sid}:1:attended_turn_completed")]
+        assert restarted.get_active(sid) is None
 
     with _patch_sentinel():
         asyncio.run(_run())
@@ -1065,12 +1073,11 @@ def test_a_turn_in_a_background_session_sends_no_outcome_notification(tmp_path: 
 
 
 def _foreground_router(subscriptions: set[str] | None = None) -> AsyncMock:
-    """A router whose came-forward push reaches *subscriptions* (default: one), and whose clears reach them too."""
+    """A router whose came-forward push reaches *subscriptions* (default: one)."""
     reached = {"sub-1"} if subscriptions is None else subscriptions
     delivery = NotificationDeliveryResult(attempted_subscription_ids=reached, delivered_subscription_ids=reached)
     router = AsyncMock()
     router.dispatch_foreground = AsyncMock(return_value=delivery)
-    router.clear_notifications = AsyncMock(return_value=delivery)
     return router
 
 
@@ -1099,7 +1106,6 @@ def test_a_call_for_attention_pushes_once_unless_another_push_announces_it(tmp_p
 
         # A plain tool approval has no push of its own, so carapace's move announces it.
         await engine.set_visibility(sid, "foreground", actor="system", cause="needs_approval")
-        approval_move = last_event()
         router.dispatch_foreground.assert_awaited_once_with(
             session_id=sid, event_index=last_event(), title="Mail triage", reason="Needs approval"
         )
@@ -1115,10 +1121,6 @@ def test_a_call_for_attention_pushes_once_unless_another_push_announces_it(tmp_p
             title="Mail triage",
             reason="The plumber's invoice needs your approval",
         )
-        assert active.pending_notifications == {
-            f"fg:{sid}:{approval_move}": {"sub-1"},
-            f"fg:{sid}:{last_event()}": {"sub-1"},
-        }
         assert active.asked_for_attention
         await _drain_background_tasks(active)
 
@@ -1152,14 +1154,10 @@ def test_the_approval_push_is_cleared_when_carapace_sends_the_session_back(tmp_p
 
         await engine.set_visibility(sid, "foreground", actor="system", cause="needs_approval")
         notif_id = f"fg:{sid}:{len(engine.session_mgr.load_events(sid)) - 1}"
-        assert active.pending_notifications == {notif_id: {"sub-1"}}
 
         await engine.set_visibility(sid, "background", actor="system")
 
-        router.clear_notifications.assert_awaited_once_with(
-            session_id=sid, notif_id=notif_id, subscription_ids={"sub-1"}
-        )
-        assert active.pending_notifications == {}
+        router.clear_notifications.assert_awaited_once_with(session_id=sid, notif_id=notif_id)
         assert active.approval_notification is None
         await _drain_background_tasks(active)
 
@@ -1291,7 +1289,6 @@ def test_finalize_failed_turn_dispatches_unattended_failure_notification(tmp_pat
             title="Automation Failed",
             body="The previous turn failed before completion.",
         )
-        assert active.pending_notifications == {f"done:{sid}:1:unattended_turn_failed": {"sub-1"}}
 
     with _patch_sentinel():
         asyncio.run(_run())

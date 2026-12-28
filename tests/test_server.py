@@ -132,7 +132,7 @@ from carapace.server.platform_config import store_agent_config
 from carapace.server.runtime import KnowledgeGitRuntime
 from carapace.server.session_events import SessionUpserted, publish_run_change, publish_session_change
 from carapace.server.session_events import hub as session_events_hub
-from carapace.server.sessions import session_info
+from carapace.server.sessions import archive_session, session_info
 from carapace.session import SessionEngine, SessionManager, sent_files
 from carapace.session.archive import SessionArchiveResult, SessionArchiveService
 from carapace.session.live_stream import LiveStream
@@ -153,7 +153,13 @@ from tests.fake_bitwarden import FakeBitwardenClient, FakeResponse
 from tests.model_entries import agent_config, model_entry
 from tests.pushed_change import pushed_change
 from tests.rejected_writes import reject_writes
-from tests.session_helpers import _drain_background_tasks, _patch_sentinel, _until
+from tests.session_helpers import (
+    _drain_background_tasks,
+    _FakePushService,
+    _patch_sentinel,
+    _router_to_a_phone,
+    _until,
+)
 from tests.skills_flake import write_skills_flake
 from tests.test_skill_installs import FakeBuilder as FakeInstallBuilder
 from tests.test_skill_installs import preview_skill, with_input, without_input
@@ -3843,12 +3849,7 @@ def test_interactive_presence_inactive_removes_registry_entry(client, auth_heade
 def test_interactive_presence_clears_pending_notifications(client, auth_headers):
     create_resp = client.post("/api/sessions", headers=auth_headers)
     sid = create_resp.json()["session_id"]
-    active = srv._engine.get_or_activate(sid)
-    active.pending_notifications = {f"done:{sid}:1:attended_turn_completed": {"sub-1"}}
     srv._engine._notification_router = AsyncMock()
-    srv._engine._notification_router.clear_notifications = AsyncMock(
-        return_value=type("Delivery", (), {"delivered_subscription_ids": {"sub-1"}})()
-    )
 
     resp = client.post(
         "/api/notifications/presence",
@@ -3861,12 +3862,46 @@ def test_interactive_presence_clears_pending_notifications(client, auth_headers)
     )
 
     assert resp.status_code == 200
-    srv._engine._notification_router.clear_notifications.assert_awaited_once_with(
-        session_id=sid,
-        notif_id=f"done:{sid}:1:attended_turn_completed",
-        subscription_ids={"sub-1"},
+    srv._engine._notification_router.clear_notifications.assert_awaited_once_with(session_id=sid, notif_id=None)
+
+
+def _session_with_a_push(db_factory) -> tuple[str, _FakePushService]:
+    """A session whose push thies's phone still shows, and the push service from then on."""
+    sid = srv._engine.session_mgr.create_session("user", user="thies").session_id
+    srv._engine._notification_router, push_service = _router_to_a_phone(db_factory)
+    asyncio.run(
+        srv._engine._notification_router.dispatch_escalation(session_id=sid, request_id="r1", title="", body="")
     )
-    assert active.pending_notifications == {}
+    push_service.sent.clear()
+    return sid, push_service
+
+
+@pytest.mark.parametrize("ending", ["archive", "archive by an automation", "delete"])
+def test_a_session_that_ends_clears_its_pushes(client, auth_headers, db_factory, ending):
+    sid, push_service = _session_with_a_push(db_factory)
+
+    if ending == "archive":
+        body = {"attributes": {"archived": True}}
+        assert client.patch(f"/api/sessions/{sid}", headers=auth_headers, json=body).status_code == 200
+    elif ending == "delete":
+        assert client.delete(f"/api/sessions/{sid}", headers=auth_headers).status_code == 204
+    else:
+        asyncio.run(archive_session(sid))
+
+    assert push_service.sent == [("notification_clear", f"esc:{sid}:r1")]
+
+
+def test_a_failed_archive_keeps_the_sessions_pushes(client, auth_headers, db_factory, monkeypatch):
+    sid, push_service = _session_with_a_push(db_factory)
+    monkeypatch.setattr(srv._session_archive, "commit_session", AsyncMock(side_effect=RuntimeError("boom")))
+
+    with pytest.raises(RuntimeError, match="boom"):
+        client.patch(f"/api/sessions/{sid}", headers=auth_headers, json={"attributes": {"archived": True}})
+    with pytest.raises(RuntimeError, match="boom"):
+        asyncio.run(archive_session(sid))
+
+    assert push_service.sent == []
+    assert list(srv._notification_store.list_pending(session_id=sid)) == [f"esc:{sid}:r1"]
 
 
 # --- Sessions REST ---

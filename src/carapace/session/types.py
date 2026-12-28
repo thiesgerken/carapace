@@ -220,7 +220,6 @@ class ActiveSession:
     provider_compaction_rejections_shown: set[str] = field(default_factory=set)
     pending_approval_requests: list[dict[str, Any]] = field(default_factory=list)
     pending_escalations: list[dict[str, Any]] = field(default_factory=list)
-    pending_notifications: dict[str, set[str]] = field(default_factory=dict)
     # The running turn brought the session forward with a push; its completion then pushes nothing more.
     asked_for_attention: bool = False
     # The push of carapace's move forward for a request, cleared once carapace moves the session back.

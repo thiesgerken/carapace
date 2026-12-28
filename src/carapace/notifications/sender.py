@@ -15,6 +15,9 @@ from .router import NotificationPayload
 from .store import NotificationStore
 from .vapid import load_vapid_private_key
 
+# A dozing phone can take hours to fetch its pushes, and an accepted clear is never sent again.
+_CLEAR_TTL_SECONDS = 24 * 60 * 60
+
 
 class WebPushSender:
     def __init__(
@@ -56,6 +59,7 @@ class WebPushSender:
         attempts = self._retry_attempts + 1
         endpoint = subscription.endpoint
         endpoint_origin = _endpoint_origin(endpoint)
+        ttl = self._ttl_seconds(payload)
         for attempt in range(attempts):
             try:
                 logger.debug(
@@ -71,7 +75,7 @@ class WebPushSender:
                     attempt + 1,
                     attempts,
                     self._timeout_seconds,
-                    self._delivery_ttl_seconds,
+                    ttl,
                     len(encoded_payload.encode("utf-8")),
                 )
                 response = await asyncio.to_thread(
@@ -83,7 +87,7 @@ class WebPushSender:
                     data=encoded_payload,
                     vapid_private_key=self._vapid_private_key,
                     vapid_claims={"sub": self._vapid_subject},
-                    ttl=self._delivery_ttl_seconds,
+                    ttl=ttl,
                     timeout=self._timeout_seconds,
                 )
                 logger.debug(
@@ -140,6 +144,12 @@ class WebPushSender:
             return_exceptions=False,
         )
         return {subscription.id: result for subscription, result in zip(subscriptions, results, strict=False)}
+
+    def _ttl_seconds(self, payload: NotificationPayload) -> int:
+        if payload.kind == "notification_clear":
+            # Never shorter than the alert's, which would otherwise arrive after its clear expired.
+            return max(_CLEAR_TTL_SECONDS, self._delivery_ttl_seconds)
+        return self._delivery_ttl_seconds
 
     def _encode_payload(self, payload: NotificationPayload) -> str | None:
         encoded = json.dumps(payload.as_dict(), separators=(",", ":"))

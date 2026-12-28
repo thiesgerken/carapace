@@ -219,29 +219,10 @@ class SessionEngine(
     def config(self) -> Config:
         return self._config
 
-    async def clear_pending_notifications(self, session_id: str) -> None:
-        active = self._active.get(session_id)
-        if active is None or self._notification_router is None or not active.pending_notifications:
-            return
-        for notif_id in sorted(active.pending_notifications):
-            await self._clear_pending_notification(active, session_id, notif_id)
-
-    async def _clear_pending_notification(self, active: ActiveSession, session_id: str, notif_id: str) -> None:
-        if self._notification_router is None:
-            return
-        pending_subscription_ids = active.pending_notifications.get(notif_id)
-        if not pending_subscription_ids:
-            return
-        cleared = await self._notification_router.clear_notifications(
-            session_id=session_id,
-            notif_id=notif_id,
-            subscription_ids=set(pending_subscription_ids),
-        )
-        remaining_subscription_ids = pending_subscription_ids - cleared.delivered_subscription_ids
-        if remaining_subscription_ids:
-            active.pending_notifications[notif_id] = remaining_subscription_ids
-            return
-        active.pending_notifications.pop(notif_id, None)
+    async def clear_pending_notifications(self, session_id: str, notif_id: str | None = None) -> None:
+        """Close the session's pushes, or only *notif_id*. The session does not have to be active."""
+        if self._notification_router is not None:
+            await self._notification_router.clear_notifications(session_id=session_id, notif_id=notif_id)
 
     @property
     def data_dir(self) -> Path:
@@ -1005,7 +986,7 @@ class SessionEngine(
             await self._notify_came_forward(active, state, change)
         elif change.actor == "system" and active is not None and active.approval_notification is not None:
             # The request is answered: its "Needs approval" push would outlive it.
-            await self._clear_pending_notification(active, session_id, active.approval_notification)
+            await self.clear_pending_notifications(session_id, active.approval_notification)
             active.approval_notification = None
 
     async def _notify_came_forward(
@@ -1028,14 +1009,11 @@ class SessionEngine(
         )
         if active is None:
             return
-        notif_id = build_foreground_notification_id(state.session_id, change.event_index)
-        if delivered.delivered_subscription_ids:
-            active.pending_notifications[notif_id] = delivered.delivered_subscription_ids
         # The turn's own completion push would ask a second time, unless this one reached no subscription at all.
         if delivered.attempted_subscription_ids:
             active.asked_for_attention = True
         if change.actor == "system":
-            active.approval_notification = notif_id
+            active.approval_notification = build_foreground_notification_id(state.session_id, change.event_index)
 
     def _record_move(
         self,

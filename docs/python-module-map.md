@@ -123,7 +123,7 @@ This map describes the Python modules under `src/carapace/`. It is meant as a na
 | `notifications/presence.py` | Short-lived active-client presence registry.                      |
 | `notifications/router.py`   | Notification dispatch and clear-routing logic.                    |
 | `notifications/sender.py`   | Web Push sender implementation.                                   |
-| `notifications/store.py`    | Notification subscription persistence in the database.            |
+| `notifications/store.py`    | Persistence of subscriptions and pending pushes in the database.  |
 | `notifications/vapid.py`    | VAPID key generation, loading, and public-key derivation.         |
 
 ## Sandbox package
