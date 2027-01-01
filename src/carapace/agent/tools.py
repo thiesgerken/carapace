@@ -33,7 +33,7 @@ from ..llm import (
 from ..models.tooling import CapturedStream, ExecStreams, SentFileInfo, ToolResult, normalize_tool_call_args
 from ..prompt_prefix import join_prompt_sections, shared_prompt_prefix
 from ..sandbox.manager import READ_TOOL_MAX_LINE_WINDOW, SandboxLimitError, UploadError, UploadTooLargeError
-from ..sandbox.runtime import SandboxDiedError
+from ..sandbox.runtime import ResourceLimits, SandboxDiedError
 from ..security.context import SkillReadEntry, ToolResultEntry
 from ..spans import ToolSpanCapability, span
 from ..usage import LlmRequestLogCapability
@@ -447,13 +447,32 @@ _RESPONSE_FORMAT_INSTRUCTIONS = (
 )
 
 
-def agent_instructions() -> str:
+def _resource_limits_instructions(limits: ResourceLimits) -> str:
+    """The sandbox's limits, naming only those that are set; empty without any."""
+    named = [f"{name} {value}" for name, value in (("memory", limits.memory), ("CPU", limits.cpu)) if value]
+    if not named:
+        return ""
+    text = f"# Sandbox Resource Limits\nThe sandbox container is limited to: {', '.join(named)}."
+    if limits.memory:
+        text += (
+            " Exceeding the memory limit can kill the container and end your turn, so run heavy work "
+            "(builds, large installs, big data) one at a time and with little parallelism."
+        )
+    return text
+
+
+def agent_instructions(limits: ResourceLimits) -> str:
     """The agent's fixed instructions, between the shared prefix and the memory block."""
-    return join_prompt_sections(_SANDBOX_INSTRUCTIONS, _RESPONSE_FORMAT_INSTRUCTIONS)
+    return join_prompt_sections(
+        _SANDBOX_INSTRUCTIONS, _resource_limits_instructions(limits), _RESPONSE_FORMAT_INSTRUCTIONS
+    )
 
 
 def build_system_prompt(deps: Deps) -> str:
-    parts = [shared_prompt_prefix(deps.knowledge_dir, deps.skill_catalog), agent_instructions()]
+    parts = [
+        shared_prompt_prefix(deps.knowledge_dir, deps.skill_catalog),
+        agent_instructions(deps.sandbox.resource_limits),
+    ]
 
     # After the fixed instructions and before the modes: modes can change within a session, the
     # block is frozen per session (see MemorySnapshot).

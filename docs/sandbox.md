@@ -287,6 +287,15 @@ Kubernetes may replace a sandbox's pod at any time (eviction, node reboot, OOM k
 
 What the agent itself writes elsewhere (`~/.ssh`, packages it installs) is lost with the pod.
 
+### Memory and CPU limits
+
+On Docker every sandbox has a fixed memory limit of 2 GiB and no CPU limit. On Kubernetes both come from the configuration (`CARAPACE_SANDBOX_K8S_RESOURCE_LIMITS_MEMORY` and `…_LIMITS_CPU`, Helm `sandbox.resources.limits`). The agent learns about them in two places:
+
+- **System prompt**: names the configured limits and advises to run heavy work one at a time, because exceeding the memory limit can [end the turn](#a-container-that-dies-under-a-command). A limit that is not set is not mentioned. The text only changes with a server restart (see [known breaks](persistent-context.md#known-breaks)).
+- **Note after a command**: when the memory use went above half the limit while a command of the `exec` tool ran, its result ends with the peak and the limit, below the output limit's cut. Both values come from the [resource stats](#resource-stats), so the limit is the one the container really has. The peak leaves out all file cache and the kernel's reclaimable slab: an earlier command may have filled them, and the kernel drops them before it kills anything. So it can be lower than the RAM graph, which shows the working set. The stats are sampled every 10 s: a shorter command often gets no sample at all, and a spike between two samples is missed. There is no such note for CPU: nearly every build uses all of it, and that kills nothing.
+
+On Kubernetes, a scaled-down session sandbox takes on the configured resources (requests and limits) when it resumes. Running sandboxes keep theirs, so until their next resume the prompt can name limits they don't have yet. The same goes for a warm-pool member created before the change and the session that claims it: the pool replaces members only when the image changes.
+
 ### A container that dies under a command
 
 A command that needs more memory than the sandbox's limit can take the whole container with it. When a command of the agent's `exec` tool ends with exit code 137 (SIGKILL), the runtime checks whether the container is still there. If it is, only the command was killed, and the agent gets an ordinary failed result. On Kubernetes the same check follows a command whose exec connection broke off. If the container is gone, the runtime asks Kubernetes or Docker for the reason (out of memory, evicted, deleted) and the [turn ends](sessions.md#failed-turns) instead of going on or repeating the command. The user reads the reason. The agent finds it in its next turn as the result of the cut-off call, with the command and the last 2000 characters of its output.
@@ -328,7 +337,7 @@ The Environment tab of the web UI's inspector graphs the CPU, RAM and disk usage
 - **RAM** is the working set, as `docker stats` and `kubectl top` show it: `memory.current` minus the page cache the kernel can drop right away (`inactive_file` in `memory.stat`), against the `memory.max` limit, if any.
 - **Disk** is the workspace usage, measured once a minute and when a sandbox is first sampled, and carried forward in between. Docker walks the workspace bind mount on the host (`df` would report the host's filesystem), which costs time per file, hence the slower rate; Kubernetes runs `df` on the session PVC, whose provisioned size is the limit. A failed measurement keeps the previous value and leaves CPU and RAM alone. While the sandbox runs, the storage line above the graphs shows this value too, instead of the one measured at the last scale-down.
 
-The exec goes to the runtime directly, not through the agent's exec path: sampling doesn't reset the idle timeout, kill leftover processes or enter the action log. The values come from inside the sandbox, so a process there can fake them; they are only displayed.
+The exec goes to the runtime directly, not through the agent's exec path: sampling doesn't reset the idle timeout, kill leftover processes or enter the action log. The values come from inside the sandbox, so a process there can fake them; they are displayed and named in the agent's [memory note](#memory-and-cpu-limits), and nothing acts on them.
 
 The history is kept in memory and lost on a server restart: 10 s samples for an hour, and one-minute buckets for a day (CPU averaged, RAM and disk at their peak, so short spikes survive). It outlives a scale-down, so the graphs show the gap, and is dropped a day after the session's newest sample or when the session is deleted or archived.
 

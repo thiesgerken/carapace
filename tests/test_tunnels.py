@@ -19,6 +19,7 @@ from carapace.sandbox.exec_scope import RunningExec
 from carapace.sandbox.runtime import ExecResult
 from carapace.sandbox.session_lifecycle import SessionContainer
 from carapace.sandbox.skill_profile import SkillProfileSync
+from carapace.sandbox.stats import SandboxStatsSampler
 from carapace.sandbox.tunnels import ExecEndedError, Tunnel, listen_addresses, parse_tunnel
 from tests.runtime_mocks import NO_LEFTOVER_PROCESSES, make_runtime_mock
 
@@ -181,7 +182,13 @@ def _coordinator() -> tuple[SandboxExecCoordinator, SandboxExecState, list[str]]
         exec_policy_denied_credentials={},
         running_execs={},
     )
-    return SandboxExecCoordinator(runtime=runtime, state=state, profile_sync=SkillProfileSync(runtime)), state, scripts
+    return (
+        SandboxExecCoordinator(
+            runtime=runtime, state=state, profile_sync=SkillProfileSync(runtime), stats=SandboxStatsSampler(runtime)
+        ),
+        state,
+        scripts,
+    )
 
 
 async def _exec_that(coordinator: SandboxExecCoordinator, during: Any) -> None:

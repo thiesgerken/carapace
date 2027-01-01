@@ -25,6 +25,7 @@ from .runtime import (
     ContainerRuntime,
     ExecResult,
     Mount,
+    ResourceLimits,
     SandboxConfig,
     SandboxInspection,
     SandboxListing,
@@ -61,6 +62,7 @@ def _connect() -> docker.DockerClient:
 
 class DockerRuntime(ContainerRuntime):
     runtime_kind = "docker"
+    resource_limits = ResourceLimits(memory=_SANDBOX_MEMORY_LIMIT)
 
     def __init__(
         self,

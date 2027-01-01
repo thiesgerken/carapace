@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
 
+from carapace.sandbox.manager import SandboxManager
 from carapace.sandbox.runtime import ContainerGoneError, ExecResult
 from carapace.sandbox.session_lifecycle import SessionContainer
 from carapace.sandbox.state import SessionSandboxSnapshot, save_sandbox_snapshot
@@ -16,10 +18,12 @@ from carapace.sandbox.stats import (
     FINE_SAMPLES,
     STATS_COMMAND,
     CgroupReading,
+    MemoryWatch,
     SandboxStatsError,
     SandboxStatsHistory,
+    SandboxStatsSampler,
 )
-from tests.runtime_mocks import make_runtime_mock
+from tests.runtime_mocks import exec_ok, make_runtime_mock
 from tests.test_sandbox_manager import _sandbox_manager, _seed_session_row
 
 T0 = datetime(2026, 11, 29, 12, 0, 0, tzinfo=UTC)
@@ -30,6 +34,8 @@ def _cgroup_output(
     usage_usec: int = 1_000_000,
     memory: int = 50_000_000,
     inactive_file: int = 10_000_000,
+    active_file: int = 5_000_000,
+    slab_reclaimable: int = 2_000_000,
     memory_max: str = "1073741824",
     cpu_max: str = "200000 100000",
     nproc: int = 8,
@@ -43,7 +49,8 @@ def _cgroup_output(
             f"memory.current:{memory}",
             "memory.stat:anon 30000000",
             f"memory.stat:inactive_file {inactive_file}",
-            "memory.stat:active_file 5000000",
+            f"memory.stat:active_file {active_file}",
+            f"memory.stat:slab_reclaimable {slab_reclaimable}",
             f"memory.max:{memory_max}",
             f"cpu.max:{cpu_max}",
             f"nproc:{nproc}",
@@ -52,7 +59,13 @@ def _cgroup_output(
 
 
 def _reading(usage_usec: int, *, memory: int = 100, cpu_cores: float = 2.0) -> CgroupReading:
-    return CgroupReading(usage_usec=usage_usec, memory_bytes=memory, memory_limit_bytes=1000, cpu_cores=cpu_cores)
+    return CgroupReading(
+        usage_usec=usage_usec,
+        memory_bytes=memory,
+        unreclaimable_bytes=memory,
+        memory_limit_bytes=1000,
+        cpu_cores=cpu_cores,
+    )
 
 
 class TestCgroupReading:
@@ -61,7 +74,11 @@ class TestCgroupReading:
 
         # RAM leaves out the page cache the kernel can drop right away (inactive_file).
         assert reading == CgroupReading(
-            usage_usec=1_000_000, memory_bytes=40_000_000, memory_limit_bytes=1073741824, cpu_cores=2.0
+            usage_usec=1_000_000,
+            memory_bytes=40_000_000,
+            unreclaimable_bytes=33_000_000,
+            memory_limit_bytes=1073741824,
+            cpu_cores=2.0,
         )
 
     def test_working_set_never_goes_negative(self):
@@ -372,3 +389,106 @@ class TestSampler:
         await mgr.destroy_session("s1")
 
         assert mgr.stats("s1", "24h").samples == []
+
+
+_MIB = 1024 * 1024
+
+
+class TestMemoryNote:
+    """What the agent reads about the memory its command used."""
+
+    @staticmethod
+    def _sandbox(tmp_path: Path, db_factory, *, limit: str = str(512 * _MIB)) -> tuple[SandboxManager, dict[str, int]]:
+        """A manager whose session s1 runs commands named in the returned dict: the sampler reads that many MiB
+        while one runs, and 500 MiB in between."""
+        _seed_session_row(db_factory, tmp_path, "s1")
+        runtime = make_runtime_mock()
+        mgr = _sandbox_manager(runtime=runtime, data_dir=tmp_path, knowledge_dir=tmp_path, session_factory=db_factory)
+        mgr._sessions["s1"] = _container("s1", "c1")
+        used: dict[str, int] = {}
+        running: list[str] = []
+
+        async def exec_in_sandbox(container_id: str, command: str | list[str], **kwargs: object) -> ExecResult:
+            if command == STATS_COMMAND:
+                memory = used[running[-1]] if running else 500
+                output = _cgroup_output(
+                    memory=memory * _MIB, inactive_file=0, active_file=0, slab_reclaimable=0, memory_max=limit
+                )
+                return ExecResult.from_streams(0, output, "")
+            if not isinstance(command, str) or command not in used:
+                # The killer before each command: a sample taken here still sees the previous command's memory.
+                await mgr.sample_stats()
+                return await exec_ok(container_id, command, **kwargs)
+            running.append(command)
+            await mgr.sample_stats()
+            running.pop()
+            return ExecResult.from_streams(0, "done", "")
+
+        runtime.exec.side_effect = exec_in_sandbox
+        return mgr, used
+
+    @pytest.mark.anyio
+    async def test_a_command_above_half_the_limit_gets_a_note_from_its_first_sample_on(
+        self, tmp_path: Path, db_factory
+    ):
+        mgr, used = self._sandbox(tmp_path, db_factory)
+        used["make"] = 489
+
+        result = await mgr.exec_command("s1", "make", tool_call_id=None)
+
+        [note] = result.notes
+        assert note.startswith("Memory use reached 489 MiB of the sandbox's 512 MiB limit (sampled every 10 s")
+
+    @pytest.mark.anyio
+    async def test_half_the_limit_or_no_limit_gets_no_note(self, tmp_path: Path, db_factory):
+        mgr, used = self._sandbox(tmp_path, db_factory)
+        used["make"] = 256
+        assert (await mgr.exec_command("s1", "make", tool_call_id=None)).notes == []
+
+        unlimited, used = self._sandbox(tmp_path, db_factory, limit="max")
+        used["make"] = 489
+        assert (await unlimited.exec_command("s1", "make", tool_call_id=None)).notes == []
+
+    @pytest.mark.anyio
+    async def test_a_queued_command_is_not_blamed_for_the_one_before_it(self, tmp_path: Path, db_factory):
+        mgr, used = self._sandbox(tmp_path, db_factory)
+        used |= {"make": 489, "ls": 20}
+
+        make, ls = await asyncio.gather(
+            mgr.exec_command("s1", "make", tool_call_id=None), mgr.exec_command("s1", "ls", tool_call_id=None)
+        )
+
+        assert len(make.notes) == 1
+        assert ls.notes == []
+
+    def test_caches_an_earlier_command_may_have_left_do_not_count(self):
+        caches = {"inactive_file": 50 * _MIB, "active_file": 200 * _MIB, "slab_reclaimable": 150 * _MIB}
+        reading = CgroupReading.parse(_cgroup_output(memory=500 * _MIB, memory_max=str(512 * _MIB), **caches))
+        memory = MemoryWatch()
+
+        memory.add(reading)
+
+        assert reading.memory_bytes == 450 * _MIB  # what the graphs show
+        assert memory.peak_bytes == 100 * _MIB
+        assert memory.note() is None
+
+    @pytest.mark.anyio
+    async def test_a_read_that_began_before_the_command_does_not_count(self):
+        reading, finish = asyncio.Event(), asyncio.Event()
+
+        async def slow_read(*_args: object, **_kwargs: object) -> ExecResult:
+            reading.set()
+            await finish.wait()
+            return ExecResult.from_streams(0, _cgroup_output(), "")
+
+        runtime = make_runtime_mock()
+        runtime.exec.side_effect = slow_read
+        sampler = SandboxStatsSampler(runtime)
+        sample = asyncio.create_task(sampler.sample([_container("s1", "c1")]))
+        await reading.wait()
+
+        with sampler.watch_memory("s1") as memory:
+            finish.set()
+            await sample
+
+        assert memory.peak_bytes == 0

@@ -155,7 +155,7 @@ async def _agent(inputs: PreviewInputs) -> PromptPreview:
     sections = [
         *_tool_sections(request, model),
         _section("shared_prefix", "Shared prefix", shared_prompt_prefix(deps.knowledge_dir, deps.skill_catalog), model),
-        _section("role_instructions", "Agent instructions", agent_instructions(), model),
+        _section("role_instructions", "Agent instructions", agent_instructions(deps.sandbox.resource_limits), model),
         _section("memory", "Memory", memory.text, model),
     ]
     cacheable_until = len(sections) - 1

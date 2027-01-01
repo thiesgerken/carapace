@@ -67,6 +67,13 @@ class SandboxConfig(BaseModel):
     command: str | list[str] | None = None
 
 
+class ResourceLimits(BaseModel):
+    """The configured limits of every sandbox container, in the runtime's own notation; None where none is set."""
+
+    memory: str | None = None
+    cpu: str | None = None
+
+
 class ExecResult(BaseModel):
     exit_code: int
     output: str
@@ -182,6 +189,8 @@ class ContainerRuntime(Protocol):
     runtime_kind: SandboxRuntimeKind
     # Resolved once the server knows which address the sandboxes use to reach its proxy.
     egress_probe: dict[str, str] | None = None
+    # Fixed while the server runs: the agent's cached system prompt names them.
+    resource_limits: ResourceLimits
 
     # -- Sandbox lifecycle (runtime decides Docker vs K8s details) --
     async def create_sandbox(self, config: SandboxConfig) -> str: ...

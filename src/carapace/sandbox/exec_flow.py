@@ -15,6 +15,7 @@ from .exec_scope import RunningExec
 from .runtime import ContainerGoneError, ContainerRuntime, ExecResult
 from .session_lifecycle import SessionContainer
 from .skill_profile import KILLER_MARKER, KILLER_SYNC_PID, SkillProfileSync
+from .stats import SandboxStatsSampler
 from .tunnels import ExecEndedError, Tunnel, close_script, listen_addresses, open_script
 
 type DomainApprovalCallback = Callable[[str, RunningExec], Awaitable[BoundaryEvaluation]]
@@ -89,10 +90,18 @@ class SandboxExecState:
 
 
 class SandboxExecCoordinator:
-    def __init__(self, *, runtime: ContainerRuntime, state: SandboxExecState, profile_sync: SkillProfileSync) -> None:
+    def __init__(
+        self,
+        *,
+        runtime: ContainerRuntime,
+        state: SandboxExecState,
+        profile_sync: SkillProfileSync,
+        stats: SandboxStatsSampler,
+    ) -> None:
         self._runtime = runtime
         self._state = state
         self._profile_sync = profile_sync
+        self._stats = stats
         # What the last killer reported per session, until the sync it interrupted is started again.
         self._profile_markers: dict[str, str] = {}
 
@@ -162,11 +171,15 @@ class SandboxExecCoordinator:
                 # The profile is gone with the container layer: wait for it as after a start.
                 profile_ready = await self._profile_sync.wait_after_start(session_id)
             self._grant_exec_scope(session_id, command, tool_call_id=tool_call_id)
-            result = await exec_in_container(container, command, timeout, workdir=workdir, stdin=stdin)
+            # Only now that the leftover processes are gone, so that their memory does not count as this command's.
+            with self._stats.watch_memory(session_id) as memory:
+                result = await exec_in_container(container, command, timeout, workdir=workdir, stdin=stdin)
             if profile_ready:
                 result = self._profile_sync.with_hint(session_id, result)
             else:
                 result = self._profile_sync.with_not_installed_note(result)
+            if (note := memory.note()) is not None:
+                result = result.model_copy(update={"notes": [*result.notes, note]})
             return result.model_copy(update={"leftover_processes_killed": leftover_processes_killed})
 
         async with self.hold_exec_lock(session_id):

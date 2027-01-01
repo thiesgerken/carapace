@@ -20,6 +20,7 @@ from pydantic_ai.providers.openai import OpenAIProvider
 from carapace.agent import build_session_info, build_system_prompt, create_agent
 from carapace.agent.autonomy import AutonomyStreak
 from carapace.agent.deps import Deps
+from carapace.agent.tools import agent_instructions
 from carapace.builder.skill_builds import SkillBuilds
 from carapace.builder.skill_updates import no_fetch_credentials
 from carapace.credentials import CredentialRegistry
@@ -30,6 +31,7 @@ from carapace.models.session import MemorySnapshot, SessionState
 from carapace.models.skills import SkillInfo
 from carapace.prompt_prefix import shared_prompt_prefix
 from carapace.sandbox.manager import SandboxManager
+from carapace.sandbox.runtime import ResourceLimits
 from carapace.security.context import SessionSecurity
 from carapace.usage import UsageTracker
 
@@ -66,6 +68,21 @@ def test_build_system_prompt_minimal(tmp_path: Path):
     assert "/workspace/sessions/YYYY/MM/<session_id>/conversation.json" in prompt
     assert "Use `rg` to search archived conversations" in prompt
     assert "If the user tries to address the sentinel directly" in prompt
+
+
+def test_agent_instructions_name_only_the_limits_that_are_set():
+    both = agent_instructions(ResourceLimits(memory="512Mi", cpu="1"))
+    assert "limited to: memory 512Mi, CPU 1. Exceeding the memory limit can kill the container" in both
+
+    memory_only = agent_instructions(ResourceLimits(memory="2g"))
+    assert "limited to: memory 2g. Exceeding the memory limit" in memory_only
+    assert "CPU" not in memory_only
+
+    cpu_only = agent_instructions(ResourceLimits(cpu="500m"))
+    assert "limited to: CPU 500m." in cpu_only
+    assert "memory limit" not in cpu_only
+
+    assert "Resource Limits" not in agent_instructions(ResourceLimits())
 
 
 def test_build_system_prompt_with_agents_md(tmp_path: Path):

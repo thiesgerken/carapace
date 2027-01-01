@@ -2,7 +2,8 @@
 
 CPU and RAM come from the cgroup v2 files inside each container. The same files exist under Docker
 and Kubernetes, so one exec serves both runtimes. Disk is the workspace usage the runtime measures,
-once a minute. The values come from the untrusted sandbox and are only displayed, never acted on.
+once a minute. The values come from the untrusted sandbox: they are displayed, and the agent reads its own
+command's memory peak (``MemoryWatch``), but nothing acts on them.
 
 The history lives in memory and is lost on restart: 10 s samples for the last hour, and one-minute
 buckets for the last day, where CPU is averaged and RAM and disk keep their peak so short spikes survive.
@@ -12,6 +13,8 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
+from collections.abc import Generator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Literal
@@ -28,6 +31,9 @@ COARSE_BUCKET = timedelta(minutes=1)
 COARSE_BUCKETS = 1440  # one day of one-minute buckets
 RETENTION = timedelta(hours=24)
 _READ_TIMEOUT_SECONDS = 5
+# A command whose memory use exceeded this share of the limit gets a note about it.
+_MEMORY_NOTE_THRESHOLD = 0.5
+_MIB = 1024 * 1024
 # Every sixth round, i.e. once a minute: on Docker the workspace is measured by walking all its files.
 DISK_EVERY_ROUNDS = 6
 
@@ -56,6 +62,9 @@ class CgroupReading(BaseModel):
     # The working set, as `docker stats` and `kubectl top` show it: page cache the kernel can drop
     # right away (`inactive_file`) left out, so a large clone or read doesn't look like memory pressure.
     memory_bytes: int = Field(ge=0)
+    # The working set without the rest of the file cache and the kernel's reclaimable slab (dentries, inodes). Both
+    # outlive the command that filled them, and the kernel drops them before it kills anything.
+    unreclaimable_bytes: int = Field(ge=0)
     memory_limit_bytes: int | None = Field(gt=0)
     cpu_cores: float = Field(gt=0)
 
@@ -74,9 +83,12 @@ class CgroupReading(BaseModel):
             (cpu_max,) = lines["cpu.max"]
             (nproc,) = lines["nproc"]
             quota, period = cpu_max.split()
+            working_set = int(memory_current) - int(memory_stat["inactive_file"])
+            other_caches = int(memory_stat["active_file"]) + int(memory_stat["slab_reclaimable"])
             return cls(
                 usage_usec=int(cpu_stat["usage_usec"]),
-                memory_bytes=max(0, int(memory_current) - int(memory_stat["inactive_file"])),
+                memory_bytes=max(0, working_set),
+                unreclaimable_bytes=max(0, working_set - other_caches),
                 memory_limit_bytes=None if memory_max == "max" else int(memory_max),
                 cpu_cores=int(nproc) if quota == "max" else int(quota) / int(period),
             )
@@ -227,6 +239,31 @@ class SandboxStatsHistory:
         self._histories.pop(session_id, None)
 
 
+@dataclass
+class MemoryWatch:
+    """The highest memory use sampled while one command ran, without caches: those may be an earlier command's.
+
+    Spikes between two samples are missed.
+    """
+
+    peak_bytes: int = 0
+    # The container's own limit, which may be older than the configured one.
+    limit_bytes: int | None = None
+
+    def add(self, reading: CgroupReading) -> None:
+        self.peak_bytes = max(self.peak_bytes, reading.unreclaimable_bytes)
+        self.limit_bytes = reading.memory_limit_bytes
+
+    def note(self) -> str | None:
+        """What the agent reads below the command's output; None while memory was not tight."""
+        if self.limit_bytes is None or self.peak_bytes <= self.limit_bytes * _MEMORY_NOTE_THRESHOLD:
+            return None
+        return (
+            f"Memory use reached {self.peak_bytes // _MIB} MiB of the sandbox's {self.limit_bytes // _MIB} MiB limit "
+            + f"(sampled every {SAMPLE_INTERVAL.seconds} s, so the real peak may be higher)."
+        )
+
+
 class SandboxStatsSampler:
     """Reads the cgroup counters of running sandboxes into a ``SandboxStatsHistory``.
 
@@ -239,6 +276,16 @@ class SandboxStatsSampler:
         self.history = SandboxStatsHistory()
         self._round = 0
         self._disk_bytes: dict[str, int | None] = {}
+        self._memory_watches: dict[str, MemoryWatch] = {}
+
+    @contextmanager
+    def watch_memory(self, session_id: str) -> Generator[MemoryWatch]:
+        """Collect the memory samples of the session's sandbox taken meanwhile. One watch per session at a time."""
+        watch = self._memory_watches[session_id] = MemoryWatch()
+        try:
+            yield watch
+        finally:
+            del self._memory_watches[session_id]
 
     async def sample(self, containers: list[SessionContainer]) -> None:
         """Sample every container; one that fails is logged and skipped, the others still count."""
@@ -261,6 +308,8 @@ class SandboxStatsSampler:
         # A sandbox that just started gets its first disk value right away instead of up to a minute later.
         if measure_disk or sc.session_id not in self._disk_bytes:
             await self._measure_disk(sc)
+        # Taken before the read: one that began before a command did may still show its predecessor's memory.
+        watch = self._memory_watches.get(sc.session_id)
         try:
             reading = await self._read(sc.container_id)
         except ContainerGoneError:
@@ -270,6 +319,8 @@ class SandboxStatsSampler:
         except SandboxStatsError as exc:
             logger.warning(f"Cannot read sandbox stats of session {sc.session_id}: {exc}")
             return
+        if watch is not None:
+            watch.add(reading)
         self.history.record(
             sc.session_id, sc.container_id, reading, self._disk_bytes.get(sc.session_id), datetime.now(tz=UTC)
         )

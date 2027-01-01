@@ -142,7 +142,7 @@ Nothing else frees a scaled-down sandbox, so abandoned sessions keep their PVC. 
 `CARAPACE_SANDBOX_BASE_IMAGE` is read at server startup, so an image change takes effect with the server rollout. Existing sandbox StatefulSets are brought in line as follows:
 
 - **Unclaimed warm-pool members** hold no user data if plain, but [hot sandboxes](sandbox.md#hot-sandboxes) already have a clone of their user's knowledge repo. Pool maintenance (at startup and every 60 s) deletes members whose pod template uses a different image and refills the pool from the configured one. Until then, new sessions skip stale members when claiming and fall back to another member or a cold create.
-- **Session sandboxes scaled to 0** get their pod template switched to the configured image, and freed of env variables an older version put there, right before they are scaled back up. Scaling up from 0 starts a fresh pod anyway, and the workspace and `/tmp` live on the PVC, so nothing is lost.
+- **Session sandboxes scaled to 0** get their pod template switched to the configured image and [resources](sandbox.md#memory-and-cpu-limits), and freed of env variables an older version put there, right before they are scaled back up. Scaling up from 0 starts a fresh pod anyway, and the workspace and `/tmp` live on the PVC, so nothing is lost.
 - **Running session sandboxes** normally pick up the new image the next time they are resumed after an idle scale-down. A pod without the required [egress check](security.md#sandbox-egress-self-test) is replaced on first use, keeping the PVC.
 
 Images are compared as plain reference strings. Re-pushing a mutable tag such as `:latest` under the same name is not detected, which is another reason to pin a specific version tag.

@@ -40,6 +40,7 @@ from carapace.sandbox.runtime import (
     ExecResult,
     Mount,
     PoolSandbox,
+    ResourceLimits,
     SandboxConfig,
     SandboxListing,
     pool_members,
@@ -78,6 +79,7 @@ def _make_runtime(*, namespace: str = "carapace", data_dir: str = "/data") -> Ku
     rt._session_pvc_size = "1Gi"
     rt._session_pvc_storage_class = None
     rt._resource_spec = None
+    rt.resource_limits = ResourceLimits()
     rt._want_owner_ref = False
     rt._server_deployment_name = "carapace"
     rt._server_service = "carapace"
@@ -516,8 +518,9 @@ def _scalable_statefulset(*, replicas: int, image: str, command: list[str] = _CO
     return sts
 
 
-async def _resume(sts: AsyncMock, image: str) -> None:
+async def _resume(sts: AsyncMock, image: str, *, resources: dict | None = None) -> None:
     rt = _make_runtime()
+    rt._resource_spec = resources
     rt._ensure_api = AsyncMock()
     with patch("carapace.sandbox.kubernetes.StatefulSet") as mock_sts_cls:
         mock_sts_cls.get = AsyncMock(return_value=sts)
@@ -644,6 +647,55 @@ async def test_resume_sandbox_keeps_template_image(replicas: int, template_image
 
     sts.patch.assert_not_awaited()
     sts.scale.assert_awaited_once_with(1)
+
+
+_OLD_RESOURCES = {"limits": {"memory": "512Mi", "cpu": "1"}}
+_NEW_RESOURCES = {"limits": {"memory": "768Mi", "cpu": "2"}}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("in_template", "configured", "operation"),
+    [
+        pytest.param(_OLD_RESOURCES, _NEW_RESOURCES, {"op": "replace", "value": _NEW_RESOURCES}, id="changed"),
+        pytest.param(None, _NEW_RESOURCES, {"op": "add", "value": _NEW_RESOURCES}, id="newly-set"),
+        pytest.param(_OLD_RESOURCES, None, {"op": "replace", "value": {}}, id="no-longer-set"),
+        pytest.param(_NEW_RESOURCES, _NEW_RESOURCES, None, id="already-current"),
+        pytest.param({}, None, None, id="never-set"),
+    ],
+)
+async def test_resume_sandbox_gives_a_scaled_down_statefulset_the_configured_resources(
+    in_template: dict | None, configured: dict | None, operation: dict | None
+):
+    sts = _scalable_statefulset(replicas=0, image="sandbox:1")
+    if in_template is not None:
+        sts.raw["spec"]["template"]["spec"]["containers"][0]["resources"] = in_template
+
+    await _resume(sts, "sandbox:1", resources=configured)
+
+    if operation is None:
+        sts.patch.assert_not_awaited()
+    else:
+        sts.patch.assert_awaited_once_with(
+            [operation | {"path": "/spec/template/spec/containers/0/resources"}], type="json"
+        )
+    sts.scale.assert_awaited_once_with(1)
+
+
+@pytest.mark.asyncio
+async def test_resume_sandbox_keeps_the_resources_of_a_running_sandbox():
+    sts = _scalable_statefulset(replicas=1, image="sandbox:1")
+    sts.raw["spec"]["template"]["spec"]["containers"][0]["resources"] = _OLD_RESOURCES
+
+    await _resume(sts, "sandbox:1", resources=_NEW_RESOURCES)
+
+    sts.patch.assert_not_awaited()
+
+
+def test_the_runtime_names_only_the_limits_that_are_configured():
+    configured = KubernetesRuntime(server_service="carapace", instance="default", resource_limits_memory="512Mi")
+    assert configured.resource_limits == ResourceLimits(memory="512Mi", cpu=None)
+    assert KubernetesRuntime(server_service="carapace", instance="default").resource_limits == ResourceLimits()
 
 
 @pytest.mark.asyncio
@@ -863,7 +915,7 @@ async def _run_dying_command(
     monkeypatch.setattr("carapace.sandbox.kubernetes._DEATH_REPORT_POLL_SECONDS", 0.001)
     rt = _make_runtime()
     rt._ensure_api = AsyncMock()
-    rt._resource_spec = {"limits": {"memory": "2Gi"}}
+    rt.resource_limits = ResourceLimits(memory="2Gi")
     rt._exec_with_stdin = AsyncMock(side_effect=[ended, check])
     pod = MagicMock(raw=_pod_raw(_RUNNING))
     answers = iter([pod, *(MagicMock(raw=answer) if isinstance(answer, dict) else answer for answer in after)])

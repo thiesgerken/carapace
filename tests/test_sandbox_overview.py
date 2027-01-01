@@ -29,7 +29,13 @@ def _listing(sandbox_id: str, **kwargs: object) -> SandboxListing:
 
 
 def _reading(usage_usec: int) -> CgroupReading:
-    return CgroupReading(usage_usec=usage_usec, memory_bytes=300_000_000, memory_limit_bytes=2**31, cpu_cores=2)
+    return CgroupReading(
+        usage_usec=usage_usec,
+        memory_bytes=300_000_000,
+        unreclaimable_bytes=200_000_000,
+        memory_limit_bytes=2**31,
+        cpu_cores=2,
+    )
 
 
 def test_the_overview_sorts_by_kind_and_age_marks_stale_images_and_names_hot_users() -> None:

@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from carapace.sandbox.exec_flow import KILL_LEFTOVER_PROCESSES_COMMAND
-from carapace.sandbox.runtime import ContainerRuntime, ExecResult, SandboxInspection, SandboxListing
+from carapace.sandbox.runtime import ContainerRuntime, ExecResult, ResourceLimits, SandboxInspection, SandboxListing
 
 NO_LEFTOVER_PROCESSES = ExecResult(stderr="", stdout="0\n", exit_code=0, output="0\n")
 
@@ -22,6 +22,7 @@ async def exec_ok(_container_id: str, command: str | list[str], *_args: object, 
 def make_runtime_mock() -> MagicMock:
     runtime = MagicMock(spec=ContainerRuntime)
     runtime.runtime_kind = "docker"
+    runtime.resource_limits = ResourceLimits()
     runtime.create_sandbox = AsyncMock(return_value="container-1")
     runtime.resume_sandbox = AsyncMock()
     runtime.suspend_sandbox = AsyncMock()
