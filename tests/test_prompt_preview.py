@@ -16,6 +16,7 @@ from carapace.models.skills import SkillInfo
 from carapace.models.user import UserConfig
 from carapace.prompt_preview import PreviewInputs, PromptDriftError, PromptPreview, PromptRole, preview_prompt
 from carapace.sandbox.manager import SandboxManager
+from carapace.sandbox.runtime import ResourceLimits
 
 MEMORY = MemoryBlock(
     text="# Memory\n\n<memory>\n## Session s1 (week 2026-W41)\nAbstract: Upgraded.\n</memory>", tokens=42
@@ -36,7 +37,7 @@ def preview(role: PromptRole, tmp_path: Path, skill_catalog: list[SkillInfo] | N
             git_store=MagicMock(spec=GitStore),
         ),
         skill_catalog=skill_catalog or [],
-        sandbox=MagicMock(spec=SandboxManager),
+        sandbox=MagicMock(spec=SandboxManager, resource_limits=ResourceLimits(memory="512Mi", cpu="1")),
         memory_block=lambda _user, _session_id: MEMORY,
         now=datetime(2026, 10, 9, 12, 0, tzinfo=UTC),
     )
@@ -73,6 +74,7 @@ def test_agent_previews_a_fresh_session_with_its_memory_block(tmp_path: Path) ->
     assert memory.title == "Memory"
     assert (result.memory_budget_tokens, result.memory_used_tokens) == (4000, 42)
     assert "The user is Thies." in result.sections[1].text
+    assert "limited to: memory 512Mi, CPU 1." in result.sections[2].text
     assert '"name": "exec"' in tool_names(result)
     assert "Session ID: prompt-preview" in result.sections[4].text
 
@@ -125,7 +127,7 @@ def test_compaction_caches_prefix_and_instructions(tmp_path: Path) -> None:
 def test_a_section_that_drifted_from_the_real_prompt_fails_loudly(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(prompt_preview, "agent_instructions", lambda: "# Instructions the agent never gets")
+    monkeypatch.setattr(prompt_preview, "agent_instructions", lambda _limits: "# Instructions the agent never gets")
 
     with pytest.raises(PromptDriftError):
         preview(PromptRole.agent, tmp_path)

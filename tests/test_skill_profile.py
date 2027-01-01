@@ -24,6 +24,7 @@ from carapace.sandbox.manager import SandboxManager
 from carapace.sandbox.runtime import ExecResult
 from carapace.sandbox.session_lifecycle import SessionContainer
 from carapace.sandbox.skill_profile import KILLER_MARKER, SYNC_PID_FILE, SkillProfileSync
+from carapace.sandbox.stats import SandboxStatsSampler
 from carapace.session.manager import SessionManager
 from tests.runtime_mocks import make_runtime_mock, sandbox_listing
 from tests.session_helpers import owned_session
@@ -147,7 +148,9 @@ def _coordinator(stub: SandboxStub) -> tuple[SandboxExecCoordinator, SkillProfil
         exec_policy_denied_credentials={},
         running_execs={},
     )
-    return SandboxExecCoordinator(runtime=runtime, state=state, profile_sync=sync), sync
+    return SandboxExecCoordinator(
+        runtime=runtime, state=state, profile_sync=sync, stats=SandboxStatsSampler(runtime)
+    ), sync
 
 
 _SC = SessionContainer(container_id="container-1", session_id="s1", created_at=0, last_used=0)

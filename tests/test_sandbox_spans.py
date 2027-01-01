@@ -27,6 +27,7 @@ from carapace.sandbox.manager import SandboxManager
 from carapace.sandbox.proxy import ProxyServer
 from carapace.sandbox.runtime import ExecResult
 from carapace.sandbox.skill_profile import SkillProfileSync
+from carapace.sandbox.stats import SandboxStatsSampler
 from carapace.security.context import BoundaryEvaluation, SessionSecurity
 from carapace.session.manager import SessionManager
 from carapace.spans import EXEC_LOCK_WAIT_SPAN, Span, TurnTrace, attach, attach_sandbox_call, current_span_ref, span
@@ -272,7 +273,9 @@ def _exec_coordinator() -> SandboxExecCoordinator:
         exec_policy_denied_credentials={},
         running_execs={},
     )
-    return SandboxExecCoordinator(runtime=runtime, state=state, profile_sync=SkillProfileSync(runtime))
+    return SandboxExecCoordinator(
+        runtime=runtime, state=state, profile_sync=SkillProfileSync(runtime), stats=SandboxStatsSampler(runtime)
+    )
 
 
 @pytest.mark.anyio

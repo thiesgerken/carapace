@@ -23,7 +23,7 @@ from .exec_scope import RunningExec
 from .file_ops import SandboxFileOps
 from .hot import HOT_OFF, HotKnobs, PrefetchSkill, PreSessionTokens
 from .overview import SandboxOverviewEntry, sandbox_overview
-from .runtime import ContainerRuntime, ExecResult, SandboxListing, SandboxStatus, retained_session_ids
+from .runtime import ContainerRuntime, ExecResult, ResourceLimits, SandboxListing, SandboxStatus, retained_session_ids
 from .session_lifecycle import (
     SandboxInventory,
     SandboxSessionLifecycle,
@@ -140,9 +140,11 @@ class SandboxManager:
             prefetch_plan=prefetch_plan,
         )
         self._profile_sync = SkillProfileSync(runtime)
+        self._stats = SandboxStatsSampler(runtime)
         self._exec_coordinator = SandboxExecCoordinator(
             runtime=runtime,
             profile_sync=self._profile_sync,
+            stats=self._stats,
             state=SandboxExecState(
                 sessions=self._sessions,
                 exec_temp_domains=self._exec_temp_domains,
@@ -156,11 +158,14 @@ class SandboxManager:
             ),
         )
         self._sandbox_file_ops = SandboxFileOps(exec_in_session=self._exec)
-        self._stats = SandboxStatsSampler(runtime)
         logger.info(
             f"SandboxManager initialized (image={base_image}, "
             + f"network={network_name}, proxy_port={proxy_port}, idle_timeout={idle_timeout_minutes}m)"
         )
+
+    @property
+    def resource_limits(self) -> ResourceLimits:
+        return self._runtime.resource_limits
 
     def set_skill_profile_plan_callback(self, cb: ProfilePlanCallback) -> None:
         """What a session's skill profile should hold: its owner's built skills (see builder/profile.py)."""

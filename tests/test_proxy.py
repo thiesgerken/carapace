@@ -30,6 +30,7 @@ from carapace.sandbox.runtime import (
 )
 from carapace.sandbox.session_lifecycle import SessionContainer
 from carapace.sandbox.skill_profile import SkillProfileSync
+from carapace.sandbox.stats import SandboxStatsSampler
 from carapace.security.context import BoundaryEvaluation
 from carapace.session.manager import SessionManager
 from tests.runtime_mocks import NO_LEFTOVER_PROCESSES, fake_dns, make_runtime_mock, sandbox_listing
@@ -490,7 +491,10 @@ async def test_request_domain_approval_denies_orphaned_request_without_sentinel(
     cb = AsyncMock(return_value=BoundaryEvaluation(allowed=True, rejection=""))
     state = _make_exec_state(domain_approval_cbs={"sess-1": cb})
     coordinator = SandboxExecCoordinator(
-        runtime=make_runtime_mock(), state=state, profile_sync=SkillProfileSync(make_runtime_mock())
+        runtime=make_runtime_mock(),
+        state=state,
+        profile_sync=SkillProfileSync(make_runtime_mock()),
+        stats=SandboxStatsSampler(make_runtime_mock()),
     )
 
     evaluation = await coordinator.request_domain_approval("sess-1", "registry.npmjs.org")
@@ -506,7 +510,10 @@ async def test_request_domain_approval_consults_sentinel_during_live_exec():
     cb = AsyncMock(return_value=BoundaryEvaluation(allowed=True, rejection=""))
     state = _make_exec_state(domain_approval_cbs={"sess-1": cb})
     coordinator = SandboxExecCoordinator(
-        runtime=make_runtime_mock(), state=state, profile_sync=SkillProfileSync(make_runtime_mock())
+        runtime=make_runtime_mock(),
+        state=state,
+        profile_sync=SkillProfileSync(make_runtime_mock()),
+        stats=SandboxStatsSampler(make_runtime_mock()),
     )
     _grant(coordinator, "npm ci")
 
@@ -523,7 +530,10 @@ async def test_request_domain_approval_consults_sentinel_during_live_exec():
 async def test_credential_approval_lasts_until_the_exec_ends():
     state = _make_exec_state()
     coordinator = SandboxExecCoordinator(
-        runtime=make_runtime_mock(), state=state, profile_sync=SkillProfileSync(make_runtime_mock())
+        runtime=make_runtime_mock(),
+        state=state,
+        profile_sync=SkillProfileSync(make_runtime_mock()),
+        stats=SandboxStatsSampler(make_runtime_mock()),
     )
     sc = SessionContainer(container_id="container-1", session_id="sess-1", created_at=0, last_used=0)
     captured: list[RunningExec] = []
@@ -557,7 +567,10 @@ def _grant(coordinator: SandboxExecCoordinator, command: str) -> None:
 async def test_domain_approval_after_its_exec_ended_is_not_granted():
     state = _make_exec_state()
     coordinator = SandboxExecCoordinator(
-        runtime=make_runtime_mock(), state=state, profile_sync=SkillProfileSync(make_runtime_mock())
+        runtime=make_runtime_mock(),
+        state=state,
+        profile_sync=SkillProfileSync(make_runtime_mock()),
+        stats=SandboxStatsSampler(make_runtime_mock()),
     )
     _grant(coordinator, "curl https://api.example.com &")
 
@@ -577,7 +590,10 @@ async def test_domain_approval_after_its_exec_ended_is_not_granted():
 async def test_domain_approval_does_not_land_in_the_next_exec():
     state = _make_exec_state()
     coordinator = SandboxExecCoordinator(
-        runtime=make_runtime_mock(), state=state, profile_sync=SkillProfileSync(make_runtime_mock())
+        runtime=make_runtime_mock(),
+        state=state,
+        profile_sync=SkillProfileSync(make_runtime_mock()),
+        stats=SandboxStatsSampler(make_runtime_mock()),
     )
     _grant(coordinator, "curl https://api.example.com &")
 
@@ -599,7 +615,10 @@ async def test_only_later_requests_of_the_same_exec_are_follow_ups():
     """Parallel tool calls run their execs one after the other; each exec starts with the full form."""
     state = _make_exec_state()
     coordinator = SandboxExecCoordinator(
-        runtime=make_runtime_mock(), state=state, profile_sync=SkillProfileSync(make_runtime_mock())
+        runtime=make_runtime_mock(),
+        state=state,
+        profile_sync=SkillProfileSync(make_runtime_mock()),
+        stats=SandboxStatsSampler(make_runtime_mock()),
     )
     seen: list[tuple[str, str, bool]] = []
 

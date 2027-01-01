@@ -17,6 +17,7 @@ from carapace.sandbox.exec_flow import EXEC_ENDED_REJECTION, SandboxExecCoordina
 from carapace.sandbox.runtime import ContainerGoneError, ExecResult
 from carapace.sandbox.session_lifecycle import SessionContainer
 from carapace.sandbox.skill_profile import SkillProfileSync
+from carapace.sandbox.stats import SandboxStatsSampler
 from carapace.security import evaluate_push_with
 from carapace.security.context import SentinelVerdict, SessionSecurity, escalation_subject_for_agent
 from carapace.security.sentinel import Sentinel
@@ -97,7 +98,9 @@ def _session(tmp_path: Path, db_factory: Any, verdict: SentinelVerdict | None = 
         exec_policy_denied_credentials={},
         running_execs={},
     )
-    coordinator = SandboxExecCoordinator(runtime=runtime, state=state, profile_sync=SkillProfileSync(runtime))
+    coordinator = SandboxExecCoordinator(
+        runtime=runtime, state=state, profile_sync=SkillProfileSync(runtime), stats=SandboxStatsSampler(runtime)
+    )
     return _Session(engine, session_id, active, security, coordinator, review)
 
 

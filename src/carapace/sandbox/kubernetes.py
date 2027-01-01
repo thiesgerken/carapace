@@ -28,6 +28,7 @@ from .runtime import (
     ContainerRuntime,
     ExecResult,
     Mount,
+    ResourceLimits,
     SandboxConfig,
     SandboxInspection,
     SandboxListing,
@@ -237,6 +238,7 @@ class KubernetesRuntime(ContainerRuntime):
                 "ephemeral-storage": resource_limits_ephemeral_storage,
             },
         )
+        self.resource_limits = ResourceLimits(memory=resource_limits_memory or None, cpu=resource_limits_cpu or None)
         self._want_owner_ref = owner_ref
         self._server_deployment_name = server_deployment_name
         self._server_service = server_service
@@ -608,10 +610,13 @@ class KubernetesRuntime(ContainerRuntime):
         logger.info(f"Scaled StatefulSet {sts.name} to {replicas} replicas")
 
     async def _set_sandbox_template(self, sts: StatefulSet, image: str, command: list[str]) -> None:
-        """Point the sandbox container at *image* and *command*, where they differ, and take its env off."""
+        """Point the sandbox container at *image*, *command* and the configured resources, where they differ, and
+        take its env off."""
         index = _sandbox_container_index(sts.raw)
         container = sts.raw["spec"]["template"]["spec"]["containers"][index]
-        wanted = {"image": image, "command": command}
+        wanted: dict[str, object] = {"image": image, "command": command}
+        if self._resource_spec or container.get("resources"):
+            wanted["resources"] = self._resource_spec or {}
         changed = [field for field, value in wanted.items() if container.get(field) != value]
         # kr8s's default merge patch would replace the whole containers list.
         patch = [
@@ -647,8 +652,9 @@ class KubernetesRuntime(ContainerRuntime):
         """Scale the StatefulSet back to 1 replica (PVC is retained).
 
         Scaling up from zero starts a fresh pod, and only /workspace and /tmp (both on
-        the PVC) survive it, so switching the template to *image* and *command* (without an
-        env) first loses nothing; an older command may call what the current image no longer has. A
+        the PVC) survive it, so switching the template to *image*, *command* and the configured
+        resources (without an env) first loses nothing; an older command may call what the current
+        image no longer has, and the agent's prompt names the configured limits. A
         StatefulSet that still has a gated replica keeps its template: a template change would
         make the controller replace that pod as soon as it becomes ready, possibly
         while a session is using it.

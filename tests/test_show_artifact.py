@@ -21,6 +21,7 @@ from carapace.git.store import GitStore
 from carapace.models.config import Config
 from carapace.models.session import SessionState
 from carapace.sandbox.manager import SandboxManager
+from carapace.sandbox.runtime import ResourceLimits
 from carapace.security.context import SessionSecurity
 from carapace.usage import UsageTracker
 
@@ -32,7 +33,7 @@ def _deps(tmp_path: Path) -> Deps:
         data_dir=tmp_path / "data",
         knowledge_dir=tmp_path / "knowledge",
         session_state=SessionState.now(origin="user", session_id="s1"),
-        sandbox=MagicMock(spec=SandboxManager),
+        sandbox=MagicMock(spec=SandboxManager, resource_limits=ResourceLimits()),
         security=SessionSecurity("s1"),
         git_store=MagicMock(spec=GitStore),
         agent_model=MagicMock(spec=Model),
