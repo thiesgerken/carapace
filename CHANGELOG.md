@@ -1,5 +1,15 @@
 # CHANGELOG
 
+## v0.246.0 (2027-01-01)
+
+### ✨ Introduce new features
+
+- feat: Tell the agent about its sandbox's memory and CPU limits
+
+### 🐛 Fix a bug
+
+- fix: Leave caches out of the agent's memory note
+
 ## v0.245.5 (2026-12-28)
 
 ### ⬆️ Upgrade dependencies
