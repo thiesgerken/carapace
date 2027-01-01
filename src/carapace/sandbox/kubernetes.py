@@ -1060,7 +1060,7 @@ class KubernetesRuntime(ContainerRuntime):
     def _describe_termination(self, terminated: dict) -> str:
         if terminated.get("reason") != "OOMKilled":
             return f"{terminated.get('reason', 'no reason given')}, exit code {terminated['exitCode']}"
-        limit = (self._resource_spec or {}).get("limits", {}).get("memory")
+        limit = self.resource_limits.memory
         return "it ran out of memory" + (f" (limit {limit})" if limit else "")
 
     @staticmethod

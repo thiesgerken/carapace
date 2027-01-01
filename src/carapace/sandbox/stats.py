@@ -62,6 +62,9 @@ class CgroupReading(BaseModel):
     # The working set, as `docker stats` and `kubectl top` show it: page cache the kernel can drop
     # right away (`inactive_file`) left out, so a large clone or read doesn't look like memory pressure.
     memory_bytes: int = Field(ge=0)
+    # The working set without the rest of the file cache and the kernel's reclaimable slab (dentries, inodes). Both
+    # outlive the command that filled them, and the kernel drops them before it kills anything.
+    unreclaimable_bytes: int = Field(ge=0)
     memory_limit_bytes: int | None = Field(gt=0)
     cpu_cores: float = Field(gt=0)
 
@@ -80,9 +83,12 @@ class CgroupReading(BaseModel):
             (cpu_max,) = lines["cpu.max"]
             (nproc,) = lines["nproc"]
             quota, period = cpu_max.split()
+            working_set = int(memory_current) - int(memory_stat["inactive_file"])
+            other_caches = int(memory_stat["active_file"]) + int(memory_stat["slab_reclaimable"])
             return cls(
                 usage_usec=int(cpu_stat["usage_usec"]),
-                memory_bytes=max(0, int(memory_current) - int(memory_stat["inactive_file"])),
+                memory_bytes=max(0, working_set),
+                unreclaimable_bytes=max(0, working_set - other_caches),
                 memory_limit_bytes=None if memory_max == "max" else int(memory_max),
                 cpu_cores=int(nproc) if quota == "max" else int(quota) / int(period),
             )
@@ -235,14 +241,17 @@ class SandboxStatsHistory:
 
 @dataclass
 class MemoryWatch:
-    """The highest memory use sampled while one command ran. Spikes between two samples are missed."""
+    """The highest memory use sampled while one command ran, without caches: those may be an earlier command's.
+
+    Spikes between two samples are missed.
+    """
 
     peak_bytes: int = 0
     # The container's own limit, which may be older than the configured one.
     limit_bytes: int | None = None
 
     def add(self, reading: CgroupReading) -> None:
-        self.peak_bytes = max(self.peak_bytes, reading.memory_bytes)
+        self.peak_bytes = max(self.peak_bytes, reading.unreclaimable_bytes)
         self.limit_bytes = reading.memory_limit_bytes
 
     def note(self) -> str | None:

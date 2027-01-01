@@ -79,6 +79,7 @@ def _make_runtime(*, namespace: str = "carapace", data_dir: str = "/data") -> Ku
     rt._session_pvc_size = "1Gi"
     rt._session_pvc_storage_class = None
     rt._resource_spec = None
+    rt.resource_limits = ResourceLimits()
     rt._want_owner_ref = False
     rt._server_deployment_name = "carapace"
     rt._server_service = "carapace"
@@ -914,7 +915,7 @@ async def _run_dying_command(
     monkeypatch.setattr("carapace.sandbox.kubernetes._DEATH_REPORT_POLL_SECONDS", 0.001)
     rt = _make_runtime()
     rt._ensure_api = AsyncMock()
-    rt._resource_spec = {"limits": {"memory": "2Gi"}}
+    rt.resource_limits = ResourceLimits(memory="2Gi")
     rt._exec_with_stdin = AsyncMock(side_effect=[ended, check])
     pod = MagicMock(raw=_pod_raw(_RUNNING))
     answers = iter([pod, *(MagicMock(raw=answer) if isinstance(answer, dict) else answer for answer in after)])

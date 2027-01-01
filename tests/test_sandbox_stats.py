@@ -18,6 +18,7 @@ from carapace.sandbox.stats import (
     FINE_SAMPLES,
     STATS_COMMAND,
     CgroupReading,
+    MemoryWatch,
     SandboxStatsError,
     SandboxStatsHistory,
     SandboxStatsSampler,
@@ -33,6 +34,8 @@ def _cgroup_output(
     usage_usec: int = 1_000_000,
     memory: int = 50_000_000,
     inactive_file: int = 10_000_000,
+    active_file: int = 5_000_000,
+    slab_reclaimable: int = 2_000_000,
     memory_max: str = "1073741824",
     cpu_max: str = "200000 100000",
     nproc: int = 8,
@@ -46,7 +49,8 @@ def _cgroup_output(
             f"memory.current:{memory}",
             "memory.stat:anon 30000000",
             f"memory.stat:inactive_file {inactive_file}",
-            "memory.stat:active_file 5000000",
+            f"memory.stat:active_file {active_file}",
+            f"memory.stat:slab_reclaimable {slab_reclaimable}",
             f"memory.max:{memory_max}",
             f"cpu.max:{cpu_max}",
             f"nproc:{nproc}",
@@ -55,7 +59,13 @@ def _cgroup_output(
 
 
 def _reading(usage_usec: int, *, memory: int = 100, cpu_cores: float = 2.0) -> CgroupReading:
-    return CgroupReading(usage_usec=usage_usec, memory_bytes=memory, memory_limit_bytes=1000, cpu_cores=cpu_cores)
+    return CgroupReading(
+        usage_usec=usage_usec,
+        memory_bytes=memory,
+        unreclaimable_bytes=memory,
+        memory_limit_bytes=1000,
+        cpu_cores=cpu_cores,
+    )
 
 
 class TestCgroupReading:
@@ -64,7 +74,11 @@ class TestCgroupReading:
 
         # RAM leaves out the page cache the kernel can drop right away (inactive_file).
         assert reading == CgroupReading(
-            usage_usec=1_000_000, memory_bytes=40_000_000, memory_limit_bytes=1073741824, cpu_cores=2.0
+            usage_usec=1_000_000,
+            memory_bytes=40_000_000,
+            unreclaimable_bytes=33_000_000,
+            memory_limit_bytes=1073741824,
+            cpu_cores=2.0,
         )
 
     def test_working_set_never_goes_negative(self):
@@ -397,7 +411,9 @@ class TestMemoryNote:
         async def exec_in_sandbox(container_id: str, command: str | list[str], **kwargs: object) -> ExecResult:
             if command == STATS_COMMAND:
                 memory = used[running[-1]] if running else 500
-                output = _cgroup_output(memory=memory * _MIB, inactive_file=0, memory_max=limit)
+                output = _cgroup_output(
+                    memory=memory * _MIB, inactive_file=0, active_file=0, slab_reclaimable=0, memory_max=limit
+                )
                 return ExecResult.from_streams(0, output, "")
             if not isinstance(command, str) or command not in used:
                 # The killer before each command: a sample taken here still sees the previous command's memory.
@@ -444,6 +460,17 @@ class TestMemoryNote:
 
         assert len(make.notes) == 1
         assert ls.notes == []
+
+    def test_caches_an_earlier_command_may_have_left_do_not_count(self):
+        caches = {"inactive_file": 50 * _MIB, "active_file": 200 * _MIB, "slab_reclaimable": 150 * _MIB}
+        reading = CgroupReading.parse(_cgroup_output(memory=500 * _MIB, memory_max=str(512 * _MIB), **caches))
+        memory = MemoryWatch()
+
+        memory.add(reading)
+
+        assert reading.memory_bytes == 450 * _MIB  # what the graphs show
+        assert memory.peak_bytes == 100 * _MIB
+        assert memory.note() is None
 
     @pytest.mark.anyio
     async def test_a_read_that_began_before_the_command_does_not_count(self):

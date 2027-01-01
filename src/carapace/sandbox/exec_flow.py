@@ -171,7 +171,7 @@ class SandboxExecCoordinator:
                 # The profile is gone with the container layer: wait for it as after a start.
                 profile_ready = await self._profile_sync.wait_after_start(session_id)
             self._grant_exec_scope(session_id, command, tool_call_id=tool_call_id)
-            # Only now that the leftover processes are gone: the peak is this command's, not an earlier one's.
+            # Only now that the leftover processes are gone, so that their memory does not count as this command's.
             with self._stats.watch_memory(session_id) as memory:
                 result = await exec_in_container(container, command, timeout, workdir=workdir, stdin=stdin)
             if profile_ready:
